@@ -2,9 +2,10 @@
 export default {
     meta: {title: "Logs", description: "Query and inspect stored application logs."},
     style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+        
         .log-filter {position:relative; margin-inline-end:.75em;}
-        .log-filter > div {position:absolute; z-index:1; background:var(--x-color-background-page); border:1px solid var(--x-color-text-gray);
-            padding:.5em; max-inline-size: min(22rem, 70vw); width:max-content; max-block-size:14em; overflow:auto;}
+        .log-filter > div {position:absolute; z-index:1; background:var(--x-color-background-page); border:1px solid var(--x-color-text-gray);            padding:.5em; max-inline-size: min(22rem, 70vw); width:max-content; max-block-size:14em; overflow:auto;}
         .log-filter label, .log-filter small {display:block; overflow-wrap:anywhere;}
         .log-dates {display:flex; flex-wrap:wrap; gap:.5em; margin-block:.5em;}
     `,

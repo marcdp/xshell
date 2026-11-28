@@ -11,6 +11,9 @@ export default {
         title: "Schemas",
         description: "Shows discovered JSON schemas, their owning modules, and file sizes."
     },
+    style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+    `,
     template: `
         <x-listview view="details">
             <x-listview-head>

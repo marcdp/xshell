@@ -16,6 +16,7 @@ export default {
         .summary {margin-bottom:1em;}
         .actions {margin-bottom:.75em;}
         .description {overflow-wrap:anywhere;}
+        x-listview-head {position: sticky; top: 0; z-index:1;}
     `,
 
     template: `

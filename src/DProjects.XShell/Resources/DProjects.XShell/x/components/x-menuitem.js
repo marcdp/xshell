@@ -75,6 +75,12 @@ export default {
 
         :host:has(.description) x-anchor::part(a) {align-items: baseline;}
 
+        /* no-has-childs */
+        :host(.no-has-childs) x-anchor .has-childs {display:none;}
+        
+        /* no-padded */
+        :host(.no-padded) x-anchor .label {padding-right:0;}
+
         /* badge */
         :host x-badge {position:absolute; right:-.25em; bottom:-.25em;}
        

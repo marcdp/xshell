@@ -12,6 +12,7 @@ export default {
     },
     style: `
         .tags { display: flex; flex-wrap: wrap; gap: .25em; align-items: center; }
+        x-listview-head {position: sticky; top: 0; z-index:1;}
     `,
     template: `
         <x-listview view="details">

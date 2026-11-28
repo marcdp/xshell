@@ -116,7 +116,6 @@ export default {
         .title .breadcrumb x-page-breadcrumb {
             margin-left:.5em;
             font-size:var(--x-font-size-small);
-            
         }
         main:before {        
             content: '';

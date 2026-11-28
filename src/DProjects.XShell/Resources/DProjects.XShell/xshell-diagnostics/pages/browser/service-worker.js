@@ -11,6 +11,10 @@ export default {
         description: "Shows the Service Worker mappings registered for virtual XShell and module asset paths."
     },
 
+    style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+    `,
+
     template: `
         <x-listview view="details">
             <x-listview-head>

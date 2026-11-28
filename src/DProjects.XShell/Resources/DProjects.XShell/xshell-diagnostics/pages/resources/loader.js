@@ -10,6 +10,9 @@ export default {
         title: "Loader",
         description: "Shows resources processed by the XShell loader together with their module, size, load time, and status."
     },
+    style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+    `,
     template: `
         <x-listview view="details" auto-scroll>
             <x-listview-head>

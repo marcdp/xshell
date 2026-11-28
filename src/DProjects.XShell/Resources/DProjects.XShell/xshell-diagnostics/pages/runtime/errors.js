@@ -17,6 +17,7 @@ export default {
         .summary {margin-bottom:1em;}
         .error-message {overflow-wrap:anywhere;}
         .error-details {max-width:100%; overflow:auto;}
+        x-listview-head {position: sticky; top: 0; z-index:1;}
     `,
 
     template: `

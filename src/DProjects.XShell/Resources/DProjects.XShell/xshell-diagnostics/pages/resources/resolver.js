@@ -14,6 +14,7 @@ export default {
         .test {margin-bottom:1.5em;}
         .test x-toolbar {margin-bottom:.5em;}
         .test x-datafield {width:40em; max-width:70vw;}
+        x-listview-head {position: sticky; top: 0; z-index:1;}
     `,
     template: `
         <div class="test">

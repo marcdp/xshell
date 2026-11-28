@@ -4,6 +4,7 @@ const recordLimit = 200;
 export default {
     meta: {title: "Live Logs", description: "Monitor the latest persisted application logs."},
     style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
         .log-filter {position:relative; margin-inline-end:.75em;}
         .log-filter > div {position:absolute; z-index:1; background:var(--x-color-background-page); border:1px solid var(--x-color-text-gray);
             padding:.5em; max-inline-size: min(22rem, 70vw); width:max-content; max-block-size:14em; overflow:auto;}

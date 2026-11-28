@@ -10,6 +10,9 @@ export default {
         title: "Bus",
         description: "Shows recent XShell bus events and their timestamps and detail payloads."
     },
+    style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+    `,
     template: `
         <x-listview ref="listview" view="details" auto-scroll="true">
             <x-listview-head>

@@ -22,7 +22,7 @@ export default {
     style: `
         :host {display:block;}
         ul {margin:0; padding:0; display: flex; align-items:center; box-sizing: border-box;}
-        ul li {list-style:none; margin-right:.5em; display:flex; }
+        ul li {list-style:none;  display:flex; }
         ul li.empty {display:none;}
         ul li x-anchor {position:relative; font-weight:400; }
         ul li x-icon.separator {color:var(--x-color-text-x-gray); margin-left:.15em; width:.7em;}

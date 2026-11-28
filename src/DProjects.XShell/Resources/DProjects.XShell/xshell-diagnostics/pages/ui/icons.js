@@ -10,6 +10,9 @@ export default {
         title: "Icons",
         description: "Shows available icons by module together with their size, load time, and status."
     },
+    style: `
+        x-listview-head {position: sticky; top: 0; z-index:1;}
+    `,
     template: `
         <x-listview view="icons" views="list,details,tiles,icons">
             <x-listview-head>
