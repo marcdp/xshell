@@ -39,16 +39,20 @@
                                         { "id": "config", "label": "Config", "order": 20, "path": "config", "href": "/pages/application/config.js" },
                                         { "id": "modules", "label": "Modules", "order": 30, "path": "modules", "href": "/pages/application/modules.js" }
                                     ] },
-                                    { "id": "runtime", "label": "Runtime", "order": 20, "children": [
-                                        { "id": "runtime", "label": "Runtime", "order": 10, "path": "runtime", "href": "/pages/runtime/runtime.js" },
-                                        { "id": "errors", "label": "Errors", "order": 20, "path": "errors", "href": "/pages/runtime/errors.js" },
-                                        { "id": "bus", "label": "Bus", "order": 30, "path": "bus", "href": "/pages/runtime/bus.js" },
-                                        { "id": "tasks", "label": "Tasks", "order": 40, "path": "tasks", "href": "/pages/runtime/tasks.js" }
+                                    { "id": "browser", "label": "Browser", "order": 60, "children": [
+                                        { "id": "storage", "label": "Storage", "order": 10, "path": "storage", "href": "/pages/browser/storage.js" },
+                                        { "id": "service-worker", "label": "Service Worker", "order": 20, "path": "service-worker", "href": "/pages/browser/service-worker.js" }
                                     ] },
                                     { "id": "resources", "label": "Resources", "order": 30, "children": [
                                         { "id": "resolver", "label": "Resolver", "order": 10, "path": "resolver", "href": "/pages/resources/resolver.js" },
                                         { "id": "loader", "label": "Loader", "order": 20, "path": "loader", "href": "/pages/resources/loader.js" },
                                         { "id": "schemas", "label": "Schemas", "order": 30, "path": "schemas", "href": "/pages/resources/schemas.js" }
+                                    ] },
+                                    { "id": "runtime", "label": "Runtime", "order": 20, "children": [
+                                        { "id": "runtime", "label": "Runtime", "order": 10, "path": "runtime", "href": "/pages/runtime/runtime.js" },
+                                        { "id": "errors", "label": "Errors", "order": 20, "path": "errors", "href": "/pages/runtime/errors.js" },
+                                        { "id": "bus", "label": "Bus", "order": 30, "path": "bus", "href": "/pages/runtime/bus.js" },
+                                        { "id": "tasks", "label": "Tasks", "order": 40, "path": "tasks", "href": "/pages/runtime/tasks.js" }
                                     ] },
                                     { "id": "ui", "label": "UI", "order": 40, "children": [
                                         { "id": "components", "label": "Components", "order": 10, "path": "components", "href": "/pages/ui/components.js" },
@@ -62,10 +66,6 @@
                                         { "id": "contracts", "label": "Contracts", "order": 20, "path": "contracts", "href": "/pages/apis/contracts.js" },
                                         { "id": "commands", "label": "Commands", "order": 30, "path": "commands", "href": "/pages/apis/commands.js" },
                                         { "id": "queries", "label": "Queries", "order": 40, "path": "queries", "href": "/pages/apis/queries.js" }
-                                    ] },
-                                    { "id": "browser", "label": "Browser", "order": 60, "children": [
-                                        { "id": "storage", "label": "Storage", "order": 10, "path": "storage", "href": "/pages/browser/storage.js" },
-                                        { "id": "service-worker", "label": "Service Worker", "order": 20, "path": "service-worker", "href": "/pages/browser/service-worker.js" }
                                     ] }
                                 ]
                             }, {

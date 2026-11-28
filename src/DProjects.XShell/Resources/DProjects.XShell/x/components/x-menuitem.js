@@ -98,6 +98,8 @@ export default {
         /* top right */
         :host(.top.right) x-contextmenu {bottom:0!important;}
         :host(.top.right) x-contextmenu::part(container) {transform:translateY(-100%); margin-left:.05em;}
+
+        :host(.under) x-contextmenu {left:0; top:100%; }
         
     `,
     state: {

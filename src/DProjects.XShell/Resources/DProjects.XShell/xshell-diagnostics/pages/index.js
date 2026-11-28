@@ -24,28 +24,40 @@ export default {
     },
     template: `
         <x-toolbar slot="header-actions" role="group" aria-label="Diagnostic groups">
-            <x-button x-for="group in state.groups" x-key="id" class="menuitem" command="selectGroup"
-                x-attr:label="group.label" x-attr:data-group-id="group.id"
-                x-class:pressed="group.id == state.selectedGroupId"></x-button>
+            <x-menuitem x-recursive="(menuitem,index,indexAbsolute,indent) in state.menu"
+                x-key="id,href,path,order,command"
+                x-attr:label="menuitem.label"
+                x-attr:href="menuitem.open == 'embed' && menuitem.outlet == 'self' ? menuitem.href : menuitem.path || menuitem.href"
+                x-attr:target="menuitem.target"
+                x-attr:command="menuitem.command"
+                x-attr:shortcut="state.shortcutHints[indexAbsolute]"
+                x-attr:disabled="menuitem.disabled"
+                x-attr:icon="menuitem.icon"
+                x-attr:expand-on="indent == 0 ? 'click' : 'hover'"
+                __x-attr:selected="(indent==0 && menuitem.href == state.selected)"
+                x-attr:class="(indent==0 ? 'under' : '') + menuitem.class"
+                x-attr:tooltip="menuitem.tooltip"
+                open="embed"
+                outlet="diagnostics-detail"
+                >
+            </x-menuitem>
         </x-toolbar>
 
-        <x-tabs x-for="group in state.groups" x-key="id" x-show="group.id == state.selectedGroupId"
-            x-attr:data-group-id="group.id" x-attr:selected-index="group.selectedIndex" x-on:tabchange="selectPage">
-            <x-tab x-for="item in group.items" x-key="id" x-attr:label="item.label" x-attr:hash="item.id">
-                <x-page x-if="state.visited[item.href]" x-attr:src="item.href"></x-page>
-            </x-tab>
-        </x-tabs>
+        <x-page outlet="diagnostics-detail"></x-page>
+
     `,
     state: {
-        groups: [],
-        selectedGroupId: null,
-        visited: {}
+        menu:null
     },
     controller({ state, menus, page, preferences, logger }) {
         return {
             async load() {
                 // Use the effective Diagnostics menu as the source of group and tab identities.
                 const menu = menus.getMenu("navigation", "xshell-diagnostics");
+                state.menu = menu.items[0].children;
+
+            }
+            /*
                 const groups = (menu?.items.find(item => item.id === "console")?.children ?? [])
                     .filter(group => group.id)
                     .map(group => ({ id: group.id, label: group.label, items: group.children.filter(item => item.id && item.href) }))
@@ -115,7 +127,7 @@ export default {
                 // A remount starts with only the active Page.
                 const group = state.groups.find(group => group.id === state.selectedGroupId);
                 state.visited = group ? { [group.items[group.selectedIndex].href]: true } : {};
-            }
+            }*/
         };
     }
 };
