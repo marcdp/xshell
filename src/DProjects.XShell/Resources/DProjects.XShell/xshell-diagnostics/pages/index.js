@@ -5,11 +5,7 @@ export default {
         description: "Diagnostics console page",
         properties: {},
         methods: {},
-        events: {
-            toggleDock: {
-                description: "Toggle the dock panel"
-            }
-        }
+        events: {}
     },
     meta: {
         title: "Diagnostics console",

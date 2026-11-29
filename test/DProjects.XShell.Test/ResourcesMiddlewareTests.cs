@@ -523,13 +523,13 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
             var files = manifest.RootElement.GetProperty("modules").GetProperty("x-logs").GetProperty("files");
-            foreach (var path in new[] { "/pages/logs.js", "/pages/live-logs.js", "/components/x-logview.js" }) {
+            foreach (var path in new[] { "/pages/logs.js", "/pages/log-record.js", "/pages/live-logs.js", "/components/x-logview.js" }) {
                 Assert.Contains(files.EnumerateArray(), file => file.GetProperty("path").GetString() == path);
                 var resource = await SendAsync(root, "/_resources/x-logs/0.9.0.dev" + path, true);
                 Assert.Equal(200, resource.StatusCode);
                 Assert.Contains("templateRenderer:", resource.Text);
             }
-            foreach (var path in new[] { "/contracts/log-reader.json", "/utils/indexeddb.js" }) {
+            foreach (var path in new[] { "/contracts/log-reader.json", "/utils/indexeddb.js", "/utils/record.js", "/utils/log-list.js", "/styles/log-list.css" }) {
                 Assert.Contains(files.EnumerateArray(), file => file.GetProperty("path").GetString() == path);
             }
             var demo = await SendAsync(root, "/_resources/x-demo/0.9.0.dev/manifest.json", true);

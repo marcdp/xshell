@@ -89,6 +89,15 @@ namespace DProjects.XShell.Test {
             return RequireCompiledTemplate(module, relativePath);
         }
 
+        [Theory]
+        [InlineData("x-logs", "pages/logs.js")]
+        [InlineData("x-logs", "pages/live-logs.js")]
+        [InlineData("x-logs", "pages/log-record.js")]
+        [InlineData("x", "components/x-pager.js")]
+        public Task LogsTemplatesCompile(string module, string relativePath) {
+            return RequireCompiledTemplate(module, relativePath);
+        }
+
         [Fact]
         public void StaticModuleTemplatesCompileWhenTemplatePropertyUsesWhitespaceBeforeTheColon() {
             var compilerType = typeof(XTemplateCompiler).Assembly.GetType("DProjects.XShell.Services.XTemplate.XTemplateJavaScriptCompiler", throwOnError: true)!;

@@ -1,0 +1,7 @@
+x-listview-head {position: sticky; top: 0; z-index:1;}
+.level {text-transform:capitalize;}
+x-listview-item[data-level="trace"] {color:var(--x-color-text-gray);}
+x-listview-item[data-level="debug"] {color:var(--x-color-text);}
+x-listview-item[data-level="info"] {color:var(--x-color-primary-dark);}
+x-listview-item[data-level="warn"] {color:var(--x-notice-color-warning);}
+x-listview-item[data-level="error"] {color:var(--x-notice-color-error);}

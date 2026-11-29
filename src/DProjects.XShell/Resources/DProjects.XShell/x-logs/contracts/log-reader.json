@@ -5,7 +5,7 @@
     "types": {
         "logQueryOptions": {
             "type": "object",
-            "description": "Optional severity, category and timestamp filters, page size, ordering and continuation cursor.",
+            "description": "Optional severity, category, message and timestamp filters, page size, ordering and continuation cursor.",
             "schema": {
                 "type": "object",
                 "properties": {
@@ -30,6 +30,14 @@
                         "type": "array",
                         "items": {"type": ["string", "null"], "minLength": 1},
                         "description": "Match any selected category exactly. Omit for all categories, use null for uncategorized records, or pass an empty array for no matches."
+                    },
+                    "categoryQuery": {
+                        "type": "string",
+                        "description": "Case-insensitive substring of a named category. Omit or pass blank text to match all categories."
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Case-insensitive substring of the first logging argument's text. Omit or pass blank text to match all messages."
                     },
                     "to": {
                         "type": "number",

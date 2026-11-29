@@ -1,4 +1,5 @@
 import {LogDatabase, LOG_STORE, TIMESTAMP_INDEX, LOGS_CHANGED, logChannelName} from "../utils/indexeddb.js";
+import {logMessageText} from "../utils/record.js";
 
 const LEVELS = ["trace", "debug", "info", "warn", "error"];
 const RECONCILE_MS = 5000;
@@ -57,9 +58,11 @@ export default class LogReaderIndexedDB {
         // Validate every option before using storage and normalize equivalent level selections.
         if (!isOptions(options)) throw new TypeError("Log query options must be an object.");
         for (const name of Reflect.ownKeys(options)) {
-            if (!["levels", "categories", "from", "to", "limit", "cursor", "order"].includes(name)) throw new TypeError(`Unknown log query option '${String(name)}'.`);
+            if (!["levels", "categories", "categoryQuery", "message", "from", "to", "limit", "cursor", "order"].includes(name)) {
+                throw new TypeError(`Unknown log query option '${String(name)}'.`);
+            }
         }
-        const {levels = LEVELS, categories, from, to, limit = 100, cursor, order = "desc"} = options;
+        const {levels = LEVELS, categories, categoryQuery = "", message = "", from, to, limit = 100, cursor, order = "desc"} = options;
         if (!Array.isArray(levels) || Array.from(levels).some(level => !LEVELS.includes(level))) {
             throw new TypeError("Log query levels must contain only trace, debug, info, warn or error.");
         }
@@ -67,6 +70,8 @@ export default class LogReaderIndexedDB {
             || Array.from(categories).some(category => category !== null && (typeof category !== "string" || !category.length)))) {
             throw new TypeError("Log query categories must contain only nonempty strings or null.");
         }
+        if (typeof categoryQuery !== "string") throw new TypeError("Log query categoryQuery must be a string.");
+        if (typeof message !== "string") throw new TypeError("Log query message must be a string.");
         if (from !== undefined && !Number.isFinite(from)) throw new TypeError("Log query from must be a finite timestamp.");
         if (to !== undefined && !Number.isFinite(to)) throw new TypeError("Log query to must be a finite timestamp.");
         if (from > to) throw new RangeError("Log query 'from' must be at or before 'to'.");
@@ -77,9 +82,12 @@ export default class LogReaderIndexedDB {
         // Bind continuations to equivalent filter sets and to the same database.
         const selection = LEVELS.filter(level => levels.includes(level));
         const categorySet = categories === undefined ? null : new Set(categories);
+        const categoryText = categoryQuery.trim().toLowerCase(), messageText = message.trim().toLowerCase();
         const empty = !selection.length || categorySet?.size === 0;
         if (empty && cursor === undefined) return {items: [], nextCursor: null, hasMore: false};
-        const signature = JSON.stringify([await this.#database.getName(), selection, categorySet && sortCategories(categorySet), from, to, order]);
+        const query = [await this.#database.getName(), selection, categorySet && sortCategories(categorySet), from, to, order];
+        if (categoryText || messageText) query.push(categoryText, messageText);
+        const signature = JSON.stringify(query);
         // Allow the normalized filter payload to grow while bounding the remaining cursor data.
         if (cursor !== undefined && cursor.length > encodeCursor([2, signature, 0, 1]).length + 512) throw new TypeError("Invalid log cursor.");
         const position = cursor === undefined ? null : decodeCursor(cursor, signature);
@@ -94,14 +102,15 @@ export default class LogReaderIndexedDB {
         const range = lower === undefined ? (upper === undefined ? null : IDBKeyRange.upperBound(upper))
             : upper === undefined ? IDBKeyRange.lowerBound(lower) : IDBKeyRange.bound(lower, upper);
         try {
-            return await this.#read(database, range, selection, categorySet, order, limit, position, signature);
+            const filters = {levels: selection, categories: categorySet, categoryText, messageText};
+            return await this.#read(database, range, filters, order, limit, position, signature);
         } catch (error) {
             if (error?.name === "InvalidStateError") this.#database.close(database);
             throw error;
         }
     }
 
-    #read(database, range, levels, categories, order, limit, position, signature) {
+    #read(database, range, {levels, categories, categoryText, messageText}, order, limit, position, signature) {
         // Traverse only the timestamp index and stop after finding one additional matching row.
         return new Promise((resolve, reject) => {
             const items = [];
@@ -128,7 +137,9 @@ export default class LogReaderIndexedDB {
                     }
                     const record = entry.value;
                     const category = record.category ?? null;
-                    if (levels.includes(record.level) && (categories === null || categories.has(category))) {
+                    if (levels.includes(record.level) && (categories === null || categories.has(category))
+                        && (!categoryText || category?.toLowerCase().includes(categoryText))
+                        && (!messageText || (record.args.length && logMessageText(record.args).toLowerCase().includes(messageText)))) {
                         if (items.length === limit) {
                             const {timestamp, id} = items.at(-1);
                             nextCursor = encodeCursor([2, signature, timestamp, id]);

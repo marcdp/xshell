@@ -1,6 +1,4 @@
-const dateTime = new Intl.DateTimeFormat(undefined, {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3
-});
+import {presentLogRecord} from "../utils/record.js";
 
 // component
 export default {
@@ -25,7 +23,7 @@ export default {
                 <x-listview-head>
                     <x-listview-column label="Timestamp" width="minmax(10em, 17em)"></x-listview-column>
                     <x-listview-column label="Level" width="4.5em"></x-listview-column>
-                    <x-listview-column label="Category" width="minmax(5em, .75fr)"></x-listview-column>
+                    <x-listview-column label="Category" width="5em"></x-listview-column>
                     <x-listview-column label="Message"></x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
@@ -55,7 +53,7 @@ export default {
             },
             refresh() {
                 const previous = state.rows;
-                state.rows = (state.records ?? []).map(record => this.present(record));
+                state.rows = (state.records ?? []).map(presentLogRecord);
                 this.selectRecord(state.selectedId);
 
                 // Listview follows growth. Also follow the first window and a moving tail at capacity.
@@ -75,22 +73,6 @@ export default {
                 const row = state.rows.find(record => record.id === id);
                 state.selectedId = row?.id ?? null;
                 state.selected = row ?? null;
-            },
-            present({id, timestamp, level, category, args}) {
-                // Format display fields without rewriting or serializing the stored argument array.
-                const date = typeof timestamp === "number" ? new Date(timestamp) : null;
-                const valid = date && Number.isFinite(date.getTime());
-                const value = args[0];
-                let preview;
-                if (!args.length) preview = "(no arguments)";
-                else if (value instanceof Error) preview = value.name + ": " + value.message;
-                else if (Array.isArray(value)) preview = "Array(" + value.length + ")";
-                else if (value && typeof value === "object") preview = value.unserializable === true ? "[Unserializable]" : Object.prototype.toString.call(value);
-                else preview = typeof value === "bigint" ? String(value) + "n" : String(value);
-                if (preview.length > 240) preview = preview.slice(0, 239) + "…";
-                const icon = level === "error" ? "x-error" : level === "warn" ? "x-warning" : "x-file";
-                return {id, timestamp, level, icon, category: category === "Uncategorized" ? "Uncategorized (named category)" : category ?? "Uncategorized",
-                    args, preview, time: valid ? dateTime.format(date) : "Invalid timestamp", iso: valid ? date.toISOString() : null};
             }
         };
     }

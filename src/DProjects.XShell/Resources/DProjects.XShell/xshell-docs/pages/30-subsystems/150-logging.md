@@ -204,6 +204,8 @@ const result = await logReader.query({
 | --- | --- |
 | `levels` | Array containing any of `trace`, `debug`, `info`, `warn`, and `error`. Omit to match all. An empty array matches no records. |
 | `categories` | Match any selected category exactly. Values are nonempty strings or null. Omit to match all, pass `[null]` for uncategorized records, or pass `[]` for no matches. |
+| `categoryQuery` | Case-insensitive substring of a named category. Blank text matches all categories. A nonblank search excludes null categories. |
+| `message` | Case-insensitive substring of the first argument's text. Blank text matches all messages. |
 | `from`, `to` | Inclusive finite timestamps in epoch milliseconds. When both are present, `from` must be at or before `to`. |
 | `order` | `"desc"` for newest first, the default, or `"asc"` for oldest first. |
 | `limit` | Integer from 1 through 500. Defaults to 100. |
@@ -211,10 +213,11 @@ const result = await logReader.query({
 
 The IndexedDB reader rejects unknown options, unsupported values and malformed or incompatible cursors. It queries using a readonly transaction
 and returns `{items, nextCursor, hasMore}`. Each item contains `{id, timestamp, level, category, args}`, including structured-cloned argument values.
-Category, severity, and timestamp filters all apply to each record. Duplicate category values are ignored. An empty result or a final nonempty
-page has `nextCursor: null` and `hasMore: false`.
+All active filters must match before the reader counts a record toward the page limit. Duplicate exact category values are ignored.
+Text filters are trimmed. Message search uses the complete first argument when it is a string, the name and message for an Error, and a concise
+text representation for other values. An empty result or a final nonempty page has `nextCursor: null` and `hasMore: false`.
 
-Pass `nextCursor` back for the same database with equivalent category, severity, and timestamp filters and the same order. Page size can change.
+Pass `nextCursor` back for the same database with equivalent filters and the same order. Page size can change.
 The timestamp index orders records by timestamp and then by primary key, so the reader can continue even when retention removed the cursor
 record. It looks for an extra matching record to determine whether another page is available. Each query runs in its own transaction. New writes
 and retention can change the results between pages. When upgrading from a version that did not support categories, restart pagination with a
@@ -254,19 +257,19 @@ through the logger being observed.
 
 ### Logs and Live Logs
 
-Open **XShell Diagnostics → Runtime → Logs** to investigate stored records. Set category, severity, and local date/time filters, then choose **Query**
-to start at the newest matching records. **Older** and **Newer** navigate pages of 100 records using reader cursors. **Refresh** repeats the current
-page's query with its applied filters. The results stay stable between explicit actions.
+In **Logs** and **Live Logs**, search Level, Category, and Message in the list headers. These fields match case-insensitive substrings across
+persisted records. The left and right timestamp controls set inclusive local date/time bounds. Filters survive Page remounts. Rows use severity
+colors and show local timestamps with three digits of millisecond precision. Double-click a row or press **Enter** to inspect its complete arguments in a
+stacked Page. The detail looks up the record by timestamp and ID and shows an unavailable notice if retention has removed it.
 
-Open **XShell Diagnostics → Runtime → Live Logs** to monitor the latest 200 matching persisted records, with the newest at the bottom. Category and
-severity changes apply immediately. **Pause** keeps the current display and allows manual **Refresh**. **Resume** starts observation again and reads
-the latest matching records. Live observation is suspended while the tab is hidden and resumes when shown if monitoring is still enabled.
-Turn off **Auto-scroll** to inspect older rows without following new records. The window reflects persisted records and provider retention.
+Open **XShell Diagnostics → Runtime → Logs** to investigate stored records. Filter edits return to the newest matching page.
+The [pager](../20-components/90-listview.md#pagination) uses reader cursors to move between 100-record pages and displays the current page number.
+**Refresh** repeats the current page's query. Closing the detail returns to the current filters and list page.
 
-Both Pages discover categories on mount and on **Refresh** and retain selected categories after their records expire. Clear all category selections
-to show every category. **Uncategorized** selects records with a null category, distinct from the named category of the same spelling.
-All five levels are selected initially. Clearing every level produces an empty result. Timestamps use local time with three digits of millisecond
-precision. Select a record to inspect its complete stored arguments, including structured values.
+Open **XShell Diagnostics → Runtime → Live Logs** to monitor the latest 200 matching persisted records, with the newest at the bottom.
+**Pause** stops observation and allows filter edits and manual **Refresh**. **Resume** starts observation again and reads the latest matching
+records. Live observation is suspended while the tab is hidden and resumes when shown if monitoring is still enabled. Turn off **Auto-scroll**
+to inspect older rows without following new records. The window reflects persisted records and provider retention.
 
 The standalone Page references are `page:x-logs:/pages/logs.js` and `page:x-logs:/pages/live-logs.js`.
 

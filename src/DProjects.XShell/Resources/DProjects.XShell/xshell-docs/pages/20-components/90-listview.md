@@ -16,6 +16,15 @@ views keeps the selection.
 
 `x-filesystem-list` enables multiple selection and exposes `selectPaths(paths)`, `getSelectedPaths()`, and `getSelectedEntries()`. Its `select` event includes the active `path` and `entry`, all selected `paths` and `entries`, and `sourceEvent`. Refresh keeps paths that still exist in the current directory; navigation clears the previous directory's selection. The parent `x-filesystem` explorer deletes multiple selected entries with one confirmation while keeping open, rename, and properties as single-target actions.
 
+## Pagination
+
+`x-pager` takes a zero-based `index` and a page `size`. Supply `total` to show the result count and current range. For a source with an unknown
+total, bind `hasMore` as a Boolean property with `x-prop:has-more`. The pager shows the current page number and enables Next when `hasMore` is
+true. Omit the property or set it to null to use totals.
+
+The `change` event provides the requested `index` and `size` in both modes. The consumer loads the requested page and updates the pager. With a
+cursor-based source, the consumer keeps the cursors and supplies the current result's `hasMore` value.
+
 ## List data-field item defaults
 
 `x-datafield type="list"` accepts the optional `itemDefault` property. Bind an object with `x-prop:item-default`; each Add action deep-clones that

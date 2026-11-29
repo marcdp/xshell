@@ -120,6 +120,56 @@ async function verifyLogReader() {
         await result(indexedDB.deleteDatabase(name));
         check(!(await reader.query()).items.length, "Reader did not reopen after a version change");
         check(!(await reader.getCategories()).length, "Empty storage reported categories");
+    } else if (scenario === "search") {
+        // Fill the first unfiltered page with newer rows that cannot match the search.
+        const name = "text search";
+        const reader = new Reader({}, {databaseName: name});
+        await reader.query();
+        const database = await result(indexedDB.open(name));
+        const transaction = database.transaction("logs", "readwrite");
+        const committed = new Promise((resolve, reject) => {
+            transaction.oncomplete = resolve;
+            transaction.onabort = () => reject(transaction.error);
+        });
+        const store = transaction.objectStore("logs");
+        const unicode = "ÉCHEC 棚卸し 📦", category = "x-Filesystem";
+        const add = (timestamp, level, category, ...args) => store.add({timestamp, level, category, args});
+        add(1, "error", category, "x".repeat(250) + unicode);
+        add(2, "error", category, new TypeError(unicode));
+        add(3, "info", "Filesystems", unicode);
+        add(4, "error", "SECRETS", unicode);
+        add(5, "error", null, unicode);
+        add(6, "error", "Uncategorized", unicode);
+        add(7, "error", category, 42n);
+        add(8, "error", category, {text: unicode});
+        add(9, "error", category, "another message", unicode);
+        add(10, "error", category);
+        for (let i = 11; i <= 110; i++) add(i, "info", null, "noise");
+        await committed;
+        database.close();
+
+        const ids = page => page.items.map(record => record.id).join();
+        const unfiltered = await reader.query();
+        check(unfiltered.items.length === 100 && unfiltered.items.at(-1).id === 11, "Unfiltered first page included older matches");
+        check(ids(await reader.query({message: " ", categoryQuery: "", cursor: unfiltered.nextCursor})) === "10,9,8,7,6,5,4,3,2,1",
+            "Blank search changed the unfiltered cursor or results");
+        check(ids(await reader.query({message: unicode.toLowerCase()})) === "6,5,4,3,2,1", "Message search missed older rows or matched later arguments");
+        check(ids(await reader.query({categoryQuery: "FILESYSTEM", message: unicode})) === "3,2,1", "Category text did not match arbitrary names");
+        check(ids(await reader.query({categoryQuery: "categorized"})) === "6"
+            && ids(await reader.query({categories: [null], categoryQuery: "categorized"})) === "",
+            "Category search conflated null and the named Uncategorized category");
+
+        const filters = {categoryQuery: "FILESYSTEM", message: unicode, levels: ["error"], categories: [category], from: 1, to: 2, limit: 1};
+        const first = await reader.query(filters);
+        check(ids(first) === "2" && first.hasMore && first.nextCursor, "Combined filters or matching lookahead failed");
+        const last = await reader.query({...filters, categoryQuery: " filesystem ", message: unicode.toLowerCase(), cursor: first.nextCursor});
+        check(ids(last) === "1" && !last.hasMore && last.nextCursor === null, "Unicode cursor lost a match beyond the preview limit");
+        await reject(() => reader.query({...filters, message: "different", cursor: first.nextCursor}), /cursor/);
+        await reject(() => reader.query({...filters, categoryQuery: "different", cursor: first.nextCursor}), /cursor/);
+        check(ids(await reader.query({message: "TYPEERROR: ÉCHEC"})) === "2" && ids(await reader.query({message: "42N"})) === "7"
+            && ids(await reader.query({message: "[OBJECT OBJECT]"})) === "8", "Non-string messages did not use their concise representations");
+        await reject(() => reader.query({message: 4}), /message/);
+        await reject(() => reader.query({categoryQuery: null}), /categoryQuery/);
     } else if (scenario === "observation") {
         const name = "shared logs";
         const {logChannelName} = await import("/resources/x-logs/utils/indexeddb.js");
@@ -213,5 +263,7 @@ async function verifyLogReader() {
 
 test("IndexedDB Log Reader preserves old records and paginates deterministically", chromiumOnly,
     () => runInChromium(verifyLogReader, ["scenario=queries"], {realTime: true}));
+test("IndexedDB Log Reader applies text filters before pagination", chromiumOnly,
+    () => runInChromium(verifyLogReader, ["scenario=search"], {realTime: true}));
 test("IndexedDB Log Reader observes committed batches across browser contexts", chromiumOnly,
     () => runInChromium(verifyLogReader, ["scenario=observation", "scenario=polling"], {realTime: true}));

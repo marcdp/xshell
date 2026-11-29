@@ -25,17 +25,20 @@ export async function runInChromium(verify, scenarios, {realTime = false} = {}) 
     </script>`;
     const server = createServer(async (request, response) => {
         const path = new URL(request.url, "http://localhost").pathname;
+        const assetStyle = path.match(/^\/_assets\/([\w-]+)\/current(\/[\w./-]+\.css)$/);
         if (path === "/app/test") {
-            response.writeHead(200, { "Content-Type": "text/html" }).end(html);
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
         } else if (realTime && path === "/app/ready") {
             // Keep the document load pending while native asynchronous APIs run in real time.
             if (request.method === "POST") ready.resolve();
             else await ready.promise;
             response.writeHead(204).end();
-        } else if (/^\/resources\/[\w./-]+\.(?:js|jsonc)$/.test(path)) {
+        } else if (assetStyle || /^\/resources\/[\w./-]+\.(?:js|jsonc)$/.test(path)) {
             try {
-                const script = await readFile(new URL("./" + path.slice(11), root));
-                response.writeHead(200, { "Content-Type": path.endsWith(".js") ? "text/javascript" : "application/json" }).end(script);
+                const resource = assetStyle ? assetStyle[1] + assetStyle[2] : path.slice(11);
+                const content = await readFile(new URL("./" + resource, root));
+                const mime = assetStyle ? "text/css" : path.endsWith(".js") ? "text/javascript" : "application/json";
+                response.writeHead(200, { "Content-Type": mime }).end(content);
             } catch {
                 response.writeHead(404).end();
             }

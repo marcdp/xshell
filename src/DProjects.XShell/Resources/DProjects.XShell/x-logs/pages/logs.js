@@ -1,146 +1,122 @@
+import {presentLogRecord} from "../utils/record.js";
+import {logFilterEvents, logQueryFilters, inspectLogRecord} from "../utils/log-list.js";
+
 // page
 export default {
     meta: {title: "Logs", description: "Query and inspect stored application logs."},
-    style: `
-        x-listview-head {position: sticky; top: 0; z-index:1;}
-        
-        .log-filter {position:relative; margin-inline-end:.75em;}
-        .log-filter > div {position:absolute; z-index:1; background:var(--x-color-background-page); border:1px solid var(--x-color-text-gray);            padding:.5em; max-inline-size: min(22rem, 70vw); width:max-content; max-block-size:14em; overflow:auto;}
-        .log-filter label, .log-filter small {display:block; overflow-wrap:anywhere;}
-        .log-dates {display:flex; flex-wrap:wrap; gap:.5em; margin-block:.5em;}
-    `,
+    style: `@import "../styles/log-list.css";`,
     template: `
-        <form x-on:submit="applyFilters">
-            <x-toolbar aria-label="Log query">
-                <details class="log-filter">
-                    <summary>Categories</summary>
-                    <div>
-                        <label x-for="option in state.categoryOptions" x-key="value">
-                            <input type="checkbox" name="category" x-prop:value="option.value" x-model="option.checked">
-                            <span x-text="option.label"></span>
-                        </label>
-                        <small>Clear all selections to show all categories.</small>
+        <x-button slot="header-actions" class="plain" icon="x-refresh" tooltip="Refresh" x-on:click="refresh"></x-button>
+        <x-listview view="details" aria-label="Log records" x-on:activate="inspectRecord">
+            <x-listview-head x-on:keydown="searchKeydown">
+                <x-listview-column label="Timestamp" width="23em">
+                    <div style="display:flex; flex-direction:row;">
+                        <x-datafield type="datetime-local" step="1" x-model="state.from" style="width:11.2em"></x-datafield>
+                        <x-datafield type="datetime-local" step="1" x-model="state.to" style="width:11.2em"></x-datafield>
                     </div>
-                </details>
-                <details class="log-filter">
-                    <summary>Levels</summary>
-                    <div>
-                        <label><input type="checkbox" name="level" value="trace" checked> Trace</label>
-                        <label><input type="checkbox" name="level" value="debug" checked> Debug</label>
-                        <label><input type="checkbox" name="level" value="info" checked> Info</label>
-                        <label><input type="checkbox" name="level" value="warn" checked> Warn</label>
-                        <label><input type="checkbox" name="level" value="error" checked> Error</label>
-                    </div>
-                </details>
-                <details>
-                    <summary>Date range</summary>
-                    <div class="log-dates">
-                        <label>From <input type="datetime-local" name="from" step="0.001"></label>
-                        <label>To <input type="datetime-local" name="to" step="0.001"></label>
-                    </div>
-                </details>
-                <button type="submit">Query</button>
-                <x-button label="Refresh" x-on:click="refresh"></x-button>
-            </x-toolbar>
-        </form>
-        <p role="status" x-if="state.loading">Loading logs…</p>
-        <p role="alert" x-if="state.error" x-text="state.error"></p>
-        <p role="alert" x-if="state.categoryError" x-text="state.categoryError"></p>
-        <p role="status" x-if="!state.loading && !state.error && state.records.length == 0">No matching logs.</p>
-        <x-logview x-prop:records="state.records"></x-logview>
-        <x-toolbar aria-label="Log pages">
-            <x-button label="Newer" x-attr:disabled="state.loading || state.pageIndex == 0" x-on:click="newer"></x-button>
-            <span x-text="'Page ' + (state.pageIndex + 1)"></span>
-            <x-button label="Older" x-attr:disabled="state.loading || !state.hasMore" x-on:click="older"></x-button>
-        </x-toolbar>
+                </x-listview-column>
+                <x-listview-column width="6em"><x-datafield type="search" x-model="state.level" placeholder="Level"></x-datafield></x-listview-column>
+                <x-listview-column width="9em"><x-datafield type="search" x-model="state.category" placeholder="Category"></x-datafield></x-listview-column>
+                <x-listview-column><x-datafield type="search" x-model="state.message" placeholder="Message"></x-datafield></x-listview-column>
+            </x-listview-head>
+            <x-listview-body>
+                <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.id"
+                    x-attr:label="item.time" x-attr:icon="item.icon" x-attr:data-level="item.level">
+                    <span class="level" x-text="item.level"></span>
+                    <x-truncate x-attr:text="item.category"></x-truncate>
+                    <x-truncate x-attr:text="item.preview"></x-truncate>
+                </x-listview-item>
+            </x-listview-body>
+        </x-listview>
+        <p role="status" x-if="state.loading" x-text="state.loading"></p>
+        <x-notice type="error" role="alert" x-if="state.error" x-prop:message="state.error"></x-notice>
+        <x-empty x-if="!state.loading && !state.error && state.items.length == 0" icon="x-file" label="No matching logs" message="No logs match the current filters."></x-empty>
+        <x-pager x-prop:index="state.pageIndex" x-prop:size="state.pageSize" x-prop:has-more="state.hasMore" x-on:change="changePage"></x-pager>
     `,
-    state: {records: [], loading: true, error: "", categoryOptions: [], categoryError: "", pageIndex: 0, hasMore: false},
-    controller({state, logReader}) {
+    state: {
+        level: "", category: "", message: "", from: "", to: "",
+        items: [], pageIndex: 0, pageSize: 100, hasMore: false, loading: "Loading logs…", error: ""
+    },
+    controller({state, events, logReader, navigation, page}) {
         let active = false;
-        let queryRequest, categoryRequest;
-        let filters = {};
+        let request, debounce;
         let cursors = [undefined];
 
         return {
+            load() {
+                // Keep filters in Page state across mounts.
+                events.on(state, logFilterEvents, "filtersChanged");
+            },
             mount() {
-                // Load the current historical page once on mount.
                 active = true;
                 this.refresh();
             },
             unmount() {
-                // Invalidate both pending operations when the Page leaves its host.
+                // Discard pending work before this mount leaves its host.
                 active = false;
-                queryRequest = categoryRequest = undefined;
+                clearTimeout(debounce);
+                request = undefined;
             },
             unload() {
                 this.unmount();
             },
-            applyFilters({event}) {
-                // Read pending controls only on submit and start a new cursor history.
-                event.preventDefault();
-                const form = new FormData(event.currentTarget);
-                const levels = form.getAll("level");
-                const categories = form.getAll("category").map(value => JSON.parse(value));
-                const from = form.get("from"), to = form.get("to");
-                filters = {
-                    ...(levels.length === 5 ? {} : {levels}),
-                    ...(categories.length ? {categories} : {}),
-                    ...(from ? {from: new Date(from).getTime()} : {}),
-                    ...(to ? {to: new Date(to).getTime()} : {})
-                };
+            refresh() {
+                // An explicit refresh can run immediately, including during the search debounce.
+                clearTimeout(debounce);
+                void this.query(state.pageIndex);
+            },
+            filtersChanged() {
+                // Invalidate old results immediately and coalesce rapid filter changes into one read.
+                request = undefined;
+                clearTimeout(debounce);
                 cursors = [undefined];
                 state.pageIndex = 0;
                 state.hasMore = false;
-                this.read(0);
-            },
-            refresh() {
-                // Refresh the applied query and discover new category choices independently.
-                this.read(state.pageIndex);
-                void this.discoverCategories();
-            },
-            async discoverCategories() {
-                // Refresh on mount or explicit request and retain applied and pending selections after retention.
-                if (!active || categoryRequest) return;
-                const request = categoryRequest = {};
-                try {
-                    const categories = await logReader.getCategories();
-                    if (categoryRequest !== request) return;
-                    const checked = new Set(state.categoryOptions.filter(option => option.checked).map(option => option.value));
-                    const options = new Set([...categories, ...(filters.categories ?? []), ...[...checked].map(value => JSON.parse(value))]);
-                    state.categoryOptions = [...options].map(category => {
-                        const value = JSON.stringify(category);
-                        return {value, label: category === "Uncategorized" ? "Uncategorized (named category)" : category ?? "Uncategorized", checked: checked.has(value)};
-                    });
-                    state.categoryError = "";
-                } catch (error) {
-                    if (categoryRequest === request) state.categoryError = error.message;
-                } finally {
-                    if (categoryRequest === request) categoryRequest = undefined;
-                }
-            },
-            newer() { if (!state.loading && state.pageIndex > 0) this.read(state.pageIndex - 1); },
-            older() { if (!state.loading && state.hasMore) this.read(state.pageIndex + 1); },
-            async read(index) {
-                if (!active) return;
-
-                // Only the most recent request may commit a page and its next cursor.
-                const request = queryRequest = {};
-                state.loading = true;
+                state.items = [];
                 state.error = "";
-                const cursor = cursors[index];
+                state.loading = "Loading logs…";
+                if (active) debounce = setTimeout(() => this.query(0), 250);
+            },
+            changePage({event}) {
+                // Only follow a known continuation for the current search.
+                const {index, size} = event.detail ?? {};
+                if (state.loading || size !== state.pageSize || !Number.isInteger(index) || index < 0 || index >= cursors.length
+                    || index === state.pageIndex || (index > state.pageIndex && !state.hasMore)) return;
+                void this.query(index);
+            },
+            async query(index) {
+                if (!active) return;
+                const current = request = {};
+                state.loading = index === state.pageIndex ? "Loading logs…" : `Loading page ${index + 1}…`;
+                state.error = "";
+
                 try {
-                    const result = await logReader.query({...filters, ...(cursor == null ? {} : {cursor}), limit: 100, order: "desc"});
-                    if (queryRequest !== request) return;
-                    state.records = result.items;
+                    // Query the requested window using the current filters.
+                    const cursor = cursors[index];
+                    const result = await logReader.query({
+                        ...logQueryFilters(state),
+                        ...(cursor === undefined ? {} : {cursor}), limit: state.pageSize, order: "desc"
+                    });
+                    if (request !== current) return;
+
+                    // Commit the page and replace its forward history together.
+                    state.items = result.items.map(presentLogRecord);
                     state.pageIndex = index;
                     state.hasMore = result.hasMore;
-                    cursors[index + 1] = result.nextCursor;
-                    cursors.length = index + 2;
+                    cursors.length = index + 1;
+                    if (result.hasMore) cursors.push(result.nextCursor);
                 } catch (error) {
-                    if (queryRequest === request) state.error = error.message;
+                    if (request === current) state.error = error?.message || String(error);
                 } finally {
-                    if (queryRequest === request) state.loading = false;
+                    if (request === current) state.loading = "";
                 }
+            },
+            searchKeydown({event}) {
+                // Keep editing keys within the search fields.
+                event.stopPropagation();
+            },
+            inspectRecord({event}) {
+                return inspectLogRecord(state.items, event.detail?.value, navigation, page);
             }
         };
     }
