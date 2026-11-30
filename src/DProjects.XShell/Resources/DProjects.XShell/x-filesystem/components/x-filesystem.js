@@ -36,7 +36,8 @@ export default {
     `,
     template: `
         <div class="container-sidebar">
-            <x-toolbar>
+
+            <x-toolbar class="topbar" >
                 <x-button icon="x-arrow-back" x-on:click="onBack" x-attr:disabled="state.historyIndex <= 0" class="menuitem"></x-button>
                 <x-button icon="x-arrow-forward" x-on:click="onForward" x-attr:disabled="state.historyIndex >= state.history.length - 1" class="menuitem"></x-button>
                 <x-button icon="x-arrow-up" x-on:click="onUp" class="menuitem" x-attr:disabled="state.pathList == state.path"></x-button>
@@ -47,7 +48,7 @@ export default {
             <div class="container" x-on:contextmenuentry="onContextMenuEntry"> 
 
                 <x-filesystem-tree 
-                    __class="sidebar" 
+                    class="sidebar" 
                     x-prop:filesystem="state.filesystem" 
                     x-prop:path="state.path" 
                     x-on:select="onTreeSelect"
@@ -73,7 +74,7 @@ export default {
                 ></x-filesystem-list>
 
             </div>
-            
+
         </div>
 
         <x-contextmenu x-on:command="onCommand">        
