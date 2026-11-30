@@ -87,6 +87,79 @@ namespace DProjects.XShell.Test {
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
         }
 
+        [Fact]
+        public void Production_EmptyCatalogUsesExistingContract() {
+            Assert.Equal(RepositoryIndexBuilder.CreateJson([]), RepositoryIndexBuilder.CreateProductionJson([]));
+        }
+
+        [Fact]
+        public void Production_CatalogUsesAllSelectedModuleIndexesInOrdinalOrder() {
+            // supply the complete state, including the framework and a module untouched by the merge
+            var shared = CreateProductionIndex("shared", "1.5.0");
+            var framework = CreateProductionIndex("xshell", "0.9.0");
+            var app = CreateProductionIndex("my-app", "1.0.0", "1.2.0", "1.10.0", "2.0.0-beta.1", "3.0.0+build.1");
+            var complete = new[] { shared, framework, app };
+            var json = RepositoryIndexBuilder.CreateProductionJson(complete);
+
+            Assert.Equal(json, RepositoryIndexBuilder.CreateProductionJson(complete.Reverse()));
+            using var index = JsonDocument.Parse(json);
+            var modules = index.RootElement.GetProperty("modules");
+            Assert.Equal(["my-app", "shared", "xshell"], modules.EnumerateObject().Select(item => item.Name));
+            Assert.Equal("my-app/index.json", modules.GetProperty("my-app").GetProperty("url").GetString());
+            Assert.Equal("1.10.0", modules.GetProperty("my-app").GetProperty("latest").GetString());
+            Assert.Equal("1.5.0", modules.GetProperty("shared").GetProperty("latest").GetString());
+            Assert.Equal("xshell/index.json", modules.GetProperty("xshell").GetProperty("url").GetString());
+            Assert.Equal("0.9.0", modules.GetProperty("xshell").GetProperty("latest").GetString());
+        }
+
+        [Theory]
+        [InlineData("2.0.0-beta.1")]
+        [InlineData("2.0.0+build.1")]
+        public void Production_CatalogOmitsLatestForUnselectableVersions(string version) {
+            var module = CreateProductionIndex("demo", version);
+            using var production = JsonDocument.Parse(RepositoryIndexBuilder.CreateProductionJson([module]));
+            Assert.Equal("demo/index.json", production.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("url").GetString());
+            Assert.False(production.RootElement.GetProperty("modules").GetProperty("demo").TryGetProperty("latest", out _));
+
+            using var versionIndex = JsonDocument.Parse(ModuleIndexBuilder.CreateProductionJson(module));
+            Assert.True(versionIndex.RootElement.GetProperty("versions").TryGetProperty(version, out _));
+        }
+
+        [Fact]
+        public void Production_LatestComparesUnboundedNumericComponents() {
+            const string newer = "1.10000000000000000000000000000.0";
+            var module = CreateProductionIndex("demo", "1.9999999999999999999999999999.0", newer);
+            using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateProductionJson([module]));
+            Assert.Equal(newer, index.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("latest").GetString());
+        }
+
+        [Fact]
+        public void Production_RejectsMultipleIndexesForTheSameModule() {
+            var first = CreateProductionIndex("demo", "1.0.0");
+            var second = CreateProductionIndex("demo", "2.0.0");
+
+            Assert.Contains("Multiple production indexes", Assert.Throws<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.CreateProductionJson([first, second])).Message);
+        }
+
+        [Fact]
+        public void Development_CatalogStillConsidersStableVersionsWithBuildMetadata() {
+            using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson([
+                new RepositoryIndexBuilder.ModuleInfo("demo", "1.0.0"),
+                new RepositoryIndexBuilder.ModuleInfo("demo", "2.0.0+build.1")
+            ]));
+
+            Assert.Equal("2.0.0+build.1", index.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("latest").GetString());
+        }
+
+        // private members
+        private static ProductionModuleIndex CreateProductionIndex(string id, params string[] versions) {
+            const string hash = "aaaaaaaaaaaaaaaa";
+            return ModuleIndexBuilder.MergeProduction(null, versions.Select(version =>
+                new BuiltPackage(id, version, hash, Path.Combine(id, $"{version}.{hash}"),
+                    id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module, [], "private-staging")));
+        }
+
         private sealed class Files : IDisposable {
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));

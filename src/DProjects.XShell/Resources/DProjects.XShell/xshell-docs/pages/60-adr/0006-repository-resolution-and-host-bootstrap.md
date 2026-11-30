@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented for development hosting and browser startup. Production application packaging integration is incomplete.
+Implemented for development hosting, browser startup, and in-memory production index generation. Incremental production publication is pending.
 
 ## Context
 
@@ -53,8 +53,9 @@ dependencies.
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware implements repository and version indexes on demand. Pack builds reusable immutable packages in a local repository and
-preserves authored dependency requirements. Production integration still needs equivalent repository metadata and host-owned startup files.
+Development middleware implements repository and version indexes on demand. Pack builds reusable immutable packages in a local repository.
+The production index builders generate the same contracts from package metadata and preserve dependency order. Incremental index installation
+alongside packages and integration with host-owned startup files remain pending.
 
 ## Related documentation
 

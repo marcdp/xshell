@@ -41,8 +41,8 @@ remaining runtime subsystems.
 The canonical schema is `xshell/schemas/config.schema.json`. It defines module defaults for definition-based Page and Component engines, global
 XShell UI infrastructure, Areas, navigation, resolvers, services, i18n, asset locations, generated inventories, and application metadata.
 
-Pack accepts JSON and JSONC source manifests and produces strict-JSON package descriptors. Authored dependency requirements are preserved for
-future production index generation.
+Pack accepts JSON and JSONC source manifests and produces strict-JSON package descriptors. The production index builders preserve authored dependency
+requirements and declaration order.
 
 See [Configuration](../10-architecture/20-configuration.md), [Specifications](../50-specifications/), and
 [ADR-0006](0006-repository-resolution-and-host-bootstrap.md).

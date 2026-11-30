@@ -270,6 +270,22 @@ namespace DProjects.XShell.Test {
             Assert.Equal(kind, package.Kind);
             Assert.Equal("1.2.3", package.Version);
             Assert.Equal(Path.Combine(id, $"1.2.3.{package.Hash}"), package.RelativeDirectory);
+
+            // index actual package metadata and verify the referenced manifest without publishing indexes
+            var archivePath = Path.Combine(package.StagedDirectory, "module.zip");
+            var archiveBytes = File.ReadAllBytes(archivePath);
+            var publishedManifest = Path.Combine(package.StagedDirectory, "manifest.json");
+            var manifestBytes = File.ReadAllBytes(publishedManifest);
+            var production = ModuleIndexBuilder.MergeProduction(null, [package]);
+            var parsed = ModuleIndexBuilder.ParseProduction(ModuleIndexBuilder.CreateProductionJson(production), id);
+            var entry = parsed.Versions[package.Version];
+            var moduleDirectory = Path.GetDirectoryName(package.StagedDirectory)!;
+            var manifestUri = new Uri(new Uri(Path.Combine(moduleDirectory, "index.json")), entry.Url);
+            Assert.Equal(publishedManifest, manifestUri.LocalPath);
+            Assert.Equal(package.Hash, entry.Hash);
+            Assert.Equal(expected, entry.Dependencies);
+            Assert.Equal(archiveBytes, File.ReadAllBytes(archivePath));
+            Assert.Equal(manifestBytes, File.ReadAllBytes(publishedManifest));
             AssertPackageFiles(package.StagedDirectory);
             Assert.False(Directory.Exists(output));
         }

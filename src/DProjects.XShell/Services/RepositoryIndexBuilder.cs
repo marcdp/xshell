@@ -36,20 +36,39 @@ namespace DProjects.XShell.Services {
         internal static string CreateJson(IEnumerable<ModuleInfo> modules) {
             ArgumentNullException.ThrowIfNull(modules);
 
-            // select the latest stable version for every module identifier
-            var entries = modules
-                .GroupBy(module => module.Id, StringComparer.Ordinal)
-                .Select(group => new ModuleInfo(group.Key, GetLatestStableVersion(group.Select(module => module.Version))))
-                .OrderBy(module => module.Id, StringComparer.Ordinal)
-                .ToArray();
+            // retain Development's existing selection of versions with build metadata
+            var entries = modules.GroupBy(module => module.Id, StringComparer.Ordinal).Select(group =>
+                new ModuleInfo(group.Key, GetLatestVersion(group.Select(module => module.Version).Where(version => !IsPrerelease(version)))));
+            return SerializeCatalog(entries);
+        }
+
+        internal static string CreateProductionJson(IEnumerable<ProductionModuleIndex> indexes) {
+            ArgumentNullException.ThrowIfNull(indexes);
+
+            // use the caller's full set of selections, with one supplied index per module
+            var entries = new List<ModuleInfo>();
+            var modules = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var index in indexes) {
+                ModuleIndexBuilder.ValidateProduction(index);
+                if (!modules.Add(index.Module)) throw new InvalidOperationException($"Multiple production indexes supplied for module '{index.Module}'.");
+
+                // match bootstrap's plain major.minor.patch selection without integer parsing
+                var latest = GetLatestVersion(index.Versions.Keys.Where(version => version.IndexOfAny(['-', '+']) < 0));
+                entries.Add(new ModuleInfo(index.Module, latest));
+            }
+            return SerializeCatalog(entries);
+        }
+
+        // private methods
+        private static string SerializeCatalog(IEnumerable<ModuleInfo> entries) {
+            // use the same catalog contract for Development and Production
             var index = new JsonObject {
-                ["modules"] = new JsonObject(entries.Select(module => new KeyValuePair<string, JsonNode?>(module.Id,
-                    CreateModuleEntry(module))))
+                ["modules"] = new JsonObject(entries.OrderBy(module => module.Id, StringComparer.Ordinal)
+                    .Select(module => new KeyValuePair<string, JsonNode?>(module.Id, CreateModuleEntry(module))))
             };
             return index.ToJsonString(JsonOptions);
         }
 
-        // private methods
         private static JsonObject CreateModuleEntry(ModuleInfo module) {
             // expose the descriptor URL and optional stable release version
             var entry = new JsonObject {
@@ -59,10 +78,9 @@ namespace DProjects.XShell.Services {
             return entry;
         }
 
-        private static string GetLatestStableVersion(IEnumerable<string> versions) {
-            // ignore prereleases when selecting the catalog default
-            var stableVersions = versions.Where(version => !IsPrerelease(version)).ToArray();
-            return stableVersions.Length == 0 ? "" : stableVersions.Aggregate((latest, candidate) =>
+        private static string GetLatestVersion(IEnumerable<string> versions) {
+            var candidates = versions.ToArray();
+            return candidates.Length == 0 ? "" : candidates.Aggregate((latest, candidate) =>
                 CompareStableVersions(candidate, latest) > 0 ? candidate : latest);
         }
         private static int CompareStableVersions(string left, string right) {

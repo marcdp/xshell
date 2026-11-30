@@ -159,6 +159,75 @@ namespace DProjects.XShell.Test {
             Assert.Equal("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", new Uri(indexUrl, "https://cdn.example.test/xshell/0.9.0.dev/manifest.json").ToString());
         }
 
+        [Fact]
+        public async Task ProductionIndexes_ResolveAndLoadSelectedManifestsInActiveBootstrap() {
+            const string appHash = "bbbbbbbbbbbbbbbb";
+            const string frameworkHash = "aaaaaaaaaaaaaaaa";
+            BuiltPackage App(string version) => new("app", version, appHash, Path.Combine("app", $"{version}.{appHash}"),
+                DescriptorKind.Module, [new("xshell", "module:xshell:0.9.0")], "private-staging");
+            var application = ModuleIndexBuilder.MergeProduction(null, [App("1.2.0"), App("1.10.0"), App("2.0.0-beta.1"), App("3.0.0+build.1")]);
+            var framework = ModuleIndexBuilder.MergeProduction(null, [
+                new BuiltPackage("xshell", "0.9.0", frameworkHash, Path.Combine("xshell", $"0.9.0.{frameworkHash}"), DescriptorKind.XShell, [], "private-staging")
+            ]);
+
+            // serve generated indexes and the two manifests expected to be selected by bootstrap
+            var routes = new Dictionary<string, string> {
+                ["/repo/index.json"] = RepositoryIndexBuilder.CreateProductionJson([application, framework]),
+                ["/repo/app/index.json"] = ModuleIndexBuilder.CreateProductionJson(application),
+                ["/repo/xshell/index.json"] = ModuleIndexBuilder.CreateProductionJson(framework),
+                [$"/repo/app/1.10.0.{appHash}/manifest.json"] = """{"modules":{"app":{"version":"1.10.0","assets":{"url":"url:./module.zip"}}}}""",
+                [$"/repo/xshell/0.9.0.{frameworkHash}/manifest.json"] = """{"xshell":{"version":"0.9.0","assets":{"url":"url:./module.zip"}}}"""
+            };
+            var directory = Directory.CreateTempSubdirectory("xshell-index-test-");
+            try {
+                File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
+                File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
+                var harness = Path.Combine(directory.FullName, "harness.mjs");
+                File.WriteAllText(harness, """
+                    import { readFileSync } from "node:fs";
+                    import { runInNewContext } from "node:vm";
+
+                    const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
+                    const routes = JSON.parse(load("routes.json"));
+                    const bootstrap = load("bootstrap.js");
+                    const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
+                    if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
+                    const source = bootstrap.slice(0, end) + "return [...resolvedModules.values()]; } catch (error) { throw error; } } main();";
+                    const modules = await runInNewContext(source, {
+                        URL, performance, console: { log() {}, warn() {} },
+                        document: {
+                            baseURI: "https://example.test/",
+                            querySelector: () => ({ content: "module:app:latest" }),
+                            querySelectorAll: () => [{ content: "/repo/index.json" }],
+                            addEventListener() {}
+                        },
+                        async fetch(url) {
+                            const body = routes[new URL(url).pathname];
+                            if (body === undefined) throw new Error("Unexpected request: " + url);
+                            return { ok: true, json: async () => JSON.parse(body) };
+                        }
+                    });
+                    console.log(JSON.stringify(Object.fromEntries(modules.map(module => [module.name, module]))));
+                    """);
+                using var process = NodeTestRuntime.Start(harness);
+                var token = TestContext.Current.CancellationToken;
+                var output = await process.StandardOutput.ReadToEndAsync(token);
+                var error = await process.StandardError.ReadToEndAsync(token);
+                await process.WaitForExitAsync(token);
+
+                Assert.True(process.ExitCode == 0, error);
+                using var result = JsonDocument.Parse(output);
+                var app = result.RootElement.GetProperty("app");
+                Assert.Equal("1.10.0", app.GetProperty("version").GetString());
+                Assert.Equal(appHash, app.GetProperty("hash").GetString());
+                Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/manifest.json", app.GetProperty("manifestUrl").GetString());
+                Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/module.zip", app.GetProperty("assetsUrl").GetString());
+                Assert.Equal(frameworkHash, result.RootElement.GetProperty("xshell").GetProperty("hash").GetString());
+            } finally {
+                directory.Delete(recursive: true);
+            }
+        }
+
         // methods (private)
         private static string BuildIndex(Dictionary<string, string> parameters) {
             return BuildIndex(new Extensions.Configuration {

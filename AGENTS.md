@@ -82,7 +82,7 @@ In particular:
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Production repository indexing
-  and host startup integration are pending.
+  supports in-memory generation and merging. Incremental index publication and host startup integration are pending.
 
 ## Components, Pages, and contracts
 

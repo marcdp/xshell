@@ -1,8 +1,8 @@
 // component
 export default {
     contract: {
-        description: "Provides a page layout with a sticky top bar, sticky sidebar and scrolling content.",
-        tags: ["layout", "containers", "sticky"],
+        description: "Provides a page layout with a sticky top bar, resizable sticky sidebar and scrolling content.",
+        tags: ["layout", "containers", "sticky", "resizing"],
         events: {},
         properties: {},
         methods: {},
@@ -14,13 +14,13 @@ export default {
                 description: "Sticky top bar."
             },
             sidebar: {
-                description: "Sticky sidebar below the top bar."
+                description: "Resizable sticky sidebar below the top bar."
             }
         },
         examples: [
             {
                 name: "basic",
-                description: "Display a sticky toolbar and sidebar.",
+                description: "Display a sticky toolbar and resizable sidebar.",
                 template: `
                     <x-layout>
                         <x-toolbar slot="top">
@@ -42,66 +42,97 @@ export default {
     },
     style: `
         :host {
-            display:grid;
-            grid-template-columns:auto minmax(0, 1fr);
-            grid-template-rows:auto 1fr;
-            grid-template-areas:
-                "top     top"
-                "sidebar content";
+            display:block;
             min-width:0;
+            outline:1px red solid;
+            outline-offset:-1px;
         }
 
-        :host(:has(> [slot="sidebar"])) {
-            column-gap:var(--x-layout-gap, 1em);
-        }
-
+        /* top */
         .top {
-            grid-area:top;
             display:flow-root;
             position:sticky;
-            top:var(--x-layout-sticky-top, 0px);
-            background:var(--x-layout-top-background, var(--x-color-background-page, Canvas));
-            z-index:20;
+            top:var(--x-sidebar-sticky-top, 0px);
+            background:var(--x-color-background-page);
+            z-index:1;
+            padding-top:.5em;
+            padding-bottom:.5em;
             min-width:0;
         }
 
-        .sidebar {
-            --_x-layout-top-height:0px;
+        /* body */
+        .body {
+            display:flex;
+            flex-direction:row;
+            flex-wrap:nowrap;
+            min-width:0;
 
-            grid-area:sidebar;
+            min-height:max(0px, calc(
+                var(--x-sidebar-scroll-height, 100dvh) -
+                var(--x-sidebar-body-offset, 0px) -
+                var(--x-sidebar-bottom-gap, 0px)
+            ));
+        }
+
+        /* sidebar */
+        .sidebar {
+            flex:0 0 var(--x-layout-main-drawer-width);
+            align-self:stretch;
+
+            min-width:min(12em, 50%);
+            max-width:50%;
+
+            background:var(--x-layout-main-drawer-background);
+            box-sizing:border-box;
+
+            contain:size;
+        }
+
+        /* sidebar content */
+        .sidebar-content {
             position:sticky;
-            align-self:start;
 
             top:calc(
-                var(--x-layout-sticky-top, 0px) +
-                var(--_x-layout-top-height)
+                var(--x-sidebar-sticky-top, 0px) +
+                var(--x-sidebar-top-height, 0px)
             );
 
-            width:var(--x-layout-sidebar-width, 18em);
+            height:100%;
 
             max-height:max(0px, calc(
-                var(--x-layout-scroll-height, 100dvh) -
-                var(--x-layout-sticky-top, 0px) -
-                var(--_x-layout-top-height)
+                var(--x-sidebar-scroll-height, 100dvh) -
+                var(--x-sidebar-sticky-top, 0px) -
+                var(--x-sidebar-top-height, 0px)
             ));
 
+            padding:.5em;
             box-sizing:border-box;
+
             overflow-y:auto;
-            padding:.1em;
 
             scrollbar-width:var(--x-scrollbar-width);
             scrollbar-gutter:var(--x-scrollbar-gutter);
 
-            background:var(--x-layout-sidebar-background, transparent);
-            z-index:10;
+            z-index:1;
         }
 
+        /* splitter */
+        x-splitter {
+            align-self:stretch;
+        }
+
+        /* content */
         .content {
-            grid-area:content;
+            flex:1 1 0;
             min-width:0;
+            box-sizing:border-box;
+            padding:.5em;
+            padding-top:0;
         }
 
-        :host(:not(:has(> [slot="sidebar"]))) .sidebar {
+        /* no sidebar */
+        :host(:not(:has(> [slot="sidebar"]))) .sidebar,
+        :host(:not(:has(> [slot="sidebar"]))) x-splitter {
             display:none;
         }
     `,
@@ -110,40 +141,61 @@ export default {
             <slot name="top"></slot>
         </div>
 
-        <div class="sidebar" part="sidebar">
-            <slot name="sidebar"></slot>
-        </div>
+        <div class="body">
+            <div class="sidebar" part="sidebar">
+                <div class="sidebar-content" part="sidebar-content">
+                    <slot name="sidebar"></slot>
+                </div>
+            </div>
 
-        <div class="content" part="content">
-            <slot></slot>
+            <x-splitter opaque part="splitter"></x-splitter>
+
+            <div class="content" part="content">
+                <slot></slot>
+            </div>
         </div>
     `,
     controller({ host, postRender }) {
         let observer = null;
+        let refresh = null;
 
         return {
-            
             mount() {
                 postRender("observe");
             },
 
             observe() {
-                observer?.disconnect();
+                this.unmount();
 
                 const top = host.shadowRoot.querySelector(".top");
-                const sidebar = host.shadowRoot.querySelector(".sidebar");
+                const body = host.shadowRoot.querySelector(".body");
 
-                if (!host.isConnected || !top || !sidebar) return;
+                if (!host.isConnected || !top || !body) return;
 
-                const refresh = () => {
-                    sidebar.style.setProperty(
-                        "--_x-layout-top-height",
-                        top.getBoundingClientRect().height + "px"
+                refresh = () => {
+                    const topHeight = top.getBoundingClientRect().height;
+                    const bodyOffset = body.getBoundingClientRect().top + window.scrollY;
+
+                    body.style.setProperty(
+                        "--x-sidebar-top-height",
+                        topHeight + "px"
+                    );
+
+                    body.style.setProperty(
+                        "--x-sidebar-body-offset",
+                        bodyOffset + "px"
                     );
                 };
 
                 observer = new ResizeObserver(refresh);
+
                 observer.observe(top, { box: "border-box" });
+
+                if (host.parentElement) {
+                    observer.observe(host.parentElement);
+                }
+
+                window.addEventListener("resize", refresh);
 
                 refresh();
             },
@@ -151,6 +203,11 @@ export default {
             unmount() {
                 observer?.disconnect();
                 observer = null;
+
+                if (refresh) {
+                    window.removeEventListener("resize", refresh);
+                    refresh = null;
+                }
             }
         };
     }

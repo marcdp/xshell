@@ -12,7 +12,7 @@ export default {
     meta: {
         title: "Explorer Page",
         description: "Page for exploring the filesystem",
-        classes: ["_main-size-full"]
+        classes: ["_main-size-full", "no-padding"]
     },
     style: `
 

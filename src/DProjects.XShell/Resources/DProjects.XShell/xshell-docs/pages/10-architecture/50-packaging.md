@@ -1,7 +1,7 @@
 # Packaging
 
-XShell builds reusable module packages in a local filesystem repository. Production repository indexes and integration with host-owned startup
-remain to be implemented.
+XShell builds reusable module packages in a local filesystem repository and can generate production index documents in memory.
+Installing those indexes during Pack and integrating host-owned startup remain separate steps.
 
 ## Implemented development representation
 
@@ -55,10 +55,51 @@ dependency map retains its declaration order in canonical and published manifest
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
 for the same authored source. The earlier generation stays in the repository.
 
+## Production index documents
+
+The production catalog uses the same contract as Development. At the repository root, `index.json` maps module IDs to module index URLs.
+
+```json
+{
+    "modules": {
+        "x": { "url": "x/index.json", "latest": "0.9.0" }
+    }
+}
+```
+
+Each module, including XShell, has an `index.json` alongside its immutable generation directories. This index selects one generation per semantic
+version. Its manifest URLs are relative to the module index and use forward slashes.
+
+```json
+{
+    "module": "x",
+    "versions": {
+        "0.9.0": {
+            "url": "0.9.0.b72e491ac91f283b/manifest.json",
+            "hash": "b72e491ac91f283b",
+            "dependencies": { "xshell": "module:xshell:latest" }
+        }
+    }
+}
+```
+
+`ModuleIndexBuilder` generates version entries directly from built package metadata and can parse and merge strict local production indexes in memory.
+An identical version and hash keep their selection when the metadata matches. A new hash replaces that version's selection, and other versions
+keep their existing entries. Ambiguous selections and conflicting metadata are rejected. The merge leaves historical generation directories intact.
+
+`RepositoryIndexBuilder` generates the catalog from the caller's complete set of module indexes. Modules and version keys serialize in ordinal
+order, and dependencies retain their declaration order for bootstrap composition. Production `latest` is the highest plain
+`major.minor.patch` version. Valid prerelease and build-metadata versions remain in the module index, but neither can supply production `latest`.
+If there is no selectable version, the catalog omits `latest`.
+
+The parser validates XShell's local layout, including the version, hash, and exact relative manifest URL. Bootstrap continues to accept the broader
+HTTP(S) URLs supported by its repository contract.
+
 ## Current production boundary
 
-Pack produces package files for a local repository. Production repository and version indexes, remote publication, and host-owned application
-startup are separate steps. Existing distribution files such as `release.json` are left in place.
+Pack installs packages in a local repository. Incremental installation of generated indexes, remote publication, and host-owned application
+startup are pending. A repository with historical package directories requires explicit version selections before its production indexes can be
+generated. Existing distribution files such as `release.json` are left in place.
 
 The following runtime behavior is already implemented.
 
