@@ -17,10 +17,9 @@ export default {
         stateEngine: "proxy"
     },
     style:`
-        :host {
-            display:block;
-            padding: var(--x-layout-default-page-padding-vertical) var(--x-layout-default-page-padding-horizontal) var(--x-layout-default-page-padding-vertical) var(--x-layout-default-page-padding-horizontal);
-        }
+        :host {display:block; padding: var(--x-layout-default-page-padding-vertical) var(--x-layout-default-page-padding-horizontal) var(--x-layout-default-page-padding-vertical) var(--x-layout-default-page-padding-horizontal);}
+        :host(.no-padding) {padding: 0;}
+        :host(.embed-no-padding) {padding: 0;}
     `,
     template: `
         <x-loading x-if="state.status=='loading'"></x-loading>

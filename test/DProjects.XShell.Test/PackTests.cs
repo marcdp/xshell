@@ -23,14 +23,16 @@ namespace DProjects.XShell.Test {
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("dist");
 
+            var authoredManifest = File.ReadAllBytes(Path.Combine(source, "manifest.jsonc"));
+            var authoredPage = File.ReadAllBytes(Path.Combine(source, "pages", "page.html"));
             var package = await PackAsync(source, output);
 
             AssertPackagePath(package, output, ModuleId, ModuleVersion);
-            Assert.Equal(["index.html", "manifest.json", "module.zip", "sw.js"], Directory.GetFiles(package).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
-            Assert.True(File.Exists(Path.Combine(output, "release.json")));
+            AssertPackageFiles(package);
+            Assert.Equal([ModuleId], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).ToArray());
             Assert.False(File.Exists(Path.Combine(source, "manifest.json")));
-            Assert.True(File.Exists(Path.Combine(source, "manifest.jsonc")));
-            Assert.True(File.Exists(Path.Combine(source, "pages", "page.html")));
+            Assert.Equal(authoredManifest, File.ReadAllBytes(Path.Combine(source, "manifest.jsonc")));
+            Assert.Equal(authoredPage, File.ReadAllBytes(Path.Combine(source, "pages", "page.html")));
             var files = ReadZipFiles(Path.Combine(package, "module.zip"));
             Assert.Contains("manifest.json", files.Keys);
             Assert.DoesNotContain("manifest.jsonc", files.Keys);
@@ -44,50 +46,46 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Tiny module", module.GetProperty("label").GetString());
             Assert.Equal(["sample", "packaging"], module.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
             Assert.Equal("url:./module.zip", module.GetProperty("assets").GetProperty("url").GetString());
-            AssertInventoryMatchesFiles(ReadInventory(module.GetProperty("files")), files, "index.html", "sw.js");
+            AssertInventoryMatchesFiles(ReadInventory(module.GetProperty("files")), files);
             var page = module.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/page.js").GetProperty("resource");
             Assert.Equal("page", page.GetProperty("type").GetString());
             Assert.Equal("Pack Page", page.GetProperty("title").GetString());
             Assert.Equal(["packaging", "demo"], page.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
         }
         [Fact]
-        public async Task Pack_RecursivelyPublishesDependenciesAndRewritesReferences() {
+        public async Task Repository_PacksImmediateModulesAndIgnoresDirectoriesWithoutManifests() {
             using var workspace = new TemporaryDirectory();
-            var sourceRoot = workspace.PathFor("sources");
-            var appSource = Path.Combine(sourceRoot, "app");
-            var middleSource = Path.Combine(sourceRoot, "middle");
-            var leafSource = Path.Combine(sourceRoot, "leaf");
-            CreateModuleSource(leafSource, moduleId: "leaf");
-            CreateModuleSource(middleSource, moduleId: "middle", references: """
-                "leaf": { "configUrl": "url:../leaf/manifest.jsonc" }
-                """);
-            CreateModuleSource(appSource, references: """
-                "middle": { "configUrl": "url:../middle/manifest.jsonc" }
-                """);
-            var output = workspace.PathFor("dist");
+            var source = workspace.PathFor("sources");
+            CreateModuleSource(Path.Combine(source, "z-sample"));
+            CreateModuleSource(Path.Combine(source, "nested", "ignored"), moduleId: "ignored");
+            CreateXShellSource(Path.Combine(source, "xshell"));
+            Directory.CreateDirectory(Path.Combine(source, "bootstrap"));
+            File.WriteAllText(Path.Combine(source, "bootstrap", "index.js"), "host startup");
+            var output = workspace.PathFor("repository");
 
-            var rootPackage = await PackAsync(appSource, output);
+            await ExecutePackAsync(source, output);
 
-            AssertPackagePath(rootPackage, output, ModuleId, ModuleVersion);
-            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "release.json")));
-            Assert.Equal(Path.GetRelativePath(output, Path.Combine(rootPackage, "manifest.json")).Replace('\\', '/'),
-                manifest.RootElement.GetProperty("root").GetString());
-            Assert.Equal(4, manifest.RootElement.GetProperty("packages").GetArrayLength());
-            var app = ReadModuleDescriptor(rootPackage);
-            var middleReference = app.GetProperty("modules").GetProperty("middle");
-            Assert.StartsWith("url:../../middle/", middleReference.GetProperty("configUrl").GetString());
-            var middleDescriptorPath = Path.GetFullPath(Path.Combine(rootPackage, middleReference.GetProperty("configUrl").GetString()![4..]));
-            Assert.True(File.Exists(middleDescriptorPath));
-            using var middleDocument = JsonDocument.Parse(File.ReadAllText(middleDescriptorPath));
-            var leafReference = middleDocument.RootElement.GetProperty("modules").GetProperty("leaf");
-            Assert.StartsWith("url:../../leaf/", leafReference.GetProperty("configUrl").GetString());
-            Assert.True(File.Exists(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(middleDescriptorPath)!, leafReference.GetProperty("configUrl").GetString()![4..]))));
-            Assert.Single(Directory.GetDirectories(Path.Combine(output, "leaf")));
+            Assert.Equal([ModuleId, "xshell"], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+            foreach (var id in new[] { ModuleId, "xshell" }) AssertPackageFiles(Assert.Single(Directory.GetDirectories(Path.Combine(output, id))));
+        }
+        [Fact]
+        public async Task Repository_RejectsDuplicateAuthoredIdentitiesBeforePublishing() {
+            using var workspace = new TemporaryDirectory();
+            var source = workspace.PathFor("sources");
+            CreateModuleSource(Path.Combine(source, "alpha"), moduleId: "alpha");
+            CreateModuleSource(Path.Combine(source, "first"));
+            CreateModuleSource(Path.Combine(source, "second"));
+            var output = workspace.PathFor("repository");
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+
+            Assert.Contains($"Duplicate source module id '{ModuleId}'", exception.Message);
+            Assert.False(Directory.Exists(output));
         }
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task XShell_PublishesItsDistinctImmutableZipPackage(bool withMetadata) {
+        public async Task XShell_PublishesFrameworkDescriptorWithoutStartupFiles(bool withMetadata) {
             using var workspace = new TemporaryDirectory();
             var source = CreateXShellSource(workspace.PathFor("source/xshell"));
             var output = workspace.PathFor("dist");
@@ -103,12 +101,13 @@ namespace DProjects.XShell.Test {
             var package = await PackAsync(source, output);
 
             AssertPackagePath(package, output, "xshell", XShellVersion);
-            Assert.Equal(["bootstrap.js", "manifest.json", "sw.js", "xshell.zip"], Directory.GetFiles(package).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
-            var files = ReadZipFiles(Path.Combine(package, "xshell.zip"));
+            AssertPackageFiles(package);
+            var files = ReadZipFiles(Path.Combine(package, "module.zip"));
+            Assert.Equal(["assets/runtime.txt", "manifest.json"], files.Keys.Order(StringComparer.Ordinal).ToArray());
             Assert.Equal("runtime", Encoding.UTF8.GetString(files["assets/runtime.txt"]));
             using var descriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "manifest.json")));
             var xshell = descriptor.RootElement.GetProperty("xshell");
-            Assert.Equal("url:./xshell.zip", xshell.GetProperty("assets").GetProperty("url").GetString());
+            Assert.Equal("url:./module.zip", xshell.GetProperty("assets").GetProperty("url").GetString());
             AssertInventoryMatchesFiles(ReadInventory(xshell.GetProperty("files")), files);
 
             // Verify the published and archived descriptors preserve the authored metadata.
@@ -140,7 +139,7 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(Path.Combine(source, "queries", "count.js"), querySource);
 
             var package = await PackAsync(source, output);
-            var files = ReadZipFiles(Path.Combine(package, "xshell.zip"));
+            var files = ReadZipFiles(Path.Combine(package, "module.zip"));
             Assert.Equal(querySource, Encoding.UTF8.GetString(files["queries/count.js"]));
             using var descriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "manifest.json")));
             var inventory = descriptor.RootElement.GetProperty("xshell").GetProperty("files");
@@ -196,7 +195,7 @@ namespace DProjects.XShell.Test {
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => PackAsync(source, workspace.PathFor("dist")));
 
-            Assert.Contains("must contain xshell", exception.Message);
+            Assert.Contains("must contain an xshell object", exception.Message);
         }
         [Theory]
         [InlineData("module.json")]
@@ -211,11 +210,9 @@ namespace DProjects.XShell.Test {
                 { "modules": { "{{ModuleId}}": { "version": "{{ModuleVersion}}" } } }
                 """);
 
-            var exception = await Assert.ThrowsAsync<FileNotFoundException>(() =>
-                new Pack(new TestEnvironment()) { Source = source, Output = workspace.PathFor("dist") }
-                    .ExecuteAsync(TestContext.Current.CancellationToken));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("repository")));
 
-            Assert.Contains("manifest.json", exception.Message);
+            Assert.Contains("No source modules", exception.Message);
         }
         [Fact]
         public async Task Pack_RejectsBothCanonicalManifestFormats() {
@@ -223,9 +220,7 @@ namespace DProjects.XShell.Test {
             var source = CreateModuleSource(workspace.PathFor("source"));
             File.WriteAllText(Path.Combine(source, "manifest.json"), "{}");
 
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                new Pack(new TestEnvironment()) { Source = source, Output = workspace.PathFor("dist") }
-                    .ExecuteAsync(TestContext.Current.CancellationToken));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("repository")));
 
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
         }
@@ -263,9 +258,12 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(Path.Combine(source, "pages", "page.html"),
                 "<template><p>pack</p></template><script type=\"module\">export default { contract: { tags: [\"packaging\", \"updated\"] }, meta: { title: \"Pack Page\" } };</script>");
 
-            var second = await PackAsync(source, output);
+            await ExecutePackAsync(source, output);
 
-            Assert.NotEqual(Path.GetFileName(first), Path.GetFileName(second));
+            var generations = Directory.GetDirectories(Path.Combine(output, ModuleId));
+            Assert.Equal(2, generations.Length);
+            Assert.Contains(first, generations);
+            var second = Assert.Single(generations, path => path != first);
             var page = ReadModuleDescriptor(second).GetProperty("modules").GetProperty(ModuleId).GetProperty("files").EnumerateArray()
                 .Single(file => file.GetProperty("path").GetString() == "/pages/page.js").GetProperty("resource");
             Assert.Equal("Pack Page", page.GetProperty("title").GetString());
@@ -288,15 +286,14 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"), moduleId: moduleId);
 
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => PackAsync(source, workspace.PathFor("dist"), moduleId: moduleId));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("dist")));
 
             Assert.Contains("Invalid or reserved module id", exception.Message);
         }
 
         // methods (private)
-        private static string CreateModuleSource(string path, bool reverseCreationOrder = false, string moduleId = ModuleId, string references = "") {
+        private static string CreateModuleSource(string path, bool reverseCreationOrder = false, string moduleId = ModuleId) {
             Directory.CreateDirectory(path);
-            var referenceJson = string.IsNullOrWhiteSpace(references) ? "" : "," + references;
             var files = new (string Name, string Content)[] {
                 ("manifest.jsonc", $$"""
                     {
@@ -307,7 +304,7 @@ namespace DProjects.XShell.Test {
                                 "label": "Tiny module",
                                 "tags": ["sample", "packaging"],
                                 "defaults": { "page": { "renderEngine": "x" }, },
-                            }{{referenceJson}}
+                            }
                         },
                     }
                     """),
@@ -327,20 +324,24 @@ namespace DProjects.XShell.Test {
                 { "xshell": { "version": "{{XShellVersion}}" } }
                 """);
             File.WriteAllText(Path.Combine(path, "assets", "runtime.txt"), "runtime");
-            File.WriteAllText(Path.Combine(path, "bootstrap.js"), "bootstrap");
-            File.WriteAllText(Path.Combine(path, "sw.js"), "worker");
             return path;
         }
-        private static async Task<string> PackAsync(string source, string output, string moduleId = ModuleId) {
+        private static async Task ExecutePackAsync(string source, string output) {
             var command = new Pack(new TestEnvironment()) { Source = source, Output = output };
             Assert.Equal(0, await command.ExecuteAsync(TestContext.Current.CancellationToken));
+        }
+        private static async Task<string> PackAsync(string source, string output) {
+            await ExecutePackAsync(source, output);
             var id = DescriptorClassifier.GetKind(File.Exists(Path.Combine(source, "manifest.json")) ?
-                Path.Combine(source, "manifest.json") : Path.Combine(source, "manifest.jsonc")) == DescriptorKind.XShell ? "xshell" : moduleId;
-            return Path.Combine(output, Assert.Single(Directory.GetDirectories(Path.Combine(output, id))));
+                Path.Combine(source, "manifest.json") : Path.Combine(source, "manifest.jsonc")) == DescriptorKind.XShell ? "xshell" : ModuleId;
+            return Assert.Single(Directory.GetDirectories(Path.Combine(output, id)));
         }
         private static JsonElement ReadModuleDescriptor(string package) {
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "manifest.json")));
             return document.RootElement.Clone();
+        }
+        private static void AssertPackageFiles(string package) {
+            Assert.Equal(["manifest.json", "module.zip"], Directory.GetFileSystemEntries(package).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
         }
         private static void AssertPackagePath(string package, string output, string id, string version) {
             Assert.Equal(Path.Combine(output, id), Path.GetDirectoryName(package));
@@ -367,8 +368,8 @@ namespace DProjects.XShell.Test {
                 item.GetProperty("hash").GetString()!
             )).ToArray();
         }
-        private static void AssertInventoryMatchesFiles(FileEntry[] inventory, Dictionary<string, byte[]> files, params string[] additionalExclusions) {
-            var expectedPaths = files.Keys.Where(path => path != "manifest.json" && !additionalExclusions.Contains(path, StringComparer.Ordinal))
+        private static void AssertInventoryMatchesFiles(FileEntry[] inventory, Dictionary<string, byte[]> files) {
+            var expectedPaths = files.Keys.Where(path => path != "manifest.json")
                 .Order(StringComparer.Ordinal).Select(path => "/" + path).ToArray();
             Assert.Equal(expectedPaths, inventory.Select(item => item.Path));
             foreach (var item in inventory) {

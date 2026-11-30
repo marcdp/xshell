@@ -143,6 +143,5 @@ See [Module Specification](../50-specifications/module.md), [Configuration](20-c
 
 ## Packaging boundary
 
-The current Pack command still follows legacy authored `configUrl` references when discovering local filesystem dependencies. That behavior is not
-the browser's repository-driven module-resolution model. Application packaging is incomplete because root startup generation is not implemented;
-see [Packaging](50-packaging.md).
+Pack builds immutable packages from explicit filesystem sources and preserves their authored dependency requirements. Producing the repository
+metadata used by browser resolution and assembling host startup files remain separate production steps. See [Packaging](50-packaging.md).

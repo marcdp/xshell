@@ -1,7 +1,7 @@
 # Packaging
 
-XShell has implemented reusable packaging mechanisms, but production **application packaging is not currently integrated with the active
-repository-driven host bootstrap**. This page separates those states.
+XShell builds reusable module packages in a local filesystem repository. Production repository indexes and integration with host-owned startup
+remain to be implemented.
 
 ## Implemented development representation
 
@@ -25,53 +25,44 @@ to resources. Markdown Pages may use their first ATX heading as a title; other M
 
 ## Implemented reusable package mechanisms
 
-`Pack.cs`, `FilesIndexer`, and `ModuleFileCompiler` contain working mechanisms for:
+Run Pack with a source directory and a destination local package repository.
 
-- classifying normal-module and XShell framework manifests;
-- parsing JSON and JSONC;
-- compiling JavaScript, XShell HTML resources, and CSS in staged module trees;
-- enriching descriptor-embedded inventories from the actual staged resources;
-- creating deterministic ZIP archives;
-- deriving content hashes from sorted canonical paths and bytes;
-- publishing immutable `<id>/<version>.<hash>/` package directories;
-- verifying an existing immutable identity before reuse; and
-- installing a `release.json` commit record transactionally after staged packages are published.
+```bash
+xshell pack ./resources/x-demo ./repository
+xshell pack ./resources ./repository
+```
 
-The Service Worker can consume a mapping whose physical destination pathname ends in `.zip`. It fetches the complete package, caches package bytes,
-parses the supported ZIP subset, and serves individual virtual resource requests. Artifact production and browser package consumption are separate
-responsibilities.
+When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
+for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
+sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
 
-## Legacy and incomplete application integration
+Pack stages each source, compiles normal-module JavaScript, HTML and CSS resources, and generates the owning descriptor's inventory. It derives a
+16-character content hash from the sorted canonical paths and bytes. The deterministic archive contains the canonical manifest and packaged
+resources. Each published generation has the same layout, including XShell.
 
-The application path in `Pack.cs` still models the previous bootstrap architecture:
+```text
+<id>/<version>.<hash>/
+├── manifest.json
+└── module.zip
+```
 
-- dependency discovery recursively follows authored `modules.<id>.configUrl` references;
-- dependency descriptors are rewritten with packaged `configUrl` values;
-- framework packages expect loose `bootstrap.js` and `sw.js` files;
-- root validation expects `xshell:app.configPath` in generated HTML; and
-- `BuildRootStartupFiles()` throws `NotImplementedException`.
-
-Consequently, the current command cannot complete a normal root application pack, and its dependency graph is not the repository/version-index
-graph used by `bootstrap/index.js`. The repository does not yet implement the production equivalent of the development repository catalog,
-version indexes, host-owned `index.js`, and root startup generation.
-
-Do not treat the intended output layout, `release.json` model, or existing Pack tests as proof that repository-driven application packaging works.
-Do not publish a replacement production specification until implementation chooses and completes that integration.
-
-Standalone or lower-level packaging paths may exercise parts of the reusable machinery, but that does not establish a deployable application
-workflow. In particular, a successful immutable ZIP operation does not mean the active host can discover or start that distribution.
+The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
+and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. The command
+reports each resulting manifest path, verifies existing generations before reuse, and adds changed generations alongside earlier ones.
 
 ## Current production boundary
 
-The following runtime behavior is implemented independently of Pack's incomplete application integration:
+Pack produces package files for a local repository. Production repository and version indexes, remote publication, and host-owned application
+startup are separate steps. Existing distribution files such as `release.json` are left in place.
+
+The following runtime behavior is already implemented.
 
 - bootstrap accepts HTTP(S) repository, module-index, manifest, expanded-directory, and ZIP asset URLs subject to browser fetch/CORS and CSP;
 - non-Development generations require an index-provided hash and use `<version>.<hash>` virtual paths;
 - descriptor inventories are self-contained and require no separate inventory request; and
 - the Service Worker supports expanded-directory and ZIP-backed mapping destinations.
 
-These capabilities are building blocks, not an implemented repository-driven publisher or deployment manager. Pack does not upload packages or
-configure a hosting environment.
+The Service Worker fetches and caches a ZIP package, parses the supported ZIP subset, and serves individual virtual resource requests.
 
 ## Authoring rules that remain valid
 

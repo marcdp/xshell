@@ -43,7 +43,9 @@ export default {
 
         /* no title */
         .no-title .header {display:none;}
+        .no-description x-page-description {display:none;}
         .embed-no-title .header {display:none;}
+        .embed-no-description x-page-description {display:none;}
 
         /* padding */
         .embed-padding {padding: .75em;}

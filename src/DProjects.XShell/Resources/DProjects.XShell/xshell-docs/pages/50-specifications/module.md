@@ -49,8 +49,8 @@ The browser supports exact stable versions, `latest`, and fully specified caret 
 version grammar for manifest versions, including prerelease and build metadata, but the browser selector only selects plain stable
 `major.minor.patch` version keys.
 
-The active browser does not treat other `modules.<id>.configUrl` objects as package-discovery instructions. The current Pack command still does so
-as legacy behavior; that production application-pack path is incomplete.
+Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location, and the
+active browser discovers dependencies from repository indexes.
 
 ## Normalized effective module
 

@@ -84,8 +84,8 @@ tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as rep
 
 ## Current implementation limitations
 
-- Full application packaging is not aligned with the active repository-driven bootstrap. `Pack.cs` still follows legacy `configUrl` discovery,
-  expects framework `bootstrap.js` startup files, and does not implement root startup-file generation.
+- `xshell pack <source> <output>` builds reusable local module packages. Production repository indexes and host-owned startup integration
+  remain to be implemented. See [Packaging](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md).
 - Service Worker consumption of expanded directories and supported immutable ZIP destinations is implemented, but that is separate from producing a
   complete repository-driven application distribution.
 - Authentication and Identity are available through the optional `x-identity` module; they are not XShell Core subsystems.

@@ -1,98 +1,66 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Globalization;
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
-using System.Collections;
-using System.Collections.Specialized;
 
 using DProjects.Commands;
 using DProjects.Commands.Attributes;
-using DProjects.Utils;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Commands {
 
-    [Description("Build and publish a complete XShell application distribution")]
-    [Example("DProjects.XShell pack ./app ./dist", "Package an application and all its dependencies")]
+    [Description("Build reusable XShell module packages in a local filesystem repository")]
+    [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
+    [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
     public class Pack(IEnvironment environment) : ICommand {
 
         // consts
-        private const string ReleaseFileName = "release.json";
-        private const string RootHashPlaceholder = "__XSHELL_ROOT_HASH__";
+        private const string ArchiveName = "module.zip";
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // inner classes
-        private sealed record ModuleNode(string Id, string Version, string DescriptorPath, JsonObject Configuration, List<Reference> References);
-        private sealed record Reference(string Id, string DescriptorPath);
-        private enum PackageKind { Module, RootModule, XShell }
-        private sealed record BuiltPackage(string Id, string Version, string Hash, string RelativeDirectory, string DescriptorName, PackageKind Kind);
+        private sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind);
+        private sealed record BuiltPackage(string Id, string Hash, string RelativeDirectory, DescriptorKind Kind);
 
         // props
-        [Argument(0, "Root application module directory", "")]
+        [Argument(0, "Source module or source repository directory", "")]
         public string Source { get; init; } = "";
-        [Argument(1, "Distribution output directory", "")]
+        [Argument(1, "Destination local package repository directory", "")]
         public string Output { get; init; } = "";
-        [Flag('a', "Application request base path", "")]
-        public string AppBasePath { get; init; } = "";
-        [Flag('e', "Bootstrap environment", "")]
-        public string Environment { get; init; } = "";
-        [Flag('p', "Root module parameter", "")]
-        public Dictionary<string, string> Param { get; init; } = new();
-        [Flag('r', "Resources name", "DProjects.XShell")]
-        public string ResourcesName { get; init; } = "DProjects.XShell";
-        [Flag('t', "Temporary file public base path", "")]
-        public string TempBasePath { get; init; } = "";
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
             // validate paths before touching the destination
             if (string.IsNullOrWhiteSpace(Source)) throw new ArgumentException("Source directory is required.");
             if (string.IsNullOrWhiteSpace(Output)) throw new ArgumentException("Output directory is required.");
-            if (!IsRequestBasePath(AppBasePath, true)) throw new ArgumentException("App base path must be empty or a rooted request path starting with '/'.");
-            var bootstrapEnvironment = string.IsNullOrEmpty(Environment) ? "Production" : Environment;
-            if (string.IsNullOrWhiteSpace(bootstrapEnvironment)) throw new ArgumentException("Environment must be non-empty.");
-            var tempBasePath = string.IsNullOrEmpty(TempBasePath) ? AppBasePath + "/temp" : TempBasePath;
-            if (!IsRequestBasePath(tempBasePath, false)) throw new ArgumentException("Temp base path must be a non-empty rooted request path starting with '/'.");
-            var parameters = Param;
-            var sourcePath = Path.GetFullPath(Source);
-            var outputPath = Path.GetFullPath(Output);
-            if (!Directory.Exists(sourcePath)) throw new DirectoryNotFoundException($"Application directory not found: {sourcePath}");
+            var sourcePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Source));
+            var outputPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Output));
+            if (!Directory.Exists(sourcePath)) throw new DirectoryNotFoundException($"Source directory not found: {sourcePath}");
             if (IsSameOrInside(outputPath, sourcePath) || IsSameOrInside(sourcePath, outputPath)) {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
-            // discover and validate the complete graph without publishing anything
-            var rootDescriptor = FindDescriptor(sourcePath);
-            var isFramework = DescriptorClassifier.GetKind(rootDescriptor) == DescriptorKind.XShell;
-            var frameworkDescriptor = isFramework ? rootDescriptor : FindBundledFrameworkDescriptor(ResourcesName);
-            var order = isFramework ? [] : await DiscoverAsync(rootDescriptor, cancellationToken);
+            // validate every source manifest and its identity before staging or publishing packages
+            var modules = await FindSourceModulesAsync(sourcePath, cancellationToken);
 
             // build every canonical package in private staging on the output filesystem
             var stagingPath = Path.Combine(Path.GetDirectoryName(outputPath)!, $".{Path.GetFileName(outputPath)}-pack-{Guid.NewGuid():N}.tmp");
             Directory.CreateDirectory(stagingPath);
             try {
-                var packages = new Dictionary<string, BuiltPackage>(StringComparer.Ordinal);
-                foreach (var node in order.SkipLast(1)) {
+                var packages = new List<BuiltPackage>();
+                foreach (var module in modules) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    packages.Add(node.Id, await BuildModuleAsync(node, packages, stagingPath, outputPath, cancellationToken));
+                    packages.Add(module.Kind == DescriptorKind.XShell
+                        ? await BuildFrameworkAsync(module, stagingPath, outputPath, cancellationToken)
+                        : await BuildModuleAsync(module, stagingPath, outputPath, cancellationToken));
                 }
-                var framework = await BuildFrameworkAsync(frameworkDescriptor, stagingPath, outputPath, cancellationToken);
-                packages.Add(framework.Id, framework);
-                var root = framework;
-                if (!isFramework) {
-                    var rootNode = order[^1];
-                    root = await BuildModuleAsync(rootNode, packages, stagingPath, outputPath, cancellationToken, rootHash => BuildRootStartupFiles(rootNode, framework, rootHash, AppBasePath, bootstrapEnvironment, parameters, tempBasePath));
-                    packages.Add(root.Id, root);
+                await PublishAsync(outputPath, stagingPath, packages, cancellationToken);
+                foreach (var package in packages) {
+                    await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
                 }
-                await ValidateBuiltReferencesAsync(order, packages, stagingPath, cancellationToken);
-                await PublishAsync(outputPath, stagingPath, root, framework,
-                    packages.Values.OrderBy(p => p.Id, StringComparer.Ordinal).ToArray(), cancellationToken);
-                await environment.Out.WriteLineAsync(Path.Combine(outputPath, ReleaseFileName));
             } finally {
                 if (Directory.Exists(stagingPath)) Directory.Delete(stagingPath, recursive: true);
             }
@@ -100,170 +68,109 @@ namespace DProjects.XShell.Commands {
         }
 
         // private methods
-        private static async Task<List<ModuleNode>> DiscoverAsync(string rootDescriptor, CancellationToken cancellationToken) {
-            // follow local definition documents with the same ownership rules as Bootstrap
-            var byPath = new Dictionary<string, ModuleNode>(PathComparer());
-            var byId = new Dictionary<string, ModuleNode>(StringComparer.Ordinal);
-            var states = new Dictionary<string, int>(PathComparer());
-            var order = new List<ModuleNode>();
-            var path = new List<string>();
-
-            async Task VisitAsync(string descriptorPath, string? expectedId) {
+        private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, CancellationToken cancellationToken) {
+            // a manifest in the source directory takes precedence over its immediate children
+            cancellationToken.ThrowIfCancellationRequested();
+            var manifest = ModuleIndexBuilder.FindManifest(sourcePath);
+            var directories = manifest != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
+            var modules = new Dictionary<string, SourceModule>(StringComparer.Ordinal);
+            foreach (var directory in directories) {
                 cancellationToken.ThrowIfCancellationRequested();
-                descriptorPath = Path.GetFullPath(descriptorPath);
-                if (!File.Exists(descriptorPath)) throw new FileNotFoundException($"Missing module configuration '{descriptorPath}'.", descriptorPath);
-                var descriptorDirectory = Path.GetDirectoryName(descriptorPath)!;
-                if (File.Exists(Path.Combine(descriptorDirectory, "module.zip"))) {
-                    throw new NotSupportedException($"Immutable package dependency '{descriptorPath}' cannot be used as local source; remote package reuse is not supported.");
+                var descriptorPath = manifest ?? ModuleIndexBuilder.FindManifest(directory);
+                if (descriptorPath == null) continue;
+                if (File.Exists(Path.Combine(directory, ArchiveName))) {
+                    throw new InvalidOperationException($"Immutable package '{descriptorPath}' cannot be used as module source.");
                 }
-                if (File.Exists(Path.Combine(descriptorDirectory, ManifestFileNames.Json)) && File.Exists(Path.Combine(descriptorDirectory, ManifestFileNames.Jsonc))) {
-                    throw new InvalidOperationException($"Source '{descriptorDirectory}' contains both manifest.json and manifest.jsonc.");
+
+                // package paths use the authored identity, including when the source directory has another name
+                var kind = DescriptorClassifier.GetKind(descriptorPath);
+                var document = await ModuleIndexBuilder.ReadManifestDocumentAsync(descriptorPath, cancellationToken);
+                var info = ModuleIndexBuilder.ReadManifest(document, descriptorPath, kind, requireMatchingDirectoryName: false);
+                var root = JsonObject.Create(document)!;
+                if (root.ContainsKey("app")) throw new InvalidOperationException($"Authored configuration '{descriptorPath}' must not define top-level app.");
+                if (kind == DescriptorKind.XShell) ValidateFrameworkDescriptor(root);
+                else ValidateModuleDescriptor(root, info.Module, descriptorPath);
+
+                if (!modules.TryAdd(info.Module, new SourceModule(info.Module, info.Version, descriptorPath, root, kind))) {
+                    throw new InvalidOperationException($"Duplicate source module id '{info.Module}' in '{modules[info.Module].DescriptorPath}' and '{descriptorPath}'.");
                 }
-                if (!byPath.TryGetValue(descriptorPath, out var node)) {
-                    var root = await ReadJsonObjectAsync(descriptorPath, cancellationToken);
-                    RejectAuthoredApp(root, descriptorPath);
-                    RejectModuleXShellFiles(root, descriptorPath);
-                    var modules = root["modules"] as JsonObject ?? throw new InvalidOperationException($"Module configuration '{descriptorPath}' must contain a modules object.");
-                    var locals = modules.Where(item => item.Value is JsonObject value && !value.ContainsKey("configUrl")).ToArray();
-                    if (locals.Length != 1) throw new InvalidOperationException($"Module configuration '{descriptorPath}' must contain exactly one local module definition.");
-                    foreach (var item in modules) ValidateModuleId(item.Key);
-                    var id = locals[0].Key;
-                    var local = (JsonObject)locals[0].Value!;
-                    if (local.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module '{id}' uses obsolete assetsUrl; use assets.url.");
-                    if (local.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module '{id}' uses obsolete generated assetsPath; assets.path is generated.");
-                    if (local["assets"] is JsonObject localAssets) {
-                        if (localAssets.ContainsKey("path")) throw new InvalidOperationException($"Module '{id}' cannot author assets.path; it is generated.");
-                        if (localAssets.ContainsKey("basePath")) throw new InvalidOperationException($"Module '{id}' cannot author assets.basePath.");
-                    } else if (local.ContainsKey("assets")) {
-                        throw new InvalidOperationException($"Module '{id}' assets must be an object.");
-                    }
-                    var version = local["version"]?.GetValue<string>() ?? "";
-                    if (string.IsNullOrWhiteSpace(version)) throw new InvalidOperationException($"Module '{id}' must declare a non-empty version.");
-                    ValidatePackageNamePart(version, "Module version");
-                    var references = new List<Reference>();
-                    foreach (var item in modules.OrderBy(item => item.Key, StringComparer.Ordinal)) {
-                        if (item.Key == id) continue;
-                        var reference = item.Value as JsonObject ?? throw new InvalidOperationException($"Module reference '{item.Key}' in '{descriptorPath}' must be an object.");
-                        if (reference.ContainsKey("assets")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot override assets; it is owned by the local definition.");
-                        if (reference.ContainsKey("files")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot define files; files are generated by the referenced local definition.");
-                        if (reference.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete assetsUrl; references cannot override assets.");
-                        if (reference.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete generated assetsPath; references cannot override assets.");
-                        var configUrl = reference["configUrl"]?.GetValue<string>();
-                        if (string.IsNullOrWhiteSpace(configUrl)) throw new InvalidOperationException($"Module reference '{item.Key}' in '{descriptorPath}' must declare configUrl.");
-                        references.Add(new Reference(item.Key, ResolveConfigUrl(descriptorPath, configUrl)));
-                    }
-                    node = new ModuleNode(id, version, descriptorPath, root, references);
-                    byPath.Add(descriptorPath, node);
-                    if (byId.TryGetValue(id, out var existing) && !PathComparer().Equals(existing.DescriptorPath, descriptorPath)) {
-                        throw new InvalidOperationException($"Module '{id}' is referenced with conflicting configUrl values: '{existing.DescriptorPath}' and '{descriptorPath}'.");
-                    }
-                    byId[id] = node;
-                }
-                if (expectedId != null && expectedId != node.Id) {
-                    throw new InvalidOperationException($"Module reference '{expectedId}' points to '{descriptorPath}', but that configuration defines local module '{node.Id}'.");
-                }
-                if (states.TryGetValue(descriptorPath, out var state)) {
-                    if (state == 2) return;
-                    var cycle = string.Join(" -> ", path.Skip(path.IndexOf(node.Id)).Append(node.Id));
-                    throw new InvalidOperationException($"Module dependency cycle detected: {cycle}.");
-                }
-                states[descriptorPath] = 1;
-                path.Add(node.Id);
-                foreach (var reference in node.References) await VisitAsync(reference.DescriptorPath, reference.Id);
-                path.RemoveAt(path.Count - 1);
-                states[descriptorPath] = 2;
-                order.Add(node);
+            }
+            if (modules.Count == 0) throw new InvalidOperationException($"No source modules with {ManifestFileNames.Json} or {ManifestFileNames.Jsonc} found in '{sourcePath}'.");
+            return modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
+        }
+        private static void ValidateModuleDescriptor(JsonObject root, string id, string descriptorPath) {
+            // only the local definition owns asset and inventory metadata
+            if (root["xshell"] is JsonObject xshell && xshell.ContainsKey("files")) {
+                throw new InvalidOperationException($"Module configuration '{descriptorPath}' cannot define xshell.files; files are generated by the XShell framework descriptor.");
+            }
+            var modules = (JsonObject)root["modules"]!;
+            var local = (JsonObject)modules[id]!;
+            if (local.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module '{id}' uses obsolete assetsUrl; use assets.url.");
+            if (local.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module '{id}' uses obsolete generated assetsPath; assets.path is generated.");
+            if (local["assets"] is JsonObject assets) {
+                if (assets.ContainsKey("path")) throw new InvalidOperationException($"Module '{id}' cannot author assets.path; it is generated.");
+                if (assets.ContainsKey("basePath")) throw new InvalidOperationException($"Module '{id}' cannot author assets.basePath.");
+            } else if (local.ContainsKey("assets")) {
+                throw new InvalidOperationException($"Module '{id}' assets must be an object.");
             }
 
-            await VisitAsync(rootDescriptor, null);
-            return order;
-        }
-        private static string ResolveConfigUrl(string ownerDescriptor, string value) {
-            // only filesystem source documents can be compiled reliably at build time
-            var path = value.StartsWith("url:", StringComparison.OrdinalIgnoreCase) ? value[4..] : value;
-            if (path.Contains('?') || path.Contains('#')) throw new NotSupportedException($"Package dependency URL '{value}' cannot contain a query or fragment.");
-            if (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase)) return Path.GetFullPath(uri.LocalPath);
-            if (Uri.TryCreate(path, UriKind.Absolute, out uri) && !Path.IsPathFullyQualified(path)) {
-                throw new NotSupportedException($"Remote module dependency '{value}' is not supported by pack. Provide a local source definition.");
+            // validate authored contributions without interpreting their URLs as dependencies
+            foreach (var item in modules) {
+                if (item.Key == id) continue;
+                if (!ModuleIds.IsValid(item.Key) || item.Key == "xshell") throw new InvalidOperationException($"Invalid or reserved module id '{item.Key}'.");
+                var reference = (JsonObject)item.Value!;
+                if (reference.ContainsKey("assets")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot override assets; it is owned by the local definition.");
+                if (reference.ContainsKey("files")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot define files; files are generated by the referenced local definition.");
+                if (reference.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete assetsUrl; references cannot override assets.");
+                if (reference.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete generated assetsPath; references cannot override assets.");
+                if (reference["configUrl"] is not JsonValue url || !url.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value)) {
+                    throw new InvalidOperationException($"Module reference '{item.Key}' in '{descriptorPath}' must declare a non-empty configUrl.");
+                }
             }
-            if (path.StartsWith("app:", StringComparison.OrdinalIgnoreCase) || path.StartsWith('/')) {
-                throw new NotSupportedException($"Application-root dependency URL '{value}' cannot be resolved without a deployment base.");
-            }
-            return Path.GetFullPath(Path.IsPathFullyQualified(path) ? path : Path.Combine(Path.GetDirectoryName(ownerDescriptor)!, path));
         }
-        private static async Task<BuiltPackage> BuildModuleAsync(ModuleNode node, Dictionary<string, BuiltPackage> dependencies, string stagingPath, string outputPath,
-            CancellationToken cancellationToken, Func<string, Dictionary<string, string>>? buildStartupFiles = null) {
-            // retain the owner's local definition and reference contributions while changing only dependency URLs
-            var workPath = Path.Combine(stagingPath, "work", node.Id);
-            CopyDirectory(Path.GetDirectoryName(node.DescriptorPath)!, workPath, cancellationToken);
+        private static async Task<BuiltPackage> BuildModuleAsync(SourceModule module, string stagingPath, string outputPath, CancellationToken cancellationToken) {
+            // prepare a staged canonical descriptor for resource compilation
+            var workPath = Path.Combine(stagingPath, "work", module.Id);
+            CopyDirectory(Path.GetDirectoryName(module.DescriptorPath)!, workPath, cancellationToken);
             var stagedDescriptor = Path.Combine(workPath, ManifestFileNames.Json);
-            var root = (JsonObject)Canonicalize(node.Configuration)!;
+            var root = (JsonObject)Canonicalize(module.Configuration)!;
             var modules = (JsonObject)root["modules"]!;
-            foreach (var reference in node.References) {
-                var dependency = dependencies[reference.Id];
-                ((JsonObject)modules[reference.Id]!)["configUrl"] = $"url:../../{dependency.RelativeDirectory.Replace('\\', '/')}/{ManifestFileNames.Json}";
-            }
             foreach (var item in modules) (item.Value as JsonObject)?.Remove("builtAt");
-            var localModule = (JsonObject)modules[node.Id]!;
+            var localModule = (JsonObject)modules[module.Id]!;
             localModule.Remove("files");
             localModule["hash"] = "";
             await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
             var jsoncPath = Path.Combine(workPath, ManifestFileNames.Jsonc);
             if (File.Exists(jsoncPath)) File.Delete(jsoncPath);
             await CompileResourcesAsync(workPath, stagedDescriptor, cancellationToken);
-            // generate root startup resources in the canonical tree before inventory and hashing
-            var canonicalStartupFiles = buildStartupFiles?.Invoke(RootHashPlaceholder);
-            if (canonicalStartupFiles != null) {
-                foreach (var file in canonicalStartupFiles) await File.WriteAllTextAsync(Path.Combine(workPath, file.Key.TrimStart('/')), file.Value, cancellationToken);
-            }
-            var inventory = await new FilesIndexer().CreateAsync(workPath, cancellationToken, canonicalStartupFiles == null ? null : new HashSet<string>(StringComparer.Ordinal) { "/index.html", "/sw.js" });
+
+            // inventory and hash the compiled module tree
+            var inventory = await new FilesIndexer().CreateAsync(workPath, cancellationToken);
             var enrichedInventory = await new ResourceMetadataBuilder().EnrichAsync(workPath, inventory, cancellationToken);
             localModule["files"] = DescriptorInventory.CreateJsonArray(enrichedInventory);
             await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
             var hash = await ComputeHashAsync(workPath, cancellationToken);
-            var relativeDirectory = $"{node.Id}/{node.Version}.{hash}";
-            var packagePath = Path.Combine(stagingPath, "packages", node.Id, $"{node.Version}.{hash}");
+            var relativeDirectory = Path.Combine(module.Id, $"{module.Version}.{hash}");
+            var packagePath = Path.Combine(stagingPath, "packages", relativeDirectory);
             Directory.CreateDirectory(packagePath);
-            if (canonicalStartupFiles != null) {
-                var publishedStartupFiles = buildStartupFiles!(hash);
-                if (canonicalStartupFiles["/sw.js"] != publishedStartupFiles["/sw.js"]) {
-                    throw new InvalidOperationException("Canonical and published root service workers must be identical.");
-                }
-                await File.WriteAllTextAsync(Path.Combine(packagePath, "index.html"), publishedStartupFiles["/index.html"], cancellationToken);
-                await File.WriteAllTextAsync(Path.Combine(packagePath, "sw.js"), canonicalStartupFiles["/sw.js"], cancellationToken);
-            }
-            if (!Directory.Exists(Path.Combine(outputPath, relativeDirectory.Replace('/', Path.DirectorySeparatorChar)))) {
-                var zipPath = Path.Combine(packagePath, "module.zip");
+
+            // stage the ZIP for new identities and the descriptor for either installation or reuse
+            if (!Directory.Exists(Path.Combine(outputPath, relativeDirectory))) {
+                var zipPath = Path.Combine(packagePath, ArchiveName);
                 await CreateZipAsync(workPath, zipPath, cancellationToken);
-                if (await ComputeZipHashAsync(zipPath, cancellationToken) != hash) throw new InvalidOperationException($"Generated ZIP for '{node.Id}' does not match its package hash.");
+                if (await ComputeZipHashAsync(zipPath, cancellationToken) != hash) throw new InvalidOperationException($"Generated ZIP for '{module.Id}' does not match its package hash.");
             }
             localModule["hash"] = hash;
             var assets = localModule["assets"] as JsonObject ?? new JsonObject();
-            assets["url"] = "url:./module.zip";
+            assets["url"] = $"url:./{ArchiveName}";
             localModule["assets"] = assets;
             localModule["builtAt"] = UtcTimestamp();
             await File.WriteAllTextAsync(Path.Combine(packagePath, ManifestFileNames.Json), root.ToJsonString(JsonOptions), cancellationToken);
-            return new BuiltPackage(node.Id, node.Version, hash, relativeDirectory, ManifestFileNames.Json,
-                canonicalStartupFiles == null ? PackageKind.Module : PackageKind.RootModule);
+            return new BuiltPackage(module.Id, hash, relativeDirectory, module.Kind);
         }
-        private static Dictionary<string, string> BuildRootStartupFiles(ModuleNode root, BuiltPackage framework, string rootHash, string appBasePath, string environment, Dictionary<string, string> parameters, string tempBasePath) {
-            // generate startup resources from structured bootstrap values for canonical and published root representations
-            throw new NotImplementedException();
-            //var config = new Extensions.Configuration {
-            //        App = new Extensions.AppConfig { BasePath = appBasePath,
-            //        ConfigPath = $"{appBasePath}/{root.Id}/{root.Version}.{rootHash}/{ManifestFileNames.Json}",
-            //        Params = parameters
-            //    },
-            //    XShell = new Extensions.XShellConfig { BasePath = appBasePath + "/" + framework.RelativeDirectory },
-            //    Temp = new Extensions.TempConfig { BasePath = tempBasePath }
-            //};
-            //return new BootstrapFilesBuilder().Build(config, environment);
-        }
-        private static async Task<BuiltPackage> BuildFrameworkAsync(string descriptorPath, string stagingPath, string outputPath, CancellationToken cancellationToken) {
-            // retain the framework's separate descriptor and resource compilation rules
-            var root = (JsonObject)Canonicalize(await ReadJsonObjectAsync(descriptorPath, cancellationToken))!;
-            RejectAuthoredApp(root, descriptorPath);
-            var framework = root["xshell"] as JsonObject ?? throw new InvalidOperationException("XShell configuration must contain xshell.");
+        private static void ValidateFrameworkDescriptor(JsonObject root) {
+            // enforce framework asset ownership and reject obsolete generated fields
+            var framework = (JsonObject)root["xshell"]!;
             if (framework.ContainsKey("assetsBasePath")) throw new InvalidOperationException("XShell configuration uses obsolete xshell.assetsBasePath; use xshell.assets.basePath.");
             if (framework.ContainsKey("assetsPath")) throw new InvalidOperationException("XShell configuration uses obsolete generated xshell.assetsPath; xshell.assets.path is generated.");
             if (framework.ContainsKey("assetsUrl")) throw new InvalidOperationException("XShell configuration uses obsolete xshell.assetsUrl; use xshell.assets.url.");
@@ -272,16 +179,15 @@ namespace DProjects.XShell.Commands {
             } else if (framework.ContainsKey("assets")) {
                 throw new InvalidOperationException("XShell configuration xshell.assets must be an object.");
             }
-            var version = framework["version"]?.GetValue<string>() ?? "";
-            if (string.IsNullOrWhiteSpace(version)) throw new InvalidOperationException("XShell configuration must contain xshell.version.");
-            ValidatePackageNamePart(version, "XShell version");
+        }
+        private static async Task<BuiltPackage> BuildFrameworkAsync(SourceModule module, string stagingPath, string outputPath, CancellationToken cancellationToken) {
+            // preserve framework resources and its separate descriptor and inventory
+            var root = (JsonObject)Canonicalize(module.Configuration)!;
+            var framework = (JsonObject)root["xshell"]!;
             framework.Remove("builtAt");
             framework.Remove("files");
-            var workPath = Path.Combine(stagingPath, "work", "xshell");
-            CopyDirectory(Path.GetDirectoryName(descriptorPath)!, workPath, cancellationToken);
-            foreach (var name in new[] { "bootstrap.js", "sw.js" }) {
-                if (!File.Exists(Path.Combine(workPath, name))) throw new FileNotFoundException($"XShell framework source is missing required {name}.");
-            }
+            var workPath = Path.Combine(stagingPath, "work", module.Id);
+            CopyDirectory(Path.GetDirectoryName(module.DescriptorPath)!, workPath, cancellationToken);
             framework["hash"] = "";
             await File.WriteAllTextAsync(Path.Combine(workPath, ManifestFileNames.Json), root.ToJsonString(JsonOptions), cancellationToken);
             var jsonc = Path.Combine(workPath, ManifestFileNames.Jsonc);
@@ -291,100 +197,65 @@ namespace DProjects.XShell.Commands {
             framework["files"] = DescriptorInventory.CreateJsonArray(enrichedInventory);
             await File.WriteAllTextAsync(Path.Combine(workPath, ManifestFileNames.Json), root.ToJsonString(JsonOptions), cancellationToken);
             var hash = await ComputeHashAsync(workPath, cancellationToken);
-            var relativeDirectory = $"xshell/{version}.{hash}";
-            var packagePath = Path.Combine(stagingPath, "packages", "xshell", $"{version}.{hash}");
+            var relativeDirectory = Path.Combine(module.Id, $"{module.Version}.{hash}");
+            var packagePath = Path.Combine(stagingPath, "packages", relativeDirectory);
             Directory.CreateDirectory(packagePath);
-            // expose exact canonical bootstrap files without changing the package hash or ZIP contents
-            File.Copy(Path.Combine(workPath, "bootstrap.js"), Path.Combine(packagePath, "bootstrap.js"));
-            File.Copy(Path.Combine(workPath, "sw.js"), Path.Combine(packagePath, "sw.js"));
-            if (!Directory.Exists(Path.Combine(outputPath, relativeDirectory.Replace('/', Path.DirectorySeparatorChar)))) {
-                var zipPath = Path.Combine(packagePath, "xshell.zip");
+
+            // use the same physical representation as a normal module package
+            if (!Directory.Exists(Path.Combine(outputPath, relativeDirectory))) {
+                var zipPath = Path.Combine(packagePath, ArchiveName);
                 await CreateZipAsync(workPath, zipPath, cancellationToken);
                 if (await ComputeZipHashAsync(zipPath, cancellationToken) != hash) throw new InvalidOperationException("Generated XShell ZIP does not match its package hash.");
             }
             framework["hash"] = hash;
             var assets = framework["assets"] as JsonObject ?? new JsonObject();
-            assets["url"] = "url:./xshell.zip";
+            assets["url"] = $"url:./{ArchiveName}";
             framework["assets"] = assets;
             framework["builtAt"] = UtcTimestamp();
             await File.WriteAllTextAsync(Path.Combine(packagePath, ManifestFileNames.Json), root.ToJsonString(JsonOptions), cancellationToken);
-            return new BuiltPackage("xshell", version, hash, relativeDirectory, ManifestFileNames.Json, PackageKind.XShell);
+            return new BuiltPackage(module.Id, hash, relativeDirectory, module.Kind);
         }
-        private static async Task ValidateBuiltReferencesAsync(List<ModuleNode> order, Dictionary<string, BuiltPackage> packages, string stagingPath,
-            CancellationToken cancellationToken) {
-            // verify every published descriptor resolves to the staged canonical dependency identity
-            foreach (var node in order) {
-                var package = packages[node.Id];
-                var descriptor = Path.Combine(stagingPath, "packages", package.RelativeDirectory.Replace('/', Path.DirectorySeparatorChar), ManifestFileNames.Json);
-                var root = await ReadJsonObjectAsync(descriptor, cancellationToken);
-                var modules = (JsonObject)root["modules"]!;
-                foreach (var reference in node.References) {
-                    var url = ((JsonObject)modules[reference.Id]!)["configUrl"]!.GetValue<string>();
-                    var resolved = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(descriptor)!, url[4..]));
-                    var expected = Path.GetFullPath(Path.Combine(stagingPath, "packages", packages[reference.Id].RelativeDirectory.Replace('/', Path.DirectorySeparatorChar), ManifestFileNames.Json));
-                    if (!PathComparer().Equals(resolved, expected) || !File.Exists(resolved)) {
-                        throw new InvalidOperationException($"Packaged reference '{node.Id}' -> '{reference.Id}' does not resolve to its staged descriptor.");
-                    }
-                }
-            }
-        }
-        private static async Task PublishAsync(string outputPath, string stagingPath, BuiltPackage root, BuiltPackage framework, BuiltPackage[] packages,
-            CancellationToken cancellationToken) {
-            // publish immutable packages before selecting the release
+        private static async Task PublishAsync(string outputPath, string stagingPath, List<BuiltPackage> packages, CancellationToken cancellationToken) {
+            // validate every existing identity under the publication lock before installing new generations
+            cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(outputPath);
             var lockPath = Path.Combine(outputPath, ".pack.lock");
             using var publicationLock = AcquirePublicationLock(lockPath);
             try {
+                var pending = new List<(string Source, string Target)>();
                 foreach (var package in packages) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var source = Path.Combine(stagingPath, "packages", package.RelativeDirectory.Replace('/', Path.DirectorySeparatorChar));
-                    var target = Path.Combine(outputPath, package.RelativeDirectory.Replace('/', Path.DirectorySeparatorChar));
+                    var source = Path.Combine(stagingPath, "packages", package.RelativeDirectory);
+                    var target = Path.Combine(outputPath, package.RelativeDirectory);
                     if (Directory.Exists(target)) {
                         await ValidateExistingPackageAsync(target, source, package, cancellationToken);
                         continue;
                     }
-                    var zipName = package.Kind == PackageKind.XShell ? "xshell.zip" : "module.zip";
-                    if (!File.Exists(Path.Combine(source, zipName))) {
-                        throw new IOException($"Previously published package '{target}' disappeared before commit; no staged ZIP is available.");
+                    if (File.Exists(target) || File.Exists(Path.GetDirectoryName(target)!)) {
+                        throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
                     }
+                    if (!File.Exists(Path.Combine(source, ArchiveName))) {
+                        throw new IOException($"Previously published package '{target}' disappeared before installation; no staged ZIP is available.");
+                    }
+                    pending.Add((source, target));
+                }
+
+                // install each complete package with a directory move on the destination filesystem
+                foreach (var (source, target) in pending) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     Directory.Move(source, target);
                 }
-
-                var manifest = new JsonObject {
-                    ["root"] = $"{root.RelativeDirectory}/{root.DescriptorName}",
-                    ["xshell"] = $"{framework.RelativeDirectory}/{framework.DescriptorName}",
-                    ["createdAt"] = UtcTimestamp(),
-                    ["packages"] = new JsonArray(packages.Select(package => (JsonNode?)JsonValue.Create($"{package.RelativeDirectory}/{package.DescriptorName}")).ToArray())
-                };
-                var temporaryManifest = Path.Combine(outputPath, $".release-{Guid.NewGuid():N}.tmp");
-                try {
-                    await File.WriteAllTextAsync(temporaryManifest, manifest.ToJsonString(JsonOptions), cancellationToken);
-                    var publishedManifest = Path.Combine(outputPath, ReleaseFileName);
-                    if (File.Exists(publishedManifest)) File.Replace(temporaryManifest, publishedManifest, null);
-                    else File.Move(temporaryManifest, publishedManifest);
-                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                    throw new IOException($"Failed to commit XShell distribution in '{outputPath}'. The previous release remains selected.", exception);
-                } finally {
-                    if (File.Exists(temporaryManifest)) File.Delete(temporaryManifest);
-                }
             } finally {
-                // remove the name while the exclusive handle is held; a new writer can start only after all publication work is done
+                // remove the name while the exclusive handle is held, after publication has finished
                 if (File.Exists(lockPath)) File.Delete(lockPath);
             }
         }
         private static async Task ValidateExistingPackageAsync(string target, string source, BuiltPackage package, CancellationToken cancellationToken) {
             // compare canonical archive contents and all external metadata except the original package build time
-            var descriptor = Path.Combine(target, package.DescriptorName);
-            var archive = Path.Combine(target, package.Kind == PackageKind.XShell ? "xshell.zip" : "module.zip");
-            var looseNames = package.Kind switch {
-                PackageKind.Module => new[] { ManifestFileNames.Json, "module.zip" },
-                PackageKind.RootModule => [ManifestFileNames.Json, "index.html", "sw.js", "module.zip"],
-                PackageKind.XShell => [ManifestFileNames.Json, "bootstrap.js", "sw.js", "xshell.zip"],
-                _ => throw new InvalidOperationException("Unknown package kind.")
-            };
-            if (Directory.EnumerateFileSystemEntries(target).Count() != looseNames.Length ||
-                looseNames.Any(name => !File.Exists(Path.Combine(target, name)))) {
+            var descriptor = Path.Combine(target, ManifestFileNames.Json);
+            var archive = Path.Combine(target, ArchiveName);
+            if (!File.Exists(descriptor) || !File.Exists(archive) || Directory.EnumerateFileSystemEntries(target).Count() != 2) {
                 throw new InvalidOperationException($"Existing immutable package has an incomplete or unrecognized representation: {target}");
             }
             JsonObject existing;
@@ -393,8 +264,8 @@ namespace DProjects.XShell.Commands {
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}", exception);
             }
-            var expected = await ReadJsonObjectAsync(Path.Combine(source, package.DescriptorName), cancellationToken);
-            var existingLocal = package.Kind == PackageKind.XShell ? existing["xshell"] as JsonObject : (existing["modules"] as JsonObject)?[package.Id] as JsonObject;
+            var expected = await ReadJsonObjectAsync(Path.Combine(source, ManifestFileNames.Json), cancellationToken);
+            var existingLocal = package.Kind == DescriptorKind.XShell ? existing["xshell"] as JsonObject : (existing["modules"] as JsonObject)?[package.Id] as JsonObject;
             if (existingLocal == null) throw new InvalidOperationException($"Existing immutable package has no local definition: {target}");
             if (existingLocal.TryGetPropertyValue("builtAt", out var builtAt) &&
                 (builtAt is not JsonValue value || !value.TryGetValue<string>(out var timestamp) ||
@@ -403,48 +274,12 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException($"Existing immutable package has an invalid builtAt timestamp: {target}");
             }
             existingLocal.Remove("builtAt");
-            var expectedLocal = package.Kind == PackageKind.XShell ? (JsonObject)expected["xshell"]! : (JsonObject)((JsonObject)expected["modules"]!)[package.Id]!;
+            var expectedLocal = package.Kind == DescriptorKind.XShell ? (JsonObject)expected["xshell"]! : (JsonObject)((JsonObject)expected["modules"]!)[package.Id]!;
             expectedLocal.Remove("builtAt");
             if (!JsonNode.DeepEquals(existing, expected) || await ComputeZipHashAsync(archive, cancellationToken) != package.Hash) {
                 throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
             }
             await ValidateCanonicalDescriptorAsync(archive, existingLocal, target, package, cancellationToken);
-            if (package.Kind != PackageKind.Module) {
-                foreach (var name in package.Kind == PackageKind.XShell ? new[] { "bootstrap.js", "sw.js" } : ["index.html", "sw.js"]) {
-                    var existingBytes = await File.ReadAllBytesAsync(Path.Combine(target, name), cancellationToken);
-                    var expectedBytes = await File.ReadAllBytesAsync(Path.Combine(source, name), cancellationToken);
-                    if (!existingBytes.AsSpan().SequenceEqual(expectedBytes)) {
-                        throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
-                    }
-                }
-            }
-            if (package.Kind == PackageKind.RootModule) await ValidateCanonicalRootAsync(archive, target, source, package, cancellationToken);
-        }
-        private static async Task ValidateCanonicalRootAsync(string archivePath, string target, string source, BuiltPackage package,
-            CancellationToken cancellationToken) {
-            // compare the archived canonical startup generation with the staged canonical tree and published copies
-            using var archive = ZipFile.OpenRead(archivePath);
-            foreach (var name in new[] { ManifestFileNames.Json, "index.html", "sw.js" }) {
-                if (archive.GetEntry(name) == null) throw new InvalidOperationException($"Existing immutable package has an incomplete canonical archive: {target}");
-            }
-            var canonicalIndex = await ReadArchiveTextAsync(archive.GetEntry("index.html")!, cancellationToken);
-            var publishedIndex = await File.ReadAllTextAsync(Path.Combine(source, "index.html"), cancellationToken);
-            var canonicalConfigPath = ReadMetaContent(canonicalIndex, "xshell:app.configPath");
-            var publishedConfigPath = ReadMetaContent(publishedIndex, "xshell:app.configPath");
-            var canonicalSuffix = $"/{package.Id}/{package.Version}.{RootHashPlaceholder}/manifest.json";
-            var publishedSuffix = $"/{package.Id}/{package.Version}.{package.Hash}/manifest.json";
-            if (!canonicalConfigPath.EndsWith(canonicalSuffix, StringComparison.Ordinal) ||
-                !publishedConfigPath.EndsWith(publishedSuffix, StringComparison.Ordinal) ||
-                canonicalConfigPath[..^canonicalSuffix.Length] != publishedConfigPath[..^publishedSuffix.Length]) {
-                throw new InvalidOperationException($"Existing immutable package has an invalid canonical index: {target}");
-            }
-            using var workerStream = archive.GetEntry("sw.js")!.Open();
-            using var workerBytes = new MemoryStream();
-            await workerStream.CopyToAsync(workerBytes, cancellationToken);
-            var publishedWorker = await File.ReadAllBytesAsync(Path.Combine(target, "sw.js"), cancellationToken);
-            if (!workerBytes.ToArray().AsSpan().SequenceEqual(publishedWorker)) {
-                throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
-            }
         }
         private static async Task ValidateCanonicalDescriptorAsync(string archivePath, JsonObject publishedLocal, string target, BuiltPackage package,
             CancellationToken cancellationToken) {
@@ -459,7 +294,7 @@ namespace DProjects.XShell.Commands {
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid canonical descriptor: {target}", exception);
             }
-            var canonicalLocal = package.Kind == PackageKind.XShell ? canonical["xshell"] as JsonObject :
+            var canonicalLocal = package.Kind == DescriptorKind.XShell ? canonical["xshell"] as JsonObject :
                 (canonical["modules"] as JsonObject)?[package.Id] as JsonObject;
             if (canonicalLocal == null || canonicalLocal["hash"]?.GetValue<string>() != "" || canonicalLocal.ContainsKey("builtAt") ||
                 canonicalLocal["files"] is not JsonArray canonicalFiles || publishedLocal["files"] is not JsonArray publishedFiles ||
@@ -472,31 +307,12 @@ namespace DProjects.XShell.Commands {
             using var reader = new StreamReader(stream, Encoding.UTF8);
             return await reader.ReadToEndAsync(cancellationToken);
         }
-        private static string ReadMetaContent(string html, string name) {
-            // read one generated bootstrap meta value without treating other placeholder text as a self-reference
-            var match = Regex.Match(html, $"<meta\\s+name=\"{Regex.Escape(name)}\"\\s+content=\"([^\"]*)\"", RegexOptions.CultureInvariant);
-            if (!match.Success) throw new InvalidOperationException($"Generated root index has no '{name}' meta value.");
-            return WebUtility.HtmlDecode(match.Groups[1].Value);
-        }
         private static string UtcTimestamp() => DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-        private static void RejectAuthoredApp(JsonObject config, string path) {
-            if (config.ContainsKey("app")) throw new InvalidOperationException($"Authored configuration '{path}' must not define top-level app; application metadata comes from the root module.");
-        }
-        private static void RejectModuleXShellFiles(JsonObject config, string path) {
-            if (config["xshell"] is JsonObject xshell && xshell.ContainsKey("files")) {
-                throw new InvalidOperationException($"Module configuration '{path}' cannot define xshell.files; files are generated by the XShell framework descriptor.");
-            }
-        }
-        private static bool IsRequestBasePath(string? path, bool allowEmpty) {
-            if (path == "" && allowEmpty) return true;
-            return !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && !path.EndsWith('/') &&
-                path.IndexOfAny(['?', '#', '\\']) < 0 && !path.Any(char.IsWhiteSpace);
-        }
         private static FileStream AcquirePublicationLock(string lockPath) {
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Delete);
             } catch (IOException exception) {
-                throw new IOException($"Cannot acquire XShell distribution publication lock '{lockPath}'; another pack may be committing.", exception);
+                throw new IOException($"Cannot acquire XShell package repository publication lock '{lockPath}'; another pack may be publishing.", exception);
             }
         }
         private static async Task<string> ComputeZipHashAsync(string archivePath, CancellationToken cancellationToken) {
@@ -595,42 +411,12 @@ namespace DProjects.XShell.Commands {
             if (node is JsonArray array) return new JsonArray(array.Select(Canonicalize).ToArray());
             return node?.DeepClone();
         }
-        private static string FindDescriptor(string directory) {
-            // reject ambiguous authored descriptors
-            var json = Path.Combine(directory, ManifestFileNames.Json);
-            var jsonc = Path.Combine(directory, ManifestFileNames.Jsonc);
-            if (File.Exists(json) && File.Exists(jsonc)) throw new InvalidOperationException($"Source contains both {ManifestFileNames.Json} and {ManifestFileNames.Jsonc}.");
-            return File.Exists(json) ? json : File.Exists(jsonc) ? jsonc :
-                throw new FileNotFoundException($"Source must contain {ManifestFileNames.Json} or {ManifestFileNames.Jsonc}.");
-        }
-        private static string FindBundledFrameworkDescriptor(string resourcesName) {
-            // resolve shipped framework resources from the running assembly location
-            var assemblyDirectory = Path.GetDirectoryName(typeof(Pack).Assembly.Location)!;
-            var resourcesDirectory = Path.Combine(assemblyDirectory, "Resources", resourcesName);
-            if (!Directory.Exists(resourcesDirectory)) throw new DirectoryNotFoundException($"Bundled resource set directory not found: {resourcesDirectory}");
-            var frameworkDirectory = Path.Combine(resourcesDirectory, "xshell");
-            if (!Directory.Exists(frameworkDirectory)) throw new DirectoryNotFoundException($"Bundled XShell resources directory not found: {frameworkDirectory}");
-            if (!File.Exists(Path.Combine(frameworkDirectory, ManifestFileNames.Json)) && !File.Exists(Path.Combine(frameworkDirectory, ManifestFileNames.Jsonc))) {
-                throw new FileNotFoundException($"Bundled XShell descriptor manifest.json or manifest.jsonc not found in '{frameworkDirectory}'.");
-            }
-            return FindDescriptor(frameworkDirectory);
-        }
-        private static void ValidateModuleId(string id) {
-            if (!ModuleIds.IsValid(id) || id == "xshell") {
-                throw new InvalidOperationException($"Invalid or reserved module id '{id}'.");
-            }
-        }
-        private static void ValidatePackageNamePart(string value, string label) {
-            if (value is "." or ".." || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                value.Contains(Path.DirectorySeparatorChar) || value.Contains(Path.AltDirectorySeparatorChar)) {
-                throw new InvalidOperationException($"{label} '{value}' cannot be used in a package path.");
-            }
-        }
         private static StringComparer PathComparer() => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         private static bool IsSameOrInside(string path, string root) {
             var normalizedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-            return PathComparer().Equals(normalizedPath, normalizedRoot) || normalizedPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar,
+            var rootPrefix = Path.EndsInDirectorySeparator(normalizedRoot) ? normalizedRoot : normalizedRoot + Path.DirectorySeparatorChar;
+            return PathComparer().Equals(normalizedPath, normalizedRoot) || normalizedPath.StartsWith(rootPrefix,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
         }
         private static void CopyDirectory(string source, string destination, CancellationToken cancellationToken) {

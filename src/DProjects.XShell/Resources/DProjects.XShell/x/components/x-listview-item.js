@@ -105,7 +105,7 @@ export default {
             .primary {flex-direction:column; justify-content:center; padding:.5em;}
             .primary > x-icon {font-size:2.2em;}
             .primary .text {display:block; flex:0 1 auto; width:100%; text-align:center;}
-            .primary .label {display:block; width:100%;}
+            .primary .label {display:block; width:110%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left:-5%;}
             .primary .description {display:none;}
             slot[name="bottom"] { display:block; width:100%;}
             slot {display:none;}

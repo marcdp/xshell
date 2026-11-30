@@ -113,8 +113,11 @@ export default {
             display:flex;
             align-items:baseline;
         }
+        .title .breadcrumb x-button {
+            margin-right:.5em;
+        }
+            
         .title .breadcrumb x-page-breadcrumb {
-            margin-left:.5em;
             font-size:var(--x-font-size-small);
         }
         main:before {        
@@ -152,7 +155,13 @@ export default {
 
         /* custom */
         .no-title .title {display:none;}
+        .no-description x-page-description {display:none;}
+        .no-padding main {padding: 0;}
+        .no-padding .title {padding-left:1em;}
         .main-no-title .title {display:none;}
+        .main-no-description x-page-description {display:none;}
+        .main-no-padding main {padding: 0;}
+        .main-no-padding .title {padding: var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal) var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal);}
 
         /* desktop */
         @media (min-width: 769px) {
@@ -181,47 +190,49 @@ export default {
                 margin-left:auto; 
                 margin-right:auto;
             }
-
+            .body main .content {display:flex; flex-direction:column;}
+            
             /* layout-fill */
-            @media (min-width: 769px) {
-                .body:is(.layout-fill, .main-layout-fill) > main {
-                    max-width:unset;
-                    position:sticky;
-                    top: var(--x-fill-top);
-                    bottom:0;
-                    __outline:1px red solid;
-                    __outline-offset: -1px;
+            .body:is(.layout-fill, .main-layout-fill) > main {
+                max-width:unset;
 
-                    padding:0;
-                    display:flex;
-                    transition: left var(--x-transition-duration);
-                    flex-direction: column;
-                    --x-layout-main-page-max-width: 100vw;
-                    --x-layout-main-page-max-width
-                }
-                .body:is(.layout-fill, .main-layout-fill) main > div {
-                    max-width: unset;
-                    margin-left:unset;
-                    margin-right:unset;
-                    flex:1;
-                }
+                position: relative;
+                _top: var(--x-fill-top);
+                
+
+                height:100vh;
+                __outline:1px red solid;
+                __outline-offset: -1px;
+                overflow-y: auto;
+                scrollbar-width:thin; 
+                scrollbar-gutter: stable;
+
+                padding:0;
+                display:flex;
+                transition: left var(--x-transition-duration);
+                flex-direction: column;
+                --x-layout-main-page-max-width: 100vw;
+                --x-layout-main-page-max-width
+            }
+            .body:is(.layout-fill, .main-layout-fill) main > div {
+                max-width: unset;
+                margin-left:unset;
+                margin-right:unset;
+                flex:1;
             }
 
-            @media (min-width: 769px) {
-                .body.size-compact {--x-layout-main-page-max-width:28rem;}
-                .body.size-narrow {--x-layout-main-page-max-width:42rem;}
-                .body.size-medium {--x-layout-main-page-max-width:58rem;}
-                .body.size-wide {--x-layout-main-page-max-width:75em;}
-                .body.size-full {--x-layout-main-page-max-width:100%; }
-
-                /* Layout-specific sizes win by source order. */
-                .body.main-size-compact {--x-layout-main-page-max-width:28rem;}
-                .body.main-size-narrow {--x-layout-main-page-max-width:42rem;}
-                .body.main-size-medium {--x-layout-main-page-max-width:58rem;}
-                .body.main-size-wide {--x-layout-main-page-max-width:75em;}
-                .body.main-size-full {--x-layout-main-page-max-width:100%; }
-            }
-
+            /* size */
+            .body.size-compact {--x-layout-main-page-max-width:28rem;}
+            .body.size-narrow {--x-layout-main-page-max-width:42rem;}
+            .body.size-medium {--x-layout-main-page-max-width:58rem;}
+            .body.size-wide {--x-layout-main-page-max-width:75em;}
+            .body.size-full {--x-layout-main-page-max-width:100%; }
+            .body.main-size-compact {--x-layout-main-page-max-width:28rem;}
+            .body.main-size-narrow {--x-layout-main-page-max-width:42rem;}
+            .body.main-size-medium {--x-layout-main-page-max-width:58rem;}
+            .body.main-size-wide {--x-layout-main-page-max-width:75em;}
+            .body.main-size-full {--x-layout-main-page-max-width:100%; }
+        
         }
 
         /* responsive */
@@ -301,8 +312,9 @@ export default {
                                     <x-page-info></x-page-info>
                                 </div>
                             </div>              
-                            <x-page-description></x-page-description>
-                            <slot></slot>
+                            <div class="content">
+                                <slot></slot>
+                            </div>
                         </div>
                     </main>
                 </div>
@@ -353,11 +365,7 @@ export default {
                         if (!restoring) this.queuePreferenceWrite(() => preferences.set("x-layout-main.menuCollapsed", state.menuCollapsed));
                         return;
                     }
-                    if (state.dockSrc) {
-                        document.documentElement.setAttribute("data-scrollbar", "none");
-                    } else {
-                        document.documentElement.removeAttribute("data-scrollbar");
-                    }
+                    this.restoreScrollbar();
                     // Persist user changes while initialization assignments remain read-only.
                     if (!restoring) {
                         if (state.dockSrc) this.queuePreferenceWrite(() => preferences.set("x-layout-main.dockSrc", state.dockSrc));
@@ -424,6 +432,7 @@ export default {
                 const page = getPage();
                 state.hasArea = Boolean(page?.src && areas.resolveAreaId(page.src));
                 state.pageClasses = page?.meta?.classes?.join(" ") || "";
+                this.restoreScrollbar();
             },
             onDockClose() {
                 // dock close
@@ -446,6 +455,15 @@ export default {
                 if (!Number.isFinite(size) || size <= 0) return;
                 dockSizeGeneration++;
                 this.queuePreferenceWrite(() => preferences.set(`x-layout-main.dockSize.${position}`, String(size)));
+            },
+            async restoreScrollbar() {
+                // Hide the scrollbar when a docked panel is active, restore it otherwise.
+                const pageClasses = state.pageClasses.split(" ");
+                if (state.dockSrc || pageClasses.includes("layout-fill") || pageClasses.includes("main-layout-fill")) {
+                    document.documentElement.setAttribute("data-scrollbar", "none");
+                } else {
+                    document.documentElement.removeAttribute("data-scrollbar");
+                }
             },
             async restoreDockSize() {
                 // Find the rendered dock and read the saved size for its current position.
@@ -480,7 +498,7 @@ export default {
                     panel.style.removeProperty("flex");
                     return;
                 }
-                panel.style.flex = `0 0 ${Math.min(Math.max(size, panelMin), maximum)}px`;
+                panel.style.flex = `0 0 ${Math.min(Math.max(size, panelMin), maximum)}px`;                
             },
             onToggleMenu() {
                 state.menuCollapsed = !state.menuCollapsed;

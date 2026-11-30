@@ -65,7 +65,11 @@ export default {
 
         /* custom */
         .no-title .header {display:none;}
+        .no-description x-page-description {display:none;}
+        .no-padding {padding: 0;}
         .dialog-no-title .header {display:none;}
+        .dialog-no-description x-page-description {display:none;}
+        .dialog-no-padding {padding: 0;}
 
         /* layout-fill */
         @media (min-width: 769px) {

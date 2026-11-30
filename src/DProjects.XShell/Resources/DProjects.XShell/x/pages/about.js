@@ -8,7 +8,8 @@ export default {
     },
 
     meta: {
-        title: "About XShell"
+        title: "About XShell",
+        description: "About XShell page"
     },
 
     style: `

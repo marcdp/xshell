@@ -97,7 +97,6 @@ omits `id`, `sources`, and `environment`, even though the host implementation al
 The current application host inputs are `xshell:app.module`, `xshell:app.basePath`, `xshell:app.params`, `xshell:app.environment`, and repeatable
 `xshell:app.source` values. `xshell:app.configPath`, `xshell:source`, and `xshell:xshell.environment` belong to the superseded bootstrap model.
 
-Production root startup generation is not implemented in the current Pack command. Do not infer a production `release.root` contract for the new
-repository-driven bootstrap from the legacy Pack code.
+Pack publishes reusable module packages. Production application startup remains a host responsibility.
 
 See [Module Specification](module.md), [Bootstrap](../10-architecture/10-bootstrap.md), and [Hosting](../10-architecture/40-hosting.md).

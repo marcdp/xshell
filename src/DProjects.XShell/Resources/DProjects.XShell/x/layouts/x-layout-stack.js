@@ -98,7 +98,9 @@ export default {
         
         /* custom */
         .no-title .header {display:none;}
+        .no-description x-page-description {display:none;}
         .stack-no-title .header {display:none;}
+        .stack-no-description x-page-description {display:none;}
 
         @media (min-width: 769px) {
             :host {
@@ -153,8 +155,7 @@ export default {
                 <x-button class="light round" icon="x-arrow-back" x-on:click="queryClose"></x-button>               
                 <div class="title">
                     <h2><x-page-title></x-page-title></h2>
-                    <x-page-description></x-page-description>
-                    
+                    <x-page-description></x-page-description>                    
                 </div>
                 <div class="header-actions">
                     <slot name="header-actions"></slot>

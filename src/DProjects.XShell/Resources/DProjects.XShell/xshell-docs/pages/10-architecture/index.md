@@ -95,7 +95,7 @@ sort, deduplicate, edit, or otherwise manage tags.
 - [Configuration](20-configuration.md) — Effective configuration and merge rules.
 - [Modules](30-modules.md) — Definitions, references, root composition, params, and live instances.
 - [Hosting](40-hosting.md) — ASP.NET middleware, generated bootstrap, and SPA fallback.
-- [Packaging](50-packaging.md) — Reusable packaging and the incomplete legacy application-pack integration.
+- [Packaging](50-packaging.md) — Reusable local module packages and the remaining production integration.
 - [Components](60-components.md) — Web Component architecture and loader ownership.
 - [Pages](70-pages.md) — Component-based presentation plus Page navigation context.
 - [Resolvers](80-resolvers.md) — Logical resource interpretation.

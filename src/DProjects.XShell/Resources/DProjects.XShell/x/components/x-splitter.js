@@ -53,6 +53,7 @@ export default {
         :host {
             display: flex;
             position: relative;
+            align-self: stretch;
             z-index: 1;
             justify-content: end;
             flex: 0 0 .15em;

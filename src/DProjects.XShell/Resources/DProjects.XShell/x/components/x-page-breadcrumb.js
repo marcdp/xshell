@@ -30,6 +30,12 @@ export default {
         ul li.last {}
         ul li.last x-icon.separator {display:none}
         ul li.last x-anchor { pointer-events: none;}
+        .description {color:var(--x-color-text-x-gray); margin-left:.5em;}
+        .description::before {content: "(";}
+        .description::after {content: ")";}
+        .description:first-child {margin-left:0;}
+        .description:first-child::before {content: "";}
+        .description:first-child::after {content: "";}
 
         @media (max-width: 768px) {
             ul {overflow:hidden; white-space: nowrap; flex:1;}
@@ -42,6 +48,7 @@ export default {
     `,
     template: `
         
+
         <ul x-if="state.breadcrumb">
             <li x-for="item in state.breadcrumb" x-class:empty="!item.label" x-class:last="item==state.breadcrumb[state.breadcrumb.length-1]">
                 <x-anchor class="plain" x-attr:href="item.path || item.href">
@@ -49,10 +56,12 @@ export default {
                 </x-anchor>
                 <x-icon icon="x-keyboard-arrow-right" class="separator"></x-icon>
             </li>
+            <span x-if="state.description"class="description">{{ state.description }}</span>
         </ul>        
     `,
     state: {
-        breadcrumb: []
+        breadcrumb: [],
+        description: null
     },
     controller({ events, bus, state, getPage }) {
         return {
@@ -74,6 +83,7 @@ export default {
                 //refresh
                 const page  = getPage();
                 state.breadcrumb = page?.breadcrumb || [];
+                state.description = page?.description || null;
             }
         }
     }

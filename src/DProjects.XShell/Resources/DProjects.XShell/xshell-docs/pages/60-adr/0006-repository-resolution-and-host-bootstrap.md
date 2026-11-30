@@ -53,9 +53,8 @@ dependencies.
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware implements repository and version indexes on demand. Production application packaging must eventually produce or reference
-equivalent repository metadata and host startup files. Current `Pack.cs` still follows `configUrl` references, expects framework `bootstrap.js`, and
-does not implement root startup generation; it must not be documented as completing this decision.
+Development middleware implements repository and version indexes on demand. Pack builds reusable immutable packages in a local repository and
+preserves authored dependency requirements. Production integration still needs equivalent repository metadata and host-owned startup files.
 
 ## Related documentation
 

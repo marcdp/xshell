@@ -44,7 +44,9 @@ export default {
 
         /* custom */
         .no-title x-page-title {display:none;}
-        .dialog-no-title x-page-title {display:none;}
+        .no-padding {padding: 0;}
+        .dock-no-title x-page-title {display:none;}
+        .dock-no-padding {padding: 0;}
     `,
     template: `
         <x-loading x-if="state.status=='loading'"></x-loading>

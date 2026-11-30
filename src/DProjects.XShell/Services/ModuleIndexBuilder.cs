@@ -48,56 +48,66 @@ namespace DProjects.XShell.Services {
             if (FindManifest(directory) is not string selected || !Path.GetFullPath(selected).Equals(Path.GetFullPath(manifestPath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' is missing or ambiguous.");
             }
-            JsonDocument document;
+            return ReadManifest(await ReadManifestDocumentAsync(manifestPath, cancellationToken), manifestPath, DescriptorClassifier.GetKind(manifestPath));
+        }
+
+        internal static async Task<JsonElement> ReadManifestDocumentAsync(string manifestPath, CancellationToken cancellationToken) {
+            // read a JSON or JSONC source manifest once for identity validation and descriptor generation
             try {
-                document = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, cancellationToken), new JsonDocumentOptions {
-                    CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true
+                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, cancellationToken), new JsonDocumentOptions {
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
                 });
+                return document.RootElement.Clone();
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' contains invalid JSON.", exception);
             }
-            using (document) {
-                var root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' must contain an object.");
-                JsonElement definition;
-                string module;
-                if (DescriptorClassifier.GetKind(manifestPath) == DescriptorKind.XShell) {
-                    module = "xshell";
-                    if (!root.TryGetProperty("xshell", out definition) || definition.ValueKind != JsonValueKind.Object) {
-                        throw new InvalidOperationException($"XShell manifest '{manifestPath}' must contain an xshell object.");
-                    }
-                } else {
-                    if (!root.TryGetProperty("modules", out var modules) || modules.ValueKind != JsonValueKind.Object) {
-                        throw new InvalidOperationException($"Module manifest '{manifestPath}' must contain a modules object.");
-                    }
-                    var locals = new List<JsonProperty>();
-                    foreach (var entry in modules.EnumerateObject()) {
-                        if (entry.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Module '{entry.Name}' must be an object.");
-                        if (!entry.Value.TryGetProperty("configUrl", out _)) locals.Add(entry);
-                    }
-                    if (locals.Count != 1) throw new InvalidOperationException($"Module manifest '{manifestPath}' must contain exactly one local module definition, but found {locals.Count}.");
-                    module = locals[0].Name;
-                    definition = locals[0].Value;
-                    if (module != Path.GetFileName(directory) || !ModuleIds.IsValid(module) || module == "xshell") {
-                        throw new InvalidOperationException($"Local module ID '{module}' must match its directory name '{Path.GetFileName(directory)}'.");
-                    }
+        }
+
+        internal static ManifestInfo ReadManifest(JsonElement root, string manifestPath, DescriptorKind kind, bool requireMatchingDirectoryName = true) {
+            // validate the owned identity and the shape of authored dependency requirements
+            if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' must contain an object.");
+            JsonElement definition;
+            string module;
+            if (kind == DescriptorKind.XShell) {
+                module = "xshell";
+                if (!root.TryGetProperty("xshell", out definition) || definition.ValueKind != JsonValueKind.Object) {
+                    throw new InvalidOperationException($"XShell manifest '{manifestPath}' must contain an xshell object.");
                 }
-                if (!definition.TryGetProperty("version", out var versionValue) || versionValue.ValueKind != JsonValueKind.String ||
-                    versionValue.GetString() is not string version || !VersionPattern.IsMatch(version)) {
-                    throw new InvalidOperationException($"Manifest '{manifestPath}' must declare a valid semantic version.");
+            } else {
+                if (!root.TryGetProperty("modules", out var modules) || modules.ValueKind != JsonValueKind.Object) {
+                    throw new InvalidOperationException($"Module manifest '{manifestPath}' must contain a modules object.");
                 }
-                var dependencies = new Dictionary<string, string>();
-                if (definition.TryGetProperty("dependencies", out var declared)) {
-                    if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' dependencies must be an object.");
-                    foreach (var dependency in declared.EnumerateObject()) {
-                        if (!ModuleIds.IsValid(dependency.Name) || dependency.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(dependency.Value.GetString())) {
-                            throw new InvalidOperationException($"Manifest '{manifestPath}' contains an invalid dependency '{dependency.Name}'.");
-                        }
-                        if (!dependencies.TryAdd(dependency.Name, dependency.Value.GetString()!)) throw new InvalidOperationException($"Manifest '{manifestPath}' repeats dependency '{dependency.Name}'.");
-                    }
+                var locals = new List<JsonProperty>();
+                foreach (var entry in modules.EnumerateObject()) {
+                    if (entry.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Module '{entry.Name}' must be an object.");
+                    if (!entry.Value.TryGetProperty("configUrl", out _)) locals.Add(entry);
                 }
-                return new ManifestInfo(module, version, dependencies);
+                if (locals.Count != 1) throw new InvalidOperationException($"Module manifest '{manifestPath}' must contain exactly one local module definition, but found {locals.Count}.");
+                module = locals[0].Name;
+                definition = locals[0].Value;
+                var directoryName = Path.GetFileName(Path.GetDirectoryName(manifestPath));
+                var validId = ModuleIds.IsValid(module) && module != "xshell";
+                if (requireMatchingDirectoryName && (!validId || module != directoryName)) {
+                    throw new InvalidOperationException($"Local module ID '{module}' must match its directory name '{directoryName}'.");
+                }
+                if (!validId) throw new InvalidOperationException($"Invalid or reserved module id '{module}' in '{manifestPath}'.");
             }
+            if (!definition.TryGetProperty("version", out var versionValue) || versionValue.ValueKind != JsonValueKind.String ||
+                versionValue.GetString() is not string version || !VersionPattern.IsMatch(version)) {
+                throw new InvalidOperationException($"Manifest '{manifestPath}' must declare a valid semantic version.");
+            }
+            var dependencies = new Dictionary<string, string>();
+            if (definition.TryGetProperty("dependencies", out var declared)) {
+                if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' dependencies must be an object.");
+                foreach (var dependency in declared.EnumerateObject()) {
+                    if (!ModuleIds.IsValid(dependency.Name) || dependency.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(dependency.Value.GetString())) {
+                        throw new InvalidOperationException($"Manifest '{manifestPath}' contains an invalid dependency '{dependency.Name}'.");
+                    }
+                    if (!dependencies.TryAdd(dependency.Name, dependency.Value.GetString()!)) throw new InvalidOperationException($"Manifest '{manifestPath}' repeats dependency '{dependency.Name}'.");
+                }
+            }
+            return new ManifestInfo(module, version, dependencies);
         }
     }
 }

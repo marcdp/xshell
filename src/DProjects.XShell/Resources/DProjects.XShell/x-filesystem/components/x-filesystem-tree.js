@@ -102,7 +102,7 @@ export default {
         <x-treeview x-on:toggle="onToggle" x-on:select="onSelectTreeviewItem" x-on:contextmenuitem="onContextMenuItem" x-on:keydown="onKeydown">
 
             <x-treeview-head>
-                <x-treeview-column label="Name"></x-treeview-column>
+                <x-treeview-column label="Folders"></x-treeview-column>
             </x-treeview-head>
 
             <x-treeview-body x-if="state.entries">

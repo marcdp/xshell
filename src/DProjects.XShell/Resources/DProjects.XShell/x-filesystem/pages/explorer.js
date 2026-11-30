@@ -11,19 +11,20 @@ export default {
     },
     meta: {
         title: "Explorer Page",
+        description: "Page for exploring the filesystem",
         classes: ["size-full"]
     },
     style: `
+        
     `,
     template: `
-        <x-filesystem x-prop:src="state.src" x-prop:path="state.path">
-        </x-filesystem>
+        <x-filesystem root x-prop:src="state.src" x-prop:path="state.path"></x-filesystem>       
     `,    
     state: {
         src: null,
         path: null
     },
-    controller({state}) {
+    controller({events, state, page}) {
         return {
             load() {
                 // load
