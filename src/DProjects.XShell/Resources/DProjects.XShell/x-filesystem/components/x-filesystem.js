@@ -35,9 +35,9 @@ export default {
         .container x-filesystem-list {flex:1 1 0; min-width:28rem; padding:.5em; padding-top:0; box-sizing:border-box;}
     `,
     template: `
-        <div class="container-with-sidebar">
-
-            <x-toolbar class="topbar" >
+        <x-sidebar>
+        
+            <x-toolbar slot="top" >
                 <x-button icon="x-arrow-back" x-on:click="onBack" x-attr:disabled="state.historyIndex <= 0" class="menuitem"></x-button>
                 <x-button icon="x-arrow-forward" x-on:click="onForward" x-attr:disabled="state.historyIndex >= state.history.length - 1" class="menuitem"></x-button>
                 <x-button icon="x-arrow-up" x-on:click="onUp" class="menuitem" x-attr:disabled="state.pathList == state.path"></x-button>
@@ -45,10 +45,11 @@ export default {
                 <x-datafield x-model="state.pathList" type="string" label="" placeholder="path" readonly style="flex:1"></x-datafield>        
             </x-toolbar>
 
-            <div class="container" x-on:contextmenuentry="onContextMenuEntry"> 
+            <!--<div class="container" x-on:contextmenuentry="onContextMenuEntry"> -->
 
                 <x-filesystem-tree 
-                    class="sidebar" 
+                    slot="sidebar"
+                    x-attr:root="state.root"
                     x-prop:filesystem="state.filesystem" 
                     x-prop:path="state.path" 
                     x-on:select="onTreeSelect"
@@ -56,10 +57,10 @@ export default {
                     x-on:properties="onTreeProperties"
                     x-on:rename="onTreeRename"
                     x-on:delete="onTreeDelete"
-                    x-attr:root="state.root"
-                ></x-filesystem-tree>
+                    x-on:contextmenuentry="onContextMenuEntry"
+                    ></x-filesystem-tree>
 
-                <x-splitter opaque></x-splitter>
+                <!--<x-splitter opaque></x-splitter>-->
 
                 <x-filesystem-list 
                     x-prop:filesystem="state.filesystem" 
@@ -71,11 +72,13 @@ export default {
                     x-on:rename="onListRename"
                     x-on:delete="onListDelete"
                     x-on:upload="onListUpload"
+                    x-on:contextmenuentry="onContextMenuEntry"
                 ></x-filesystem-list>
 
-            </div>
+            <!--</div>-->
 
-        </div>
+        
+        </x-sidebar>
 
         <x-contextmenu x-on:command="onCommand">        
             <x-menuitem x-if="state.editor" x-attr:label="state.editor.label" x-attr:icon="state.editor.icon" command="open" x-attr:disabled="!state.entry"></x-menuitem>

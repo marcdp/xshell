@@ -28,7 +28,7 @@ export default {
             flex:1;
             width:100%;
             min-height:100vh;
-            background:var(--x-color-background-page);
+            background:var(--x-color-background-page);            
         }
 
 
@@ -151,8 +151,6 @@ export default {
             corner-shape: scoop;
         }
 
-        
-
         /* custom */
         .no-title .title {display:none;}
         .no-description x-page-description {display:none;}
@@ -190,7 +188,7 @@ export default {
                 margin-left:auto; 
                 margin-right:auto;
             }
-            .body main .content {display:flex; flex-direction:column;}
+            .body main .content {}
             
             /* layout-fill */
             .body:is(.layout-fill, .main-layout-fill) > main {

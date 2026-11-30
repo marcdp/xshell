@@ -11,7 +11,7 @@ namespace DProjects.XShell.Services {
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // inner classes
-        internal sealed record ManifestInfo(string Module, string Version, Dictionary<string, string> Dependencies);
+        internal sealed record ManifestInfo(string Module, string Version, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
 
         // methods
         internal static bool IsValidVersion(string version) => VersionPattern.IsMatch(version);
@@ -26,7 +26,7 @@ namespace DProjects.XShell.Services {
                 ["versions"] = new JsonObject {
                     [info.Version] = new JsonObject {
                         ["url"] = $"{info.Version}.dev/manifest.json",
-                        ["dependencies"] = JsonSerializer.SerializeToNode(info.Dependencies)
+                        ["dependencies"] = new JsonObject(info.Dependencies.Select(entry => new KeyValuePair<string, JsonNode?>(entry.Key, JsonValue.Create(entry.Value))))
                     }
                 }
             };
@@ -97,7 +97,8 @@ namespace DProjects.XShell.Services {
                 versionValue.GetString() is not string version || !VersionPattern.IsMatch(version)) {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' must declare a valid semantic version.");
             }
-            var dependencies = new Dictionary<string, string>();
+            // preserve authored order for dependency-first composition in the browser
+            var dependencies = new OrderedDictionary<string, string>();
             if (definition.TryGetProperty("dependencies", out var declared)) {
                 if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' dependencies must be an object.");
                 foreach (var dependency in declared.EnumerateObject()) {
@@ -107,7 +108,7 @@ namespace DProjects.XShell.Services {
                     if (!dependencies.TryAdd(dependency.Name, dependency.Value.GetString()!)) throw new InvalidOperationException($"Manifest '{manifestPath}' repeats dependency '{dependency.Name}'.");
                 }
             }
-            return new ManifestInfo(module, version, dependencies);
+            return new ManifestInfo(module, version, dependencies.ToArray());
         }
     }
 }

@@ -12,10 +12,10 @@ export default {
     meta: {
         title: "Explorer Page",
         description: "Page for exploring the filesystem",
-        classes: ["size-full"]
+        classes: ["_main-size-full"]
     },
     style: `
-        
+
     `,
     template: `
         <x-filesystem root x-prop:src="state.src" x-prop:path="state.path"></x-filesystem>       

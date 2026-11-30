@@ -301,6 +301,7 @@ export function createXPageClass(runtime) {
                 layoutElement.setAttribute("status", "loading");
             }
             this._layout = layoutName;
+            this.style.setProperty("--x-layout-name", this._layout);
 
             // remove navigation context before resolving the module resource
             const globalPrefix = runtime.areas.globalPrefix;

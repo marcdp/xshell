@@ -171,6 +171,7 @@ export default {
             },
             async loadChildEntries(path) {
                 // refresh
+
                 if (state.filesystem && path) {
                     const entry = this.getEntryByPathRecursive(path);
                     // loading

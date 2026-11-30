@@ -224,6 +224,55 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
         }
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task PackageBuilder_PreservesOrderedDependencyMetadata(bool framework) {
+            using var workspace = new TemporaryDirectory();
+            var kind = framework ? DescriptorKind.XShell : DescriptorKind.Module;
+            var id = kind == DescriptorKind.XShell ? "xshell" : ModuleId;
+            var directory = workspace.PathFor(id);
+            var sourcePath = Path.Combine(directory, kind == DescriptorKind.XShell ? "manifest.json" : "manifest.jsonc");
+            Directory.CreateDirectory(directory);
+
+            // declare dependencies in composition order, with ordinary descriptor fields out of canonical order
+            const string definition = """
+                { "version": "1.2.3", "dependencies": { "z-base": "module:z-base:^1.0.0", "a-override": "module:a-override:latest" }, "label": "Sample" }
+                """;
+            var content = kind == DescriptorKind.XShell ? $$"""{ "xshell": {{definition}} }""" : $$"""{ "modules": { "{{id}}": {{definition}} } }""";
+            File.WriteAllText(sourcePath, content);
+            var expected = new KeyValuePair<string, string>[] {
+                new("z-base", "module:z-base:^1.0.0"), new("a-override", "module:a-override:latest")
+            };
+
+            // build a staged generation and read the corresponding development index
+            var builder = new PackageBuilder();
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var source = await builder.ReadSourceAsync(sourcePath, cancellationToken);
+            var output = workspace.PathFor("repository");
+            var package = await builder.BuildAsync(source, workspace.PathFor("staging"), output, cancellationToken);
+            using var index = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(sourcePath, cancellationToken));
+            using var canonical = JsonDocument.Parse(ReadZipFiles(Path.Combine(package.StagedDirectory, "module.zip"))["manifest.json"]);
+            var published = ReadModuleDescriptor(package.StagedDirectory);
+            var sourceOwner = kind == DescriptorKind.XShell ? source.Configuration["xshell"]! : source.Configuration["modules"]![id]!;
+
+            // compare authored, development, canonical and published dependency order with the returned metadata
+            Assert.Equal(expected, source.Dependencies);
+            Assert.Equal(expected, package.Dependencies);
+            Assert.Equal(expected.Select(entry => entry.Key), sourceOwner["dependencies"]!.AsObject().Select(entry => entry.Key));
+            foreach (var descriptor in new[] { canonical.RootElement, published }) {
+                var owner = kind == DescriptorKind.XShell ? descriptor.GetProperty("xshell") : descriptor.GetProperty("modules").GetProperty(id);
+                Assert.Equal(expected, ReadDependencies(owner.GetProperty("dependencies")));
+                Assert.Equal(package.Version, owner.GetProperty("version").GetString());
+            }
+            Assert.Equal(expected, ReadDependencies(index.RootElement.GetProperty("versions").GetProperty(package.Version).GetProperty("dependencies")));
+            Assert.Equal(id, package.Id);
+            Assert.Equal(kind, package.Kind);
+            Assert.Equal("1.2.3", package.Version);
+            Assert.Equal(Path.Combine(id, $"1.2.3.{package.Hash}"), package.RelativeDirectory);
+            AssertPackageFiles(package.StagedDirectory);
+            Assert.False(Directory.Exists(output));
+        }
         [Fact]
         public async Task RepeatedPack_ReusesImmutableIdentityAndRemovesLockFile() {
             using var workspace = new TemporaryDirectory();
@@ -360,6 +409,9 @@ namespace DProjects.XShell.Test {
                 files.Add(entry.FullName, bytes.ToArray());
             }
             return files;
+        }
+        private static KeyValuePair<string, string>[] ReadDependencies(JsonElement dependencies) {
+            return dependencies.EnumerateObject().Select(entry => new KeyValuePair<string, string>(entry.Name, entry.Value.GetString()!)).ToArray();
         }
         private static FileEntry[] ReadInventory(JsonElement json) {
             return json.EnumerateArray().Select(item => new FileEntry(

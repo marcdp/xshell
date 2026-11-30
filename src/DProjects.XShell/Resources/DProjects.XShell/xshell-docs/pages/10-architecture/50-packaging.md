@@ -36,9 +36,9 @@ When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that modu
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
 sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
 
-Pack stages each source, compiles normal-module JavaScript, HTML and CSS resources, and generates the owning descriptor's inventory. It derives a
-16-character content hash from the sorted canonical paths and bytes. The deterministic archive contains the canonical manifest and packaged
-resources. Each published generation has the same layout, including XShell.
+The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
+It enriches the owning descriptor's inventory and derives a 16-character content hash from the sorted canonical paths and bytes. The deterministic
+archive contains the canonical manifest and packaged resources. Each published generation has the same layout, including XShell.
 
 ```text
 <id>/<version>.<hash>/
@@ -47,8 +47,13 @@ resources. Each published generation has the same layout, including XShell.
 ```
 
 The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
-and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. The command
-reports each resulting manifest path, verifies existing generations before reuse, and adds changed generations alongside earlier ones.
+and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
+staging and publication, calls the builder to validate existing generations under the publication lock, and reports each resulting manifest path.
+
+Development version indexes emit dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
+dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
+object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
+for the same authored source. The earlier generation stays in the repository.
 
 ## Current production boundary
 

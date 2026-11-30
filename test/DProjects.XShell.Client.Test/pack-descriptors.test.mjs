@@ -217,9 +217,10 @@ test("equivalent JSON and JSONC produce the same package identity and archive by
     const root = fixture(t);
     const first = join(root, "source-first");
     const second = join(root, "source-second");
-    module(first, "app", {}, { label: "Application", tags: ["sample"] });
+    const dependencies = { "z-base": "module:z-base:latest", "a-override": "module:a-override:latest" };
+    module(first, "app", {}, { label: "Application", tags: ["sample"], dependencies });
     mkdirSync(second);
-    writeFileSync(join(second, "manifest.json"), '{"modules":{"app":{"tags":["sample"],"label":"Application","version":"1.0.0"}}}');
+    writeFileSync(join(second, "manifest.json"), JSON.stringify({ modules: { app: { dependencies, tags: ["sample"], label: "Application", version: "1.0.0" } } }, null, 2));
     writeFileSync(join(second, "resource.txt"), "app");
 
     const [firstPath] = successfulPack(first, join(root, "first"));
@@ -227,6 +228,36 @@ test("equivalent JSON and JSONC produce the same package identity and archive by
 
     assert.equal(basename(dirname(firstPath)), basename(dirname(secondPath)));
     assert.deepEqual(readFileSync(join(dirname(firstPath), "module.zip")), readFileSync(join(dirname(secondPath), "module.zip")));
+});
+
+test("dependency order and requirements affect package identity", t => {
+    const root = fixture(t);
+    const source = join(root, "app");
+    const output = join(root, "repository");
+    const declared = [["z-base", "module:z-base:latest"], ["a-override", "module:a-override:^1.0.0"]];
+    function packDependencies(dependencies) {
+        module(source, "app", {}, { dependencies: Object.fromEntries(dependencies) });
+        const [path] = successfulPack(source, output);
+        const { published, canonical } = assertPackage(path, "app");
+        for (const descriptor of [published, canonical]) {
+            assert.deepEqual(Object.entries(descriptor.modules.app.dependencies), dependencies);
+        }
+        return path;
+    }
+
+    const first = packDependencies(declared);
+    const reversed = [...declared].reverse();
+    const reordered = packDependencies(reversed);
+    const updated = packDependencies([[reversed[0][0], "module:a-override:^2.0.0"], reversed[1]]);
+
+    assert.equal(new Set([first, reordered, updated]).size, 3);
+    assert.deepEqual(readdirSync(join(output, "app")).sort(), [first, reordered, updated].map(path => basename(dirname(path))).sort());
+    assert.equal(packDependencies(declared), first);
+
+    const manifest = readDescriptor(first);
+    manifest.modules.app.dependencies = Object.fromEntries(reversed);
+    writeFileSync(first, JSON.stringify(manifest));
+    assertPackFails(source, output, /collides with different or damaged content/);
 });
 
 test("repacking creates a generation for changed content and preserves consumers, other modules and legacy files", t => {
@@ -275,6 +306,10 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     writeFileSync(extraFile, "unexpected startup");
     assertPackFails(source, output, /unrecognized representation/);
     rmSync(extraFile);
+
+    writeFileSync(path, "{");
+    assertPackFails(source, output, /invalid published manifest/);
+    writeFileSync(path, original);
     const published = readDescriptor(path);
     published.modules["z-existing"].builtAt = "not-utc";
     writeFileSync(path, JSON.stringify(published));
@@ -287,7 +322,7 @@ test("immutable validation rejects unexpected files, changed metadata and damage
 
     writeFileSync(path, original);
     writeFileSync(archivePath, archive.subarray(0, archive.length - 1));
-    assertPackFails(source, output);
+    assertPackFails(source, output, /damaged archive/);
     assert.deepEqual(readFileSync(path), original);
     assert.deepEqual(readdirSync(output), ["z-existing"]);
 });

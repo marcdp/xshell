@@ -81,8 +81,8 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
-- keep reusable package creation distinct from Service Worker ZIP consumption, and do not describe repository-driven production application packing
-  as complete while `Pack.cs` retains its legacy discovery/startup path.
+- keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Production repository indexing
+  and host startup integration are pending.
 
 ## Components, Pages, and contracts
 
