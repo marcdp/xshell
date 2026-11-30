@@ -50,4 +50,4 @@ ___.sidebar::after {content: "";position: absolute;inset: 0;box-shadow: 0 50vh 0
 
 .container-sidebar {margin-left:-1.7em;  margin-right:-1.7em; width:auto;}
 .container-sidebar > .topbar {position: sticky; top: 0; border-bottom:1px red solid}
-.container-sidebar > .sidebar {}
+.container-sidebar > .sidebar {position: sticky; top: 2em;}

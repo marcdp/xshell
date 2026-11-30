@@ -35,7 +35,7 @@ export default {
         .container x-filesystem-list {flex:1 1 0; min-width:28rem; padding:.5em; padding-top:0; box-sizing:border-box;}
     `,
     template: `
-        <div class="container-sidebar">
+        <div class="container-with-sidebar">
 
             <x-toolbar class="topbar" >
                 <x-button icon="x-arrow-back" x-on:click="onBack" x-attr:disabled="state.historyIndex <= 0" class="menuitem"></x-button>
