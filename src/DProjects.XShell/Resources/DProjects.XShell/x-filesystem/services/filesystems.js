@@ -52,6 +52,25 @@ export default class Filesystems {
                     additionalProperties: false
                 }
             },
+            filters: {
+                type: "object",
+                propertyNames: {minLength: 1},
+                additionalProperties: {
+                    type: "object",
+                    required: ["implementation"],
+                    properties: {
+                        implementation: {type: "string", minLength: 1},
+                        extensions: {
+                            type: "array",
+                            items: {type: "string", pattern: "^[^./\\\\\\s]+(?:\\.[^./\\\\\\s]+)*$"},
+                            uniqueItems: true
+                        },
+                        order: {type: "number"},
+                        options: {type: "object"}
+                    },
+                    additionalProperties: false
+                }
+            },
             providers: {
                 type: "object",
                 propertyNames: { pattern: "^(?!named$)[a-z][a-z0-9+.-]*$" },

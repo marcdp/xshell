@@ -1,8 +1,11 @@
 # Filesystems
 
-The `filesystems` Service owns Filesystem provider selection, opens Filesystem instances, and supplies the actions and editors used by
-`x-filesystem`. Providers, explicit filesystem Commands, and file editor Pages are separate configuration concepts under
-`xshell.services.filesystems.options`.
+The `filesystems` Service opens Filesystem instances. Modules contribute four kinds of configuration under `xshell.services.filesystems.options`.
+
+- `providers` supply raw storage implementations.
+- `commands` expose explicit filesystem actions.
+- `editors` select the Page that presents a file.
+- `filters` transform content as an editor session loads and saves it.
 
 ## Opening a Filesystem
 
@@ -319,13 +322,16 @@ resource prefix. The explorer continues to invoke them through the Commands invo
         "label": "Encrypt",
         "icon": "x-lock",
         "type": "file",
-        "extensions": ["txt", "json", "md"],
+        "extensions": ["txt", "json", "md", "png", "jpg", "jpeg", "gif", "svg"],
         "actions": []
     }
 ]
 ~~~
 
 Editor Pages do not belong in this array.
+
+To encrypt a supported image, choose **Encrypt** from its explorer context menu. The Command writes a sibling file with `.aes` appended to
+the name, such as `photo.png.aes`. Open that file in the image viewer and enter the password.
 
 ## Editors
 
@@ -383,3 +389,121 @@ Another module can contribute an editor through ordinary XShell configuration co
 ~~~
 
 No editor registry or imperative registration is required. Configuration composition merges editor entries by their stable keys.
+
+## Content filters
+
+Editor Pages invoke filters through the shared `editor-session.js` module. `filesystems.open()` exposes raw storage for reads, writes, read URLs,
+downloads, copies, moves, and ZIP creation. Editor selection uses the original path.
+
+### Contributing a filter
+
+Add a stable filter ID under `xshell.services.filesystems.options.filters`. For example, a module that depends on `x-filesystem` could contribute
+a YAML filter with the following manifest fragment.
+
+~~~jsonc
+{
+    "xshell": {
+        "services": {
+            "filesystems": {
+                "options": {
+                    "filters": {
+                        "yaml-transform": {
+                            "implementation": "/providers/filter-filesystem-yaml.js",
+                            "extensions": ["yaml", "yml"],
+                            "order": 200,
+                            "options": {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+~~~
+
+`implementation` is required. Bootstrap resolves module-relative paths against the contributing module before merging the manifests. `options`
+is an optional provider-specific object, cloned per instance. Lower numeric `order` runs first and defaults to `0`. Equal orders use ordinal
+filter ID order. Omit `extensions` to consider every representation, or specify candidate extensions without leading dots. An empty array selects
+none. Before importing the implementation, the session compares extensions case-insensitively against the current effective extension.
+A compound extension can also match a suffix of the effective name when it ends in the effective extension.
+
+### Provider contract
+
+A filter module default-exports a class constructed as `new Implementation(services, options)`. It can destructure injected Services such as
+`dialog` from the first argument. The session resolves these dependencies through the editor Page's Services scope. Each considered filter has
+its own instance per session. Its runtime state belongs in that instance.
+
+| Method | Contract |
+| --- | --- |
+| `match(context)` | Returns a boolean or a promise of one. It can inspect the current content and metadata to decide whether to apply. |
+| `load(context)` | Returns a transformation result for the editable direction. |
+| `save(context)` | Returns a transformation result for the stored direction. Stage state needed after persistence in the result's optional `commit` field. |
+| `afterSave(commit, entry)` | Optional. Receives the exact staged value and a snapshot of the stored entry after persistence. Updates the filter's committed state. |
+| `dispose()` | Optional. Releases credentials, resources, and any session-specific state. |
+
+Methods may be asynchronous. The context is a fresh read-only top-level object. `src`, `path`, and `editor` identify the original Filesystem
+reference, storage path, and caller-supplied editor ID. `entry` is a defensive snapshot of the raw entry. `name`, `extension`, `contentType`, and
+`content` describe the current representation. The initial name is the basename and the initial extension is its final suffix without the dot
+(or `""`). Text sessions start with UTF-8 text and `text/plain;charset=utf-8`. Image sessions read the stored bytes as a `Blob` with
+`application/octet-stream` metadata when a filter is a candidate. `signal` is the optional opening AbortSignal for `match()` and `load()`
+and is undefined in `save()`.
+
+A transformation result must contain `content` as a string or `Blob`. It can set `name`, `extension`, and `contentType`. In `load()`, omitted
+metadata inherits the current values. In `save()`, omitted metadata restores the values that preceded this filter on load. Changing `name` derives
+the extension from its final suffix unless the result gives an explicit `extension`. Extensions are normalized to lowercase. An explicit extension
+can represent a compound suffix. Text sessions require a final string. Only `save()` consumes `commit`, and the session passes it to that instance's
+`afterSave()` if present.
+
+### Editor sessions
+
+The Page imports `EditorSession` from `x-filesystem/js/editor-session.js` and passes its injected `services` scope when it opens a session.
+
+~~~js
+const session = await EditorSession.open(services, {src, path, editor: "text"});
+try {
+    const edited = edit(session.content, session.extension);
+    await session.save(edited);
+} finally {
+    await session.dispose();
+}
+~~~
+
+For text sessions, `session.content` is the loaded or last persisted editable text. `session.extension` and `session.contentType` describe the
+representation, and `session.entry` is a snapshot of the stored entry. `EditorSession.open()` opens raw storage through the Filesystems Service,
+reads the filter descriptors from the composed configuration, and applies matching filters in order.
+Each candidate sees the preceding output. If none match, the text session exposes the original text directly. An opening failure or cancellation
+rejects the call and disposes constructed filters. The optional `signal` lets a caller invalidate an opening while it is pending.
+
+In a text session, `save(content)` runs the same applied instances in reverse order without matching again. It writes to the original path only after all
+transformations succeed. A transform or persistence failure rejects the call, retains the last persisted editable snapshot, and skips all
+post-save hooks. Keep committed provider state unchanged in `save()` so the caller can retry. Once persistence succeeds, the session records the
+new editable snapshot and runs the post-save hooks in save order. If a hook or entry refresh fails, the save reports that the file was persisted
+and requires a new session before another save. A successful save resolves to the stored entry snapshot.
+
+A session rejects overlapping saves. Disposal prevents new writes, waits for an already-started write and its hooks to settle, then releases all
+constructed instances, including filters whose `match()` returned false. Callers should dispose sessions on close or before replacing them.
+Concurrent sessions own independent state and use the underlying provider's write semantics when saving the same path.
+
+Image Pages open a read-only session with `editor: "image"`. The session's `getReadUrl()` returns a provider URL when no filter applies. It
+returns an object URL or a legacy image data URL for filtered content. Each read URL handle belongs to its caller, which calls `dispose()` if
+provided. The viewer releases its display handle and session on refresh or unload. The `transformed` flag indicates whether any filter applied.
+
+### AES files
+
+The built-in `aes` filter is configured with extension `aes` and order `100`. It prompts through `dialog`, decrypts with the existing AES utility,
+and removes the final `.aes` suffix from the effective name. For example, `/notes.md.AES` is edited in Markdown mode and saved to the same
+storage path as folded Base64 ciphertext, with a line width of 76 characters. One session reuses the password across saves and releases it on
+disposal. A cancelled prompt aborts the open, and a decryption error prevents the editor session from opening. The existing AES-CBC file format
+includes a verifiable salt marker but provides no authentication for the full contents.
+
+The session uses the bundled AES filter when the loaded configuration predates its registration. A configured `aes` descriptor takes precedence.
+
+The image viewer uses the same AES filter. It displays legacy files whose plaintext is an `image/*` data URL and files whose plaintext is raw
+image bytes. For raw bytes, the filter sets the image MIME type from the suffix exposed after removing `.aes`. The viewer offers printing for
+untransformed images.
+
+### XVault documents
+
+The `x-vault` module contributes an `xvault` filter at order `200`. It recognizes initialized documents by their format-specific metadata,
+prompts for a password, and refreshes its encryption context after a successful write. It can inspect the output of the AES filter, for example
+when opening `settings.json.aes`. See [Editing XVault files in XShell](../40-extensions/xvault.md#editing-files-in-xshell).

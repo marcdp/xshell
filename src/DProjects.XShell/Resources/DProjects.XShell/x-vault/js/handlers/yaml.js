@@ -1,13 +1,13 @@
 import { parseDocument, isMap, isScalar } from "../../vendor/yaml.js";
 import { encodeMetadata } from "../meta.js";
-import HandlerBase from "./base.js";
+import HandlerBase, { XVaultDocumentSyntaxError } from "./base.js";
 
 export default class HandlerYaml extends HandlerBase {
     document(text) {
         // Parse a YAML document and require a top-level mapping when present.
         const document = parseDocument(text, { keepSourceTokens: true, uniqueKeys: false, version: "1.1" });
-        if (document.errors.length) throw new Error("Invalid xvault YAML document.");
-        if (document.contents !== null && !isMap(document.contents)) throw new Error("XVault YAML requires a top-level mapping.");
+        if (document.errors.length) throw new XVaultDocumentSyntaxError("Invalid xvault YAML document.");
+        if (document.contents !== null && !isMap(document.contents)) throw new XVaultDocumentSyntaxError("XVault YAML requires a top-level mapping.");
         return document.contents;
     }
 

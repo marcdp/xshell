@@ -1,5 +1,7 @@
 import { decodeMetadata, encodeMetadata } from "../meta.js";
 
+export class XVaultDocumentSyntaxError extends Error {}
+
 export default class HandlerBase {
     pattern = /(?<!\$\{)enc:[^"\r\n]+/g;
 

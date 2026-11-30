@@ -1,4 +1,4 @@
-import aes from "../utils/aes.js";
+import EditorSession from "../js/editor-session.js";
 
 export default {
     contract: {
@@ -24,8 +24,8 @@ export default {
     `,
 
     template: `
-        <x-toolbar slot="header-actions" x-if="!state.error">
-            <x-button label="Save" icon="x-save" command="save" class="light"></x-button>
+        <x-toolbar slot="header-actions" x-if="state.ready">
+            <x-button label="Save" icon="x-save" command="save" class="light" x-prop:disabled="state.saving"></x-button>
             <span></span>
             <span style="flex:1"></span>            
             <x-button tooltip="Preview" icon="x-preview" command="preview" class="round light"></x-button>
@@ -33,106 +33,104 @@ export default {
         </x-toolbar>
         
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
-        
-        <x-code-editor class="editor" x-else x-prop:mode="state.mode" x-model="state.value" x-on:keydown="onKeyDown" x-on:dirty="onDirty" autofocus></x-code-editor>
+
+        <x-code-editor class="editor" x-if="state.ready" x-prop:mode="state.mode" x-prop:value="state.value" x-on:keydown="onKeyDown" x-on:change="onChange" autofocus></x-code-editor>
     `,
 
     state: {
-        filesystem:null,
         src:null,
         path:null,
-        entry: null,
-        mode: null,
+        mode: "text",
         value: null,
         error: null,
         dirty: false,
-        aes: false,
-        aes_password: null,
+        ready: false,
+        saving: false
     },
 
-    controller({state, page, filesystems, dialog, postRender, markdown}) {
+    controller({state, page, services, dialog, postRender, markdown}) {
+        let session = null;
+        let opening = null;
+        let retiring = null;
+        let unloaded = false;
         return {
-            async load() {
-                // load
-                page.label = state.path.split("/").pop();
-                page.description = state.path;
-                this.refresh();
+            load() {
+                // Let the Page mount while opening can wait for user input.
+                void this.refresh();
             },
             async refresh() {
-                // refresh
-                state.filesystem = await filesystems.open(state.src);
-                state.entry = await state.filesystem.getEntry(state.path);
-                if (state.entry == null) {
-                    state.error = "Entry not found: " + state.path;
-                    return;
-                }
-                let extension = state.path.split(".").pop();
-                state.mode = "text";
-                if (extension === "aes") {
-                    state.aes = true;
-                    extension = state.path.substr(0, state.path.length - 4).split(".").pop();
-                }
-                if (extension === "css") state.mode = "css";
-                if (extension === "html") state.mode = "html";
-                if (extension === "js") state.mode = "javascript";
-                if (extension === "json") state.mode = "json";
-                if (extension === "md") state.mode = "markdown";
-                if (extension === "yaml" || extension === "yml") state.mode = "yaml";
-                if (extension === "xml") state.mode = "xml";                
-                // load value
-                const stream = await state.filesystem.loadReadStream(state.path);
-                let value = await new Response(stream).text();
-                // aes decryption
-                if (state.aes) {
-                    state.aes_password = await dialog.prompt({ 
-                        title: "Enter password",
-                        inputType: "password", 
-                        required:true
-                    });
-                    if (!state.aes_password) {
-                        state.error = "Password is required.";
-                        postRender("close");
+                // Invalidate older opens and detach the current session before replacing it.
+                if (unloaded) return;
+                opening?.abort();
+                const request = new AbortController();
+                opening = request;
+                const {src, path} = state;
+                page.description = path;
+                state.ready = false;
+                state.saving = false;
+                state.value = null;
+                state.error = null;
+                this.updateDirty(false);
+
+                try {
+                    await this.releaseSession();
+                    if (opening !== request) return;
+                    const opened = await EditorSession.open(services, {src, path, editor: "text", signal: request.signal});
+                    if (opening !== request) {
+                        await opened.dispose();
                         return;
                     }
-                    try {
-                        value = await aes.decrypt(value, state.aes_password);
-                    } catch (error) {
-                        state.error = error.message || "Unable to decrypt file.";
-                        postRender("close");
-                        return;
-                    }
-                }   
-                // check if xvault
-                // set the loaded value to state
-                state.value = value;
+
+                    // Select the mode from the editable representation.
+                    session = opened;
+                    const modes = {css: "css", html: "html", js: "javascript", json: "json", md: "markdown", yaml: "yaml", yml: "yaml", xml: "xml"};
+                    state.mode = Object.hasOwn(modes, opened.extension) ? modes[opened.extension] : "text";
+                    state.value = opened.content;
+                    state.ready = true;
+                } catch (error) {
+                    if (opening !== request) return;
+                    state.error = error?.message || "Unable to open file.";
+                    if (error?.name === "AbortError") postRender("close");
+                } finally {
+                    if (opening === request) opening = null;
+                }
             },
-            async save() {   
-                // save
-                let value = state.value ?? "";
+            async unload() {
+                // Cancel pending opens and release the active session and editable content.
+                unloaded = true;
+                opening?.abort();
+                opening = null;
+                state.ready = false;
+                state.value = null;
+                await this.releaseSession();
+            },
+            releaseSession() {
+                // Share teardown across refreshes so the next session waits for any active write.
+                if (session) {
+                    retiring = session.dispose().finally(() => { retiring = null; });
+                    session = null;
+                }
+                return retiring;
+            },
+            async save() {
+                // Persist the editable snapshot currently shown by the editor.
+                const current = session;
+                if (!current || state.saving) return;
+                const editor = page.host?.querySelector(".editor");
+                const snapshot = editor?.refreshValue() ?? state.value ?? "";
                 state.saving = true;
-                state.saved = false;
                 state.error = null;
                 try {
-                    if (state.aes) {
-                        value = await aes.encrypt(value, state.aes_password, {
-                            encoding: "Base64",
-                            fold: 76
-                        });
-                    }
-                    const blob = new Blob([value], {
-                        type: "text/plain;charset=utf-8"
-                    });
-                    const entry = await state.filesystem.saveFile(state.path, blob);
-                    state.entry = entry ?? await state.filesystem.getEntry(state.path);
-                    state.saved = state.value === value;
+                    await current.save(snapshot);
                 } catch (error) {
-                    state.error = error.message || "Unable to save file.";
+                    if (session === current) state.error = error?.message || "Unable to save file.";
                 } finally {
-                    state.saving = false;
+                    // Compare the latest editable value with the last persisted snapshot.
+                    if (session === current) {
+                        state.saving = false;
+                        this.updateDirty((state.value ?? "") !== current.content);
+                    }
                 }
-                // set not dirty
-                const editor = page.host.querySelector(".editor");
-                editor.dirty = false;
             },
             print() {
                 // print
@@ -165,14 +163,15 @@ export default {
             },
 
             // events
-            onChange({ event }) {
-                // on change
+            onChange({event}) {
+                // Track the editable value against the session's persisted snapshot.
+                if (!session) return;
                 state.value = event.detail.newValue;
+                this.updateDirty(state.value !== session.content);
             },
-            onDirty({ event }) {
-                // on dirty
-                state.dirty = event.detail.value;
-                page.label = state.path.split("/").pop() + (state.dirty ? " *" : "");
+            updateDirty(dirty) {
+                state.dirty = dirty;
+                page.label = (state.path?.split("/").pop() ?? "Edit file") + (dirty ? " *" : "");
             },
             async onKeyDown({ event }) {
                 // on key down
@@ -184,8 +183,6 @@ export default {
                     this.print();
                 } else if (event.key === "s" && (event.ctrlKey || event.metaKey)) {
                     // save
-                    const editor = page.host.querySelector(".editor");
-                    editor.refreshValue();
                     event.preventDefault();
                     postRender("save");
                 }

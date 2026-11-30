@@ -1,4 +1,4 @@
-import aes from "../utils/aes.js";
+import EditorSession from "../js/editor-session.js";
 
 export default {
     contract: {
@@ -37,7 +37,7 @@ export default {
                 {{ state.naturalWidth }} × {{ state.naturalHeight }} px            
             </span>
             <span style="flex:1"></span>
-            <x-button tooltip="Print" icon="x-print" command="print" class="round light" x-if="!state.aes"></x-button>
+            <x-button tooltip="Print" icon="x-print" command="print" class="round light" x-if="state.canPrint"></x-button>
         </x-toolbar>
 
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
@@ -83,11 +83,12 @@ export default {
         height: 0,
         stageWidth: 0,
         stageHeight: 0,
-        aes: false
+        canPrint: false
     },
 
-    controller({ state, page, filesystems, dialog, postRender}) {
-        let filesystem = null;
+    controller({state, page, services, postRender}) {
+        let session = null;
+        let opening = null;
         let readUrl = null;
         let viewport = null;
         let resizeObserver = null;
@@ -97,11 +98,6 @@ export default {
 
         let zoomFrame = 0;
         let zoomAnchor = null;
-
-        const release = () => {
-            readUrl?.dispose?.();
-            readUrl = null;
-        };
 
         const updateSize = () => {
             if (!state.naturalWidth || !state.naturalHeight) return;
@@ -162,15 +158,20 @@ export default {
         };
 
         return {
-            async load() {
-                // load
-                page.label = state.path.split("/").pop();
+            load() {
+                // Let the viewer mount while a filter may be waiting for input.
+                page.label = state.path?.split("/").pop() ?? "Image viewer";
                 page.description = state.path;
-                await this.refresh();
+                void this.refresh();
             },
             async refresh() {
-                // refresh
+                // Invalidate previous opens and reset the view while replacing its session.
+                if (disposed) return;
+                opening?.abort();
+                const request = new AbortController();
+                opening = request;
                 const id = ++revision;
+                const {src, path} = state;
 
                 stopDrag();
                 cancelZoomAnchor();
@@ -183,55 +184,51 @@ export default {
                 state.naturalHeight = 0;
                 state.rotation = 0;
                 state.zoom = 1;
-                state.aes = false;
+                state.canPrint = false;
                 state.fit = true;
                 state.label = "Fit";
 
-                release();
-
                 try {
-                    const fs = await filesystems.open(state.src);
-                    const entry = await fs.getEntry(state.path);
-                    filesystem = fs;
-                    state.fileSize = entry?.length ?? 0;
-
-                    // load
-                    let extension = state.path.split(".").pop();
-                    if (extension === "aes") {
-                        // aes
-                        state.aes = true;
-                        const aes_password = await dialog.prompt({ title: "Enter password", inputType: "password", required:true});
-                        if (!aes_password) {
-                            state.error = "Password is required.";
-                            postRender("close");
-                            return;
-                        }
-                        try {
-                            const stream = await fs.loadReadStream(state.path);
-                            let value = await new Response(stream).text();
-                            value = await aes.decrypt(value, aes_password);
-                            state.url = value;
-                        } catch (error) {
-                            state.error = error.message || "Unable to decrypt file.";                           
-                            postRender("close");
-                        }
-                        
-                    } else {
-                        // set
-                        const result = await fs.getReadUrl(state.path);
-                        if (disposed || id !== revision) {
-                            result.dispose?.();
-                            return;
-                        }
-                        readUrl = result;
-                        state.url = result.url;
+                    await this.releaseSession();
+                    if (id !== revision) return;
+                    const opened = await EditorSession.open(services, {src, path, editor: "image", signal: request.signal});
+                    if (id !== revision) {
+                        await opened.dispose();
+                        return;
                     }
+                    session = opened;
+
+                    // Obtain a display URL and retain its handle until the viewer closes or refreshes.
+                    const result = await opened.getReadUrl({signal: request.signal});
+                    if (id !== revision) {
+                        result.dispose?.();
+                        return;
+                    }
+                    readUrl = result;
+                    state.fileSize = opened.entry.length ?? 0;
+                    state.canPrint = !opened.transformed;
+                    state.url = result.url;
 
                 } catch (error) {
-                    // catch
-                    if (!disposed && id === revision) {
-                        state.error = error.message + ": " + state.path;
-                    }
+                    if (id !== revision) return;
+                    await this.releaseSession().catch(() => {});
+                    if (id !== revision) return;
+                    state.error = error?.message || "Unable to open image.";
+                    if (error?.name === "AbortError") postRender("close");
+                } finally {
+                    if (opening === request) opening = null;
+                }
+            },
+            async releaseSession() {
+                // Release the display URL even if disposing the filter session fails.
+                const current = session;
+                const url = readUrl;
+                session = null;
+                readUrl = null;
+                try {
+                    url?.dispose?.();
+                } finally {
+                    await current?.dispose();
                 }
             },
             close() {
@@ -240,6 +237,8 @@ export default {
 
             // image events
             onImageLoaded({ event }) {
+                // Ignore image events from a view that is being replaced.
+                if (!state.url || event.target.getAttribute("src") !== state.url) return;
                 state.naturalWidth = event.target.naturalWidth;
                 state.naturalHeight = event.target.naturalHeight;
 
@@ -254,8 +253,8 @@ export default {
                 this.fit();
             },
 
-            onImageError() {
-                state.error = "Unable to display image.";
+            onImageError({event}) {
+                if (state.url && event.target.getAttribute("src") === state.url) state.error = "Unable to display image.";
             },
 
             // mouse wheel: zoom around the pointer position
@@ -365,7 +364,8 @@ export default {
 
             // printing
             async print() {
-                if (!filesystem || !state.url) return;
+                const current = session;
+                if (!current || !state.url || !state.canPrint) return;
 
                 const win = window.open("", "_blank");
                 if (!win) {
@@ -398,7 +398,7 @@ export default {
                     win.document.adoptedStyleSheets = [sheet];
                     win.document.body.appendChild(img);
 
-                    printUrl = await filesystem.getReadUrl(state.path);
+                    printUrl = await current.getReadUrl();
 
                     if (win.closed) {
                         cleanup();
@@ -418,7 +418,7 @@ export default {
                 } catch (error) {
                     cleanup();
                     if (!win.closed) win.close();
-                    state.error = error.message;
+                    if (session === current) state.error = error.message;
                 }
             },
 
@@ -430,13 +430,17 @@ export default {
                 viewport = null;
             },
 
-            unload() {
+            async unload() {
+                // Invalidate pending opens before releasing URLs and filter credentials.
                 disposed = true;
                 revision++;
+                opening?.abort();
+                opening = null;
                 stopDrag();
                 cancelZoomAnchor();
                 resizeObserver?.disconnect();
-                release();
+                state.url = null;
+                await this.releaseSession();
             }
         };
     }

@@ -11,6 +11,7 @@ import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import FilesystemMem from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-mem.js";
 import FilesystemOpfs from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-opfs.js";
 import Filesystems from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/services/filesystems.js";
+import JSON5 from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vault/vendor/json5.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js";
@@ -111,7 +112,7 @@ function createRuntime(providers, services = {}, diagnostics = logger) {
     };
 }
 
-function createController() {
+function createController(options = {commands, editors}) {
     // Create a focused controller harness with real editor selection and captured navigation.
     const state = structuredClone(filesystemDefinition.state);
     state.src = "mem:";
@@ -119,7 +120,7 @@ function createController() {
     const contextMenuCalls = [];
     const filesystemOpenCalls = [];
     const jsonValidator = new JsonValidator();
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, {commands, editors});
+    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, options);
     filesystems.open = async url => { filesystemOpenCalls.push(url); return {url}; };
     const eventHandlers = {};
     const host = {
@@ -205,6 +206,7 @@ test("Filesystems contract exposes the minimal named management API and existing
     assert.deepEqual(Object.keys(FilesystemsContract.methods), [
         "listProviders", "listDefinitions", "getDefinition", "saveDefinition", "removeDefinition", "openNamed", "open", "getEditor"
     ]);
+    assert.equal("openEditor" in Filesystems.prototype, false);
     assert.deepEqual(Object.keys(FilesystemsContract.events), ["filesystems:definitions-changed"]);
     assert.deepEqual(Object.keys(FilesystemsContract.events["filesystems:definitions-changed"].detail), ["name", "action"]);
     assert.deepEqual(FilesystemsContract.events["filesystems:definitions-changed"].detail.action.schema.enum, ["saved", "removed"]);
@@ -1365,4 +1367,21 @@ test("context-menu Open is independent from explicit Commands and is not duplica
     assert.equal(navigationCalls.length, 2);
     assert.equal(navigationCalls[1].href, "page:x:/pages/invoke.js");
     assert.equal(navigationCalls[1].params.id, commands[0].id);
+});
+
+test("the explorer offers Encrypt for each image type the viewer can reopen", () => {
+    // Use the authored options to verify real menu selection for plain and encrypted images.
+    const manifestUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/manifest.jsonc", import.meta.url);
+    const {options} = JSON5.parse(readFileSync(manifestUrl, "utf8")).xshell.services.filesystems;
+    const {state, controller} = createController(options);
+    const select = path => {
+        const entry = {type: "file", path};
+        controller.onContextMenuEntry({event: {detail: {entry, entries: [entry], x: 10, y: 20}}});
+        return state.commands.some(command => command.id === "filesystem.entry.encrypt.aes");
+    };
+    for (const extension of ["PNG", "jpg", "jpeg", "gif", "svg"]) {
+        assert.equal(select(`/photo.${extension}`), true, extension);
+        assert.equal(select(`/photo.${extension}.aes`), false, extension);
+        assert.equal(state.editor.page, options.editors.image.page);
+    }
 });

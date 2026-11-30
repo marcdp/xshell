@@ -1,14 +1,14 @@
 import JSON5 from "../../vendor/json5.js";
 import { encodeMetadata } from "../meta.js";
-import HandlerBase from "./base.js";
+import HandlerBase, { XVaultDocumentSyntaxError } from "./base.js";
 
 export default class HandlerJson extends HandlerBase {
     entries(text) {
         // Validate JSON5 input and retain top-level property source ranges.
         // Python accepts JSON5 for both JSON and JSONC; scan validated source to retain exact formatting
         let data;
-        try { data = JSON5.parse(text); } catch { throw new Error("Invalid xvault JSON/JSONC document."); }
-        if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("XVault JSON requires a top-level object.");
+        try { data = JSON5.parse(text); } catch { throw new XVaultDocumentSyntaxError("Invalid xvault JSON/JSONC document."); }
+        if (!data || typeof data !== "object" || Array.isArray(data)) throw new XVaultDocumentSyntaxError("XVault JSON requires a top-level object.");
         const lexemes = [...text.matchAll(/\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^\s{}[\],:]+|[{}[\],:]/g)]
             .filter(match => !/^\s|^\/\//.test(match[0]) && !match[0].startsWith("/*"));
         const entries = [];

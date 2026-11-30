@@ -14,6 +14,9 @@
                     "renderEngine": "x",
                     "stateEngine": "proxy"
                 }
+            },
+            "dependencies": {
+                "x-filesystem": "module:x-filesystem:latest"
             }
         }
     },
@@ -23,6 +26,17 @@
                 "contract": "xvault",
                 "implementation": "/services/xvault.js",
                 "lifetime": "singleton"
+            },
+            "filesystems": {
+                "options": {
+                    "filters": {
+                        "xvault": {
+                            "implementation": "/providers/filter-filesystem-xvault.js",
+                            "extensions": ["env", "json", "jsonc", "yaml", "yml", "md", "ovpn"],
+                            "order": 200
+                        }
+                    }
+                }
             }
         }
     }

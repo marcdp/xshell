@@ -1,22 +1,14 @@
 import { decodeBase64, validateMetadata } from "../js/meta.js";
 import CryptoV1 from "../js/crypto/v1.js";
 import CryptoV2 from "../js/crypto/v2.js";
-import HandlerEnv from "../js/handlers/env.js";
-import HandlerJson from "../js/handlers/json.js";
-import HandlerJsonc from "../js/handlers/jsonc.js";
-import HandlerYaml from "../js/handlers/yaml.js";
-import HandlerMarkdown from "../js/handlers/markdown.js";
-import HandlerOvpn from "../js/handlers/ovpn.js";
-
-const handlers = { env: HandlerEnv, json: HandlerJson, jsonc: HandlerJsonc, yaml: HandlerYaml, markdown: HandlerMarkdown, ovpn: HandlerOvpn };
+import { getHandler } from "../js/handlers/index.js";
 
 function selectFormat(text, format) {
     // Normalize explicit aliases or infer an unambiguous document format.
-    if (format === "yml") format = "yaml";
-    if (format === "md") format = "markdown";
     if (format !== undefined) {
-        if (!Object.hasOwn(handlers, format)) throw new Error("Unsupported xvault format.");
-        return format;
+        const selected = getHandler(format);
+        if (!selected) throw new Error("Unsupported xvault format.");
+        return selected.format;
     }
     // use only distinctive syntax; ambiguous YAML/Markdown/plaintext requires the caller's format
     if (/^---\r?\n/.test(text) && /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(text)) return "markdown";
@@ -112,7 +104,8 @@ export default class XVault {
         checkText(text);
         if (!options || typeof options !== "object" || Array.isArray(options)) throw new Error("Invalid xvault options.");
         const format = selectFormat(text, options.format);
-        const handler = new handlers[format]();
+        const {Handler} = getHandler(format);
+        const handler = new Handler();
         const parsed = handler.parse(text);
         if (!parsed.metadata) {
             checkUninitialized(handler, text);
@@ -132,7 +125,8 @@ export default class XVault {
         }
         if (typeof context.format !== "string") throw new Error("Missing context format.");
         const format = selectFormat(text, context.format);
-        const handler = new handlers[format]();
+        const {Handler} = getHandler(format);
+        const handler = new Handler();
         const editedMetadata = handler.parse(text);
         if (editedMetadata.metadata) throw new Error("Editable text must not contain _xvault metadata.");
         const edited = handler.describe(text);

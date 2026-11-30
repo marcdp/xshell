@@ -29,6 +29,17 @@ An existing context contains `kind: "existing"`, `format`, `cryptoVersion`, vers
 It contains no password, raw AES key, KEK, or DEK. Encryption validates it against metadata parsed from `originalText` and authenticates the password
 again. Failures never initialize a replacement vault or mutate the supplied context.
 
+## Editing files in XShell
+
+Including `x-vault` adds an XVault filter to the Filesystems text editor. Open an initialized `.env`, `.json`, `.jsonc`, `.yaml`, `.yml`, `.md`,
+or `.ovpn` file. The filter recognizes metadata in the format's expected location and prompts once per session. The editor shows the decrypted
+values with their `enc:` markers and hides the stored metadata. Files without vault metadata open normally. Use the [initialization API](#initialization)
+to create a vault.
+
+Saving encrypts edited markers and restores metadata at the original path. The filter refreshes its encryption context after the write succeeds
+and releases it and the password when the editor closes. If an outer AES filter also applies, its password prompt comes first. The XVault filter
+then opens the decrypted document. Saving applies XVault first and wraps its output with AES. See [Filesystems](../30-subsystems/130-filesystems.md#content-filters).
+
 ## Formats and metadata
 
 Use `options.format` to select `env`, `json`, `jsonc`, `yaml` (`yml`), `markdown` (`md`), or `ovpn`. The two-argument decrypt call recognizes ENV and

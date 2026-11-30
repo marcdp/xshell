@@ -1,3 +1,12 @@
+function bytesToBase64(bytes) {
+    // Bound the argument count for large payloads.
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    }
+    return btoa(binary);
+}
+
 export default {
 
     /**
@@ -113,19 +122,6 @@ export default {
             }
 
             return result;
-        }
-
-        // Convert bytes to Base64.
-        function bytesToBase64(bytes) {
-            let binary = "";
-
-            for (let i = 0; i < bytes.length; i += 32768) {
-            binary += String.fromCharCode(
-                ...bytes.subarray(i, i + 32768)
-            );
-            }
-
-            return btoa(binary);
         }
 
         // 1. Generate PBKDF2 iteration count.
@@ -307,6 +303,7 @@ export default {
      * @param {string | Uint8Array | ArrayBuffer} input
      * @param {string | Function} password
      * @param {object} options
+     * @param {boolean} [options.verifySalt=false] Check the decrypted salt marker against the file metadata.
      * @returns {Promise<string | Uint8Array>}
      */
     async decrypt(input, password, options = {}) {
@@ -496,6 +493,11 @@ export default {
 
         if (decrypted.length < markerLength) {
             throw new Error("Incomplete decrypted salt marker");
+        }
+        // Verify the existing marker even when an incorrect key passes padding validation.
+        if (options.verifySalt) {
+            const expected = base64 ? textEncoder.encode(bytesToBase64(salt)) : salt;
+            if (!expected.every((byte, i) => byte === decrypted[i])) throw new Error("Invalid decrypted salt marker");
         }
 
         const result = decrypted.slice(markerLength);
