@@ -23,6 +23,7 @@ namespace DProjects.XShell.Commands {
             try {
                 // validate the private configuration before creating the web host
                 var config = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
+                var middlewares = MiddlewareRegistration.Prepare(config.Middlewares);
 
                 // register the dependencies used by XShell middleware
                 var builder = WebApplication.CreateBuilder();
@@ -33,7 +34,7 @@ namespace DProjects.XShell.Commands {
 
                 // build and run the configured host
                 await using var app = builder.Build();
-                app.UseXShell(config);
+                app.UseXShell(config, middlewares);
                 await app.RunAsync(cancellationToken);
 
                 // return

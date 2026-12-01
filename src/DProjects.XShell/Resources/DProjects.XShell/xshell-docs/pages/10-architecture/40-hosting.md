@@ -165,16 +165,12 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
 | `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
 | `temp` | `path` defaults to the module's subdirectory in the system temp directory. `basePath` defaults to `<app.basePath>/temp`, `expirationTime` to `"01:00:00"`, and `fileSizeLimit` to `104857600` bytes. |
 | `shares` | `basePath` defaults to `<app.basePath>/shares` and `shares` defaults to an empty array. Each share uses its own full `urlPath`. |
-| `middlewares` | An ordered array that defaults to empty. Startup rejects any nonempty array because declarative middleware registration is pending. |
+| `middlewares` | Ordered middleware declarations. The array defaults to empty. |
 | `overrides` | An optional string map of client configuration overrides. |
 
 Share objects require `filesystemUrl` and accept `filesystemPath` (defaults to `/` within the provider), `urlPath` (defaults to the server root),
 `mode` (`readOnly`, `readWrite`, or `writeOnly`, default `readOnly`), `authorizationPolicy` (default empty), `allowAnonymous` (default `false`),
 `allowIfNotModifiedHeader` (default `true`), and `allowDefaultDocument` (default `false`).
-
-Each middleware declaration requires a nonempty `implementation` string and accepts an optional `options` object that defaults to `{}`.
-The loader preserves declaration order and accepts repeated implementations. It validates the declaration fields and retains option data as authored.
-Leave `middlewares` empty or omit it to start the server.
 
 JSONC supports comments and trailing commas. Relative `temp.path` values resolve beside the configuration file. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
@@ -183,6 +179,41 @@ literal configuration types.
 
 Store the configuration outside directories exposed by resources, filesystem shares, or external static hosts. Use private fields such as
 `shares.shares[].filesystemUrl` for credentials. Application metadata, `server.environment`, CSP, the Temp URL and `overrides` are sent to the browser.
+
+## Declarative middleware
+
+The host resolves and binds all declarations before starting the HTTP pipeline. It registers them in array order, ahead of the existing XShell
+resource routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
+can handle a request or call the next delegate using the native ASP.NET Core pipeline.
+
+```jsonc
+"middlewares": [
+    {
+        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+        "options": {
+            "urlPath": "/memory",
+            "filesystemUrl": "mem:",
+            "allowAnonymous": true
+        }
+    }
+]
+```
+
+Use the full type name for a middleware type in the XShell assembly, or a .NET assembly-qualified type name for trusted assemblies available
+to the host. Resolution uses assembly names through the runtime loader. The built-in Temp and resource middleware remain internal and continue
+to use their existing registrations.
+
+A configurable implementation is a public, concrete class with a single public constructor taking a `RequestDelegate` and exactly one public
+nested `Options` class parameter when that convention is used. It exposes one public `Invoke` or `InvokeAsync` method returning `Task` and taking
+`HttpContext` first. Native ASP.NET Core DI supplies other constructor and invocation dependencies from the host's registrations.
+`IMiddleware` factory activation requires a different convention and is unsupported.
+
+The optional `options` object defaults to `{}`. The host binds it using camelCase property names and the option class's defaults. Unknown
+properties and invalid types fail startup. String properties support `${env:NAME}` references. Implementations validate their own option
+values and resolve physical paths according to their own rules. Middleware without a nested `Options` class accepts only empty options.
+
+Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
+the failing declaration by array index and report the property when available. Bound options remain private to the host.
 
 ## Configuration overrides
 

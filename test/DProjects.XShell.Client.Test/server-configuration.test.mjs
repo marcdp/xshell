@@ -76,11 +76,11 @@ test("server requires one explicit configuration path and retains command help",
     assert.match(help.stdout, /server --config <file>/);
 
     for (const [args, error] of [
-        [[], /specify --config <file> exactly once/],
-        [["--config"], /specify --config <file> exactly once/],
-        [["--config", "server.jsonc", "--config", "server.jsonc"], /specify --config <file> exactly once/],
-        [["--config", "server.jsonc", "extra.jsonc"], /specify --config <file> exactly once/],
-        [["--config", "server.jsonc", "--environment", "legacy-value"], /specify --config <file> exactly once/],
+        [[], /--config.*required/],
+        [["--config"], /--config.*value required/],
+        [["--config", "server.jsonc", "--config", "server.jsonc"], /--config is invalid/],
+        [["--config", "server.jsonc", "extra.jsonc"], /argument .* is not expected/],
+        [["--config", "server.jsonc", "--environment", "legacy-value"], /--environment is invalid/],
         [["--config", "missing.jsonc"], /does not exist/],
         [["--config", "."], /readable file/],
         [["--config", " "], /requires a filesystem path/]
@@ -102,7 +102,10 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         temp: { path: "./private-storage-location", fileSizeLimit: 100 },
         shares: { shares: [{ urlPath: "/demo/shares/sample", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }] },
         overrides: { "services.navigation.options.mode": "hash" },
-        middlewares: []
+        middlewares: [{
+            implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+            options: { urlPath: "/demo/configured", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }
+        }]
     });
     const { child, url } = await startServer(config);
     try {
@@ -141,6 +144,9 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         const shared = await fetch(base + "/shares/sample/sample.txt");
         assert.equal(shared.status, 200);
         assert.equal(await shared.text(), "shared content");
+        const configured = await fetch(base + "/configured/sample.txt");
+        assert.equal(configured.status, 200);
+        assert.equal(await configured.text(), "shared content");
     } finally {
         await stopServer(child);
     }
@@ -165,15 +171,29 @@ test("server preserves explicit sources and uses the deployed resources in Produ
     }
 });
 
-test("server rejects declarative middleware before listening", () => {
-    const config = writeConfig("pending-middleware.jsonc", {
+test("server rejects invalid declarative middleware before listening", () => {
+    const config = writeConfig("invalid-middleware.jsonc", {
         app: { module: "module:x-demo:0.9.0" },
         middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: "private-options-marker" } }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /Declarative middleware registration is not implemented yet/);
+    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware must be a public, concrete class/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
+});
+
+test("server redacts errors during declarative middleware activation", () => {
+    const config = writeConfig("invalid-middleware-options.jsonc", {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: [{
+            implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+            options: { filesystemUrl: "private-provider-marker:", urlPath: "/share" }
+        }]
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-provider-marker|Now listening on:/);
 });
 
 test("server redacts filesystem provider errors during startup", () => {

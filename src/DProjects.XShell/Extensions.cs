@@ -55,14 +55,18 @@ namespace DProjects.XShell {
 
 
         // methods
-        public static void UseXShell(this WebApplication app, Configuration config) {
+        public static void UseXShell(this WebApplication app, Configuration config) => UseXShell(app, config, null);
+
+        internal static void UseXShell(this WebApplication app, Configuration config, MiddlewareRegistration[]? middlewares) {
 
             // validate static host configuration before resolving resources or registering middleware
             ArgumentNullException.ThrowIfNull(app);
             ArgumentNullException.ThrowIfNull(config);
             ValidateConfiguration(config);
-            if (config.Middlewares is not { Length: 0 }) {
-                throw new ServerConfigurationException("Declarative middleware registration is not implemented yet. Omit middlewares or use an empty array.");
+            // Add configured middleware before the resource routes and SPA fallback.
+            var configured = middlewares ?? MiddlewareRegistration.Prepare(config.Middlewares);
+            for (var index = 0; index < configured.Length; index++) {
+                configured[index].Register(app, index);
             }
 
             // config webapplication
@@ -169,13 +173,16 @@ namespace DProjects.XShell {
         }
 
         // private methods
-        private static void UsePrivateMiddleware<T>(WebApplication app, object options, string error) {
+        private static void UsePrivateMiddleware<T>(WebApplication app, object options, string error) =>
+            UsePrivateMiddleware(app, typeof(T), error, options);
+
+        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type implementation, string error, params object[] arguments) {
             // Sanitize initialization failures before ASP.NET logs them. Provider errors can contain credentials.
-            var branch = ((IApplicationBuilder)app).New();
-            branch.UseMiddleware<T>(options);
             app.Use(next => {
-                branch.Run(next);
                 try {
+                    var branch = app.New();
+                    branch.UseMiddleware(implementation, arguments);
+                    branch.Run(next);
                     return branch.Build();
                 } catch (Exception exception) when (exception is not OperationCanceledException) {
                     throw new ServerConfigurationException(error);

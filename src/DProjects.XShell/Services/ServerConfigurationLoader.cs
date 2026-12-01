@@ -58,20 +58,28 @@ namespace DProjects.XShell.Services {
                     throw new ServerConfigurationException("app is required and must be an object containing module.");
                 }
 
-                // Deserialize only data and report property locations without including the input values.
-                Extensions.Configuration config;
-                try {
-                    config = root.Deserialize<Extensions.Configuration>(SerializerOptions)!;
-                } catch (EnvironmentReferenceException exception) {
-                    throw new ServerConfigurationException($"{exception.Path}: {exception.Detail}");
-                } catch (JsonException exception) {
-                    throw new ServerConfigurationException($"Unknown property or invalid value at {exception.Path ?? "$"}. Check the property name and value.");
-                }
+                var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
                 return Normalize(config, root, Path.GetDirectoryName(path)!);
             }
         }
 
+        internal static object Deserialize(JsonElement json, Type type, string? field = null) {
+            // Share binding rules and report property locations without including input values.
+            try {
+                return json.Deserialize(type, SerializerOptions)!;
+            } catch (EnvironmentReferenceException exception) {
+                throw new ServerConfigurationException($"{GetPropertyPath(exception, field)}: {exception.Detail}");
+            } catch (JsonException exception) {
+                throw new ServerConfigurationException($"Unknown property or invalid value at {GetPropertyPath(exception, field)}. Check the property name and value.");
+            }
+        }
+
         // methods (private)
+        private static string GetPropertyPath(JsonException exception, string? field) {
+            var path = exception.Path;
+            return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
+        }
+
         private static Extensions.Configuration Normalize(Extensions.Configuration config, JsonElement root, string directory) {
             // Match the root reference and source URL conventions used by browser bootstrap.
             var app = config.App;
@@ -131,8 +139,9 @@ namespace DProjects.XShell.Services {
         private static bool HasProperty(JsonElement section, string name) =>
             section.ValueKind == JsonValueKind.Object && section.TryGetProperty(name, out _);
 
-        private static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
+        internal static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
             // Validate declarations while leaving implementation-specific options opaque.
+            if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
             for (var index = 0; index < middlewares.Length; index++) {
                 var middleware = middlewares[index];
                 if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
