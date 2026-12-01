@@ -33,7 +33,6 @@ namespace DProjects.XShell.Test {
         private static Extensions.Configuration CreateValidConfiguration(Dictionary<string, string> overrides) {
             return new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
-                Temp = new Extensions.TempConfig { Path = Path.GetTempPath() },
                 Overrides = overrides
             };
         }

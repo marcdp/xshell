@@ -16,7 +16,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains(GetRequiredFullName(typeof(Extensions)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.Configuration)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.AppConfig)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Extensions.TempConfig)), exportedNames);
+            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.SharesConfig)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.ServerConfig)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Server)), exportedNames);
@@ -32,7 +32,6 @@ namespace DProjects.XShell.Test {
                 "DProjects.XShell.Services.BoostrapFilesBuilder",
                 "DProjects.XShell.Services.BoostrapFilesBuilder",
                 "DProjects.XShell.Middlewares.ResourcesMiddleware",
-                "DProjects.XShell.Middlewares.TempMiddleware",
                 "DProjects.XShell.Services.FilesIndexer",
                 "DProjects.XShell.Services.ModuleFileCompiler",
                 "DProjects.XShell.Services.ModuleFileCompilerContext",

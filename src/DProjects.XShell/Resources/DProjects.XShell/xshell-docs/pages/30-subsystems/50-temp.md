@@ -56,7 +56,8 @@ Progress receives `{ name, loaded, total, percent }` only for length-computable 
 reports independently. There is no cancellation argument.
 
 `getAbsoluteUrl(resource)` replaces leading `temp:/` with `xshell.services.temp.options.url`, preserving path/query. It performs string conversion
-rather than validation or Resolver/Loader processing; call it only on a successful identifier. The host supplies this URL from `Temp.BasePath`.
+rather than validation or Resolver/Loader processing; call it only on a successful identifier. Configure the HTTP endpoint explicitly with
+the `services.temp.options.url` host override when using the optional [Temp middleware](../10-architecture/40-hosting.md#temporary-storage).
 
 ## HTTP contract
 
@@ -69,7 +70,7 @@ temp:/<guid-N>/<escaped-file-name>?size=<bytes>&type=<extension-mime-type>&hash=
 
 `size` is stored length, `type` is inferred from the filename extension, `hash` covers stored bytes, and `expiration` is a UTC Unix timestamp.
 
-GET uses `Temp.BasePath/<guid>/<escaped-file-name>`; metadata query parameters are not checked.
+GET uses the middleware's `basePath/<guid>/<escaped-file-name>`; metadata query parameters are not checked.
 The middleware validates the GUID, normalizes filenames to their basename, rejects empty/`.`/`..` names, and checks containment inside the root.
 It streams the stored file with content length and extension-based content type, falling back to `application/octet-stream`.
 Only `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `text/plain`, and `application/pdf` are served with
@@ -84,10 +85,10 @@ Unsupported methods, including HEAD/DELETE, and POST to child paths return **405
 
 | Host setting | Default |
 | --- | --- |
-| `Temp.Path` | `""` |
-| `Temp.BasePath` | `/temp` |
-| `Temp.ExpirationTime` | One hour |
-| `Temp.FileSizeLimit` | `104857600` bytes (100 MiB) |
+| `path` | Required physical storage directory |
+| `basePath` | `/temp` |
+| `expirationTime` | One hour |
+| `fileSizeLimit` | `104857600` bytes (100 MiB) |
 
 The storage root is created on middleware construction. Cleanup first runs after five minutes and then every five minutes.
 It deletes GUID directories whose creation time plus retention has passed; errors are swallowed.

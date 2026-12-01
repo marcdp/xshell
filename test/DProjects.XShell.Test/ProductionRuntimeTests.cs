@@ -56,7 +56,7 @@ namespace DProjects.XShell.Test {
                                 Params = new Dictionary<string, string> { ["integration"] = "packed + static" }
                             },
                             Server = new Extensions.ServerConfig { ContentSecurityPolicy = csp },
-                            Temp = new Extensions.TempConfig { BasePath = basePath + "/temp" }
+                            Overrides = new Dictionary<string, string> { ["services.temp.options.url"] = basePath + "/temp" }
                         };
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);

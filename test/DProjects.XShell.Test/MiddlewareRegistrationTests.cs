@@ -11,7 +11,7 @@ namespace DProjects.XShell.Test {
     public sealed class MiddlewareRegistrationTests {
 
         [Theory]
-        [InlineData("DProjects.XShell.Middlewares.TempMiddleware", "public, concrete class")]
+        [InlineData("DProjects.XShell.Middlewares.ResourcesMiddleware", "public, concrete class")]
         [InlineData("DProjects.XShell.UnknownMiddleware", "could not be resolved")]
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
         public void Prepare_ResolvesUnqualifiedNamesOnlyWithinXShell(string reference, string message) {
@@ -75,9 +75,8 @@ namespace DProjects.XShell.Test {
             // Use the real hosting pipeline and exercise both constructor and request-scoped DI.
             var variable = "XSHELL_MIDDLEWARE_TEST_" + Guid.NewGuid().ToString("N");
             Environment.SetEnvironmentVariable(variable, "first");
-            var workspace = Directory.CreateTempSubdirectory("xshell-middleware-");
             try {
-                var config = Configuration(workspace.FullName, [
+                var config = Configuration([
                     Declaration(typeof(NoOptionsMiddleware)),
                     Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{variable}}}","path":"/handled"}"""),
                     Declaration(typeof(ExampleMiddleware)),
@@ -108,7 +107,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(3, options.Distinct().Count());
             } finally {
                 Environment.SetEnvironmentVariable(variable, null);
-                workspace.Delete(recursive: true);
             }
         }
 
@@ -120,7 +118,7 @@ namespace DProjects.XShell.Test {
             if (registerInvocationDependency) builder.Services.AddScoped<RequestDependency>();
             await using var app = builder.Build();
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(async () => {
-                app.UseXShell(Configuration(Path.GetTempPath(), [Declaration(typeof(ExampleMiddleware))]));
+                app.UseXShell(Configuration([Declaration(typeof(ExampleMiddleware))]));
                 await app.StartAsync(TestContext.Current.CancellationToken);
             });
 
@@ -135,9 +133,8 @@ namespace DProjects.XShell.Test {
             builder.WebHost.UseTestServer();
             return builder;
         }
-        private static Extensions.Configuration Configuration(string tempPath, Extensions.MiddlewareConfig[] declarations) => new() {
+        private static Extensions.Configuration Configuration(Extensions.MiddlewareConfig[] declarations) => new() {
             App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
-            Temp = new Extensions.TempConfig { Path = tempPath },
             Middlewares = declarations
         };
         private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null) {

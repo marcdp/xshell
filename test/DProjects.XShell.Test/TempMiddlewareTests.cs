@@ -231,7 +231,48 @@ namespace DProjects.XShell.Test {
         public void InvalidRequestRoot_IsRejected(string requestPath) {
             using var workspace = new TemporaryDirectory();
 
-            Assert.Throws<ArgumentException>(() => new TempMiddleware(_ => Task.CompletedTask, new Extensions.TempConfig { Path = workspace.Root, BasePath = requestPath }));
+            Assert.Throws<ArgumentException>(() => new TempMiddleware(_ => Task.CompletedTask, new TempMiddleware.Options { Path = workspace.Root, BasePath = requestPath }, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root }));
+        }
+
+        [Fact]
+        public void ProgrammaticHosting_ResolvesRelativePathAgainstContentRootAndExpiresUploads() {
+            using var workspace = new TemporaryDirectory();
+            var options = new TempMiddleware.Options { Path = "./uploads" };
+            using var middleware = new TempMiddleware(_ => Task.CompletedTask, options,
+                new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root });
+            var root = Path.Combine(workspace.Root, "uploads");
+            var upload = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
+            var other = Directory.CreateDirectory(Path.Combine(root, "unrelated"));
+
+            Assert.Equal(104857600, options.FileSizeLimit);
+            Assert.Equal(TimeSpan.FromHours(1), options.ExpirationTime);
+            middleware.RemoveExpiredFiles(upload.CreationTimeUtc.AddMinutes(59));
+            Assert.True(Directory.Exists(upload.FullName));
+            middleware.RemoveExpiredFiles(upload.CreationTimeUtc.AddMinutes(61));
+            Assert.False(Directory.Exists(upload.FullName));
+            Assert.True(Directory.Exists(other.FullName));
+        }
+
+        [Theory]
+        [InlineData("", 1, 1)]
+        [InlineData("https://example.test/data", 1, 1)]
+        [InlineData("valid", 0, 1)]
+        [InlineData("valid", 1, 0)]
+        public void InvalidStorageOptions_AreRejected(string path, int expirationHours, long sizeLimit) {
+            using var workspace = new TemporaryDirectory();
+            var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root };
+            Assert.ThrowsAny<ArgumentException>(() => new TempMiddleware(_ => Task.CompletedTask,
+                new TempMiddleware.Options { Path = path, ExpirationTime = TimeSpan.FromHours(expirationHours), FileSizeLimit = sizeLimit }, environment));
+        }
+
+        [Fact]
+        public void FileInPlaceOfStorageDirectory_IsRejected() {
+            using var workspace = new TemporaryDirectory();
+            Directory.CreateDirectory(workspace.Root);
+            var path = Path.Combine(workspace.Root, "file");
+            File.WriteAllText(path, "");
+            var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root };
+            Assert.ThrowsAny<IOException>(() => new TempMiddleware(_ => Task.CompletedTask, new TempMiddleware.Options { Path = path }, environment));
         }
 
         // inner classes
@@ -259,7 +300,7 @@ namespace DProjects.XShell.Test {
                     context.Response.StatusCode = StatusCodes.Status204NoContent;
                     return Task.CompletedTask;
                 };
-                mMiddleware = new TempMiddleware(next, new Extensions.TempConfig { Path = Root, BasePath = requestPath, ExpirationTime = Expiration });
+                mMiddleware = new TempMiddleware(next, new TempMiddleware.Options { Path = Root, BasePath = requestPath }, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = Root });
             }
 
             // methods

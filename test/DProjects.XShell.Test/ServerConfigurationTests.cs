@@ -16,7 +16,6 @@ namespace DProjects.XShell.Test {
                         "params": { "tenant": "North", "mode": "a=b", }, "sources": ["./catalog/index.json", "https://example.test/index.json"],
                     },
                     "server": { "environment": "Custom", "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"] },
-                    "temp": { "path": "./storage/uploads", "basePath": "/uploads", "expirationTime": "1.02:03:04.5", "fileSizeLimit": 42 },
                     "shares": { "basePath": "/shares", "shares": [
                         { "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "urlPath": "/demo/documents",
                           "mode": "readWrite", "authorizationPolicy": "Docs", "allowAnonymous": true,
@@ -38,10 +37,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Custom", config.Server.Environment);
             Assert.Equal("default-src 'none'", config.Server.ContentSecurityPolicy);
             Assert.Equal(["/external/"], config.Server.UnhandledPrefixes);
-            Assert.Equal(Path.Combine(file.Directory, "storage", "uploads"), config.Temp.Path);
-            Assert.Equal("/uploads", config.Temp.BasePath);
-            Assert.Equal(TimeSpan.FromDays(1) + new TimeSpan(0, 2, 3, 4, 500), config.Temp.ExpirationTime);
-            Assert.Equal(42, config.Temp.FileSizeLimit);
             Assert.Equal("/shares", config.Shares.BasePath);
             var share = Assert.Single(config.Shares.Shares);
             Assert.Equal("file:///data/documents", share.FilesystemUrl);
@@ -70,10 +65,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal([basePath + "/_resources/DProjects.XShell/index.json"], config.App.Sources);
             Assert.Empty(config.App.Params);
             Assert.Empty(config.App.Description);
-            Assert.Equal(Path.Combine(Path.GetTempPath(), "module-x-demo-latest", "temp"), config.Temp.Path);
-            Assert.Equal(basePath + "/temp", config.Temp.BasePath);
-            Assert.Equal(TimeSpan.FromHours(1), config.Temp.ExpirationTime);
-            Assert.Equal(100 * 1024 * 1024, config.Temp.FileSizeLimit);
             Assert.Equal(basePath + "/shares", config.Shares.BasePath);
             Assert.Empty(config.Shares.Shares);
             Assert.Null(config.Server.Environment);
@@ -113,12 +104,12 @@ namespace DProjects.XShell.Test {
         public async Task LoadAsync_IdentifiesMissingEnvironmentVariableAndField() {
             var name = "XSHELL_TEST_MISSING_" + Guid.NewGuid().ToString("N");
             using var file = new ConfigFile($$"""
-                { "app": { "module": "module:x-demo:0.9.0" }, "temp": { "path": "${env:{{name}}}" } }
+                { "app": { "module": "${env:{{name}}}" } }
                 """);
 
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
 
-            Assert.Contains("$.temp.path", exception.Message);
+            Assert.Contains("$.app.module", exception.Message);
             Assert.Contains(name, exception.Message);
         }
 
@@ -127,16 +118,13 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{},\"app\":{}}", "duplicate property")]
         [InlineData("[]", "JSON object")]
         [InlineData("{}", "app is required")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{}}", "$.temp")]
         [InlineData("{\"$schema\":\"sensitive\",\"app\":{\"module\":\"module:x-demo:0.9.0\"}}", "$.$schema")]
         [InlineData("{\"app\":{}}", "app.module")]
         [InlineData("{\"app\":{\"module\":\"https://sensitive\"}}", "app.module")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"typo\":\"sensitive\"}}", "$.app.typo")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"basePath\":\"/demo/\"}}", "app.basePath")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"sources\":[\"file:///sensitive/index.json\"]}}", "app.sources[0]")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"fileSizeLimit\":0}}", "FileSizeLimit")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"expirationTime\":\"sensitive\"}}", "$.temp.expirationTime")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"path\":\"https://sensitive\"}}", "temp.path")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"path\":\"\u0024{env:invalid-name}\"}}", "Use ${env:NAME}")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{}]}}", "shares.shares[0].filesystemUrl")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{\"filesystemUrl\":\"mem:\",\"mode\":1}]}}", "$.shares.shares[0].mode")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
@@ -203,7 +191,7 @@ namespace DProjects.XShell.Test {
                 mPath = Path.Combine(Directory, "server.jsonc");
                 File.WriteAllText(mPath, content);
             }
-            public Task<Extensions.Configuration> LoadAsync() => ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken);
+            public async Task<Extensions.Configuration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
             public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
         }
     }

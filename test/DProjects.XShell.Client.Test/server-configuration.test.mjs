@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -31,9 +31,9 @@ function writeConfig(filename, config) {
     return path;
 }
 
-function startServer(path) {
+function startServer(path, environment = env) {
     return new Promise((resolve, reject) => {
-        const child = spawn("dotnet", [assemblyPath, "server", "--config", path], { env, windowsHide: true });
+        const child = spawn("dotnet", [assemblyPath, "server", "--config", path], { env: environment, windowsHide: true });
         let output = "";
         const timeout = setTimeout(() => {
             child.kill();
@@ -99,15 +99,20 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
     const config = writeConfig("private-host.jsonc", {
         app: { module: "module:x-demo:0.9.0", basePath: "/demo", description: "Hosted demo", params: { tenant: "north" } },
         server: { environment: "Development", contentSecurityPolicy: "default-src 'self'", unhandledPrefixes: ["/private-api", "/_"] },
-        temp: { path: "./private-storage-location", fileSizeLimit: 100 },
         shares: { shares: [{ urlPath: "/demo/shares/sample", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }] },
-        overrides: { "services.navigation.options.mode": "hash" },
+        overrides: { "services.navigation.options.mode": "hash", "services.temp.options.url": "/demo/temp" },
         middlewares: [{
+            implementation: "DProjects.XShell.Middlewares.TempMiddleware",
+            options: { path: "./private-storage-location", basePath: "/demo/temp", fileSizeLimit: 100 }
+        }, {
+            implementation: "DProjects.XShell.Middlewares.TempMiddleware",
+            options: { path: "${env:XSHELL_TEST_SECOND_TEMP}/second", basePath: "/demo/other-temp" }
+        }, {
             implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
             options: { urlPath: "/demo/configured", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }
         }]
     });
-    const { child, url } = await startServer(config);
+    const { child, url } = await startServer(config, { ...env, XSHELL_TEST_SECOND_TEMP: directory });
     try {
         const base = url + "/demo";
         const redirect = await fetch(base, { redirect: "manual" });
@@ -123,6 +128,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.match(html, /name="xshell:app.source" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="hash"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="\/demo\/temp"/);
+        assert.doesNotMatch(html, /\/demo\/other-temp/);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
 
@@ -141,6 +147,15 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.equal(uploaded.status, 201);
         const temp = new URL(await uploaded.text());
         assert.equal(await (await fetch(base + "/temp" + temp.pathname)).text(), "temporary content");
+        assert.equal(readFileSync(join(directory, "private-storage-location", temp.pathname.slice(1)), "utf8"), "temporary content");
+        assert.equal((await fetch(base + "/other-temp" + temp.pathname)).status, 404);
+        const second = await fetch(base + "/other-temp", { method: "POST", body: payload });
+        assert.equal(second.status, 201);
+        const secondPath = new URL(await second.text()).pathname;
+        assert.equal(readFileSync(join(directory, "second", secondPath.slice(1)), "utf8"), "temporary content");
+        const large = new FormData();
+        large.set("file", new Blob([new Uint8Array(101)]), "large.bin");
+        assert.equal((await fetch(base + "/temp", { method: "POST", body: large })).status, 413);
         const shared = await fetch(base + "/shares/sample/sample.txt");
         assert.equal(shared.status, 200);
         assert.equal(await shared.text(), "shared content");
@@ -155,8 +170,6 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
 test("server preserves explicit sources and uses the deployed resources in Production", async () => {
     const config = writeConfig("production.jsonc", {
         app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json", "https://example.test/other/index.json"] },
-        temp: { path: "./production-temp" },
-        overrides: { "services.temp.options.url": "/uploads" }
     });
     const { child, url } = await startServer(config);
     try {
@@ -164,7 +177,8 @@ test("server preserves explicit sources and uses the deployed resources in Produ
         assert.match(html, /name="xshell:app.environment" content="Production"/);
         assert.match(html, /name="xshell:app.source" content="\/repository\/index.json"/);
         assert.match(html, /name="xshell:app.source" content="https:\/\/example.test\/other\/index.json"/);
-        assert.match(html, /name="xshell:services.temp.options.url" content="\/uploads"/);
+        assert.doesNotMatch(html, /xshell:services.temp.options.url/);
+        assert.equal((await fetch(url + "/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/_resources/DProjects.XShell/xshell/xshell.js")).status, 200);
     } finally {
         await stopServer(child);
@@ -174,11 +188,11 @@ test("server preserves explicit sources and uses the deployed resources in Produ
 test("server rejects invalid declarative middleware before listening", () => {
     const config = writeConfig("invalid-middleware.jsonc", {
         app: { module: "module:x-demo:0.9.0" },
-        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: "private-options-marker" } }]
+        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: "private-options-marker", basePath: "/" } }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware must be a public, concrete class/);
+    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
@@ -194,6 +208,31 @@ test("server redacts errors during declarative middleware activation", () => {
     assert.equal(result.status, 126, result.error ?? result.stderr);
     assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-provider-marker|Now listening on:/);
+});
+
+test("server refuses Temp storage that contains the selected private configuration", () => {
+    const storage = join(directory, "private-config-location");
+    const uploadDirectory = join(storage, "0898cb9771744ff4852d6c8528deea420");
+    mkdirSync(uploadDirectory, { recursive: true });
+    const config = writeConfig(join("private-config-location", "0898cb9771744ff4852d6c8528deea420", "server.jsonc"), {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: ".." } }]
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-config-location|Now listening on:/);
+});
+
+test("server rejects unknown Temp options without echoing their values", () => {
+    const config = writeConfig("unknown-temp-option.jsonc", {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: "./data", typo: "private-options-marker" } }]
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /middlewares\[0\]\.options\.typo/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
 test("server redacts filesystem provider errors during startup", () => {

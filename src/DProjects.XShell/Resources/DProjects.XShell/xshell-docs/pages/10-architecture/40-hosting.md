@@ -1,6 +1,6 @@
 # ASP.NET Hosting
 
-`app.UseXShell(configuration)` installs development resources, Temp and share middleware, generated startup files, and the SPA fallback.
+`app.UseXShell(configuration)` installs configured middleware, development resources, share middleware, generated startup files, and the SPA fallback.
 
 ```csharp
 using DProjects.XShell;
@@ -13,12 +13,13 @@ app.UseXShell(new Extensions.Configuration {
         Module = "module:x-demo:latest",
         Sources = ["/prefix/_resources/DProjects.XShell/index.json"]
     },
-    Temp = new Extensions.TempConfig {
-        Path = Path.Combine(Path.GetTempPath(), "DProjects.XShell", "temp"),
-        BasePath = "/prefix/temp"
-    },
+    Middlewares = [new Extensions.MiddlewareConfig {
+        Implementation = "DProjects.XShell.Middlewares.TempMiddleware",
+        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { path = "./temp", basePath = "/prefix/temp" })
+    }],
     Overrides = new Dictionary<string, string> {
-        ["services.navigation.options.mode"] = "hash"
+        ["services.navigation.options.mode"] = "hash",
+        ["services.temp.options.url"] = "/prefix/temp"
     }
 });
 app.Run();
@@ -53,8 +54,7 @@ The generated HTML uses these current interfaces:
 There is one `xshell:app.source` element per configured source. The current host does not use `xshell:source`,
 `xshell:app.configPath`, or `xshell:xshell.environment`.
 
-`BootstrapFilesBuilder` generates `xshell:services.temp.options.url` automatically from `Temp.BasePath`. It then adds entries from
-`Configuration.Overrides`, so an explicit `services.temp.options.url` value replaces the automatic one. Every override becomes a
+`BootstrapFilesBuilder` emits the entries in `Configuration.Overrides`. Every override becomes a
 `<meta name="xshell:<path>" content="<value>">` element; its dotted path is relative to `config.xshell`.
 
 `index.js` owns the complete startup pipeline. It resolves the root and dependencies, downloads manifests, merges effective configuration,
@@ -152,7 +152,6 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
         "sources": [],
     },
     "server": { "environment": "Development" },
-    "temp": { "path": "./temp" },
     "shares": { "shares": [] },
     "middlewares": [],
     "overrides": { "services.navigation.options.mode": "hash" },
@@ -163,7 +162,6 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
 | --- | --- |
 | `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. An empty or omitted `sources` list uses `<app.basePath>/_resources/DProjects.XShell/index.json`, the repository catalog generated in Development. Specify the production catalog when deploying with packaged resources. |
 | `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
-| `temp` | `path` defaults to the module's subdirectory in the system temp directory. `basePath` defaults to `<app.basePath>/temp`, `expirationTime` to `"01:00:00"`, and `fileSizeLimit` to `104857600` bytes. |
 | `shares` | `basePath` defaults to `<app.basePath>/shares` and `shares` defaults to an empty array. Each share uses its own full `urlPath`. |
 | `middlewares` | Ordered middleware declarations. The array defaults to empty. |
 | `overrides` | An optional string map of client configuration overrides. |
@@ -172,7 +170,7 @@ Share objects require `filesystemUrl` and accept `filesystemPath` (defaults to `
 `mode` (`readOnly`, `readWrite`, or `writeOnly`, default `readOnly`), `authorizationPolicy` (default empty), `allowAnonymous` (default `false`),
 `allowIfNotModifiedHeader` (default `true`), and `allowDefaultDocument` (default `false`).
 
-JSONC supports comments and trailing commas. Relative `temp.path` values resolve beside the configuration file. Repository URLs, request paths
+JSONC supports comments and trailing commas. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
 the variable is missing. References are expanded once as text after JSON parsing. Numbers, booleans, share modes and Temp durations use their
 literal configuration types.
@@ -200,8 +198,7 @@ can handle a request or call the next delegate using the native ASP.NET Core pip
 ```
 
 Use the full type name for a middleware type in the XShell assembly, or a .NET assembly-qualified type name for trusted assemblies available
-to the host. Resolution uses assembly names through the runtime loader. The built-in Temp and resource middleware remain internal and continue
-to use their existing registrations.
+to the host. Resolution uses assembly names through the runtime loader. The resource middleware continues to use its existing internal registration.
 
 A configurable implementation is a public, concrete class with a single public constructor taking a `RequestDelegate` and exactly one public
 nested `Options` class parameter when that convention is used. It exposes one public `Invoke` or `InvokeAsync` method returning `Task` and taking
@@ -214,6 +211,27 @@ values and resolve physical paths according to their own rules. Middleware witho
 
 Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
 the failing declaration by array index and report the property when available. Bound options remain private to the host.
+
+## Temporary storage
+
+Temporary storage is optional. Move any root-level `temp` settings into a `DProjects.XShell.Middlewares.TempMiddleware` declaration.
+For an application hosted at `/demo`, configure its full HTTP endpoint and the client override explicitly.
+
+```jsonc
+"middlewares": [
+    {
+        "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
+        "options": { "path": "./temp", "basePath": "/demo/temp" }
+    }
+],
+"overrides": { "services.temp.options.url": "/demo/temp" }
+```
+
+`path` is a required writable physical directory. Relative paths resolve against the configuration file's directory through the
+DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
+`basePath` defaults to `/temp`, independent of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
+`fileSizeLimit` to `104857600` bytes. Both limits must be positive. Use distinct paths and HTTP endpoints for independent registrations.
+The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
 
 ## Configuration overrides
 

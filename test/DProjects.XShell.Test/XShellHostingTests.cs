@@ -203,7 +203,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task TempRequest_IsHandledBeforeAppBaseRedirect() {
-            await using var host = await HostingApplication.StartAsync();
+            await using var host = await HostingApplication.StartAsync(enableTemp: true);
 
             using var response = await host.Client.GetAsync("/temp/missing", TestContext.Current.CancellationToken);
 
@@ -340,7 +340,7 @@ namespace DProjects.XShell.Test {
 
             // methods
             public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? sources = null,
-                Action<WebApplication>? configureEndpoints = null) {
+                Action<WebApplication>? configureEndpoints = null, bool enableTemp = false) {
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
                 builder.WebHost.UseTestServer();
@@ -359,12 +359,10 @@ namespace DProjects.XShell.Test {
                             Environment = "Development",
                             UnhandledPrefixes = unhandledPrefixes ?? new Extensions.ServerConfig().UnhandledPrefixes
                         },
-                        Temp = new Extensions.TempConfig {
-                            Path = tempPath,
-                            BasePath = "/temp",
-                            ExpirationTime = TimeSpan.FromMinutes(30),
-                            FileSizeLimit = 10 * 1024 * 1024
-                        },
+                        Middlewares = enableTemp ? [new Extensions.MiddlewareConfig {
+                            Implementation = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
+                            Options = JsonSerializer.SerializeToElement(new { path = tempPath })
+                        }] : [],
                     });
                     await app.StartAsync(TestContext.Current.CancellationToken);
                     return new HostingApplication(app, tempPath);

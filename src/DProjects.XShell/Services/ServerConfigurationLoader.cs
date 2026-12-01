@@ -21,17 +21,18 @@ namespace DProjects.XShell.Services {
         };
 
         // methods
-        internal static async Task<Extensions.Configuration> LoadAsync(string path, CancellationToken cancellationToken = default) {
+        internal static async Task<(Extensions.Configuration Configuration, ServerConfigurationContext Context)> LoadAsync(string path, CancellationToken cancellationToken = default) {
             if (string.IsNullOrWhiteSpace(path) || path.StartsWith('-')) {
                 throw new ServerConfigurationException("--config requires a filesystem path.");
             }
 
             // Read only the explicitly selected file and keep its location out of error output.
             string text;
+            string resolvedPath;
             try {
                 if (NonFilePath(path)) throw new ArgumentException();
                 path = Path.GetFullPath(path);
-                EnsurePrivate(path);
+                resolvedPath = EnsurePrivate(path);
                 text = await File.ReadAllTextAsync(path, cancellationToken);
             } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
                 throw new ServerConfigurationException("The file specified by --config does not exist.");
@@ -59,7 +60,7 @@ namespace DProjects.XShell.Services {
                 }
 
                 var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
-                return Normalize(config, root, Path.GetDirectoryName(path)!);
+                return (Normalize(config, root), new ServerConfigurationContext(path, resolvedPath));
             }
         }
 
@@ -80,7 +81,7 @@ namespace DProjects.XShell.Services {
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
 
-        private static Extensions.Configuration Normalize(Extensions.Configuration config, JsonElement root, string directory) {
+        private static Extensions.Configuration Normalize(Extensions.Configuration config, JsonElement root) {
             // Match the root reference and source URL conventions used by browser bootstrap.
             var app = config.App;
             if (!ModuleReference().IsMatch(app.Module)) {
@@ -100,19 +101,10 @@ namespace DProjects.XShell.Services {
                 }
             }
 
-            // Derive omitted Temp and share defaults from the selected root module and application base.
-            root.TryGetProperty("temp", out var temp);
+            // Derive the omitted shares base path from the application base.
             root.TryGetProperty("shares", out var shares);
-            var tempPath = HasProperty(temp, "path") ? ResolveTempPath(config.Temp.Path, directory) :
-                Path.Combine(Path.GetTempPath(), app.Module.Replace(':', '-').Replace('*', '-'), "temp");
             var result = new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = app.Module, BasePath = app.BasePath, Description = app.Description, Params = app.Params, Sources = sources },
-                Temp = new Extensions.TempConfig {
-                    Path = tempPath,
-                    BasePath = HasProperty(temp, "basePath") ? config.Temp.BasePath : app.BasePath + "/temp",
-                    ExpirationTime = config.Temp.ExpirationTime,
-                    FileSizeLimit = config.Temp.FileSizeLimit
-                },
                 Shares = new Extensions.SharesConfig {
                     BasePath = HasProperty(shares, "basePath") ? config.Shares.BasePath : app.BasePath + "/shares", Shares = config.Shares.Shares
                 },
@@ -154,20 +146,6 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        private static string ResolveTempPath(string path, string directory) {
-            // Only Temp storage uses a native path. Share URLs and virtual paths are passed to their providers as authored.
-            try {
-                if (string.IsNullOrWhiteSpace(path) || NonFilePath(path) || path.Contains("://", StringComparison.Ordinal)) {
-                    throw new ArgumentException();
-                }
-                var absolute = Path.GetFullPath(path, directory);
-                if (absolute[Path.GetPathRoot(absolute)!.Length..].Split(Path.DirectorySeparatorChar)
-                    .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException();
-                return absolute;
-            } catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException) {
-                throw new ServerConfigurationException("temp.path must be a valid physical filesystem path.");
-            }
-        }
         private static void ValidateShares(Extensions.SharesConfig config) {
             if (!Extensions.IsRequestBasePath(config.BasePath, false)) {
                 throw new ServerConfigurationException("shares.basePath must be a rooted HTTP path without a trailing slash.");
@@ -192,22 +170,17 @@ namespace DProjects.XShell.Services {
                 throw new ServerConfigurationException($"{field} must be a rooted path without empty, '.' or '..' segments.");
             }
         }
-        private static void EnsurePrivate(string path) {
+        private static string EnsurePrivate(string path) {
             // Reject both paths under a public tree and links that point into one.
-            var resolved = ResolveLinks(new FileInfo(path));
+            var resolved = ServerConfigurationContext.ResolveLinks(new FileInfo(path));
             foreach (var development in new[] { true, false }) {
                 var root = Extensions.GetResourcePath(development);
-                var realRoot = ResolveLinks(new DirectoryInfo(root));
+                var realRoot = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(root));
                 if (IsInside(path, root) || IsInside(resolved, realRoot)) {
                     throw new ServerConfigurationException("Place the server configuration outside the public XShell Resources directory.");
                 }
             }
-        }
-        private static string ResolveLinks(FileSystemInfo item) {
-            var parent = item is DirectoryInfo directory ? directory.Parent : ((FileInfo)item).Directory;
-            if (parent == null) return item.FullName;
-            if (item.Exists && item.LinkTarget != null && item.ResolveLinkTarget(true) is FileSystemInfo target) return ResolveLinks(target);
-            return Path.Combine(ResolveLinks(parent), item.Name);
+            return resolved;
         }
         private static bool IsInside(string path, string root) {
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

@@ -22,11 +22,12 @@ namespace DProjects.XShell.Commands {
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
             try {
                 // validate the private configuration before creating the web host
-                var config = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
+                var (config, configurationContext) = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
                 var middlewares = MiddlewareRegistration.Prepare(config.Middlewares);
 
                 // register the dependencies used by XShell middleware
                 var builder = WebApplication.CreateBuilder();
+                builder.Services.AddSingleton(configurationContext);
                 builder.Services.AddAuthorization();
                 builder.Services.AddFactoryByUrl<IFilesystem>(options => {
                     options.AddFactoriesFromAssembly<DProjects.Fs.Assembly>();

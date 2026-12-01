@@ -18,7 +18,6 @@ namespace DProjects.XShell {
         // inner class
         public class Configuration {
             public AppConfig App { get; init; } = new AppConfig();
-            public TempConfig Temp { get; init; } = new TempConfig();            
             public ServerConfig Server { get; init; } = new ServerConfig();
             public SharesConfig Shares { get; init; } = new SharesConfig();
             public MiddlewareConfig[] Middlewares { get; init; } = [];
@@ -30,12 +29,6 @@ namespace DProjects.XShell {
             public string Description { get; init; } = "";
             public Dictionary<string, string> Params { get; init; } = new();
             public string[] Sources { get; init; } = new string[] { };            
-        }
-        public class TempConfig {
-            public string Path { get; init; } = "";
-            public string BasePath { get; init; } = "/temp";
-            public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
-            public long FileSizeLimit { get; init; } = 100 * 1024 * 1024; // 100 MB
         }
         public class ServerConfig {
             public string? Environment { get; init; } = null;
@@ -78,9 +71,6 @@ namespace DProjects.XShell {
 
             // /_resources
             app.UseMiddleware<Middlewares.ResourcesMiddleware>(resourcePath, resourceBasePath, isDevelopment);
-
-            // /_temp
-            UsePrivateMiddleware<Middlewares.TempMiddleware>(app, config.Temp, "Could not initialize temp.path. Check that the directory is writable.");
 
             // /_shares
             for (var index = 0; index < config.Shares.Shares.Length; index++) {
@@ -199,7 +189,6 @@ namespace DProjects.XShell {
         }
         internal static void ValidateConfiguration(Configuration config) {
             if (config.App == null) throw new ArgumentNullException(nameof(config.App), "XShell App configuration is required.");
-            if (config.Temp == null) throw new ArgumentNullException(nameof(config.Temp), "XShell Temp configuration is required.");
             if (config.Server == null) throw new ArgumentNullException(nameof(config.Server), "XShell Server configuration is required.");
             if (config.App.Description == null) throw new ArgumentNullException(nameof(config.App.Description), "XShell App.Description must not be null.");
             if (config.App.Params == null) throw new ArgumentNullException(nameof(config.App.Params), "XShell App.Params must not be null.");
@@ -210,22 +199,11 @@ namespace DProjects.XShell {
                 }
             }
 
-            // validate required paths and numeric Temp limits
+            // Validate the required root module reference.
             if (string.IsNullOrWhiteSpace(config.App.Module)) throw new ArgumentException("XShell App.Module must be a non-empty module specification.", nameof(config));
-            if (string.IsNullOrWhiteSpace(config.Temp.Path)) throw new ArgumentException("XShell Temp.Path must be a non-empty physical storage path.", nameof(config));
-            try {
-                Path.GetFullPath(config.Temp.Path);
-            } catch (ArgumentException exception) {
-                throw new ArgumentException("XShell Temp.Path must be a valid physical storage path.", nameof(config), exception);
-            } catch (NotSupportedException exception) {
-                throw new ArgumentException("XShell Temp.Path must be a valid physical storage path.", nameof(config), exception);
-            }
-            if (config.Temp.FileSizeLimit <= 0) throw new ArgumentOutOfRangeException(nameof(config.Temp.FileSizeLimit), "XShell Temp.FileSizeLimit must be greater than zero.");
-            if (config.Temp.ExpirationTime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(config.Temp.ExpirationTime), "XShell Temp.ExpirationTime must be greater than zero.");
 
             // validate independent host request paths without changing their values
             if (!IsRequestBasePath(config.App.BasePath, true)) throw new ArgumentException("XShell App.BasePath must be empty or a rooted request path starting with '/'.", nameof(config));
-            if (!IsRequestBasePath(config.Temp.BasePath, false)) throw new ArgumentException("XShell Temp.BasePath must be a non-empty rooted request path starting with '/'.", nameof(config));
 
             // validate values consumed by generated HTML and SPA fallback
             if (config.Server.UnhandledPrefixes == null) throw new ArgumentNullException(nameof(config.Server.UnhandledPrefixes), "XShell Server.UnhandledPrefixes must not be null.");

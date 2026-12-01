@@ -226,8 +226,7 @@ Override paths have these current restrictions:
 - the final property is assigned directly and may replace or add a property on the resolved object; and
 - overrides do not rerun manifest normalization or resolver-rule generation.
 
-The host always generates `services.temp.options.url` from `Extensions.Configuration.Temp.BasePath`. It adds that default before copying explicit
-`Overrides`, so an explicit entry with the same path takes precedence.
+Set `services.temp.options.url` explicitly in `overrides` when using a hosted Temp endpoint. See [Temporary storage](40-hosting.md#temporary-storage).
 
 ## Generated framework and resolver configuration
 

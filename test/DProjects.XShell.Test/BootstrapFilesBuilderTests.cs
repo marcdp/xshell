@@ -41,16 +41,13 @@ namespace DProjects.XShell.Test {
             Assert.Equal("", GetContentAttribute(GetAppParamsTag(index)));
         }
         [Fact]
-        public void Build_GeneratesTempOverrideAndExplicitValueTakesPrecedence() {
-            var generated = BuildIndex(new Extensions.Configuration {
-                Temp = new Extensions.TempConfig { BasePath = "/generated-temp" }
-            });
+        public void Build_EmitsOnlyExplicitTempOverride() {
+            var generated = BuildIndex(new Extensions.Configuration());
             var explicitValue = BuildIndex(new Extensions.Configuration {
-                Temp = new Extensions.TempConfig { BasePath = "/generated-temp" },
                 Overrides = new Dictionary<string, string> { ["services.temp.options.url"] = "/explicit-temp" }
             });
 
-            Assert.Equal(["/generated-temp"], GetOverrideValues(generated, "services.temp.options.url"));
+            Assert.Empty(GetOverrideValues(generated, "services.temp.options.url"));
             Assert.Equal(["/explicit-temp"], GetOverrideValues(explicitValue, "services.temp.options.url"));
         }
         [Fact]

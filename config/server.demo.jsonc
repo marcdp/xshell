@@ -5,5 +5,14 @@
     },
     "server": {
         "environment": "Development"
+    },
+    "middlewares": [
+        {
+            "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
+            "options": { "path": "../obj/demo-temp" }
+        }
+    ],
+    "overrides": {
+        "services.temp.options.url": "/temp"
     }
 }
