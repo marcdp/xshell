@@ -148,9 +148,9 @@
                     "providers": {}
                 }
             },
-            "menuShortcuts": {
-                "contract": "menu-shortcuts",
-                "implementation": "/services/menu-shortcuts.js",
+            "shortcuts": {
+                "contract": "shortcuts",
+                "implementation": "/services/shortcuts.js",
                 "lifetime": "singleton"
             },
             "tasks":{

@@ -1,0 +1,27 @@
+{
+  "label": "Shortcuts",
+  "description": "Matches keyboard combinations against the active Page, Area menus, and global menus.",
+  "methods": {
+    "register": {
+      "description": "Registers one shortcut or several alternatives for a mounted control. Registering again for the same host replaces its binding.",
+      "parameters": [
+        {
+          "name": "binding",
+          "type": "object",
+          "required": true,
+          "description": "Contains shortcut (string or string array), host (the control element), and activate (a callback returning true when it activates the control). An optional getPage callback returns the owning Page instance. Otherwise Navigation resolves the owner from the host."
+        }
+      ],
+      "returns": { "type": "object", "description": "The registration's normalized keys and a dispose() method that releases it." }
+    },
+    "registerPresenter": {
+      "description": "Associates a mounted menu control with its effective item. Returns a callback that removes the registration.",
+      "parameters": [
+        { "name": "item", "type": "object", "required": true },
+        { "name": "host", "type": "any", "required": true },
+        { "name": "activate", "type": "function", "required": true }
+      ],
+      "returns": { "type": "function" }
+    }
+  }
+}

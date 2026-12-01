@@ -29,7 +29,9 @@ validates every configured contract reference, eagerly loads each configured imp
 finalizes the registry. Configured service instances are not constructed during registration. XShell initializes the [Logger](../30-subsystems/150-logging.md)
 singleton before module controllers run. XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
 selections and expose global menus. It then awaits initialization of the `modules` singleton. Module controllers can register named menu
-sources during initialization. XShell initializes Menus to contextualize the selected definitions, then calls `Areas.init()` to derive each Area's home from its navigation menu. Navigation initializes next, followed by MenuShortcuts. Each service's static
+sources during initialization. XShell initializes Menus to contextualize the selected definitions, then calls `Areas.init()` to derive each Area's
+home from its navigation menu. Navigation initializes next, followed by Shortcuts. Components can register shortcuts before Shortcuts starts
+listening. Each service's static
 `optionsSchema` validates its options before construction. Every declarative registration explicitly declares its `lifetime`.
 
 The `theme` service is the one explicit startup exception. The X module controller declares `theme` as a constructor dependency, so normal service

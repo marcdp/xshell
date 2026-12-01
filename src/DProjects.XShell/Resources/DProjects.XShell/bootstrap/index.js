@@ -907,7 +907,7 @@ async function main() {
             return obj;
         }
         const xshellUrl = getXShellUrl(config);
-        console.log("bootstrap: xshell: import  from ... ", xshellUrl);
+        console.log("bootstrap: xshell: import from ... ", xshellUrl);
         const xshellModule = await import(xshellUrl);
         timings.record("xshell instance imported");
         

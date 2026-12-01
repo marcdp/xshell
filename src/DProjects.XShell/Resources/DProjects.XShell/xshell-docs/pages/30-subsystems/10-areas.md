@@ -179,6 +179,9 @@ resource paths and global definitions support static items only. Area home, alia
 
 ## Keyboard shortcuts
 
+The `shortcuts` singleton resolves shortcuts in three scopes. Global menu shortcuts apply throughout the application. Area menu shortcuts apply to
+the current Area. [Page shortcuts](../20-components/index.md#page-keyboard-shortcuts) belong to individual mounted Pages.
+
 Declare `shortcut` on a root or nested menu item as a string or a non-empty array of strings. Each entry is an independent combination, and the
 menu displays the first entry as its hint. For example, `"shortcut": ["Ctrl+K", "Meta+K"]` gives one item both combinations. Shortcut arrays concatenate under the ordinary manifest merge. An incoming string or array of a different type replaces the previous value.
 
@@ -209,16 +212,23 @@ whitespace around each token. The pressed modifiers must match exactly. `Ctrl` i
 (including `,` and `Plus`), `Space`, `F1` through `F24`, the four `Arrow` keys, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`,
 `Home`, `End`, `PageUp`, and `PageDown`. For example, `Ctrl+Shift+P`, `Alt+F`, `Meta+K`, and `Ctrl+,` each describe one combination.
 
-Global shortcuts are available throughout the application. Area shortcuts are available in the current Area. If several enabled actions claim the
-same normalized combination, XShell disables that binding and logs the conflicting menu items. Other combinations on those items remain active.
-Repeated declarations of the same combination on one item count as one binding. Invalid combinations are ignored with a diagnostic.
-XShell refreshes bindings on Area changes and effective menu updates. Disabled items and their descendants are skipped. The app sidebar hides
-shortcut hints when collapsed, while the bindings remain active.
+XShell checks the focused Page first, then its enclosing Pages up to the foreground navigation root, and then the Area and global menus together.
+When focus is outside the foreground Page tree, Navigation selects the latest dialog, the top stack entry, or the main Page. XShell skips
+disconnected, disabled, and hidden Page controls. If multiple eligible controls on the same Page claim the same combination, XShell logs an
+ambiguity and stops resolving that combination. Different Pages can use the same shortcut independently.
 
-In inputs, textareas, and editable content, XShell accepts printable shortcuts with `Ctrl` or `Meta` and without `Alt`, including `Ctrl+K`.
-Space, navigation and deletion keys, and the usual select, copy, paste, cut, undo, redo, and rich-text editing chords stay with the editor.
-XShell also ignores repeated, composing, AltGraph, and already-canceled key events. Browsers and operating systems may reserve combinations
-before the application receives them.
+If several enabled menu items across the current Area and global menus claim the same normalized combination, XShell disables that binding and
+logs the conflicting items. Other combinations on those items remain active.
+Repeated declarations of the same combination on one item count as one binding. Invalid combinations are ignored with a diagnostic.
+Area changes and effective menu updates refresh menu bindings independently of Page registrations. Disabled menu items and their descendants are
+skipped. A collapsed app sidebar hides shortcut hints while its bindings remain active. Buttons rendered by menu presenters use the menu
+registration and display its hint.
+
+In inputs, textareas, and editable content, XShell accepts registered printable shortcuts with `Ctrl` or `Meta` and without `Alt`. This includes
+`Ctrl+K` for Search, `Ctrl+S` or `Meta+S` for Save, and `Ctrl+P` or `Meta+P` for Print. Space, navigation and deletion keys, and the usual select,
+copy, paste, cut, undo, redo, and rich-text editing chords stay with the editor. XShell ignores repeated, composing, AltGraph, and already-canceled
+key events. A successful activation prevents the browser's default action. Browsers and operating systems can reserve combinations before the
+application receives them.
 
 ## Workspace
 

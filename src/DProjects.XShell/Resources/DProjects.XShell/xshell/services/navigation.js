@@ -135,6 +135,10 @@ export default class Navigation {
         // get pages that are direct children of the container and not dialogs
         return Array.from(this.#container.querySelectorAll(":scope > x-page:not([layout='dialog'])"));
     }
+    getActiveXPage() {
+        // Prefer the latest dialog, then the foreground stack entry or main Page.
+        return Array.from(this.#container.querySelectorAll(":scope > x-page[layout='dialog']")).at(-1) ?? this.getXPages().at(-1);
+    }
     getXPageFromElement(target) {
         // get the page element from a target element by traversing up the DOM tree
         while (target) {

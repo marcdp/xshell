@@ -25,16 +25,16 @@ export default {
 
     template: `
         <x-toolbar slot="header-actions" x-if="state.ready">        
-            <x-button label="Save" icon="x-save" command="save" class="light" x-prop:disabled="state.saving"></x-button>
+            <x-button label="Save" icon="x-save" command="save" class="light" x-prop:shortcut="state.saveShortcuts" x-prop:disabled="state.saving"></x-button>
             <span></span>
             <span style="flex:1"></span>            
             <x-button tooltip="Preview" icon="x-preview" command="preview" class="round light"></x-button>
-            <x-button tooltip="Print" icon="x-print" command="print" class="round light"></x-button>
+            <x-button tooltip="Print" icon="x-print" command="print" class="round light" x-prop:shortcut="state.printShortcuts"></x-button>
         </x-toolbar>
         
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
 
-        <x-code-editor class="editor" x-if="state.ready" x-prop:mode="state.mode" x-prop:value="state.value" x-on:keydown="onKeyDown" x-on:change="onChange" autofocus></x-code-editor>
+        <x-code-editor class="editor" x-if="state.ready" x-prop:mode="state.mode" x-prop:value="state.value" x-on:change="onChange" autofocus></x-code-editor>
     `,
 
     state: {
@@ -45,7 +45,9 @@ export default {
         error: null,
         dirty: false,
         ready: false,
-        saving: false
+        saving: false,
+        saveShortcuts: ["Ctrl+S", "Meta+S"],
+        printShortcuts: ["Ctrl+P", "Meta+P"]
     },
 
     controller({state, page, services, dialog, postRender, markdown}) {
@@ -116,8 +118,7 @@ export default {
                 // Persist the editable snapshot currently shown by the editor.
                 const current = session;
                 if (!current || state.saving) return;
-                const editor = page.host?.querySelector(".editor");
-                const snapshot = editor?.refreshValue() ?? state.value ?? "";
+                const snapshot = this.getEditorValue();
                 state.saving = true;
                 state.error = null;
                 try {
@@ -132,12 +133,16 @@ export default {
                     }
                 }
             },
+            getEditorValue() {
+                // Read the current CodeMirror document for both Save and Print.
+                return page.host?.querySelector(".editor")?.refreshValue() ?? state.value ?? "";
+            },
             print() {
-                // print
+                // Print the current text through the same command for clicks and shortcuts.
                 const win = window.open("", "_blank");
                 if (!win) return;
                 const pre = win.document.createElement("pre");
-                pre.textContent = state.value;
+                pre.textContent = this.getEditorValue();
                 Object.assign(pre.style, {fontFamily: "Consolas, monospace", fontSize: "10px", whiteSpace: "pre-wrap", overflowWrap: "anywhere"});
                 win.document.body.appendChild(pre);
                 win.document.close();
@@ -172,20 +177,6 @@ export default {
             updateDirty(dirty) {
                 state.dirty = dirty;
                 page.label = (state.path?.split("/").pop() ?? "Edit file") + (dirty ? " *" : "");
-            },
-            async onKeyDown({ event }) {
-                // on key down
-                if (event.key === "p" && (event.ctrlKey || event.metaKey)) {
-                    // print
-                    const editor = page.host.querySelector(".editor");
-                    editor.refreshValue();
-                    event.preventDefault();
-                    this.print();
-                } else if (event.key === "s" && (event.ctrlKey || event.metaKey)) {
-                    // save
-                    event.preventDefault();
-                    postRender("save");
-                }
             }
         };
     }

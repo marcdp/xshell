@@ -3,13 +3,23 @@ import { getEventShortcut, parseShortcut } from "../utils/keyboard-shortcut.js";
 const changeEvents = ["xshell:area:change", "xshell:menus:change"];
 const editingKeys = /^[abciuvxyz ]$/i;
 
-export default class MenuShortcuts {
+function isEligible(host, document) {
+    // Test the live control and its rendered ancestors, including slots and shadow hosts.
+    if (!host.isConnected || host.ownerDocument !== document || host.disabled || host.matches?.(":disabled")) return false;
+    if (host.checkVisibility?.({visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true}) === false) return false;
+    for (let node = host; node; node = node.assignedSlot || node.parentNode || node.host) {
+        if (node.hidden || node.inert) return false;
+    }
+    return true;
+}
+
+export default class Shortcuts {
 
     // Declare the empty options object required by the Services container.
-    static optionsSchema = { 
-        type: "object", 
-        properties: {}, 
-        additionalProperties: false 
+    static optionsSchema = {
+        type: "object",
+        properties: {},
+        additionalProperties: false
     };
 
     // fields
@@ -17,18 +27,21 @@ export default class MenuShortcuts {
     #bus;
     #document;
     #navigation;
+    #logger;
     #listening = false;
-    #bindings = new Map();
+    #menuBindings = new Map();
+    #controls = new Map();
     #presenters = new WeakMap();
     #diagnostics = new Set();
 
     // ctor
-    constructor({ bus, document, menus, navigation }) {
+    constructor({ bus, document, menus, navigation, logger }) {
         // Use the application's document and effective navigation context.
         this.#menus = menus;
         this.#bus = bus;
         this.#document = document;
         this.#navigation = navigation;
+        this.#logger = logger;
     }
 
     // methods
@@ -43,13 +56,30 @@ export default class MenuShortcuts {
 
     dispose() {
         // Release application listeners and all binding and presenter references.
-        if (!this.#listening) return;
         this.#document.removeEventListener("keydown", this.#keydown);
         for (const event of changeEvents) this.#bus.removeEventListener(event, this.#refresh);
-        this.#bindings.clear();
+        this.#menuBindings.clear();
+        this.#controls.clear();
         this.#presenters = new WeakMap();
         this.#diagnostics.clear();
         this.#listening = false;
+    }
+
+    register({shortcut, host, getPage, activate}) {
+        // Keep one registration per host and resolve Page ownership when the shortcut is pressed.
+        const keys = new Set();
+        for (const value of Array.isArray(shortcut) ? shortcut : [shortcut]) {
+            const key = parseShortcut(value);
+            if (key) keys.add(key);
+            else this.#logger.warn("Invalid Page shortcut.", {shortcut: value, component: host.localName});
+        }
+        const binding = {keys, getPage, activate};
+        if (keys.size) this.#controls.set(host, binding);
+        else this.#controls.delete(host);
+        return {
+            keys: [...keys],
+            dispose: () => { if (this.#controls.get(host) === binding) this.#controls.delete(host); }
+        };
     }
 
     registerPresenter(item, host, activate) {
@@ -57,7 +87,10 @@ export default class MenuShortcuts {
         let presenters = this.#presenters.get(item);
         if (!presenters) this.#presenters.set(item, presenters = new Map());
         presenters.set(host, activate);
-        return () => { if (presenters.get(host) === activate) presenters.delete(host); };
+        return () => {
+            const current = this.#presenters.get(item);
+            if (current?.get(host) === activate) current.delete(host);
+        };
     }
 
     #refresh = () => {
@@ -90,13 +123,13 @@ export default class MenuShortcuts {
         for (const menu of menus) collect(menu.items, `${menu.scope === "global" ? "Global" : `Area '${menu.items[0]?.area}'` } menu '${menu.name}'`);
 
         // Suppress every claimant of an ambiguous combination and report the participants.
-        this.#bindings.clear();
+        this.#menuBindings.clear();
         for (const [key, entries] of candidates) {
-            if (entries.length === 1) this.#bindings.set(key, entries[0].item);
+            if (entries.length === 1) this.#menuBindings.set(key, entries[0].item);
             else diagnostics.add(`Conflicting menu shortcut '${key}': ${entries.map(entry => entry.name).join("; ")}.`);
         }
         for (const message of diagnostics) {
-            if (!this.#diagnostics.has(message)) console.warn(message);
+            if (!this.#diagnostics.has(message)) this.#logger.warn(message);
         }
         this.#diagnostics = diagnostics;
     };
@@ -104,26 +137,42 @@ export default class MenuShortcuts {
     #keydown = event => {
         // Let focused controls handle the event first and preserve text entry and editing chords.
         if (event.repeat || event.isComposing || event.defaultPrevented) return;
-        const item = this.#bindings.get(getEventShortcut(event));
-        if (!item) return;
+        const key = getEventShortcut(event);
+        if (!key) return;
         const path = event.composedPath();
         const editable = path.find(node => typeof node.isContentEditable === "boolean");
         const inEditor = editable?.isContentEditable || path.some(node => node.localName === "input" || node.localName === "textarea");
         if (inEditor && (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.length !== 1 || editingKeys.test(event.key))) return;
 
-        // Limit handling to XShell Pages and the document's default focus when XShell has a Page.
-        const pages = this.#navigation.getXPages();
-        const target = path[0];
-        const rootPage = path.find(node => pages.includes(node) ||
-            (node.localName === "x-page" && node.layout === "dialog" && node.parentNode === this.#document.body));
-        if (!rootPage && !(pages.length && [this.#document, this.#document.body, this.#document.documentElement].includes(target))) return;
+        // Follow the composed focus path inside the active navigation root, from the deepest Page outward.
+        const active = this.#navigation.getActiveXPage();
+        if (!active) return;
+        const rootIndex = path.indexOf(active);
+        const pages = (rootIndex < 0 ? [active] : path.slice(0, rootIndex + 1)).filter(node => node.localName === "x-page" && node.page);
+        for (const pageHost of pages) {
+            const matches = [];
+            for (const [host, binding] of this.#controls) {
+                if (!binding.keys.has(key)) continue;
+                const owner = binding.getPage ? binding.getPage()?.host : this.#navigation.getXPageFromElement(host);
+                if (owner === pageHost && isEligible(host, this.#document)) matches.push(binding);
+            }
+            if (matches.length > 1) {
+                this.#logger.warn("Conflicting Page shortcut.", {shortcut: key, page: pageHost.page?.src, count: matches.length});
+                return;
+            }
+            if (matches[0]?.activate()) {
+                event.preventDefault();
+                return;
+            }
+        }
 
-        // Prefer the mounted control, preserving its Page context and bubbling events.
-        const pageHost = path.find(node => node.localName === "x-page") ?? pages[0];
-        if (this.#activate(item, pageHost)) event.preventDefault();
+        // Preserve menu handling inside the application and at the document's default focus.
+        const item = this.#menuBindings.get(key);
+        if (!item || (rootIndex < 0 && ![this.#document, this.#document.body, this.#document.documentElement].includes(path[0]))) return;
+        if (this.#activateMenu(item, pages[0] ?? active)) event.preventDefault();
     };
 
-    #activate(item, pageHost) {
+    #activateMenu(item, pageHost) {
         // Prefer visible presenters and use the focused Page to break ties between copies.
         const presenters = [];
         for (const [host, activate] of this.#presenters.get(item) ?? []) {
@@ -154,7 +203,7 @@ export default class MenuShortcuts {
             try { anchor.click(); }
             finally { anchor.remove(); }
         } else {
-            this.#navigation.navigate(link).catch(error => console.error("Menu shortcut navigation failed.", error));
+            this.#navigation.navigate(link).catch(error => this.#logger.error("Menu shortcut navigation failed.", error));
         }
         return true;
     }

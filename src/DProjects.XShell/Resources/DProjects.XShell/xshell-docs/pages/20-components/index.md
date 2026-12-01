@@ -22,6 +22,33 @@ Pages reuse the contract and state model with Page-specific query/context initia
 
 See [Component Architecture](../10-architecture/60-components.md), [Pages](../10-architecture/70-pages.md), and [X Templates](../40-extensions/x-templates/index.md).
 
+## Page keyboard shortcuts
+
+A standalone `x-button` can declare a keyboard shortcut in its owning Page, including when a layout renders the button through a slot.
+
+```html
+<x-button label="Save" command="save" shortcut="Ctrl+S"></x-button>
+```
+
+Bind an array to support alternative combinations. For example, declare `state: { saveShortcuts: ["Ctrl+S", "Meta+S"] }` in the Page
+definition, then bind it in the template. The button displays the first combination and uses it as the tooltip when a tooltip is absent.
+
+```html
+<x-button label="Save" command="save"
+    x-prop:shortcut="state.saveShortcuts"></x-button>
+```
+
+The button registers with `shortcuts` when it mounts, replaces its registration when `shortcut` changes, and releases it on unmount or disposal.
+The registration resolves the current Page through the Component controller's `getPage()` context. A successful shortcut clicks the native button,
+so command buttons raise their usual bubbling, composed `command` event.
+
+Other components can call `shortcuts.register({shortcut, host, getPage, activate})` from their mount lifecycle. The optional `getPage` callback returns
+the owning Page instance. Otherwise the service looks up the Page from the host through Navigation. The `activate` callback returns `true` after
+activation. The registration provides the normalized `keys` and a `dispose()` method to call when the component unmounts or is disposed.
+Registering again for the same host replaces the binding.
+
+See [Keyboard shortcuts](../30-subsystems/10-areas.md#keyboard-shortcuts) for precedence, editable-control behavior, and menu shortcuts.
+
 ## Embedded Pages in menu items
 
 When an `x-menuitem` expands its submenu, it automatically requests focus from the first embedded Page in DOM order that implements a `focus()`

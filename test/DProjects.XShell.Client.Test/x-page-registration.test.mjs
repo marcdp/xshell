@@ -5,8 +5,8 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
-import MenuShortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menu-shortcuts.js";
-import menuShortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/menu-shortcuts.json" with { type: "json" };
+import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts.js";
+import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/shortcuts.json" with { type: "json" };
 
 const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 
@@ -64,8 +64,8 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
         static optionsSchema = {type: "object", additionalProperties: false};
         constructor({logger}) { logger.info("Module startup"); }
     }
-    const initShortcuts = MenuShortcuts.prototype.init;
-    t.mock.method(MenuShortcuts.prototype, "init", function () {
+    const initShortcuts = Shortcuts.prototype.init;
+    t.mock.method(Shortcuts.prototype, "init", function () {
         startup.push("shortcuts");
         return initShortcuts.call(this);
     });
@@ -89,9 +89,9 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
         });
         this.register("navigation", { init() { startup.push("navigation"); } });
         // Construct the real service through the runtime's options and contract validation.
-        this.register("menuShortcuts", null, {
-            implementationItem: { class: MenuShortcuts },
-            contractItem: { contract: menuShortcutsContract }
+        this.register("shortcuts", null, {
+            implementationItem: { class: Shortcuts },
+            contractItem: { contract: shortcutsContract }
         });
         const services = this;
         this.register("modules", { init() { startup.push("modules"); services.resolve("bootstrapProbe"); }, shadowStyleSheets: [sharedSheet] });

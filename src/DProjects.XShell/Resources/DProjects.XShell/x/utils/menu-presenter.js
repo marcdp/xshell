@@ -19,7 +19,7 @@ export function getMenuShortcutHints(items) {
 
 export function bindMenuPresenter(root, items, services) {
     // Match the renderer's depth-first index while keeping effective item identity in the presenter.
-    const shortcuts = services?.has?.("menuShortcuts") ? services.resolve("menuShortcuts") : null;
+    const shortcuts = services?.has?.("shortcuts") ? services.resolve("shortcuts") : null;
     const controls = shortcuts && root?.querySelectorAll("[data-menu-index]");
     if (!controls?.length) return () => {};
     const itemsByIndex = flattenMenu(items);

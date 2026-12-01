@@ -109,8 +109,8 @@ export default class XShell {
         // initialize the declaratively registered Navigation service
         await this._services.initialize("navigation");
         // Start application shortcut handling after the effective Area is known.
-        if (this._services.has("menuShortcuts")) {
-            this._services.addDisposable(await this._services.initialize("menuShortcuts"));
+        if (this._services.has("shortcuts")) {
+            this._services.addDisposable(await this._services.initialize("shortcuts"));
         }
         
     }   

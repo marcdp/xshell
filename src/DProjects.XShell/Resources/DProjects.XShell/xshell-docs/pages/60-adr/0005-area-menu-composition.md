@@ -29,7 +29,8 @@ effective menu and route destinations. An explicit Area prefix limits discovery 
 
 XShell constructs Areas and validates route syntax before module controllers start. The Menus constructor validates Area selections and publishes
 globals. Module controllers can register sources during initialization. XShell then initializes contextual menus and derives Area homes before
-Navigation starts. Menu shortcuts initialize after Navigation.
+Navigation starts. The Shortcuts singleton initializes after Navigation and refreshes the effective menu bindings when the Area or menu projection
+changes.
 
 Inventory sources may set a friendly prefix and choose whether their root participates in default home selection. Every navigable alias must
 belong to the Area exposing it. Menus checks ownership and destination conflicts at startup and before publishing any source refresh. A shared

@@ -16,6 +16,7 @@ class FakePageElement extends EventTarget {
     localName = "x-page";
     nodeName = "X-PAGE";
     adoptedStyleSheets = [];
+    style = {setProperty() {}};
 
     attachShadow() { this.shadowRoot = { appendChild: layout => { this.shadowRoot.firstChild = layout; } }; }
     setAttribute() {}

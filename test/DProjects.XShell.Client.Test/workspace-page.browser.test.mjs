@@ -281,9 +281,16 @@ async function verifyFilesystems() {
     } };
     const root = new Services({ bus, config, loader, resolver, contracts: {} });
     const shortcutComponents = [];
+    const pageRegistrations = [];
     if (verifyShortcuts) {
-        const {default: MenuShortcuts} = await import("/resources/xshell/services/menu-shortcuts.js");
-        root.register("menuShortcuts", new MenuShortcuts({menus, bus, document, navigation}));
+        const {default: Shortcuts} = await import("/resources/xshell/services/shortcuts.js");
+        const shortcuts = new Shortcuts({menus, bus, document, navigation, logger: new Logger({})});
+        const register = shortcuts.register.bind(shortcuts);
+        shortcuts.register = binding => {
+            pageRegistrations.push(binding.host);
+            return register(binding);
+        };
+        root.register("shortcuts", shortcuts);
         root.register("search", {listProviders: () => []});
         root.register("temp", {});
         // Disable datafield autofocus in this test so only the submenu's focus request can succeed.
@@ -342,7 +349,7 @@ async function verifyFilesystems() {
     await navigation.init();
     const host = navigation.getXPage();
     if (verifyShortcuts) {
-        const shortcuts = await root.initialize("menuShortcuts");
+        const shortcuts = await root.initialize("shortcuts");
         const appMenu = await waitFor(() => host.shadowRoot.querySelector("x-layout-main")?.shadowRoot
             ?.querySelector("x-app-menu")?.shadowRoot?.querySelector("div.collapsed")?.getRootNode(), "Collapsed sidebar did not mount");
         const item = appMenu.querySelector('x-menuitem[label="Search"]');
@@ -377,6 +384,7 @@ async function verifyFilesystems() {
 
         const buttonItem = appMenu.querySelector('x-menuitem[label="Expand sidebar"]');
         await waitFor(() => buttonItem.shadowRoot?.querySelector("x-button")?.shadowRoot.querySelector("kbd"), "Command shortcut hint did not render");
+        check(pageRegistrations.length === 0, "A menu-owned button registered a duplicate Page shortcut");
         check(press(host, "E", {shiftKey: true}), "The command shortcut did not activate");
         await waitFor(() => !appMenu.querySelector("div.collapsed"), "The existing command handler did not expand the sidebar");
         check(preferences.get("x-app-menu:expanded") && getComputedStyle(hint).display !== "none", "Expanded sidebar shortcut hint is hidden");

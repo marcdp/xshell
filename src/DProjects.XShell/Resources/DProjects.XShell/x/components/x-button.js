@@ -21,7 +21,7 @@ export default {
             badgeClass: {type:"string", default:"plain", attribute:true, state:true, description:""},
             command:   {type:"string", default:"", attribute:true, state:true, description:""},
             disabled:  {type:"boolean", default:false, attribute:true, state:true, description:"Disables activation of the button."},
-            shortcut:  {type:"string", default:"", attribute:true, state:true, description:"Optional keyboard combination to display beside the label."},
+            shortcut:  {type:"any", default:"", attribute:true, state:true, description:"Page keyboard shortcut. Use a string or bind an array of alternatives. The first combination is displayed.", jsonSchema:{oneOf:[{type:"string"}, {type:"array", minItems:1, items:{type:"string"}}]}},
             href:      {type:"string", default:"", attribute:true, state:true, description:""},
             autofocus: {type:"boolean", default:false, attribute:true, state:true, description:""},
             tooltip:    {type:"string", default:"", attribute:true, state:true, description:""}
@@ -175,13 +175,13 @@ export default {
     `,
     template: ` 
         <div>
-            <button part="button" class="button" tabindex="1" x-attr:disabled="state.disabled" x-attr:expanded="(state.expanded && !state.command ? true : false)" x-on:click="command" x-attr:has-more="(state.childs && state.command ? true : false)" x-on:keydown.enter="command" x-attr:title="state.tooltip || state.shortcut">
+            <button part="button" class="button" tabindex="1" x-attr:disabled="state.disabled" x-attr:expanded="(state.expanded && !state.command ? true : false)" x-on:click="command" x-attr:has-more="(state.childs && state.command ? true : false)" x-on:keydown.enter="command" x-attr:title="state.tooltip || state.shortcutHint" x-attr:aria-keyshortcuts="state.shortcutKeys">
                 <x-icon class="icon" x-if="state.icon" x-attr:icon="state.icon"></x-icon>
                 <div x-if="state.label" part="label">
                     <span class="label"   x-if="state.label" x-text="state.label"></span>
                     <span class="message" x-if="state.message" x-text="state.message"></span>
                 </div>
-                <kbd x-if="state.shortcut" aria-hidden="true" x-text="state.shortcut"></kbd>
+                <kbd x-if="state.shortcutHint" aria-hidden="true" x-text="state.shortcutHint"></kbd>
                 <x-icon class="down" x-if="state.childs && !state.command" icon="x-arrow-down-fill"></x-icon>
                 <x-badge x-if="state.badge" x-attr:value="state.badge" x-attr:class="state.badgeClass"></x-badge>
             </button>
@@ -197,23 +197,62 @@ export default {
         breadcrumb: false,
         childs: false,
         expanded: false,
-        forceRight: ""
+        forceRight: "",
+        shortcutHint: "",
+        shortcutKeys: null
     },
-    controller({ state, events, navigation, getPage, host, timer }) {
+    controller({ state, events, services, getPage, host, timer }) {
+        let mounted = false;
+        let registration = null;
         return {
             load(args) {
                 // load
                 events.on(state, "change:href", "refresh");
+                events.on(state, "change:shortcut", "refreshShortcut");
                 this.refresh();
             },
 
             mount(args) {
-                // mount
+                // Register shortcuts even if application keyboard handling has yet to initialize.
+                mounted = true;
+                this.refreshShortcut();
                 if (state.autofocus) {
                     timer.setTimeout(() => {
                         this.focus();
                     }, 25);
                 }
+            },
+
+            unmount() {
+                // Release the Page binding and any open dropdown's document listener.
+                mounted = false;
+                registration?.dispose();
+                registration = null;
+                if (state.expanded) this.collapse();
+            },
+
+            refreshShortcut() {
+                // Keep the visual hint and tooltip scalar for multiple alternatives.
+                const shortcut = state.shortcut;
+                const alternatives = Array.isArray(shortcut) ? shortcut : [shortcut];
+                state.shortcutHint = typeof alternatives[0] === "string" ? alternatives[0] : "";
+                registration?.dispose();
+                registration = null;
+                state.shortcutKeys = null;
+
+                // Menu renderers own activation for their internal buttons.
+                const presenter = host.getRootNode().host?.localName;
+                if (!mounted || !shortcut || !alternatives.length || presenter === "x-menuitem" || presenter === "x-page-menu" || !services.has("shortcuts")) return;
+                registration = services.resolve("shortcuts").register({shortcut, host, getPage, activate: () => this.activateShortcut()});
+                state.shortcutKeys = registration.keys.map(key => key.replace(/^Ctrl\+/, "Control+")).join(" ") || null;
+            },
+
+            activateShortcut() {
+                // Use the native click path for commands, dropdowns, and declarative click listeners.
+                const button = host.shadowRoot.querySelector("button");
+                if (!button || state.disabled || button.disabled) return false;
+                button.click();
+                return true;
             },
 
             command(args) {
