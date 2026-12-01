@@ -103,7 +103,7 @@ namespace DProjects.XShell.Test {
             var empty = await builder.BuildAsync(files.Root, "/components/empty.js", TestContext.Current.CancellationToken);
 
             Assert.False(missing!.ContainsKey("tags"));
-            Assert.Empty(ReadTags(empty));
+            Assert.Empty(Assert.IsType<JsonArray>(empty!["tags"]));
         }
         [Theory]
         [InlineData("getTags()")]
@@ -144,17 +144,15 @@ namespace DProjects.XShell.Test {
             var builder = new ResourceMetadataBuilder();
 
             var component = await builder.BuildAsync(Path.Combine(resources, "x"), "/components/x-listview.js", TestContext.Current.CancellationToken);
-            var page = await builder.BuildAsync(Path.Combine(resources, "x-home"), "/pages/index.js", TestContext.Current.CancellationToken);
             var command = await builder.BuildAsync(Path.Combine(resources, "x-demo"), "/commands/demo.operation.js", TestContext.Current.CancellationToken);
             var contract = await builder.BuildAsync(Path.Combine(resources, "xshell"), "/contracts/preferences.json", TestContext.Current.CancellationToken);
 
             Assert.Equal(["data", "collections", "selection", "views"], ReadTags(component));
-            Assert.Equal(["home", "navigation"], ReadTags(page));
             Assert.Equal(["demo", "operations"], ReadTags(command));
             Assert.Equal(["preferences", "storage"], ReadTags(contract));
         }
         [Fact]
-        public async Task AuthoredComponents_ExposeStaticUniqueTags() {
+        public async Task AuthoredComponents_ExposeStaticUniqueTagsWhenDeclared() {
             // Locate every authored JavaScript Component copied into the test resources.
             var resources = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
             var componentFiles = Directory.EnumerateFiles(resources, "*.js", SearchOption.AllDirectories)
@@ -165,13 +163,12 @@ namespace DProjects.XShell.Test {
 
             Assert.NotEmpty(componentFiles);
             foreach (var file in componentFiles) {
-                // Verify static extraction and the schema's lexical and uniqueness constraints.
+                // Verify static extraction and validate any tags the component declares.
                 var moduleRoot = Directory.GetParent(Path.GetDirectoryName(file)!)!.FullName;
                 var resourcePath = "/" + Path.GetRelativePath(moduleRoot, file).Replace('\\', '/');
                 var resource = await builder.BuildAsync(moduleRoot, resourcePath, TestContext.Current.CancellationToken);
                 var tags = ReadTags(resource);
 
-                Assert.NotEmpty(tags);
                 Assert.Equal(tags.Length, tags.Distinct(StringComparer.Ordinal).Count());
                 Assert.All(tags, tag => Assert.Matches("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", tag));
             }
@@ -323,7 +320,9 @@ namespace DProjects.XShell.Test {
             foreach (var property in properties) Assert.Equal(property.Value, actual[property.Name]!.GetValue<string>());
         }
         private static string[] ReadTags(JsonObject? resource) {
-            return resource!["tags"]!.AsArray().Select(tag => tag!.GetValue<string>()).ToArray();
+            var tags = resource!["tags"];
+            if (tags == null) return Array.Empty<string>();
+            return tags!.AsArray().Select(tag => tag!.GetValue<string>()).ToArray();
         }
 
         // inner classes

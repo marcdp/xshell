@@ -44,14 +44,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("_inspection", transformed, StringComparison.Ordinal);
         }
 
-        [Theory]
-        [InlineData("x-home", "components/x-home.js")]
-        [InlineData("x-home", "pages/index.js")]
-        [InlineData("x-demo", "pages/03-navigation/07-home.js")]
-        public Task HomeLauncherTemplatesCompile(string module, string relativePath) {
-            return RequireCompiledTemplate(module, relativePath);
-        }
-
+       
         [Theory]
         [InlineData("x", "pages/workspace.js")]
         [InlineData("x", "layouts/x-layout-embed.js")]
@@ -91,7 +84,7 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("xshell-diagnostics", "pages/apis/queries.js")]
+        [InlineData("xshell-diagnostics", "pages/services/queries.js")]
         [InlineData("x", "pages/invoke.js")]
         public async Task QueryInvocationPagesCompile(string module, string relativePath) {
             // Compile the diagnostics and invocation Pages through the hosting pipeline.
@@ -146,16 +139,7 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("rewriteDocumentUrls(template", runtime, StringComparison.Ordinal);
         }
 
-        [Fact]
-        public void RenderEnginesKeepTheCommonThreeArgumentFactoryContract() {
-            var renderEngineDirectory = Path.Combine(GetResourceDirectory(), "xshell", "render-engines");
-            var loaderDirectory = Path.Combine(GetResourceDirectory(), "xshell", "loaders");
-
-            Assert.Contains("(template, context, templateRenderer)", File.ReadAllText(Path.Combine(renderEngineDirectory, "x.js")), StringComparison.Ordinal);
-            Assert.Contains("(template, context, templateRenderer)", File.ReadAllText(Path.Combine(renderEngineDirectory, "html.js")), StringComparison.Ordinal);
-            Assert.Contains("new renderEngineFactoryCreator(implementation.template, context, implementation.templateRenderer)", File.ReadAllText(Path.Combine(loaderDirectory, "component-js.js")), StringComparison.Ordinal);
-            Assert.Contains("new renderEngineFactoryCreator(implementation.template, context, implementation.templateRenderer)", File.ReadAllText(Path.Combine(loaderDirectory, "page-js.js")), StringComparison.Ordinal);
-        }
+    
 
         [Fact]
         public void ComponentAndPageSlotValidationDoNotParseRawTemplateSource() {

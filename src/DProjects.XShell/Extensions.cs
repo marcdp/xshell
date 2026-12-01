@@ -1,23 +1,30 @@
 
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using DProjects.Utils;
 using DProjects.Fs.Http;
+using DProjects.XShell.Services;
 
 namespace DProjects.XShell {
 
     public static class Extensions {
 
+        internal const string ResourceName = "DProjects.XShell";
 
         // inner class
         public class Configuration {
+            [JsonInclude, JsonPropertyName("$schema")]
+            internal string Schema { get; init; } = "";
             public AppConfig App { get; init; } = new AppConfig();
             public TempConfig Temp { get; init; } = new TempConfig();            
             public ServerConfig Server { get; init; } = new ServerConfig();
             public SharesConfig Shares { get; init; } = new SharesConfig();
+            public Dictionary<string, JsonElement> Services { get; init; } = new();
             public Dictionary<string, string> Overrides { get; init; } = new();
         }
         public class AppConfig {
@@ -53,33 +60,22 @@ namespace DProjects.XShell {
             ValidateConfiguration(config);
 
             // config webapplication
-            var assembly = typeof(Extensions).Assembly;
             var environment = (string.IsNullOrEmpty(config.Server.Environment) ? app.Environment.EnvironmentName : config.Server.Environment);
             var isDevelopment = environment.Equals("Development", StringComparison.OrdinalIgnoreCase);
-            string resourceName = "DProjects.XShell";
-            string resourcePath;
-            string resourceBasePath = config.App.BasePath + "/_resources/" + resourceName;
-            if (isDevelopment) {
-                var projectDirectory = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "ProjectDirectory")?.Value;
-                if (string.IsNullOrEmpty(projectDirectory)) {
-                    throw new InvalidOperationException("Unable to determine the DProjects.XShell project directory.");
-                }
-                resourcePath = Path.Combine(projectDirectory, "Resources", resourceName);
-            } else {
-                var assemblyPath = Path.GetDirectoryName(assembly.Location)!;
-                resourcePath = Path.Combine(assemblyPath, "Resources", resourceName);
-            }
+            string resourceBasePath = config.App.BasePath + "/_resources/" + ResourceName;
+            string resourcePath = GetResourcePath(isDevelopment);
             if (!Directory.Exists(resourcePath)) throw new DirectoryNotFoundException($"XShell resources directory not found: {resourcePath}");
 
             // /_resources
             app.UseMiddleware<Middlewares.ResourcesMiddleware>(resourcePath, resourceBasePath, isDevelopment);
 
             // /_temp
-            app.UseMiddleware<Middlewares.TempMiddleware>(config.Temp);
+            UsePrivateMiddleware<Middlewares.TempMiddleware>(app, config.Temp, "Could not initialize temp.path. Check that the directory is writable.");
 
             // /_shares
-            foreach(var shareConfig in config.Shares.Shares) {
-                app.UseMiddleware<FilesystemHttpMiddleware>(shareConfig);
+            for (var index = 0; index < config.Shares.Shares.Length; index++) {
+                UsePrivateMiddleware<FilesystemHttpMiddleware>(app, config.Shares.Shares[index],
+                    $"Could not initialize shares.shares[{index}]. Check its filesystem URL, credentials and accessibility.");
             }
 
             // redirect canonical base URL
@@ -155,7 +151,31 @@ namespace DProjects.XShell {
 
         }
 
+        // methods (internal)
+        internal static string GetResourcePath(bool isDevelopment) {
+            // Development and deployed builds use distinct physical resource trees.
+            var assembly = typeof(Extensions).Assembly;
+            var directory = isDevelopment
+                ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "ProjectDirectory")?.Value
+                : Path.GetDirectoryName(assembly.Location);
+            if (string.IsNullOrEmpty(directory)) throw new InvalidOperationException("Unable to determine the DProjects.XShell resource directory.");
+            return Path.Combine(directory, "Resources", ResourceName);
+        }
+
         // private methods
+        private static void UsePrivateMiddleware<T>(WebApplication app, object options, string error) {
+            // Sanitize initialization failures before ASP.NET logs them. Provider errors can contain credentials.
+            var branch = ((IApplicationBuilder)app).New();
+            branch.UseMiddleware<T>(options);
+            app.Use(next => {
+                branch.Run(next);
+                try {
+                    return branch.Build();
+                } catch (Exception exception) when (exception is not OperationCanceledException) {
+                    throw new ServerConfigurationException(error);
+                }
+            });
+        }
         private static async Task WriteGeneratedTextAsync(HttpContext context, string content, string contentType) {
             var bytes = Encoding.UTF8.GetBytes(content);
             context.Response.ContentType = contentType;
@@ -164,10 +184,11 @@ namespace DProjects.XShell {
                 await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
             }
         }
-        private static void ValidateConfiguration(Configuration config) {
+        internal static void ValidateConfiguration(Configuration config) {
             if (config.App == null) throw new ArgumentNullException(nameof(config.App), "XShell App configuration is required.");
             if (config.Temp == null) throw new ArgumentNullException(nameof(config.Temp), "XShell Temp configuration is required.");
             if (config.Server == null) throw new ArgumentNullException(nameof(config.Server), "XShell Server configuration is required.");
+            if (config.Services is not { Count: 0 }) throw new ArgumentException("Declarative server services are not implemented. Use an empty services object.", nameof(config));
             if (config.App.Description == null) throw new ArgumentNullException(nameof(config.App.Description), "XShell App.Description must not be null.");
             if (config.App.Params == null) throw new ArgumentNullException(nameof(config.App.Params), "XShell App.Params must not be null.");
             if (config.Overrides == null) throw new ArgumentNullException(nameof(config.Overrides), "XShell Overrides must not be null.");
@@ -202,7 +223,7 @@ namespace DProjects.XShell {
                 }
             }
         }
-        private static bool IsRequestBasePath(string? path, bool allowEmpty, bool allowTrailingSlash = false) {
+        internal static bool IsRequestBasePath(string? path, bool allowEmpty, bool allowTrailingSlash = false) {
             if (path == "" && allowEmpty) return true;
             return !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && (allowTrailingSlash || !path.EndsWith('/')) &&
                 path.IndexOfAny(['?', '#', '\\']) < 0 && !path.Any(char.IsWhiteSpace);

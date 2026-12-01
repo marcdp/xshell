@@ -554,7 +554,7 @@ namespace DProjects.XShell.Test {
             Assert.Single(pages.Keys, path => path.Split('/').Length == 3);
             foreach (var (path, title) in new[] {
                 ("/pages/index.js", "Diagnostics console"), ("/pages/application/modules.js", "Modules"), ("/pages/runtime/tasks.js", "Tasks"),
-                ("/pages/resources/resolver.js", "Resolver"), ("/pages/ui/components.js", "Components"), ("/pages/apis/services.js", "Services"),
+                ("/pages/resources/resolver.js", "Resolver"), ("/pages/ui/components.js", "Components"), ("/pages/services/services.js", "Services"),
                 ("/pages/browser/service-worker.js", "Service Worker"), ("/pages/detail/tasks-detail.js", "Task details")
             }) {
                 Assert.Equal(title, pages[path]);

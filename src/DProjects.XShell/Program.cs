@@ -10,8 +10,8 @@ namespace DProjects.XShell {
         // methods
         public static async Task<int> Main(string[] args) {
              
-            // create host builder
-            var builder = Host.CreateApplicationBuilder(args);
+            // Leave server arguments to the command parser instead of importing them into host settings.
+            var builder = Host.CreateApplicationBuilder(args.FirstOrDefault() == "server" ? [] : args);
 
             // commands manager
             builder.Services.AddCommandsManager(cfg => {

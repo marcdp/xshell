@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xshell.dev/schemas/server.schema.json",
+  "title": "XShell Server Configuration",
+  "description": "Private host settings for xshell server --config. String values can contain ${env:NAME} references, which are validated after substitution.",
+  "type": "object",
+  "required": ["app"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "format": "uri-reference" },
+    "app": {
+      "type": "object",
+      "description": "Application bootstrap settings. These values are visible to the browser.",
+      "required": ["module"],
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "description": "Root module with an exact stable version, caret or tilde range, or latest.",
+          "anyOf": [
+            { "type": "string", "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))$" },
+            { "$ref": "#/$defs/environmentReference" }
+          ]
+        },
+        "description": { "type": "string", "default": "" },
+        "basePath": {
+          "anyOf": [{ "const": "" }, { "$ref": "#/$defs/basePath" }],
+          "default": ""
+        },
+        "params": { "$ref": "#/$defs/stringMap" },
+        "sources": {
+          "type": "array",
+          "description": "Ordered HTTP repository catalog URLs (absolute or relative to the application). An omitted, empty or all-blank list uses <app.basePath>/_resources/DProjects.XShell/index.json.",
+          "anyOf": [
+            { "items": { "type": "string", "pattern": "^\\s*$" } },
+            { "items": { "anyOf": [{ "type": "string", "pattern": "index\\.json$" }, { "$ref": "#/$defs/environmentReference" }] } }
+          ],
+          "default": []
+        }
+      }
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "type": ["string", "null"],
+          "description": "XShell environment. When omitted, null or empty, use the ASP.NET Core environment."
+        },
+        "contentSecurityPolicy": {
+          "type": "string",
+          "description": "Content Security Policy emitted in the generated HTML.",
+          "default": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"
+        },
+        "unhandledPrefixes": {
+          "type": "array",
+          "description": "App-relative HTTP prefixes that bypass the SPA fallback.",
+          "items": { "$ref": "#/$defs/requestPath" },
+          "default": ["/_", "/api", "/temp", "/shares"]
+        }
+      }
+    },
+    "temp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Physical storage directory. Relative paths resolve beside this file. Defaults to the system temp directory with a module-specific subdirectory."
+        },
+        "basePath": {
+          "$ref": "#/$defs/basePath",
+          "description": "Public Temp endpoint. Defaults to <app.basePath>/temp."
+        },
+        "expirationTime": {
+          "type": "string",
+          "pattern": "^(?=.*[1-9])(?:[0-9]+\\.)?(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]{1,7})?$",
+          "description": "Positive .NET TimeSpan in [days.]hh:mm:ss[.fffffff] format.",
+          "default": "01:00:00"
+        },
+        "fileSizeLimit": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "default": 104857600 }
+      }
+    },
+    "shares": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "basePath": {
+          "$ref": "#/$defs/basePath",
+          "description": "Shares base path setting. Defaults to <app.basePath>/shares. Each share is mounted at its own urlPath."
+        },
+        "shares": { "type": "array", "items": { "$ref": "#/$defs/share" }, "default": [] }
+      }
+    },
+    "services": {
+      "type": "object",
+      "maxProperties": 0,
+      "description": "Reserved for future declarative server services. Only an empty object is supported.",
+      "default": {}
+    },
+    "overrides": {
+      "$ref": "#/$defs/stringMap",
+      "description": "Dotted keys relative to config.xshell. Values are emitted into browser bootstrap metadata and parsed as JSON when possible.",
+      "propertyNames": {
+        "pattern": "^(?!(?:app|xshell)\\.)(?!(?:.*\\.)?(?:__proto__|prototype|constructor)(?:\\.|$))[^.]+(?:\\.[^.]+)*$"
+      }
+    }
+  },
+  "$defs": {
+    "environmentReference": { "type": "string", "pattern": "\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\}" },
+    "basePath": {
+      "anyOf": [
+        { "type": "string", "pattern": "^/(?!/)(?!.*[/]$)[^?#\\\\\\s]+$" },
+        { "$ref": "#/$defs/environmentReference" }
+      ]
+    },
+    "requestPath": {
+      "anyOf": [
+        { "type": "string", "pattern": "^/(?!/)[^?#\\\\\\s]*$" },
+        { "$ref": "#/$defs/environmentReference" }
+      ]
+    },
+    "virtualPath": {
+      "anyOf": [
+        { "type": "string", "pattern": "^/(?!.*//)(?!/)(?!\\.{1,2}(?:/|$))(?!.*[/]\\.{1,2}(?:/|$))[^\\\\]*$" },
+        { "$ref": "#/$defs/environmentReference" }
+      ]
+    },
+    "stringMap": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "default": {}
+    },
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filesystemUrl"],
+      "properties": {
+        "filesystemUrl": {
+          "type": "string", "pattern": "\\S",
+          "description": "Filesystem provider URL, including any provider options. This is a private host value."
+        },
+        "filesystemPath": {
+          "$ref": "#/$defs/virtualPath",
+          "description": "Rooted path within the provider, independent of the physical config directory.",
+          "default": "/"
+        },
+        "urlPath": {
+          "allOf": [
+            { "anyOf": [{ "const": "" }, { "$ref": "#/$defs/virtualPath" }] },
+            { "anyOf": [{ "const": "" }, { "$ref": "#/$defs/requestPath" }] }
+          ],
+          "description": "Full HTTP mount path. An empty value or / handles requests at the server root.",
+          "default": ""
+        },
+        "mode": { "enum": ["readOnly", "readWrite", "writeOnly"], "default": "readOnly" },
+        "authorizationPolicy": { "type": "string", "default": "" },
+        "allowAnonymous": { "type": "boolean", "default": false },
+        "allowIfNotModifiedHeader": { "type": "boolean", "default": true },
+        "allowDefaultDocument": { "type": "boolean", "default": false }
+      }
+    }
+  }
+}

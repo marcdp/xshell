@@ -3,7 +3,6 @@ using System.Collections.Specialized;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-using DProjects.XShell.Commands;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -13,34 +12,6 @@ namespace DProjects.XShell.Test {
     public sealed class XShellHostingTests {
 
         // methods
-        [Fact]
-        public void ServerConfiguration_PreservesAlreadyParsedParameterValues() {
-            var command = new Server {
-                Param = new Dictionary<string,string> {
-                    ["mode"] = "a=b",
-                    ["tenant"] = "acme"
-                }
-            };
-
-            var config = command.BuildConfiguration();
-
-            Assert.IsType<Dictionary<string, string>>(config.App.Params);
-            Assert.Equal("a=b", config.App.Params["mode"]);
-            Assert.Equal("acme", config.App.Params["tenant"]);
-        }
-        [Theory]
-        [InlineData("", "/_resources/DProjects.XShell/{module}/index.json")]
-        [InlineData("/prefix", "/prefix/_resources/DProjects.XShell/{module}/index.json")]
-        public void ServerConfiguration_DefaultSourceMatchesAppBase(string appBasePath, string expected) {
-            var config = new Server { AppBasePath = appBasePath }.BuildConfiguration();
-            Assert.Equal([expected], config.App.Sources);
-        }
-        [Fact]
-        public void ServerConfiguration_PreservesOrderedExternalSources() {
-            var sources = new[] { "https://cdn.example.test/{module}/index.json", "/mirror/{module}/index.json" };
-            var config = new Server { AppBasePath = "/prefix", AppSource = sources }.BuildConfiguration();
-            Assert.Equal(sources, config.App.Sources);
-        }
         [Fact]
         public async Task AppBasePath_RedirectsToTrailingSlash() {
             await using var host = await HostingApplication.StartAsync();
@@ -158,7 +129,7 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("application/javascript", response.Content.Headers.ContentType?.MediaType);
-            Assert.Contains("Service Worker entry point", body);
+            Assert.Contains("self.addEventListener(\"fetch\",", body);
             Assert.DoesNotContain("<!DOCTYPE html>", body, StringComparison.OrdinalIgnoreCase);
         }
         [Theory]
@@ -168,7 +139,7 @@ namespace DProjects.XShell.Test {
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
             var resourcesBasePath = appBasePath + "/_resources/DProjects.XShell";
 
-            using var response = await host.Client.GetAsync(resourcesBasePath + "/xshell/bootstrap.js",
+            using var response = await host.Client.GetAsync(resourcesBasePath + "/xshell/xshell.js",
                 TestContext.Current.CancellationToken);
             using var index = await host.Client.GetAsync(appBasePath + "/index.html", TestContext.Current.CancellationToken);
 
@@ -180,28 +151,44 @@ namespace DProjects.XShell.Test {
         [InlineData("")]
         [InlineData("/prefix")]
         public async Task PackageSource_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
-            await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
-            using var html = await host.Client.GetAsync(appBasePath + "/index.html", TestContext.Current.CancellationToken);
-            var body = await html.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-            var source = WebUtility.HtmlDecode(Regex.Match(body, "<meta name=\"xshell:source\" content=\"(?<source>[^\"]+)\"").Groups["source"].Value);
-            Assert.Equal(appBasePath + "/_resources/DProjects.XShell/{module}/index.json", source);
-            using var index = await host.Client.GetAsync(source.Replace("{module}", "xshell"), TestContext.Current.CancellationToken);
+            // Read the configured repository URL from the generated bootstrap HTML.
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var repositoryPath = appBasePath + "/_resources/DProjects.XShell/index.json";
+            await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, sources: [repositoryPath]);
+            using var html = await host.Client.GetAsync(appBasePath + "/index.html", cancellationToken);
+            var body = await html.Content.ReadAsStringAsync(cancellationToken);
+            var source = WebUtility.HtmlDecode(Regex.Match(body, "<meta name=\"xshell:app.source\" content=\"(?<source>[^\"]+)\"").Groups["source"].Value);
+            Assert.Equal(repositoryPath, source);
+
+            // Follow the repository's module index URL to the development generation.
+            var repositoryUrl = new Uri(host.Client.BaseAddress!, source);
+            using var catalog = await host.Client.GetAsync(repositoryUrl, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, catalog.StatusCode);
+            using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
+            var indexUrl = new Uri(repositoryUrl, repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("url").GetString()!);
+            using var index = await host.Client.GetAsync(indexUrl, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, index.StatusCode);
-            using var descriptor = JsonDocument.Parse(await index.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            using var descriptor = JsonDocument.Parse(await index.Content.ReadAsStringAsync(cancellationToken));
             Assert.Equal("xshell", descriptor.RootElement.GetProperty("module").GetString());
             var generation = descriptor.RootElement.GetProperty("versions").GetProperty("0.9.0");
             Assert.False(generation.TryGetProperty("hash", out _));
-            Assert.Equal("0.9.0.dev/manifest.json", generation.GetProperty("url").GetString());
-            using var resource = await host.Client.GetAsync(appBasePath + "/_resources/DProjects.XShell/xshell/0.9.0.dev/bootstrap.js", TestContext.Current.CancellationToken);
+            var manifestPath = generation.GetProperty("url").GetString()!;
+            Assert.Equal("0.9.0.dev/manifest.json", manifestPath);
+
+            // Verify that the versioned development route serves the manifest and framework asset.
+            var manifestUrl = new Uri(indexUrl, manifestPath);
+            using var manifest = await host.Client.GetAsync(manifestUrl, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, manifest.StatusCode);
+            using var resource = await host.Client.GetAsync(new Uri(manifestUrl, "xshell.js"), cancellationToken);
             Assert.Equal(HttpStatusCode.OK, resource.StatusCode);
         }
         [Fact]
         public async Task PackageSource_InvalidRouteIsNotRewritten() {
-            const string source = "/prefix/_resources/Other/{module}/index.json";
+            const string source = "/prefix/_resources/Other/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", sources: [source]);
             using var html = await host.Client.GetAsync("/prefix/index.html", TestContext.Current.CancellationToken);
             Assert.Contains(source, await html.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            using var index = await host.Client.GetAsync(source.Replace("{module}", "xshell"), TestContext.Current.CancellationToken);
+            using var index = await host.Client.GetAsync(source, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NotFound, index.StatusCode);
         }
         [Theory]
@@ -321,9 +308,9 @@ namespace DProjects.XShell.Test {
             AssertBootstrap(response, body);
             Assert.Matches("name=\"xshell:app.basePath\"\\s+content=\"/app\"", body);
             Assert.Matches("name=\"xshell:app.module\"\\s+content=\"module:x-demo:0.9.0\"", body);
-            Assert.Matches("name=\"xshell:xshell.environment\"\\s+content=\"Development\"", body);
+            Assert.Matches("name=\"xshell:app.environment\"\\s+content=\"Development\"", body);
             Assert.Contains("src=\"/app/index.js\"", body);
-            Assert.Contains("content=\"/app/_resources/DProjects.XShell/{module}/index.json\"", body);
+            Assert.Contains("content=\"/app/_resources/DProjects.XShell/index.json\"", body);
         }
 
         // methods (private)
@@ -366,7 +353,7 @@ namespace DProjects.XShell.Test {
                             BasePath = appBasePath,
                             Module = "module:x-demo:0.9.0",
                             Params = new Dictionary<string, string>(),
-                            Sources = sources ?? [appBasePath + "/_resources/DProjects.XShell/{module}/index.json"]
+                            Sources = sources ?? [appBasePath + "/_resources/DProjects.XShell/index.json"]
                         },
                         Server = new Extensions.ServerConfig {
                             Environment = "Development",

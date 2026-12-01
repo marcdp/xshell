@@ -1,4 +1,3 @@
-using DProjects.XShell.Commands;
 using Microsoft.AspNetCore.Builder;
 
 namespace DProjects.XShell.Test {
@@ -29,15 +28,6 @@ namespace DProjects.XShell.Test {
             var exception = Record.Exception(() => app.UseXShell(config));
 
             Assert.Null(exception);
-        }
-
-        [Fact]
-        public void ServerConfiguration_PreservesOverridesForHostBoundaryValidation() {
-            var overrides = new Dictionary<string, string> { ["app.environment"] = "Development" };
-
-            var config = new Server { Override = overrides }.BuildConfiguration();
-
-            Assert.Same(overrides, config.Overrides);
         }
 
         private static Extensions.Configuration CreateValidConfiguration(Dictionary<string, string> overrides) {

@@ -50,12 +50,13 @@ No npm install is required for the current client test package; it uses Node's b
 From the `xshell` repository root:
 
 ```bash
-dotnet run --project src/DProjects.XShell -- server --app-module module:x-demo:0.9.0 --app-source /_resources/DProjects.XShell/index.json --environment Development
+dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config src/DProjects.XShell/server.demo.jsonc
 ```
 
-The command starts the ASP.NET development host with the checked-in `x-demo` root and repository index. Use the URL reported by ASP.NET. The cookbook
-file explorer uses the in-memory filesystem and needs no hosted share. `Properties/launchSettings.json` also contains an `x-demo` profile, but its
-optional sample share path is machine-specific; omit or replace that share when using the profile elsewhere.
+The [demo configuration](src/DProjects.XShell/server.demo.jsonc) starts the ASP.NET host with the `x-demo` root and development repository catalog.
+Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell x-demo"`.
+See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
+for configuration fields, defaults, and migration from earlier server commands.
 
 ## Build and test
 

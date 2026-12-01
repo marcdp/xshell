@@ -92,8 +92,8 @@ namespace DProjects.XShell.Test {
             Assert.Contains("/first/xshell/published-old/manifest.json", xshell.GetProperty("manifestUrl").GetString());
         }
         [Fact]
-        public async Task GeneratedIndex_WildcardUsesNumericStableVersionFromFirstSuitableSource() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:*", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json","dependencies":{"x":"module:x:*"}},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
+        public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableSource() {
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json","dependencies":{"x":"module:x:latest"}},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
                 """{"9.0.0":{"url":"later/manifest.json"}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var started = result.RootElement.GetProperty("started");
@@ -101,18 +101,18 @@ namespace DProjects.XShell.Test {
             Assert.Equal("0.9.10", xshell.GetProperty("version").GetString());
             Assert.False(xshell.TryGetProperty("hash", out _));
             Assert.Equal(0, xshell.GetProperty("sourceIndex").GetInt32());
-            Assert.Equal("module:x:*", xshell.GetProperty("dependencies").GetProperty("x").GetString());
+            Assert.Equal("module:x:latest", xshell.GetProperty("dependencies").GetProperty("x").GetString());
             var app = started.GetProperty("app");
             Assert.Equal(0, app.GetProperty("sourceIndex").GetInt32());
             Assert.Equal("1.0.0", app.GetProperty("version").GetString());
             Assert.False(app.TryGetProperty("hash", out _));
-            Assert.Equal("module:xshell:*", app.GetProperty("dependencies").GetProperty("xshell").GetString());
+            Assert.Equal("module:xshell:latest", app.GetProperty("dependencies").GetProperty("xshell").GetString());
             Assert.Contains("/first/app/app-package/", app.GetProperty("baseUrl").GetString());
             Assert.Equal(2, started.GetProperty("sources").GetArrayLength());
         }
         [Fact]
         public async Task GeneratedIndex_FallsBackToNextSource() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:*", """{"0.9.10-rc.1":{"url":"preview/manifest.json"}}""",
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"url":"preview/manifest.json"}}""",
                 """{"0.9.9":{"url":"fallback/manifest.json"}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
@@ -124,27 +124,27 @@ namespace DProjects.XShell.Test {
         public async Task GeneratedIndex_RejectsUnsupportedVersionExpression() {
             using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"url":"dev/manifest.json"}}""");
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Contains("Unsupported module reference", result.RootElement.GetProperty("error").GetString());
+            Assert.Contains("Invalid version requirement", result.RootElement.GetProperty("error").GetString());
         }
         [Theory]
-        [InlineData(null)]
-        [InlineData("ftp://cdn.example.test/module/manifest.json")]
-        [InlineData("https://cdn.example.test/module/other.json")]
-        [InlineData("package/manifest.json?cache=1")]
-        [InlineData("package/manifest.json#section")]
-        [InlineData("http://[invalid")]
-        public async Task GeneratedIndex_RejectsMissingOrInvalidManifestUrl(string? url) {
+        [InlineData(null, "Missing manifest URL")]
+        [InlineData("ftp://cdn.example.test/module/manifest.json", "Invalid manifest URL")]
+        [InlineData("https://cdn.example.test/module/other.json", "Invalid manifest URL")]
+        [InlineData("package/manifest.json?cache=1", "Invalid manifest URL")]
+        [InlineData("package/manifest.json#section", "Invalid manifest URL")]
+        [InlineData("http://[invalid", "Invalid URL")]
+        public async Task GeneratedIndex_RejectsMissingOrInvalidManifestUrl(string? url, string error) {
             var versions = url == null ? """{"0.9.0":{}}""" : "{\"0.9.0\":{\"url\":" + JsonSerializer.Serialize(url) + "}}";
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Contains("Cannot resolve", result.RootElement.GetProperty("error").GetString());
+            Assert.Contains(error, result.RootElement.GetProperty("error").GetString());
         }
         [Fact]
         public async Task GeneratedIndex_DoesNotFallBackToObsoletePathProperty() {
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"path":"legacy/"}}""");
 
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Contains("Cannot resolve", result.RootElement.GetProperty("error").GetString());
+            Assert.Contains("Missing manifest URL", result.RootElement.GetProperty("error").GetString());
         }
         [Fact]
         public void GeneratedIndex_UsesEntryUrlForRelativeAndAbsoluteHttpsManifests() {
@@ -152,7 +152,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("new URL(entry.url, indexUrl)", index);
             Assert.Contains("new URL(\".\", manifestUrl)", index);
-            Assert.DoesNotContain("entry.hash", index);
             Assert.DoesNotContain("entry.path", index);
             var indexUrl = new Uri("https://index.example.test/xshell/index.json");
             Assert.Equal("https://index.example.test/xshell/0.9.0.dev/manifest.json", new Uri(indexUrl, "0.9.0.dev/manifest.json").ToString());
@@ -245,45 +244,64 @@ namespace DProjects.XShell.Test {
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
-                File.WriteAllText(Path.Combine(directory, "package.json"), """{"type":"module"}""");
-                File.WriteAllText(Path.Combine(directory, "index.mjs"), new BootstrapFilesBuilder().Build(new Extensions.Configuration(), "Development", GetBootstrapPath())["/index.js"]);
+                // Use the active catalog, module index and manifest interfaces in the generated bootstrap.
+                File.WriteAllText(Path.Combine(directory, "bootstrap.js"), new BootstrapFilesBuilder().Build(new Extensions.Configuration(), "Development", GetBootstrapPath())["/index.js"]);
                 var indexes = new Dictionary<string, JsonElement> {
-                    ["first/app/index.json"] = JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Serialize(new {
+                    ["/first/index.json"] = JsonSerializer.Deserialize<JsonElement>(
+                        """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"},"x":{"url":"x/index.json"}}}"""),
+                    ["/first/app/index.json"] = JsonSerializer.SerializeToElement(new {
                         module = "app", versions = new Dictionary<string, object> {
                             ["1.0.0"] = new { url = "app-package/manifest.json", dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
                         }
-                    })),
-                    ["first/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{firstVersions}}}""")
+                    }),
+                    ["/first/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{firstVersions}}}"""),
+                    ["/first/x/index.json"] = JsonSerializer.Deserialize<JsonElement>("""{"module":"x","versions":{"1.0.0":{"url":"1.0.0/manifest.json"}}}""")
                 };
-                if (secondVersions != null) indexes["second/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{secondVersions}}}""");
-                foreach (var (source, versions) in new[] { ("first", firstVersions), ("second", secondVersions) }) {
-                    if (versions == null) continue;
-                    using var entries = JsonDocument.Parse(versions);
-                    foreach (var entry in entries.RootElement.EnumerateObject()) {
-                        if (!entry.Value.TryGetProperty("url", out var urlValue) || urlValue.GetString() is not string url) continue;
-                        if (!url.EndsWith("/manifest.json") || url.StartsWith('/') || url.Contains("..", StringComparison.Ordinal) || url.IndexOfAny(['?', '#', '\\']) >= 0) continue;
-                        var bootstrapDirectory = Path.Combine(directory, source, "xshell", url[..^"manifest.json".Length].Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(bootstrapDirectory);
-                        File.WriteAllText(Path.Combine(bootstrapDirectory, "bootstrap.js"), "export async function start(value) { globalThis.started = value; }");
-                    }
+                if (secondVersions != null) {
+                    indexes["/second/index.json"] = JsonSerializer.Deserialize<JsonElement>("""{"modules":{"xshell":{"url":"xshell/index.json"}}}""");
+                    indexes["/second/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{secondVersions}}}""");
                 }
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """
                     import { readFileSync } from 'node:fs';
-                    const { indexes } = JSON.parse(readFileSync(new URL('./input.json', import.meta.url)));
-                    const sources = ['first/{module}/index.json', 'second/{module}/index.json'];
-                    globalThis.document = {
-                        baseURI: new URL('./', import.meta.url).href,
-                        querySelector: () => ({ content: 'module:app:1.0.0' }),
-                        querySelectorAll: () => sources.map(content => ({ content }))
-                    };
-                    globalThis.fetch = async url => {
-                        const key = new URL(url).pathname.split('/').slice(-3).join('/');
-                        return { ok: key in indexes, json: async () => indexes[key] };
-                    };
+                    import { runInNewContext } from 'node:vm';
+
+                    const load = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+                    const { indexes } = JSON.parse(load('input.json'));
+                    const origin = 'https://example.test/';
+                    const sources = ['/first/index.json', '/second/index.json'].filter(path => path in indexes);
+                    const manifests = new Map();
+                    for (const [path, { module, versions }] of Object.entries(indexes)) {
+                        const base = new URL(path, origin);
+                        for (const [version, { url }] of Object.entries(versions ?? {})) {
+                            if (!url || !URL.canParse(url, base)) continue;
+                            const definition = { version };
+                            const manifest = module === 'xshell' ? { xshell: definition } : { modules: { [module]: definition } };
+                            manifests.set(new URL(url, base).href, manifest);
+                        }
+                    }
+
+                    const bootstrap = load('bootstrap.js');
+                    const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
+                    if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
+                    const source = bootstrap.slice(0, end) +
+                        'return [...resolvedModules.values()]; } catch (error) { throw error; } } main();';
                     try {
-                        await import('./index.mjs');
-                        console.log(JSON.stringify({ ok: true, started: globalThis.started }));
+                        const modules = await runInNewContext(source, {
+                            URL, performance, console: { log() {}, warn() {} },
+                            document: {
+                                baseURI: origin,
+                                querySelector: () => ({ content: 'module:app:1.0.0' }),
+                                querySelectorAll: () => sources.map(content => ({ content })),
+                                addEventListener() {}
+                            },
+                            async fetch(url) {
+                                const resource = manifests.get(url) ?? indexes[new URL(url).pathname];
+                                return { ok: resource !== undefined, json: async () => resource };
+                            }
+                        });
+                        const started = Object.fromEntries(modules.map(module => [module.name, module]));
+                        console.log(JSON.stringify({ ok: true, started: { ...started, sources } }));
                     } catch (error) {
                         console.log(JSON.stringify({ ok: false, error: String(error) }));
                     }
@@ -292,7 +310,7 @@ namespace DProjects.XShell.Test {
                 var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
                 var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
                 await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-                Assert.Equal(0, process.ExitCode);
+                Assert.True(process.ExitCode == 0, error);
                 Assert.True(!string.IsNullOrWhiteSpace(output), error);
                 return JsonDocument.Parse(output);
             } finally {

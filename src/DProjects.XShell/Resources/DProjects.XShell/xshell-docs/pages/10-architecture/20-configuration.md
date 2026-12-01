@@ -194,9 +194,9 @@ The root module's effective `params` is replaced with the parsed `xshell:app.par
 
 ## Host overrides
 
-The host can override values below `config.xshell` without changing an authored manifest. The `server` command accepts repeatable
-`--override path=value` arguments, and programmatic ASP.NET hosting supplies the same entries through
-`Extensions.Configuration.Overrides`. Each path is emitted in generated `index.html` as:
+The host can override values below `config.xshell` without changing an authored manifest. Set the `overrides` string map in the
+[server configuration](40-hosting.md#server-command) or use `Extensions.Configuration.Overrides` in a programmatic ASP.NET host.
+Each path is emitted in generated `index.html` as shown below.
 
 ```html
 <meta name="xshell:<path>" content="<value>">

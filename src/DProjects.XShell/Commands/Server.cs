@@ -1,90 +1,51 @@
-using System.Collections;
-using System.Collections.Specialized;
-using System.Reflection.Metadata.Ecma335;
-
 using DProjects.Commands;
 using DProjects.Commands.Attributes;
 using DProjects.Factories;
 using DProjects.Fs;
-using DProjects.Fs.Http;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-
+using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Commands {
 
-    [Description("Launch a web server")]
-    [Example("DProjects.XShell server --app-base-path /prefix --app-module \"module:x-demo:0.9.0\" --param a=123 --param b=456 --app-source /prefix/_resources/DProjects.XShell/index.json", "")]
+    [Description("Launch a web server from a JSONC configuration file")]
+    [Synopsis("server --config <file>", "A single JSONC configuration file is required")]
+    [Example("xshell server --config server.jsonc", "Launch the configured application")]
     public class Server() : ICommand {
 
         // props
-        [Flag('a', "App base path", "")]
-        public string AppBasePath { get; init; } = "";
-        [Flag('c', "App module", "")]
-        public string AppModule { get; init; } = "";
-        [Flag('e', "Environment", "")]
-        public string Environment { get; init; } = "";
-        [Flag('p', "Parameter", "")]
-        public Dictionary<string, string> Param { get; init; } = new();
-        [Flag('s', "App source", "")]
-        public string[] AppSource { get; init; } = [];
-        [Flag('S', "Share connection string", "")]
-        public string[] Share { get; init; } = Array.Empty<string>();
-        [Flag('o', "Configuration override", "")]
-        public Dictionary<string, string> Override { get; init; } = new();
+        [Raw("Server arguments", "", true)]
+        public string[] Arguments { get; init; } = [];
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
+            // Require one file and reject legacy flags without printing their values.
+            if (Arguments.Length != 2 || Arguments[0] != "--config" || Arguments[1].StartsWith("--", StringComparison.Ordinal)) {
+                await Console.Error.WriteLineAsync("server: specify --config <file> exactly once. Use 'xshell server --help' for usage.");
+                return Errors.ERROR_INVALID_ARGUMENTS;
+            }
 
-            // builder
-            var builder = WebApplication.CreateBuilder();
-            builder.Services.AddAuthorization();
-            builder.Services.AddFactoryByUrl<IFilesystem>(config => {
-                config.AddFactoriesFromAssembly<DProjects.Fs.Assembly>();
-            });
+            try {
+                // validate the private configuration before creating the web host
+                var config = await ServerConfigurationLoader.LoadAsync(Arguments[1], cancellationToken);
 
-            // build app
-            var app = builder.Build();
+                // register the dependencies used by XShell middleware
+                var builder = WebApplication.CreateBuilder();
+                builder.Services.AddAuthorization();
+                builder.Services.AddFactoryByUrl<IFilesystem>(options => {
+                    options.AddFactoriesFromAssembly<DProjects.Fs.Assembly>();
+                });
 
-            // use XShell
-            var config = BuildConfiguration();
-            app.UseXShell(config);
-
-            // run app
-            await app.RunAsync();
-
-            // return
-            return 0;
-        }
-        internal Extensions.Configuration BuildConfiguration() {
-
-            // compose host configuration from command arguments
-            return new Extensions.Configuration {
-                App = new Extensions.AppConfig {
-                    BasePath = AppBasePath,
-                    Module = AppModule,
-                    Params = Param,
-                    Sources = AppSource.Length == 0 || AppSource.All(string.IsNullOrWhiteSpace) ? new string[] { AppBasePath + "/_resources/DProjects.XShell/{module}/index.json" } : AppSource
-                },
-                Temp = new Extensions.TempConfig {
-                    Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), AppModule.Replace(":","-").Replace("*", "-"), "temp"),
-                    BasePath = AppBasePath + "/temp",
-                    ExpirationTime = TimeSpan.FromHours(1)
-                },
-                Server = new Extensions.ServerConfig {
-                    Environment = Environment
-                },
-                Shares = new Extensions.SharesConfig {
-                    BasePath = AppBasePath + "/shares",
-                    Shares = Share.Select((connectionString) =>  {
-                        var options = DProjects.Utils.StringUtils.DeserializeConnectionString<FilesystemHttpMiddleware.Options>(connectionString);
-                        return options;
-                    }).ToArray()
-                },
-                Overrides = Override
-            };
+                // build and run the configured host
+                await using var app = builder.Build();
+                app.UseXShell(config);
+                await app.RunAsync(cancellationToken);
+                return 0;
+            } catch (ServerConfigurationException exception) {
+                await Console.Error.WriteLineAsync($"server: {exception.Message}");
+                return Errors.ERROR_INVALID_ARGUMENTS;
+            }
         }
     }
 }

@@ -133,28 +133,59 @@ endpoint handles them or the remaining path starts with a configured `Server.Unh
 `config.app.environment`. Development resources come from the project directory; other environments use resources beside the assembly.
 `Server.ContentSecurityPolicy` becomes the HTML CSP meta value.
 
+## Server command
+
+```bash
+xshell server --config server.jsonc
+```
+
+The command requires one explicit file. Edit the file to change server settings. For migration from a previous command, move the module, base path,
+parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`. Replace each share connection
+string with an object in `shares.shares`. The checked-in demo profile uses `src/DProjects.XShell/server.demo.jsonc`. Use the host
+`schemas/server.schema.json` beside it for editor validation.
+
+```jsonc
+{
+    "app": {
+        "module": "module:x-demo:0.9.0",
+        "basePath": "/prefix",
+        "params": { "tenant": "acme" },
+        "sources": [],
+    },
+    "server": { "environment": "Development" },
+    "temp": { "path": "./temp" },
+    "shares": { "shares": [] },
+    "services": {},
+    "overrides": { "services.navigation.options.mode": "hash" },
+}
+```
+
+| Section | Fields and defaults |
+| --- | --- |
+| `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. An empty or omitted `sources` list uses `<app.basePath>/_resources/DProjects.XShell/index.json`, the repository catalog generated in Development. Specify the production catalog when deploying with packaged resources. |
+| `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
+| `temp` | `path` defaults to the module's subdirectory in the system temp directory. `basePath` defaults to `<app.basePath>/temp`, `expirationTime` to `"01:00:00"`, and `fileSizeLimit` to `104857600` bytes. |
+| `shares` | `basePath` defaults to `<app.basePath>/shares` and `shares` defaults to an empty array. Each share uses its own full `urlPath`. |
+| `services` | Omit this section or use an empty object. Declarative server registration is currently unavailable. The reserved registration vocabulary is `contract`, `implementation`, `lifetime` and `options`. |
+| `overrides` | An optional string map of client configuration overrides. |
+
+Share objects require `filesystemUrl` and accept `filesystemPath` (defaults to `/` within the provider), `urlPath` (defaults to the server root),
+`mode` (`readOnly`, `readWrite`, or `writeOnly`, default `readOnly`), `authorizationPolicy` (default empty), `allowAnonymous` (default `false`),
+`allowIfNotModifiedHeader` (default `true`), and `allowDefaultDocument` (default `false`).
+
+JSONC supports comments and trailing commas. Relative `temp.path` values resolve beside the configuration file. Repository URLs, request paths
+and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
+the variable is missing. References are expanded once as text after JSON parsing. Numbers, booleans, share modes and Temp durations use their
+literal schema types.
+
+Store the configuration outside directories exposed by resources, filesystem shares, or external static hosts. Use private fields such as
+`shares.shares[].filesystemUrl` for credentials. Application metadata, `server.environment`, CSP, the Temp URL and `overrides` are sent to the browser.
+
 ## Configuration overrides
 
-The `server` command accepts repeatable `--override path=value` arguments:
-
-```text
-DProjects.XShell server --override services.navigation.options.mode=hash --override services.temp.options.url=/uploads
-```
-
-Programmatic hosts set the equivalent `Extensions.Configuration.Overrides` dictionary, as shown above. Do not include the `xshell.` prefix in a
-path. The host rejects `app.*` override paths because that namespace is reserved. Bootstrap applies overrides after manifest merging and resolver
-generation and before initialization. See [Configuration](20-configuration.md#host-overrides) for JSON parsing and the exact path restrictions.
-
-## Known server-command inconsistency
-
-`Extensions.AppConfig.Sources` and the active bootstrap expect repository index URLs. The `server` command still defaults to
-`<AppBasePath>/_resources/DProjects.XShell/{module}/index.json`, an obsolete module-template form. With no explicit `--app-source`, braces are
-URL-encoded and the repository request does not address the generated repository catalog. Until the command is fixed, pass:
-
-```text
---app-source /prefix/_resources/DProjects.XShell/index.json
-```
-
-Use `/_resources/DProjects.XShell/index.json` when the application base is empty.
+The server file supplies a string map in `overrides`. Programmatic hosts use `Extensions.Configuration.Overrides`. Use dotted paths relative to
+`config.xshell`, for example `"services.temp.options.url": "/uploads"`. The host reserves `app.*` for bootstrap metadata. Bootstrap applies
+overrides after manifest merging and resolver generation and before initialization. See [Configuration](20-configuration.md#host-overrides)
+for JSON parsing and path restrictions.
 
 See [Bootstrap](10-bootstrap.md), [Packaging](50-packaging.md), [Service Worker](110-service-worker.md), and [Temp](../30-subsystems/50-temp.md).

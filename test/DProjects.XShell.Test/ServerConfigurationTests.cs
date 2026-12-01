@@ -1,0 +1,177 @@
+using DProjects.Fs.Http;
+using DProjects.XShell.Services;
+
+namespace DProjects.XShell.Test {
+
+    public sealed class ServerConfigurationTests {
+
+        [Fact]
+        public async Task LoadAsync_ReadsJsoncAndPreservesHostAndClientSettings() {
+            // Exercise the file representation of the existing hosting options.
+            using var file = new ConfigFile("""
+                {
+                    // JSONC allows comments and trailing commas.
+                    "$schema": "./schemas/server.schema.json",
+                    "app": {
+                        "module": "module:x-demo:^0.9.0", "basePath": "/demo", "description": "Demo",
+                        "params": { "tenant": "North", "mode": "a=b", }, "sources": ["./catalog/index.json", "https://example.test/index.json"],
+                    },
+                    "server": { "environment": "Custom", "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"] },
+                    "temp": { "path": "./storage/uploads", "basePath": "/uploads", "expirationTime": "1.02:03:04.5", "fileSizeLimit": 42 },
+                    "shares": { "basePath": "/shares", "shares": [
+                        { "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "urlPath": "/demo/documents",
+                          "mode": "readWrite", "authorizationPolicy": "Docs", "allowAnonymous": true,
+                          "allowIfNotModifiedHeader": false, "allowDefaultDocument": true },
+                    ] },
+                    "services": {},
+                    "overrides": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" },
+                }
+                """);
+
+            var config = await file.LoadAsync();
+
+            Assert.Equal("module:x-demo:^0.9.0", config.App.Module);
+            Assert.Equal("/demo", config.App.BasePath);
+            Assert.Equal("Demo", config.App.Description);
+            Assert.Equal("North", config.App.Params["tenant"]);
+            Assert.Equal("a=b", config.App.Params["mode"]);
+            Assert.Equal(["./catalog/index.json", "https://example.test/index.json"], config.App.Sources);
+            Assert.Equal("Custom", config.Server.Environment);
+            Assert.Equal("default-src 'none'", config.Server.ContentSecurityPolicy);
+            Assert.Equal(["/external/"], config.Server.UnhandledPrefixes);
+            Assert.Equal(Path.Combine(file.Directory, "storage", "uploads"), config.Temp.Path);
+            Assert.Equal("/uploads", config.Temp.BasePath);
+            Assert.Equal(TimeSpan.FromDays(1) + new TimeSpan(0, 2, 3, 4, 500), config.Temp.ExpirationTime);
+            Assert.Equal(42, config.Temp.FileSizeLimit);
+            Assert.Equal("/shares", config.Shares.BasePath);
+            var share = Assert.Single(config.Shares.Shares);
+            Assert.Equal("file:///data/documents", share.FilesystemUrl);
+            Assert.Equal("/public/", share.FilesystemPath);
+            Assert.Equal("/demo/documents", share.UrlPath);
+            Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, share.Mode);
+            Assert.Equal("Docs", share.AuthorizationPolicy);
+            Assert.True(share.AllowAnonymous);
+            Assert.False(share.AllowIfNotModifiedHeader);
+            Assert.True(share.AllowDefaultDocument);
+            Assert.Empty(config.Services);
+            Assert.Equal("hash", config.Overrides["services.navigation.options.mode"]);
+            Assert.Equal("/custom-uploads", config.Overrides["services.temp.options.url"]);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("/demo")]
+        public async Task LoadAsync_DerivesDefaults(string basePath) {
+            using var file = new ConfigFile($$"""
+                { "app": { "module": "module:x-demo:latest", "basePath": "{{basePath}}", "sources": [] } }
+                """);
+
+            var config = await file.LoadAsync();
+
+            Assert.Equal([basePath + "/_resources/DProjects.XShell/index.json"], config.App.Sources);
+            Assert.Empty(config.App.Params);
+            Assert.Empty(config.App.Description);
+            Assert.Equal(Path.Combine(Path.GetTempPath(), "module-x-demo-latest", "temp"), config.Temp.Path);
+            Assert.Equal(basePath + "/temp", config.Temp.BasePath);
+            Assert.Equal(TimeSpan.FromHours(1), config.Temp.ExpirationTime);
+            Assert.Equal(100 * 1024 * 1024, config.Temp.FileSizeLimit);
+            Assert.Equal(basePath + "/shares", config.Shares.BasePath);
+            Assert.Empty(config.Shares.Shares);
+            Assert.Null(config.Server.Environment);
+            Assert.Equal(new Extensions.ServerConfig().ContentSecurityPolicy, config.Server.ContentSecurityPolicy);
+            Assert.Equal(["/_", "/api", "/temp", "/shares"], config.Server.UnhandledPrefixes);
+            Assert.Empty(config.Services);
+            Assert.Empty(config.Overrides);
+        }
+
+        [Fact]
+        public async Task LoadAsync_ExpandsEnvironmentReferencesOnceAsStringData() {
+            var name = "XSHELL_TEST_" + Guid.NewGuid().ToString("N");
+            const string value = "text with \"quotes\" and ${env:OTHER_VARIABLE}";
+            Environment.SetEnvironmentVariable(name, value);
+            try {
+                using var file = new ConfigFile($$"""
+                    {
+                        "app": { "module": "module:x-demo:0.9.0" },
+                        "shares": { "shares": [{ "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" }] }
+                    }
+                    """);
+
+                var config = await file.LoadAsync();
+
+                var share = Assert.Single(config.Shares.Shares);
+                Assert.Equal("provider:" + value, share.FilesystemUrl);
+                Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, share.Mode);
+                Assert.False(share.AllowAnonymous);
+                Assert.True(share.AllowIfNotModifiedHeader);
+                Assert.False(share.AllowDefaultDocument);
+            } finally {
+                Environment.SetEnvironmentVariable(name, null);
+            }
+        }
+
+        [Fact]
+        public async Task LoadAsync_IdentifiesMissingEnvironmentVariableAndField() {
+            var name = "XSHELL_TEST_MISSING_" + Guid.NewGuid().ToString("N");
+            using var file = new ConfigFile($$"""
+                { "app": { "module": "module:x-demo:0.9.0" }, "temp": { "path": "${env:{{name}}}" } }
+                """);
+
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
+
+            Assert.Contains("$.temp.path", exception.Message);
+            Assert.Contains(name, exception.Message);
+        }
+
+        [Theory]
+        [InlineData("{", "Invalid JSONC")]
+        [InlineData("{\"app\":{},\"app\":{}}", "duplicate property")]
+        [InlineData("[]", "JSON object")]
+        [InlineData("{}", "app is required")]
+        [InlineData("{\"app\":{}}", "app.module")]
+        [InlineData("{\"app\":{\"module\":\"https://sensitive\"}}", "app.module")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"typo\":\"sensitive\"}}", "$.app.typo")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"basePath\":\"/demo/\"}}", "app.basePath")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"sources\":[\"file:///sensitive/index.json\"]}}", "app.sources[0]")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"fileSizeLimit\":0}}", "FileSizeLimit")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"expirationTime\":\"sensitive\"}}", "$.temp.expirationTime")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"path\":\"https://sensitive\"}}", "temp.path")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{\"path\":\"\u0024{env:invalid-name}\"}}", "Use ${env:NAME}")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{}]}}", "shares.shares[0].filesystemUrl")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{\"filesystemUrl\":\"mem:\",\"mode\":1}]}}", "$.shares.shares[0].mode")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"services\":{\"storage\":{\"options\":{\"token\":\"sensitive\"}}}}", "Declarative server services are not implemented")]
+        public async Task LoadAsync_RejectsInvalidConfigurationWithoutEchoingValues(string json, string error) {
+            using var file = new ConfigFile(json);
+
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
+
+            Assert.Contains(error, exception.Message);
+            Assert.DoesNotContain("sensitive", exception.Message);
+        }
+
+        [Fact]
+        public async Task LoadAsync_RejectsConfigurationInThePublicResourceTree() {
+            var path = Path.Combine(Extensions.GetResourcePath(true), "x-demo", "manifest.jsonc");
+
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() =>
+                ServerConfigurationLoader.LoadAsync(path, TestContext.Current.CancellationToken));
+
+            Assert.Contains("outside the public", exception.Message);
+        }
+
+        private sealed class ConfigFile : IDisposable {
+
+            public string Directory { get; }
+            private readonly string mPath;
+
+            public ConfigFile(string content) {
+                Directory = System.IO.Directory.CreateTempSubdirectory("xshell-server-config-").FullName;
+                mPath = Path.Combine(Directory, "server.jsonc");
+                File.WriteAllText(mPath, content);
+            }
+            public Task<Extensions.Configuration> LoadAsync() => ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken);
+            public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+        }
+    }
+}
