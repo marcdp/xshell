@@ -143,5 +143,5 @@ See [Module Specification](../50-specifications/module.md), [Configuration](20-c
 
 ## Packaging boundary
 
-Pack builds immutable packages from explicit filesystem sources and preserves their authored dependency requirements. Producing the repository
-metadata used by browser resolution and assembling host startup files remain separate production steps. See [Packaging](50-packaging.md).
+Pack publishes immutable packages and repository indexes from explicit filesystem sources and preserves their authored dependency requirements.
+The host supplies application startup files. See [Packaging](50-packaging.md).

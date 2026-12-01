@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented for development hosting, browser startup, and in-memory production index generation. Incremental production publication is pending.
+Implemented for development hosting, browser bootstrap, and incremental publication of local production repositories. Complete production startup validation remains pending.
 
 ## Context
 
@@ -53,9 +53,12 @@ dependencies.
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware implements repository and version indexes on demand. Pack builds reusable immutable packages in a local repository.
-The production index builders generate the same contracts from package metadata and preserve dependency order. Incremental index installation
-alongside packages and integration with host-owned startup files remain pending.
+Development middleware generates repository and version indexes on demand. Pack installs immutable packages, then atomically replaces affected
+module indexes and derives the root catalog from the complete set of module indexes. Dependency order is preserved. The root catalog in both
+environments contains each module's URL. Bootstrap selects versions directly from the module index, so the former `latest` catalog field is removed.
+
+Repository publication uses a stable local lock and atomic replacement for individual indexes. Completed module updates can become visible before
+the root catalog update. The developer supplies hosting and application startup files.
 
 ## Related documentation
 

@@ -83,13 +83,14 @@ export default {
 
         .row.selected {background:var(--x-color-background-x-gray); border-radius:.25em; outline:var(--x-treeview-item-selected-border);}
         .row.no-childs .cell > x-icon {visibility:hidden;}
-        .row.expanded .cell > x-icon {transform:rotate(90deg);}
+        .row.expanded  .cell > x-icon {transform:rotate(90deg);}
 
         .row ::slotted(div) {white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center;}
 
         x-spinner {display:none; --x-color-primary:var(--x-color-text);}
-        :host(.loading) x-spinner {display:inline-block; transform:translate(-.25em,.25em); margin-right:.09em;}
-        :host(.loading) x-spinner + x-icon {display:none;}
+
+        :host(.loading) x-spinner {position:absolute;display:inline-block;transform:translate(-.15em,.3em);}
+        :host(.loading) x-spinner + x-icon {visibility:hidden;}
 
     `,
     template: `

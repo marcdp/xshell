@@ -81,8 +81,8 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
-- keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Production repository indexing
-  supports in-memory generation and merging. Incremental index publication and host startup integration are pending.
+- keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack publishes production packages and
+  indexes incrementally. Production host startup and Service Worker integration validation remain separate.
 
 ## Components, Pages, and contracts
 

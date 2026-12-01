@@ -495,14 +495,14 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, catalog.StatusCode);
             using var repository = JsonDocument.Parse(catalog.Body);
             var entry = repository.RootElement.GetProperty("modules").GetProperty("x-logs");
-            var version = entry.GetProperty("latest").GetString();
-            Assert.Equal("0.9.0", version);
+            Assert.Equal("url", Assert.Single(entry.EnumerateObject()).Name);
             var indexPath = "/_resources/" + entry.GetProperty("url").GetString();
             var module = await SendAsync(root, indexPath, true);
             Assert.Equal(200, module.StatusCode);
             using var index = JsonDocument.Parse(module.Body);
-            var generation = index.RootElement.GetProperty("versions").GetProperty(version!);
-            var manifestPath = "/_resources/x-logs/" + generation.GetProperty("url").GetString();
+            var generation = Assert.Single(index.RootElement.GetProperty("versions").EnumerateObject());
+            Assert.Equal("0.9.0", generation.Name);
+            var manifestPath = "/_resources/x-logs/" + generation.Value.GetProperty("url").GetString();
             var descriptor = await SendAsync(root, manifestPath, true);
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);

@@ -55,6 +55,25 @@ namespace DProjects.XShell.Test {
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => new ModuleIndexBuilder().BuildAsync(files.PathFor("demo/manifest.json"), TestContext.Current.CancellationToken));
             Assert.Contains(message, exception.Message);
         }
+        [Theory]
+        [InlineData("demo\n", "1.0.0", "valid or reserved module id")]
+        [InlineData("demo", "1.0.0\n", "semantic version")]
+        public async Task Builder_RejectsAuthoredIdentitiesWithTrailingNewlines(string id, string version, string message) {
+            using var files = new Files();
+            files.Write("demo/manifest.json", JsonSerializer.Serialize(new { modules = new Dictionary<string, object> { [id] = new { version } } }));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new ModuleIndexBuilder().BuildAsync(files.PathFor("demo/manifest.json"), TestContext.Current.CancellationToken));
+            Assert.Contains(id.EndsWith('\n') ? "directory name" : message, exception.Message);
+        }
+
+        [Theory]
+        [InlineData("2.0.0-beta.1")]
+        [InlineData("2.0.0+build.1")]
+        public void Production_RetainsValidPrereleaseAndBuildMetadataVersions(string version) {
+            var index = ModuleIndexBuilder.MergeProduction(null, [CreatePackage("demo", version, FirstHash)]);
+            var parsed = ModuleIndexBuilder.ParseProduction(ModuleIndexBuilder.CreateProductionJson(index), "demo");
+            Assert.Equal(version, Assert.Single(parsed.Versions).Key);
+        }
         [Fact]
         public async Task Builder_RejectsAmbiguousFormats() {
             using var files = new Files();
@@ -140,7 +159,8 @@ namespace DProjects.XShell.Test {
             var roundTrip = ModuleIndexBuilder.ParseProduction(ModuleIndexBuilder.CreateProductionJson(merged), "demo");
             Assert.Equal(["0.9.0", "1.0.0", "2.0.0"], roundTrip.Versions.Keys);
             Assert.Equal(SecondHash, roundTrip.Versions["1.0.0"].Hash);
-            Assert.Equal($"1.0.0.{SecondHash}/manifest.json", roundTrip.Versions["1.0.0"].Url);
+            using var serialized = JsonDocument.Parse(ModuleIndexBuilder.CreateProductionJson(roundTrip));
+            Assert.Equal($"1.0.0.{SecondHash}/manifest.json", serialized.RootElement.GetProperty("versions").GetProperty("1.0.0").GetProperty("url").GetString());
             Assert.Equal(Dependencies.Reverse(), roundTrip.Versions["1.0.0"].Dependencies);
             Assert.Same(parsed.Versions["2.0.0"], merged.Versions["2.0.0"]);
             Assert.Equal(json, ModuleIndexBuilder.CreateProductionJson(parsed));
@@ -184,12 +204,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public void Production_RejectsInconsistentPackageMetadata() {
             var package = CreatePackage("demo", "1.0.0", FirstHash);
-            var framework = CreatePackage("xshell", "1.0.0", FirstHash);
             var invalid = new[] {
-                (package with { RelativeDirectory = $"other/1.0.0.{FirstHash}" }, "relative directory"),
-                (package with { RelativeDirectory = $"demo/1.0.0.{SecondHash}" }, "relative directory"),
-                (package with { Kind = DescriptorKind.XShell }, "descriptor kind"),
-                (framework with { Kind = DescriptorKind.Module }, "descriptor kind"),
                 (package with { Dependencies = [Dependencies[0], Dependencies[0]] }, "repeats dependency"),
                 (package with { Dependencies = [new("Demo", "module:demo:latest")] }, "invalid dependency"),
                 (package with { Dependencies = [new("demo", " ")] }, "invalid dependency")
@@ -250,8 +265,7 @@ namespace DProjects.XShell.Test {
         ];
 
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
-            return new BuiltPackage(module, version, hash, Path.Combine(module, $"{version}.{hash}"),
-                module == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module, dependencies ?? [], "private-staging");
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging");
         }
 
         private sealed class Files : IDisposable {

@@ -4,7 +4,7 @@ using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Commands {
 
-    [Description("Build reusable XShell module packages in a local filesystem repository")]
+    [Description("Build and incrementally publish a local XShell module repository")]
     [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
     [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
     public class Pack(IEnvironment environment) : ICommand {
@@ -32,17 +32,18 @@ namespace DProjects.XShell.Commands {
             var modules = await FindSourceModulesAsync(sourcePath, builder, cancellationToken);
 
             // build every canonical package in private staging on the output filesystem
-            var stagingPath = Path.Combine(Path.GetDirectoryName(outputPath)!, $".{Path.GetFileName(outputPath)}-pack-{Guid.NewGuid():N}.tmp");
+            var parent = Path.GetDirectoryName(outputPath) ?? throw new InvalidOperationException("The repository directory must have a parent for staging and publication.");
+            var stagingPath = Path.Combine(parent, $".{Path.GetFileName(outputPath)}-pack-{Guid.NewGuid():N}.tmp");
             Directory.CreateDirectory(stagingPath);
             try {
                 var packages = new List<BuiltPackage>();
                 foreach (var module in modules) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    packages.Add(await builder.BuildAsync(module, stagingPath, outputPath, cancellationToken));
+                    packages.Add(await builder.BuildAsync(module, stagingPath, cancellationToken));
                 }
 
                 // publish the staged generations and report their manifest paths
-                await PublishAsync(outputPath, builder, packages, cancellationToken);
+                await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken);
                 foreach (var package in packages) {
                     await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
                 }
@@ -70,49 +71,6 @@ namespace DProjects.XShell.Commands {
             }
             if (modules.Count == 0) throw new InvalidOperationException($"No source modules with {ManifestFileNames.Json} or {ManifestFileNames.Jsonc} found in '{sourcePath}'.");
             return modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
-        }
-        private static async Task PublishAsync(string outputPath, PackageBuilder builder, IReadOnlyList<BuiltPackage> packages, CancellationToken cancellationToken) {
-            // validate every existing identity under the publication lock before installing new generations
-            cancellationToken.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(outputPath);
-            var lockPath = Path.Combine(outputPath, ".pack.lock");
-            using var publicationLock = AcquirePublicationLock(lockPath);
-            try {
-                var pending = new List<(string Source, string Target)>();
-                foreach (var package in packages) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var source = package.StagedDirectory;
-                    var target = Path.Combine(outputPath, package.RelativeDirectory);
-                    if (Directory.Exists(target)) {
-                        await builder.ValidateExistingPackageAsync(target, package, cancellationToken);
-                        continue;
-                    }
-                    if (File.Exists(target) || File.Exists(Path.GetDirectoryName(target)!)) {
-                        throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
-                    }
-                    if (!File.Exists(Path.Combine(source, PackageBuilder.ArchiveName))) {
-                        throw new IOException($"Previously published package '{target}' disappeared before installation; no staged ZIP is available.");
-                    }
-                    pending.Add((source, target));
-                }
-
-                // install each complete package with a directory move on the destination filesystem
-                foreach (var (source, target) in pending) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    Directory.Move(source, target);
-                }
-            } finally {
-                // remove the name while the exclusive handle is held, after publication has finished
-                if (File.Exists(lockPath)) File.Delete(lockPath);
-            }
-        }
-        private static FileStream AcquirePublicationLock(string lockPath) {
-            try {
-                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Delete);
-            } catch (IOException exception) {
-                throw new IOException($"Cannot acquire XShell package repository publication lock '{lockPath}'; another pack may be publishing.", exception);
-            }
         }
         private static StringComparer PathComparer() => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         private static bool IsSameOrInside(string path, string root) {

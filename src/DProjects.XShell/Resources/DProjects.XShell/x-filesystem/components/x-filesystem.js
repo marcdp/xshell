@@ -30,18 +30,22 @@ export default {
     },
     style: `
         :host {display:block;}
-        .container {display:flex; align-items: flex-start; width:100%; min-width:0; margin-top:.5em; }
-        .container x-filesystem-tree {flex:0 0 1; width:var(--x-layout-main-drawer-width); min-width:15em; max-width:33%; padding:.5em; padding-top:0; box-sizing:border-box;background:var(--x-layout-main-drawer-background); }
-        .container x-filesystem-list {flex:1 1 0; min-width:28rem; padding:.5em; padding-top:0; box-sizing:border-box;}
+        
+        
     `,
     template: `
         <x-sidebar>
         
-            <x-toolbar slot="top">
+            <x-toolbar slot="top" >
                 <x-button icon="x-arrow-back" x-on:click="onBack" x-attr:disabled="state.historyIndex <= 0" class="menuitem"></x-button>
                 <x-button icon="x-arrow-forward" x-on:click="onForward" x-attr:disabled="state.historyIndex >= state.history.length - 1" class="menuitem"></x-button>
                 <x-button icon="x-arrow-up" x-on:click="onUp" class="menuitem" x-attr:disabled="state.pathList == state.path"></x-button>
                 <x-button icon="x-refresh" x-on:click="onRefresh" class="menuitem" ></x-button>
+                <x-divider></x-divider>
+                &nbsp;
+                <x-icon icon="x-filesystem" style="margin-right:.5em;"></x-icon>
+                {{ state.src }}
+                 &nbsp;
                 <x-datafield x-model="state.pathList" type="string" label="" placeholder="path" readonly style="flex:1"></x-datafield>        
             </x-toolbar>
 

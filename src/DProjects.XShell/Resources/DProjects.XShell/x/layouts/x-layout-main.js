@@ -94,8 +94,7 @@ export default {
         /* main */
         main {
             position:relative;
-            box-sizing:border-box;
-            padding: var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal) var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal);            
+            box-sizing:border-box;            
             border-left:var(--x-layout-main-border);
             
         }
@@ -131,10 +130,10 @@ export default {
             border-radius:0 0 .75em 0;
             position: fixed;
             top: 0em;
-            margin-left:-1.75em;
+            margin-left:-.05em;
             z-index:10;
             corner-shape: scoop;
-        }
+        }        
         main:after {
             content: '';
             display: block;
@@ -146,20 +145,23 @@ export default {
             border-radius:0 .75em 0 0;
             position: fixed;
             bottom: 0em;
-            margin-left:-1.75em;
+            margin-left:-.05em;
             z-index:10;
             corner-shape: scoop;
+        }
+        @supports not (corner-shape: scoop) {
+             main:before, main:after {display:none;}
         }
 
         /* custom */
         .no-title .title {display:none;}
         .no-description x-page-description {display:none;}
-        .no-padding main {padding: 0;}
+        .no-padding main > div {padding: 0!important;}
         .no-padding .title {padding-left:1em;}
         .main-no-title .title {display:none;}
         .main-no-description x-page-description {display:none;}
-        .main-no-padding main {padding: 0;}
-        .main-no-padding .title {padding: var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal) var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal);}
+        .main-no-padding main > div {padding: 0!important;}
+        .main-no-padding .title {padding:0; margin: var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal) 1.4em var(--x-layout-main-page-padding-horizontal); }
 
         /* desktop */
         @media (min-width: 769px) {
@@ -185,9 +187,12 @@ export default {
             }
             .body main > div {
                 max-width:var(--x-layout-main-page-max-width);
+                box-sizing:border-box;
                 margin-left:auto; 
                 margin-right:auto;
+                padding: var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal) var(--x-layout-main-page-padding-vertical) var(--x-layout-main-page-padding-horizontal);            
             }
+            
             .body main .content {}
             
             /* layout-fill */

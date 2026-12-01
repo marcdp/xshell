@@ -44,8 +44,6 @@ export default {
         :host {
             display:block;
             min-width:0;
-            outline:1px red solid;
-            outline-offset:-1px;
         }
 
         /* top */
@@ -55,8 +53,7 @@ export default {
             top:var(--x-sidebar-sticky-top, 0px);
             background:var(--x-color-background-page);
             z-index:1;
-            padding-top:.5em;
-            padding-bottom:.5em;
+            padding:.5em;
             min-width:0;
         }
 
@@ -84,7 +81,6 @@ export default {
 
             background:var(--x-layout-main-drawer-background);
             box-sizing:border-box;
-
             contain:size;
         }
 
@@ -97,15 +93,9 @@ export default {
                 var(--x-sidebar-top-height, 0px)
             );
 
-            height:100%;
+            height:var(--x-sidebar-available-height, 0px);
 
-            max-height:max(0px, calc(
-                var(--x-sidebar-scroll-height, 100dvh) -
-                var(--x-sidebar-sticky-top, 0px) -
-                var(--x-sidebar-top-height, 0px)
-            ));
-
-            padding:.5em;
+            padding:.5em; padding-right:0;
             box-sizing:border-box;
 
             overflow-y:auto;
@@ -135,6 +125,11 @@ export default {
         :host(:not(:has(> [slot="sidebar"]))) x-splitter {
             display:none;
         }
+
+        /* if --x-layout-name: main*/
+        :host([class*="__main-no-padding"]) .sidebar-content {
+            padding:0;
+        }
     `,
     template: `
         <div class="top" part="top">
@@ -158,6 +153,7 @@ export default {
     controller({ host, postRender }) {
         let observer = null;
         let refresh = null;
+        let scroll = null;
 
         return {
             mount() {
@@ -169,9 +165,35 @@ export default {
 
                 const top = host.shadowRoot.querySelector(".top");
                 const body = host.shadowRoot.querySelector(".body");
+                const sidebar = host.shadowRoot.querySelector(".sidebar");
 
-                if (!host.isConnected || !top || !body) return;
+                if (!host.isConnected || !top || !body || !sidebar) return;
 
+                // Calculate the available visible height
+                scroll = () => {
+                    const topRect = top.getBoundingClientRect();
+                    const sidebarRect = sidebar.getBoundingClientRect();
+
+                    const start = Math.max(
+                        0,
+                        topRect.bottom,
+                        sidebarRect.top
+                    );
+
+                    const end = Math.min(
+                        document.documentElement.clientHeight,
+                        sidebarRect.bottom
+                    );
+
+                    const height = Math.max(0, end - start);
+
+                    sidebar.style.setProperty(
+                        "--x-sidebar-available-height",
+                        height + "px"
+                    );
+                };
+
+                // Refresh layout dimensions
                 refresh = () => {
                     const topHeight = top.getBoundingClientRect().height;
                     const bodyOffset = body.getBoundingClientRect().top + window.scrollY;
@@ -185,17 +207,21 @@ export default {
                         "--x-sidebar-body-offset",
                         bodyOffset + "px"
                     );
+
+                    scroll();
                 };
 
                 observer = new ResizeObserver(refresh);
 
                 observer.observe(top, { box: "border-box" });
+                observer.observe(body, { box: "border-box" });
 
                 if (host.parentElement) {
                     observer.observe(host.parentElement);
                 }
 
                 window.addEventListener("resize", refresh);
+                window.addEventListener("scroll", scroll, { passive:true });
 
                 refresh();
             },
@@ -207,6 +233,11 @@ export default {
                 if (refresh) {
                     window.removeEventListener("resize", refresh);
                     refresh = null;
+                }
+
+                if (scroll) {
+                    window.removeEventListener("scroll", scroll);
+                    scroll = null;
                 }
             }
         };

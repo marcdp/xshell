@@ -97,10 +97,12 @@ export default {
         div.panel .body:focus {outline:none;}
         
         /* custom */
-        .no-title .header {display:none;}
-        .no-description x-page-description {display:none;}
-        .stack-no-title .header {display:none;}
-        .stack-no-description x-page-description {display:none;}
+        div.panel.no-title .header {display:none;}
+        div.panel.no-description x-page-description {display:none;}
+        div.panel.no-padding .body {padding:0!important;}
+        div.panel.stack-no-title .header {display:none;}
+        div.panel.stack-no-description x-page-description {display:none;}
+        div.panel.stack-no-padding .body {padding:0!important;}
 
         @media (min-width: 769px) {
             :host {
@@ -109,24 +111,24 @@ export default {
             }
             div.panel .header div.title {display:flex; flex-direction:column; justify-content:center; min-height:3em;}
             div.panel .header div.title h2 {flex:0;}
-            div.panel .body:is(.layout-fill, .stack-layout-fill) {display:flex; flex-direction: column; width:100%; position:absolute; top:var(--x-fill-top); height:var(--x-fill-height); box-sizing:border-box; padding:0;}
-            div.panel:has(.body:is(.layout-fill, .stack-layout-fill)) {scrollbar-width: none; scrollbar-gutter: none; overflow:hidden;}
-
+            div.panel:is(.layout-fill, .stack-layout-fill) {scrollbar-width: none; scrollbar-gutter: none; overflow:hidden;}
+            div.panel:is(.layout-fill, .stack-layout-fill) .body {display:flex; flex-direction: column; width:100%; position:absolute; top:var(--x-fill-top); height:var(--x-fill-height); box-sizing:border-box; padding:0;}
+            
             /* Explicit sizes override the width inherited from the Page's stack position. */
-            div.panel:has(> .body.size-compact) {--x-layout-stack-width:clamp(22rem, 25vw, 34rem);}
-            div.panel:has(> .body.size-narrow) {--x-layout-stack-width:clamp(28rem, 40vw, 46rem);}
-            div.panel:has(> .body.size-medium) {--x-layout-stack-width:60vw;}
-            div.panel:has(> .body.size-wide) {--x-layout-stack-width:75vw;}
+            div.panel.size-compact {--x-layout-stack-width:clamp(22rem, 25vw, 34rem);}
+            div.panel.size-narrow  {--x-layout-stack-width:clamp(28rem, 40vw, 46rem);}
+            div.panel.size-medium  {--x-layout-stack-width:60vw;}
+            div.panel.size-wide    {--x-layout-stack-width:75vw;}
 
-            /* Layout-specific sizes win by source order. */
-            div.panel:has(> .body.stack-size-compact) {--x-layout-stack-width:clamp(22rem, 25vw, 34rem);}
-            div.panel:has(> .body.stack-size-narrow) {--x-layout-stack-width:clamp(28rem, 40vw, 46rem);}
-            div.panel:has(> .body.stack-size-medium) {--x-layout-stack-width:60vw;}
-            div.panel:has(> .body.stack-size-wide) {--x-layout-stack-width:75vw;}
+            /* Layout-specific sizes win by source order. */ 
+            div.panel.stack-size-compact {--x-layout-stack-width:clamp(22rem, 25vw, 34rem);}
+            div.panel.stack-size-narrow  {--x-layout-stack-width:clamp(28rem, 40vw, 46rem);}
+            div.panel.stack-size-medium  {--x-layout-stack-width:60vw;}
+            div.panel.stack-size-wide     {--x-layout-stack-width:75vw;}
 
             /* Skip the common full-size rule when a different Stack size is present. */
-            div.panel:has(> .body.size-full:not(:where(.stack-size-compact, .stack-size-narrow, .stack-size-medium, .stack-size-wide))),
-            div.panel:has(> .body.stack-size-full) {--x-layout-stack-width:100vw; border-radius:0; border:none;}
+            div.panel.size-full:not(:where(.stack-size-compact, .stack-size-narrow, .stack-size-medium, .stack-size-wide)),
+            div.panel.stack-size-full  {--x-layout-stack-width:100vw; border-radius:0; border:none;}
 
         }
         @media (max-width: 768px) {
@@ -149,9 +151,9 @@ export default {
     `,
     template: `
         <div class="backdrop" x-class:expanded="state.expanded" x-on:click="queryClose"></div>
-        <div class="panel"    x-class:expanded="state.expanded" x-on:transitionend="onTransitionEnd" x-on:keydown="onKeydown">
+        <div x-attr:class="'panel ' + (state.pageClasses ? ' ' + state.pageClasses : '') + (state.expanded ? ' expanded' : '')" x-on:transitionend="onTransitionEnd" x-on:keydown="onKeydown" >
             <x-loading x-if="state.status=='loading'"></x-loading>
-            <div class="header">            
+            <div class="header">
                 <x-button class="light round" icon="x-arrow-back" x-on:click="queryClose"></x-button>               
                 <div class="title">
                     <h2><x-page-title></x-page-title></h2>
@@ -162,7 +164,7 @@ export default {
                 </div>
                 <x-page-info></x-page-info>
             </div>            
-            <div x-attr:class="'body' + (state.pageClasses ? ' ' + state.pageClasses : '')" tabIndex="1">
+            <div class="body" tabIndex="1">
                 <slot></slot>
             </div>
         </div>

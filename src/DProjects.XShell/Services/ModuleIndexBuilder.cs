@@ -4,13 +4,13 @@ using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services {
 
-    internal sealed record ProductionVersionEntry(string Url, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
+    internal sealed record ProductionVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
     internal sealed record ProductionModuleIndex(string Module, IReadOnlyDictionary<string, ProductionVersionEntry> Versions);
 
     internal sealed class ModuleIndexBuilder {
 
         // vars
-        private static readonly Regex VersionPattern = new(@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$",
+        private static readonly Regex VersionPattern = new(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -18,7 +18,7 @@ namespace DProjects.XShell.Services {
         internal sealed record ManifestInfo(string Module, string Version, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
 
         // methods
-        internal static bool IsValidVersion(string version) => VersionPattern.IsMatch(version);
+        internal static bool IsValidVersion(string? version) => version != null && VersionPattern.IsMatch(version);
 
         public async Task<string> BuildAsync(string manifestPath, CancellationToken cancellationToken = default) {
             // read the authored module identity and dependencies
@@ -39,7 +39,6 @@ namespace DProjects.XShell.Services {
 
         internal static ProductionModuleIndex MergeProduction(ProductionModuleIndex? existing, IEnumerable<BuiltPackage> packages) {
             ArgumentNullException.ThrowIfNull(packages);
-            if (existing != null) ValidateProduction(existing);
 
             // require one explicit selection per version from the caller
             var module = existing?.Module;
@@ -48,32 +47,26 @@ namespace DProjects.XShell.Services {
             var incoming = new HashSet<string>(StringComparer.Ordinal);
             foreach (var package in packages) {
                 ValidateProductionModuleId(package.Id);
-                var isFramework = package.Id == "xshell";
-                if (package.Kind != (isFramework ? DescriptorKind.XShell : DescriptorKind.Module)) {
-                    throw new InvalidOperationException($"Package '{package.Id}' has the wrong descriptor kind; the xshell identity is reserved for the framework.");
-                }
                 module ??= package.Id;
                 if (package.Id != module) throw new InvalidOperationException($"Package '{package.Id}' does not belong to module index '{module}'.");
                 if (!incoming.Add(package.Version)) {
                     throw new InvalidOperationException($"Competing package selections for '{module}' version '{package.Version}'.");
                 }
 
-                // validate the package's repository-relative path without inspecting its staged directory
-                var generation = $"{package.Version}.{package.Hash}";
-                var entry = new ProductionVersionEntry($"{generation}/{ManifestFileNames.Json}", package.Hash, package.Dependencies);
-                ValidateProductionVersion(module, package.Version, entry);
-                if (package.RelativeDirectory?.Replace(Path.DirectorySeparatorChar, '/') != $"{module}/{generation}") {
-                    throw new InvalidOperationException($"Package '{module}' version '{package.Version}' has an inconsistent relative directory '{package.RelativeDirectory}'.");
-                }
+                // validate new package metadata before adding the selection
+                var context = $"Production module '{module}' version '{package.Version}'";
+                ValidateVersionIdentity(package.Version, package.Hash, context);
+                ValidateDependencies(package.Dependencies, context);
+                var entry = new ProductionVersionEntry(package.Hash, package.Dependencies.ToArray());
 
                 // preserve an identical selection or switch to the new immutable generation
                 if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == entry.Hash) {
-                    if (previous.Url != entry.Url || !previous.Dependencies.SequenceEqual(entry.Dependencies)) {
+                    if (!previous.Dependencies.SequenceEqual(entry.Dependencies)) {
                         throw new InvalidOperationException($"Conflicting metadata for '{module}' version '{package.Version}' and hash '{entry.Hash}'.");
                     }
                     continue;
                 }
-                versions[package.Version] = entry with { Dependencies = entry.Dependencies.ToArray() };
+                versions[package.Version] = entry;
             }
             if (module == null) throw new InvalidOperationException("A new production module index requires at least one package.");
             return new ProductionModuleIndex(module, versions);
@@ -107,9 +100,10 @@ namespace DProjects.XShell.Services {
                     var hash = RequireProperty(version.Value, "hash", JsonValueKind.String, versionContext).GetString()!;
                     var dependencies = ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
                     if (version.Value.GetPropertyCount() != 3) throw new InvalidOperationException($"{versionContext} contains unexpected properties.");
-                    var entry = new ProductionVersionEntry(url, hash, dependencies);
-                    ValidateProductionVersion(module, version.Name, entry);
-                    versions.Add(version.Name, entry);
+                    ValidateVersionIdentity(version.Name, hash, versionContext);
+                    var expectedUrl = GetManifestUrl(version.Name, hash);
+                    if (url != expectedUrl) throw new InvalidOperationException($"{versionContext} must use the relative manifest URL '{expectedUrl}'.");
+                    versions.Add(version.Name, new ProductionVersionEntry(hash, dependencies));
                 }
                 return new ProductionModuleIndex(module, versions);
             }
@@ -117,11 +111,10 @@ namespace DProjects.XShell.Services {
 
         internal static string CreateProductionJson(ProductionModuleIndex index) {
             // canonicalize module-index fields while preserving ordered dependencies
-            ValidateProduction(index);
             var versions = new JsonObject();
             foreach (var (version, entry) in index.Versions.OrderBy(item => item.Key, StringComparer.Ordinal)) {
                 versions[version] = new JsonObject {
-                    ["url"] = entry.Url,
+                    ["url"] = GetManifestUrl(version, entry.Hash),
                     ["hash"] = entry.Hash,
                     ["dependencies"] = WriteDependencies(entry.Dependencies)
                 };
@@ -129,37 +122,27 @@ namespace DProjects.XShell.Services {
             return new JsonObject { ["module"] = index.Module, ["versions"] = versions }.ToJsonString(JsonOptions);
         }
 
-        internal static void ValidateProduction(ProductionModuleIndex index) {
-            // verify supplied in-memory indexes before using their selections
-            ValidateProductionModuleId(index.Module);
-            if (index.Versions == null) throw new InvalidOperationException($"Production module index for '{index.Module}' must contain versions.");
-            foreach (var (version, entry) in index.Versions) ValidateProductionVersion(index.Module, version, entry);
-        }
-
         // private methods
-        private static void ValidateProductionModuleId(string id) {
-            if (!IsProductionModuleId(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
-        }
-        private static bool IsProductionModuleId(string id) => !string.IsNullOrEmpty(id) && !id.EndsWith('\n') && ModuleIds.IsValid(id);
+        private static string GetManifestUrl(string version, string hash) => $"{version}.{hash}/{ManifestFileNames.Json}";
 
-        private static void ValidateProductionVersion(string module, string version, ProductionVersionEntry entry) {
-            // enforce the local immutable package layout independently of browser URL support
-            var context = $"Production module '{module}' version '{version}'";
-            if (string.IsNullOrEmpty(version) || version.EndsWith('\n') || !IsValidVersion(version)) {
-                throw new InvalidOperationException($"{context} must use a valid semantic version.");
-            }
-            if (entry == null) throw new InvalidOperationException($"{context} must contain a version entry.");
-            if (entry.Hash is not { Length: 16 } || entry.Hash.Any(character => !char.IsAsciiHexDigitLower(character))) {
+        private static void ValidateProductionModuleId(string id) {
+            if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
+        }
+
+        private static void ValidateVersionIdentity(string version, string hash, string context) {
+            // require the version and hash used by immutable generation paths
+            if (!IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
+            if (hash is not { Length: 16 } || hash.Any(character => !char.IsAsciiHexDigitLower(character))) {
                 throw new InvalidOperationException($"{context} must have a 16-character lowercase hexadecimal hash.");
             }
-            var expectedUrl = $"{version}.{entry.Hash}/{ManifestFileNames.Json}";
-            if (entry.Url != expectedUrl) throw new InvalidOperationException($"{context} must use the relative manifest URL '{expectedUrl}'.");
+        }
 
-            // validate requirements in declaration order without resolving them
-            if (entry.Dependencies == null) throw new InvalidOperationException($"{context} must contain dependencies.");
+        private static void ValidateDependencies(IReadOnlyList<KeyValuePair<string, string>> dependencies, string context) {
+            // validate ordered requirements without resolving them
+            if (dependencies == null) throw new InvalidOperationException($"{context} must contain dependencies.");
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (id, requirement) in entry.Dependencies) {
-                if (!IsProductionModuleId(id) || string.IsNullOrWhiteSpace(requirement)) {
+            foreach (var (id, requirement) in dependencies) {
+                if (!ModuleIds.IsValid(id) || string.IsNullOrWhiteSpace(requirement)) {
                     throw new InvalidOperationException($"{context} contains an invalid dependency '{id}'.");
                 }
                 if (!ids.Add(id)) throw new InvalidOperationException($"{context} repeats dependency '{id}'.");
@@ -237,7 +220,7 @@ namespace DProjects.XShell.Services {
                 if (!validId) throw new InvalidOperationException($"Invalid or reserved module id '{module}' in '{manifestPath}'.");
             }
             if (!definition.TryGetProperty("version", out var versionValue) || versionValue.ValueKind != JsonValueKind.String ||
-                versionValue.GetString() is not string version || !VersionPattern.IsMatch(version)) {
+                versionValue.GetString() is not string version || !IsValidVersion(version)) {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' must declare a valid semantic version.");
             }
             var dependencies = definition.TryGetProperty("dependencies", out var declared) ? ReadDependencies(declared, $"Manifest '{manifestPath}'") : [];
@@ -247,16 +230,14 @@ namespace DProjects.XShell.Services {
         private static IReadOnlyList<KeyValuePair<string, string>> ReadDependencies(JsonElement declared, string context) {
             // preserve authored order for dependency-first composition in the browser
             if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} dependencies must be an object.");
-            var dependencies = new OrderedDictionary<string, string>();
-            foreach (var dependency in declared.EnumerateObject()) {
-                if (!ModuleIds.IsValid(dependency.Name) || dependency.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(dependency.Value.GetString())) {
+            var dependencies = declared.EnumerateObject().Select(dependency => {
+                if (dependency.Value.ValueKind != JsonValueKind.String) {
                     throw new InvalidOperationException($"{context} contains an invalid dependency '{dependency.Name}'.");
                 }
-                if (!dependencies.TryAdd(dependency.Name, dependency.Value.GetString()!)) {
-                    throw new InvalidOperationException($"{context} repeats dependency '{dependency.Name}'.");
-                }
-            }
-            return dependencies.ToArray();
+                return new KeyValuePair<string, string>(dependency.Name, dependency.Value.GetString()!);
+            }).ToArray();
+            ValidateDependencies(dependencies, context);
+            return dependencies;
         }
     }
 }

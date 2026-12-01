@@ -5,10 +5,10 @@ namespace DProjects.XShell.Services {
     internal static class ModuleIds {
 
         // vars
-        private static readonly Regex Pattern = new(@"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex Pattern = new(@"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // methods
-        internal static bool IsValid(string id) => Pattern.IsMatch(id);
+        internal static bool IsValid(string? id) => id != null && Pattern.IsMatch(id);
 
     }
 }

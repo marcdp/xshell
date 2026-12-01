@@ -161,25 +161,30 @@ namespace DProjects.XShell.Test {
 
         [Fact]
         public async Task ProductionIndexes_ResolveAndLoadSelectedManifestsInActiveBootstrap() {
-            const string appHash = "bbbbbbbbbbbbbbbb";
-            const string frameworkHash = "aaaaaaaaaaaaaaaa";
-            BuiltPackage App(string version) => new("app", version, appHash, Path.Combine("app", $"{version}.{appHash}"),
-                DescriptorKind.Module, [new("xshell", "module:xshell:0.9.0")], "private-staging");
-            var application = ModuleIndexBuilder.MergeProduction(null, [App("1.2.0"), App("1.10.0"), App("2.0.0-beta.1"), App("3.0.0+build.1")]);
-            var framework = ModuleIndexBuilder.MergeProduction(null, [
-                new BuiltPackage("xshell", "0.9.0", frameworkHash, Path.Combine("xshell", $"0.9.0.{frameworkHash}"), DescriptorKind.XShell, [], "private-staging")
-            ]);
-
-            // serve generated indexes and the two manifests expected to be selected by bootstrap
-            var routes = new Dictionary<string, string> {
-                ["/repo/index.json"] = RepositoryIndexBuilder.CreateProductionJson([application, framework]),
-                ["/repo/app/index.json"] = ModuleIndexBuilder.CreateProductionJson(application),
-                ["/repo/xshell/index.json"] = ModuleIndexBuilder.CreateProductionJson(framework),
-                [$"/repo/app/1.10.0.{appHash}/manifest.json"] = """{"modules":{"app":{"version":"1.10.0","assets":{"url":"url:./module.zip"}}}}""",
-                [$"/repo/xshell/0.9.0.{frameworkHash}/manifest.json"] = """{"xshell":{"version":"0.9.0","assets":{"url":"url:./module.zip"}}}"""
-            };
             var directory = Directory.CreateTempSubdirectory("xshell-index-test-");
             try {
+                // publish real packages with stable, prerelease and build-metadata versions
+                var token = TestContext.Current.CancellationToken;
+                var repository = Path.Combine(directory.FullName, "repository");
+                var builder = new PackageBuilder();
+                var packages = new List<BuiltPackage>();
+                foreach (var (id, version) in new[] { ("app", "1.2.0"), ("app", "1.10.0"), ("app", "2.0.0-beta.1"), ("app", "3.0.0+build.1"), ("xshell", "0.9.0") }) {
+                    var source = Path.Combine(directory.FullName, $"source-{id}-{version}", id);
+                    Directory.CreateDirectory(source);
+                    var descriptor = Path.Combine(source, "manifest.json");
+                    var manifest = id == "xshell" ? $$"""{ "xshell": { "version": "{{version}}" } }"""
+                        : $$"""{ "modules": { "app": { "version": "{{version}}", "dependencies": { "xshell": "module:xshell:0.9.0" } } } }""";
+                    File.WriteAllText(descriptor, manifest);
+                    var module = await builder.ReadSourceAsync(descriptor, token);
+                    packages.Add(await builder.BuildAsync(module, Path.Combine(directory.FullName, $"stage-{id}-{version}"), token));
+                }
+                await new RepositoryPublisher().PublishAsync(repository, packages, token);
+                var appHash = packages.Single(package => package.Id == "app" && package.Version == "1.10.0").Hash;
+                var frameworkHash = packages.Single(package => package.Id == "xshell").Hash;
+
+                // serve actual repository documents through the bootstrap harness
+                var routes = Directory.EnumerateFiles(repository, "*.json", SearchOption.AllDirectories)
+                    .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
@@ -210,7 +215,6 @@ namespace DProjects.XShell.Test {
                     console.log(JSON.stringify(Object.fromEntries(modules.map(module => [module.name, module]))));
                     """);
                 using var process = NodeTestRuntime.Start(harness);
-                var token = TestContext.Current.CancellationToken;
                 var output = await process.StandardOutput.ReadToEndAsync(token);
                 var error = await process.StandardError.ReadToEndAsync(token);
                 await process.WaitForExitAsync(token);

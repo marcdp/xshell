@@ -1,7 +1,7 @@
 # Packaging
 
-XShell builds reusable module packages in a local filesystem repository and can generate production index documents in memory.
-Installing those indexes during Pack and integrating host-owned startup remain separate steps.
+Pack builds reusable module packages and incrementally publishes them with their indexes to a local production repository. The developer hosts
+or uploads the resulting repository. Host-owned application startup is a separate step.
 
 ## Implemented development representation
 
@@ -38,17 +38,22 @@ sources. A manifest in a directory named `xshell` is classified as the framework
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
 It enriches the owning descriptor's inventory and derives a 16-character content hash from the sorted canonical paths and bytes. The deterministic
-archive contains the canonical manifest and packaged resources. Each published generation has the same layout, including XShell.
+archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The root and each module have their own index.
 
 ```text
-<id>/<version>.<hash>/
-├── manifest.json
-└── module.zip
+repository/
+├── index.json
+└── <id>/
+    ├── index.json
+    └── <version>.<hash>/
+        ├── manifest.json
+        └── module.zip
 ```
 
 The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
 and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
-staging and publication, calls the builder to validate existing generations under the publication lock, and reports each resulting manifest path.
+staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
+publisher installs packages and indexes.
 
 Development version indexes emit dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
@@ -62,7 +67,7 @@ The production catalog uses the same contract as Development. At the repository 
 ```json
 {
     "modules": {
-        "x": { "url": "x/index.json", "latest": "0.9.0" }
+        "x": { "url": "x/index.json" }
     }
 }
 ```
@@ -87,19 +92,37 @@ version. Its manifest URLs are relative to the module index and use forward slas
 An identical version and hash keep their selection when the metadata matches. A new hash replaces that version's selection, and other versions
 keep their existing entries. Ambiguous selections and conflicting metadata are rejected. The merge leaves historical generation directories intact.
 
-`RepositoryIndexBuilder` generates the catalog from the caller's complete set of module indexes. Modules and version keys serialize in ordinal
-order, and dependencies retain their declaration order for bootstrap composition. Production `latest` is the highest plain
-`major.minor.patch` version. Valid prerelease and build-metadata versions remain in the module index, but neither can supply production `latest`.
-If there is no selectable version, the catalog omits `latest`.
+`RepositoryIndexBuilder` derives the catalog from the complete set of module indexes. Both Development and Production catalogs now contain only
+`url` for each module. This removes the former `latest` catalog field. Bootstrap selects compatible plain `major.minor.patch` versions directly
+from the module index. Valid prerelease and build-metadata versions remain recorded there. Module and version keys serialize in ordinal order,
+while dependencies retain their declaration order for bootstrap composition.
 
 The parser validates XShell's local layout, including the version, hash, and exact relative manifest URL. Bootstrap continues to accept the broader
 HTTP(S) URLs supported by its repository contract.
 
+## Incremental publication and recovery
+
+Immutable directories are authoritative for package content. Module version indexes select the generation for each version, and the root catalog is
+derived from those indexes. Pack preserves unrelated indexes and historical packages. Package directories from an older repository without module
+indexes stay unadvertised until their sources are explicitly packed. A later successful Pack can reconstruct a missing or stale root catalog.
+Legacy files such as `release.json` stay in place.
+
+Pack exclusively opens a stable sibling file such as `.repository.pack.lock` for the complete read-modify-write operation. Concurrent writers
+either acquire that lock or receive a publication-lock error. The lock file stays outside the deployable repository.
+
+Before installing packages, the publisher validates existing module indexes and their selected manifests and archive files. When reusing an incoming
+generation, it also verifies the archive contents and the published manifest against the staged package. A repeated pack of identical content keeps
+the original package files and skips index writes when the serialized contents match.
+
+The publisher installs immutable generations first. It writes each changed module index through a same-directory temporary file and atomic rename,
+then updates the root catalog last. Each index replacement is atomic. Readers can observe a mixture of completed module updates during publication.
+If the operation fails or is cancelled, completed updates and unreferenced packages may remain. Run Pack again after resolving the error to finish
+publication.
+
 ## Current production boundary
 
-Pack installs packages in a local repository. Incremental installation of generated indexes, remote publication, and host-owned application
-startup are pending. A repository with historical package directories requires explicit version selections before its production indexes can be
-generated. Existing distribution files such as `release.json` are left in place.
+The generated repository can be served over HTTP(S) by a host configured for its URLs. Uploading, hosting, remote publication, and complete
+production startup and Service Worker integration validation remain separate steps.
 
 The following runtime behavior is already implemented.
 

@@ -29,7 +29,7 @@ namespace DProjects.XShell.Test {
 
             AssertPackagePath(package, output, ModuleId, ModuleVersion);
             AssertPackageFiles(package);
-            Assert.Equal([ModuleId], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).ToArray());
+            Assert.Equal(["index.json", ModuleId], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
             Assert.False(File.Exists(Path.Combine(source, "manifest.json")));
             Assert.Equal(authoredManifest, File.ReadAllBytes(Path.Combine(source, "manifest.jsonc")));
             Assert.Equal(authoredPage, File.ReadAllBytes(Path.Combine(source, "pages", "page.html")));
@@ -65,7 +65,7 @@ namespace DProjects.XShell.Test {
 
             await ExecutePackAsync(source, output);
 
-            Assert.Equal([ModuleId, "xshell"], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
+            Assert.Equal(["index.json", ModuleId, "xshell"], Directory.GetFileSystemEntries(output).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
             foreach (var id in new[] { ModuleId, "xshell" }) AssertPackageFiles(Assert.Single(Directory.GetDirectories(Path.Combine(output, id))));
         }
         [Fact]
@@ -250,7 +250,7 @@ namespace DProjects.XShell.Test {
             var cancellationToken = TestContext.Current.CancellationToken;
             var source = await builder.ReadSourceAsync(sourcePath, cancellationToken);
             var output = workspace.PathFor("repository");
-            var package = await builder.BuildAsync(source, workspace.PathFor("staging"), output, cancellationToken);
+            var package = await builder.BuildAsync(source, workspace.PathFor("staging"), cancellationToken);
             using var index = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(sourcePath, cancellationToken));
             using var canonical = JsonDocument.Parse(ReadZipFiles(Path.Combine(package.StagedDirectory, "module.zip"))["manifest.json"]);
             var published = ReadModuleDescriptor(package.StagedDirectory);
@@ -277,10 +277,13 @@ namespace DProjects.XShell.Test {
             var publishedManifest = Path.Combine(package.StagedDirectory, "manifest.json");
             var manifestBytes = File.ReadAllBytes(publishedManifest);
             var production = ModuleIndexBuilder.MergeProduction(null, [package]);
-            var parsed = ModuleIndexBuilder.ParseProduction(ModuleIndexBuilder.CreateProductionJson(production), id);
+            var productionJson = ModuleIndexBuilder.CreateProductionJson(production);
+            var parsed = ModuleIndexBuilder.ParseProduction(productionJson, id);
             var entry = parsed.Versions[package.Version];
+            using var productionDocument = JsonDocument.Parse(productionJson);
+            var url = productionDocument.RootElement.GetProperty("versions").GetProperty(package.Version).GetProperty("url").GetString()!;
             var moduleDirectory = Path.GetDirectoryName(package.StagedDirectory)!;
-            var manifestUri = new Uri(new Uri(Path.Combine(moduleDirectory, "index.json")), entry.Url);
+            var manifestUri = new Uri(new Uri(Path.Combine(moduleDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);
             Assert.Equal(package.Hash, entry.Hash);
             Assert.Equal(expected, entry.Dependencies);
@@ -290,16 +293,21 @@ namespace DProjects.XShell.Test {
             Assert.False(Directory.Exists(output));
         }
         [Fact]
-        public async Task RepeatedPack_ReusesImmutableIdentityAndRemovesLockFile() {
+        public async Task RepeatedPack_ReusesImmutableIdentityAndKeepsSiblingLockFile() {
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("dist");
 
             var first = await PackAsync(source, output);
+            var lockPath = workspace.PathFor(".dist.pack.lock");
+            Assert.True(File.Exists(lockPath));
+            var lockTime = File.GetLastWriteTimeUtc(lockPath);
             var second = await PackAsync(source, output);
 
             Assert.Equal(first, second);
             Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId)));
+            Assert.True(File.Exists(lockPath));
+            Assert.Equal(lockTime, File.GetLastWriteTimeUtc(lockPath));
             Assert.False(File.Exists(Path.Combine(output, ".pack.lock")));
         }
         [Fact]

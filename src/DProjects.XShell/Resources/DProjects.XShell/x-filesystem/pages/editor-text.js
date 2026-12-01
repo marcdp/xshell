@@ -24,7 +24,7 @@ export default {
     `,
 
     template: `
-        <x-toolbar slot="header-actions" x-if="state.ready">
+        <x-toolbar slot="header-actions" x-if="state.ready">        
             <x-button label="Save" icon="x-save" command="save" class="light" x-prop:disabled="state.saving"></x-button>
             <span></span>
             <span style="flex:1"></span>            
