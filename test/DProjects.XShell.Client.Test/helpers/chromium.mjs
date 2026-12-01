@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 
 const browser = process.env.XSHELL_TEST_BROWSER;
 export const chromiumOnly = { skip: !browser && "Set XSHELL_TEST_BROWSER to a Chromium executable" };
+const chromiumFlags = ["--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run"];
 
 export async function runInChromium(verify, scenarios, {realTime = false} = {}) {
     // Serve the actual runtime modules to an isolated Chromium profile for each scenario.
@@ -53,7 +56,7 @@ export async function runInChromium(verify, scenarios, {realTime = false} = {}) 
             if (realTime) ready = Promise.withResolvers();
             const url = `http://127.0.0.1:${server.address().port}/app/test?${params}`;
             const { stdout } = await promisify(execFile)(browser, [
-                "--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run",
+                ...chromiumFlags,
                 `--user-data-dir=${join(temp, "profile-" + index)}`,
                 realTime ? "--timeout=15000" : "--virtual-time-budget=1500", "--dump-dom", url
             ], { timeout: 30_000 });
@@ -65,5 +68,82 @@ export async function runInChromium(verify, scenarios, {realTime = false} = {}) 
         ready?.resolve();
         server.close();
         await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    }
+}
+
+export async function withChromiumPage(profile, run) {
+    // Use the ordinary Chromium security settings and an isolated profile for real navigation.
+    const child = spawn(browser, [...chromiumFlags, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
+        { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    const closed = once(child, "close").catch(error => [null, error.message]);
+    let browserLog = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { browserLog += chunk; });
+    let socket;
+    const events = [];
+    try {
+        let target;
+        const debugPortFile = join(profile, "DevToolsActivePort");
+        for (let attempt = 0; attempt < 150 && !target; attempt++) {
+            const exit = await Promise.race([closed, delay(100)]);
+            assert.equal(exit, undefined, `Chromium stopped before debugging was ready: ${exit}`);
+            try {
+                const port = (await readFile(debugPortFile, "utf8")).split(/\r?\n/)[0];
+                const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+                target = targets.find(item => item.type === "page");
+            } catch (error) {
+                if (error.code !== "ENOENT" && !(error instanceof TypeError)) throw error;
+            }
+        }
+        assert.ok(target, "Chromium did not expose a page");
+        socket = new WebSocket(target.webSocketDebuggerUrl);
+        const pending = new Map();
+        let sequence = 0;
+        socket.addEventListener("message", event => {
+            const message = JSON.parse(event.data);
+            if (message.method) events.push(message);
+            else pending.get(message.id)?.(message);
+        });
+        socket.addEventListener("close", () => {
+            for (const complete of pending.values()) complete({error: {message: "Chromium debugger connection closed"}});
+        });
+        await Promise.race([once(socket, "open"), delay(10000, null, {ref: false}).then(() => { throw new Error("Chromium debugger connection timed out"); })]);
+        const send = (method, params = {}) => new Promise((resolve, reject) => {
+            const id = ++sequence;
+            const timeout = setTimeout(() => {
+                pending.delete(id);
+                reject(new Error(`Chromium ${method} timed out`));
+            }, 12000);
+            pending.set(id, message => {
+                clearTimeout(timeout);
+                pending.delete(id);
+                if (message.error) reject(new Error(`${method}: ${message.error.message}`));
+                else resolve(message.result);
+            });
+            socket.send(JSON.stringify({id, method, params}));
+        });
+        await Promise.all(["Page", "Runtime", "Network", "Log"].map(domain => send(domain + ".enable")));
+        const evaluate = async expression => {
+            const response = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true});
+            if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
+            return response.result.value;
+        };
+        try {
+            await run({send, evaluate, events});
+        } finally {
+            await send("Browser.close").catch(() => {});
+        }
+    } catch (error) {
+        const diagnostic = events.filter(({method, params}) => method === "Runtime.exceptionThrown" ||
+            (method === "Runtime.consoleAPICalled" && params.type === "error") ||
+            (method === "Log.entryAdded" && params.entry.level === "error")).slice(-20)
+            .map(({params}) => params.entry?.text ?? params.exceptionDetails?.exception?.description ??
+                params.args?.map(arg => arg.value ?? arg.description).join(" ")).join("\n");
+        throw new Error([error.message, diagnostic, browserLog.slice(-4000)].filter(Boolean).join("\n"), {cause: error});
+    } finally {
+        socket?.close();
+        if (await Promise.race([closed, delay(3000, null, {ref: false})]) === null) {
+            child.kill();
+            await closed;
+        }
     }
 }

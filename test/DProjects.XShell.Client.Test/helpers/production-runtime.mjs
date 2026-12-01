@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { cp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { withChromiumPage } from "./chromium.mjs";
+import { createZipWorker } from "./service-worker-zip.mjs";
+
+const [workspace, resources, assembly, expectedPath] = process.argv.slice(2);
+const repository = join(workspace, "www", "repository");
+const home = "Choose one focused, executable example.";
+const changedHome = "Production generation updated.";
+const htmlPage = "An HTML Page keeps its template and implementation";
+const readJson = async path => JSON.parse(await readFile(path, "utf8"));
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
+const expected = new Map(manifests.map(module => [module.Module, module]));
+const requests = [];
+let site = {name: "root", prefix: ""};
+
+function staticServer(repositoryOnly) {
+    // The test host serves only generated startup files and repository documents and ZIPs.
+    return createServer(async (request, response) => {
+        const path = new URL(request.url, "http://localhost").pathname;
+        const record = {url: `http://${request.headers.host}${path}`, status: 0};
+        requests.push(record);
+        const finish = (status, headers, body) => {
+            record.status = status;
+            response.writeHead(status, headers).end(request.method === "HEAD" ? undefined : body);
+        };
+        try {
+            let file;
+            if (/^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:manifest\.json|module\.zip)))$/.test(path)) {
+                if (repositoryOnly || site.name !== "cross") file = join(repository, path.slice("/repository/".length));
+            } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
+                const relative = path.slice(site.prefix.length);
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
+                    file = join(workspace, site.name, relative.slice(1));
+                } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
+                    file = join(workspace, site.name, "index.html");
+                }
+            }
+            if (!file) return finish(404);
+            const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
+            const headers = {"Content-Type": types[extname(file)], "Cache-Control": "no-store"};
+            if (repositoryOnly) headers["Access-Control-Allow-Origin"] = origin(appServer);
+            finish(200, headers, await readFile(file));
+        } catch (error) {
+            finish(error.code === "ENOENT" ? 404 : 500);
+        }
+    });
+}
+
+const appServer = staticServer(false);
+const repoServer = staticServer(true);
+const origin = server => `http://127.0.0.1:${server.address().port}`;
+async function listen(server) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+}
+
+async function pack(source) {
+    const result = await promisify(execFile)("dotnet", [assembly, "pack", source, repository], {timeout: 60000, windowsHide: true});
+    return result.stdout.trim().split(/\r?\n/);
+}
+
+async function snapshot(paths) {
+    return await Promise.all(paths.map(async path => [sha256(await readFile(path)), (await stat(path)).mtimeMs]));
+}
+
+async function verifyRepository() {
+    // Read every advertised package with the same ZIP parser and extractor used by the Service Worker.
+    const catalogPath = join(repository, "index.json");
+    const catalog = await readJson(catalogPath);
+    assert.deepEqual(catalog, developmentCatalog);
+    assert.deepEqual(Object.keys(catalog.modules), [...expected.keys()].sort());
+    assert.ok(catalog.modules.xshell);
+    assert.equal(catalog.modules.bootstrap, undefined);
+    const files = [catalogPath];
+    const packages = new Map();
+    for (const [id, module] of expected) {
+        assert.deepEqual(catalog.modules[id], {url: id + "/index.json"});
+        const indexPath = join(repository, catalog.modules[id].url);
+        const index = await readJson(indexPath);
+        assert.equal(index.module, id);
+        assert.deepEqual(Object.keys(index.versions), [module.Version]);
+        const entry = index.versions[module.Version];
+        assert.match(entry.hash, /^[0-9a-f]{16}$/);
+        assert.equal(entry.url, `${module.Version}.${entry.hash}/manifest.json`);
+        const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
+        assert.deepEqual(Object.entries(entry.dependencies), dependencies);
+        const directory = join(repository, id, `${module.Version}.${entry.hash}`);
+        assert.deepEqual((await readdir(directory)).sort(), ["manifest.json", "module.zip"]);
+        const manifestPath = join(directory, "manifest.json");
+        const archivePath = join(directory, "module.zip");
+        files.push(indexPath, manifestPath, archivePath);
+        const manifest = await readJson(manifestPath);
+        const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
+        assert.equal(owner.version, module.Version);
+        assert.equal(owner.hash, entry.hash);
+        assert.equal(owner.assets.url, "url:./module.zip");
+        assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
+        const worker = createZipWorker({archive: await readFile(archivePath)});
+        assert.equal((await worker.register()).type, "registered");
+        for (const file of owner.files) {
+            const response = await worker.request(file.path.slice(1).split("/").map(encodeURIComponent).join("/"));
+            assert.equal(response.status, 200, id + file.path);
+            const content = Buffer.from(await response.arrayBuffer());
+            assert.equal(content.length, file.size, id + file.path);
+            assert.equal(sha256(content), file.hash, id + file.path);
+        }
+        assert.equal(worker.parseCount, 1, id);
+        if (id === "x-demo") {
+            const compiled = owner.files.find(file => file.path === "/pages/02-pages/02-html-page.js");
+            assert.deepEqual(compiled.resource, developmentPage);
+            assert.equal(owner.files.some(file => file.path === "/pages/02-pages/02-html-page.html"), false);
+        }
+        packages.set(id, {entry, manifestPath, archivePath, version: module.Version});
+    }
+    return {files, packages};
+}
+
+function domMatches(selector, text) {
+    // Walk the actual layouts and components, including their open shadow roots.
+    const roots = [document];
+    for (const root of roots) {
+        if ([...root.querySelectorAll(selector)].some(element => !text || element.textContent.includes(text))) return true;
+        for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
+    }
+    return false;
+}
+
+function clickHtmlPageLink() {
+    // Click the authored relative .html link through the rendered XShell anchor.
+    const roots = [document];
+    for (const root of roots) {
+        const host = [...root.querySelectorAll("x-anchor")].find(element => element.textContent.trim() === "HTML Page");
+        host?.scrollIntoView();
+        const link = host?.shadowRoot?.querySelector("a[href]") ?? host?.querySelector("a[href]");
+        if (link) {
+            link.click();
+            return true;
+        }
+        for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
+    }
+    return false;
+}
+
+async function waitFor(page, expression, description) {
+    for (let attempt = 0; attempt < 160; attempt++) {
+        try {
+            const result = await page.evaluate(expression);
+            if (result) return result;
+        } catch (error) {
+            if (!/context.*(destroyed|find|changed)|Cannot find.*context|navigated/i.test(error.message)) throw error;
+        }
+        await delay(100);
+    }
+    assert.fail(description + ": " + await page.evaluate("document.body.innerText"));
+}
+
+async function waitForPage(page, text) {
+    await waitFor(page, `navigator.serviceWorker.controller && document.querySelector("x-page")?.layout === "main" &&
+        (${domMatches})("p", ${JSON.stringify(text)})`, "The rendered Page did not contain " + text);
+}
+
+async function effectiveConfig(page) {
+    const init = page.events.findLast(({method, params}) =>
+        method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init");
+    assert.ok(init, "Bootstrap did not reach framework initialization");
+    const result = await page.send("Runtime.callFunctionOn", {
+        objectId: init.params.args[1].objectId,
+        functionDeclaration: "function () { return this; }", returnByValue: true
+    });
+    assert.equal(result.exceptionDetails, undefined);
+    return result.result.value;
+}
+
+function assertBrowserHealthy(page) {
+    const requestsById = new Map(page.events.filter(event => event.method === "Network.requestWillBeSent")
+        .map(event => [event.params.requestId, event.params.request.url]));
+    const failures = page.events.flatMap(({method, params}) => {
+        if (method === "Runtime.exceptionThrown") return [params.exceptionDetails.exception?.description ?? params.exceptionDetails.text];
+        if (method === "Runtime.consoleAPICalled" && params.type === "error") return [params.args.map(arg => arg.value ?? arg.description).join(" ")];
+        if (method === "Log.entryAdded" && params.entry.level === "error") return [params.entry.text];
+        if (method === "Network.responseReceived" && params.response.status >= 400) return [params.response.status + " " + params.response.url];
+        if (method === "Network.loadingFailed" && !params.canceled) return [params.errorText + " " + requestsById.get(params.requestId)];
+        return [];
+    });
+    assert.deepEqual(failures, []);
+}
+
+function countDownloads(url) {
+    return requests.filter(request => request.url === url && request.status === 200).length;
+}
+
+async function runSite(packages, name, prefix) {
+    site = {name, prefix};
+    requests.length = 0;
+    const app = origin(appServer);
+    const packageOrigin = name === "cross" ? origin(repoServer) : app;
+    const base = app + prefix;
+    const first = packages.get("x-demo");
+    const zipUrl = (id, info) => `${packageOrigin}/repository/${id}/${info.version}.${info.entry.hash}/module.zip`;
+    const assets = (id, info) => `${prefix}/_assets/${id}/${info.version}.${info.entry.hash}`;
+    const profile = join(workspace, "profile-" + name);
+    const firstZip = zipUrl("x-demo", first);
+    await withChromiumPage(profile, async page => {
+        await page.send("Page.navigate", {url: base + "/"});
+        await waitForPage(page, home);
+        const config = await effectiveConfig(page);
+        assert.equal(config.app.id, "x-demo");
+        assert.equal(config.app.environment, "Production");
+        assert.equal(config.app.basePath, prefix);
+        assert.equal(config.app.params.integration, "packed + static");
+        assert.deepEqual(config.app.sources, [packageOrigin + "/repository/index.json"]);
+        assert.equal(config.xshell.services.temp.options.url, prefix + "/temp");
+        assert.equal(config.xshell.services.areas.options.default, "cookbook");
+        assert.ok(config.xshell.services.menus.options.definitions.cookbook);
+        assert.equal(config.xshell.assets.basePath, "/_assets");
+        assert.equal(await page.evaluate("isSecureContext"), true);
+        assert.deepEqual(await page.evaluate("(async () => { const registration = await navigator.serviceWorker.ready; return [registration.scope, navigator.serviceWorker.controller.scriptURL]; })()"),
+            [base + "/", base + "/sw.js"]);
+
+        // Check the actual generations, resolver entry and mapping targets used by the browser.
+        const ordered = new Set(["xshell"]);
+        function visit(id) {
+            if (ordered.has(id)) return;
+            for (const dependency of Object.keys(packages.get(id).entry.dependencies)) visit(dependency);
+            ordered.add(id);
+        }
+        visit("x-demo");
+        assert.deepEqual(Object.keys(config.modules), [...ordered].slice(1));
+        for (const id of ordered) {
+            const info = packages.get(id);
+            const definition = id === "xshell" ? config.xshell : config.modules[id];
+            assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
+            assert.equal(definition.assets.url, zipUrl(id, info));
+            assert.equal(definition.configUrl, `${packageOrigin}/repository/${id}/${info.entry.url}`);
+            assert.ok(countDownloads(definition.configUrl), definition.configUrl);
+            assert.ok(countDownloads(`${packageOrigin}/repository/${id}/index.json`), id);
+            const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
+            assert.equal(mapping.src, app + assets(id, info));
+            assert.equal(mapping.dst, zipUrl(id, info));
+        }
+        const virtualRequests = () => page.events.filter(event => event.method === "Network.responseReceived")
+            .map(event => event.params.response).filter(response => response.url.startsWith(base + "/_assets/"));
+        assert.ok(virtualRequests().some(response => response.url === app + assets("xshell", packages.get("xshell")) + "/xshell.js" && response.fromServiceWorker));
+        assert.ok(virtualRequests().some(response => response.url.includes("/state-engines/")));
+        assert.ok(virtualRequests().some(response => response.url.includes("/render-engines/")));
+        assert.ok(virtualRequests().some(response => response.url.includes("/services/navigation.js")));
+        assert.equal(virtualRequests().some(response => response.url.includes(".dev/")), false);
+
+        // Fetch multiple resources concurrently from the same package and verify Cache Storage contains its physical ZIP key.
+        const xAssets = assets("x", packages.get("x"));
+        const mime = await page.evaluate(`Promise.all(${JSON.stringify([xAssets + "/styles/shared.css", xAssets + "/icons/x-home.svg"])}
+            .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status);
+                return response.headers.get("Content-Type"); }))`);
+        assert.match(mime[0], /^text\/css/);
+        assert.match(mime[1], /^image\/svg\+xml/);
+        assert.equal(countDownloads(zipUrl("x", packages.get("x"))), 1);
+        assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
+
+        // Open a friendly route and a precompiled HTML Page through the normal application host.
+        await page.send("Page.navigate", {url: base + "/cookbook/hello/Production"});
+        await waitForPage(page, "Pages can expose public properties");
+        await waitFor(page, `(${domMatches})("x-datafield", "Production")`, "The friendly route parameter did not render");
+        await page.send("Page.navigate", {url: base + "/cookbook/pages/basic"});
+        await waitForPage(page, "A Page defines the content displayed by XShell.");
+        await waitFor(page, `(${clickHtmlPageLink})()`, "The Basic Page's HTML Page link did not render");
+        await waitForPage(page, htmlPage);
+        assert.ok(virtualRequests().some(response => response.url.endsWith("/02-html-page.js") && response.fromServiceWorker));
+        assert.equal(countDownloads(firstZip), 1);
+        assertBrowserHealthy(page);
+
+        if (name === "root") {
+            // Publish a changed resource at the same version and reload the same Chromium profile.
+            const original = await snapshot([first.manifestPath, first.archivePath]);
+            const copy = join(workspace, "changed", "x-demo");
+            await cp(join(resources, "x-demo"), copy, {recursive: true});
+            const file = join(copy, "pages", "index.js");
+            await writeFile(file, (await readFile(file, "utf8")).replaceAll(home, changedHome));
+            await writeFile(join(copy, "mañana.txt"), "UTF-8 package resource");
+            await writeFile(join(copy, "empty.txt"), "");
+            await pack(copy);
+            const updated = (await readJson(join(repository, "x-demo", "index.json"))).versions[first.version];
+            assert.notEqual(updated.hash, first.entry.hash);
+            assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
+            const next = {...first, entry: updated};
+            await page.send("Page.navigate", {url: base + "/"});
+            await waitForPage(page, changedHome);
+            assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", next));
+            const probe = await page.evaluate(`Promise.all(${JSON.stringify([assets("x-demo", next) + "/ma%C3%B1ana.txt", assets("x-demo", next) + "/empty.txt"])}
+                .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status); return response.text(); }))`);
+            assert.deepEqual(probe, ["UTF-8 package resource", ""]);
+            const nextZip = zipUrl("x-demo", next);
+            const cached = await page.evaluate(`Promise.all(${JSON.stringify([firstZip, nextZip])}.map(async url => (await caches.match(url))?.ok))`);
+            assert.deepEqual(cached, [true, true]);
+            const historicalContent = await page.evaluate(`fetch(${JSON.stringify(assets("x-demo", first) + "/pages/index.js")})
+                .then(response => { if (!response.ok) throw new Error("Historical asset " + response.status); return response.text(); })`);
+            assert.ok(historicalContent.includes(home));
+            assert.equal(countDownloads(nextZip), 1);
+            assert.equal(countDownloads(firstZip), 1);
+
+            // Reselect the historical generation and render it from its existing cache entry.
+            assert.deepEqual(await pack(join(resources, "x-demo")), [first.manifestPath]);
+            await page.send("Page.reload");
+            await waitForPage(page, home);
+            assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", first));
+            assert.equal(countDownloads(firstZip), 1);
+            assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
+            assertBrowserHealthy(page);
+        }
+        assert.ok(countDownloads(packageOrigin + "/repository/index.json"));
+        assert.equal(requests.some(request => /\/_assets\//.test(request.url)), false, "Virtual assets must be served by the Service Worker");
+    });
+    if (name === "root") {
+        // Restart Chromium in the same profile to exercise persistent Cache Storage without the previous worker's memory.
+        await withChromiumPage(profile, async page => {
+            await page.send("Page.navigate", {url: base + "/"});
+            await waitForPage(page, home);
+            assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
+            assert.equal(countDownloads(firstZip), 1);
+            assertBrowserHealthy(page);
+        });
+    }
+    console.log("Verified " + name + " browser hosting");
+}
+
+try {
+    await Promise.all([listen(appServer), listen(repoServer)]);
+    console.log(origin(repoServer));
+    const input = createInterface({input: process.stdin});
+    const [ready] = await once(input, "line");
+    input.close();
+    assert.equal(ready, "ready");
+    const first = await pack(resources);
+    const {files, packages} = await verifyRepository();
+    assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).manifestPath));
+    const original = await snapshot(files);
+    assert.deepEqual(await pack(resources), first);
+    assert.deepEqual(await snapshot(files), original);
+    console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
+    await runSite(packages, "root", "");
+    await runSite(packages, "prefix", "/apps/demo");
+    await runSite(packages, "cross", "");
+    console.log("Verified production browser scenarios");
+} finally {
+    for (const server of [appServer, repoServer]) {
+        server.close();
+        server.closeAllConnections();
+    }
+}

@@ -19,6 +19,7 @@ namespace DProjects.XShell.Services {
 
         // consts
         internal const string ArchiveName = "module.zip";
+        private const long MaxZipEntrySize = 256L * 1024 * 1024;
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
@@ -74,6 +75,9 @@ namespace DProjects.XShell.Services {
             Directory.CreateDirectory(package.StagedDirectory);
             var zipPath = Path.Combine(package.StagedDirectory, ArchiveName);
             await CreateZipAsync(workPath, zipPath, cancellationToken);
+            if (new FileInfo(zipPath).Length >= uint.MaxValue) {
+                throw new InvalidOperationException($"Module '{module.Id}' exceeds the classic ZIP archive size limit required by the Service Worker.");
+            }
             if (await ComputeZipHashAsync(zipPath, cancellationToken) != hash) {
                 throw new InvalidOperationException($"Generated ZIP for '{module.Id}' does not match its package hash.");
             }
@@ -257,18 +261,25 @@ namespace DProjects.XShell.Services {
         }
         private static async Task CreateZipAsync(string sourcePath, string archivePath, CancellationToken cancellationToken) {
             // sorted entries and a fixed ZIP timestamp make archive bytes reproducible
+            var files = Directory.EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories)
+                .Select(full => (Full: full, Relative: Path.GetRelativePath(sourcePath, full).Replace('\\', '/')))
+                .OrderBy(item => item.Relative, StringComparer.Ordinal).ToArray();
+            if (files.Length >= ushort.MaxValue) throw new InvalidOperationException("The Service Worker requires fewer than 65,535 entries per ZIP archive.");
             await using var stream = File.Create(archivePath);
             using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-            foreach (var file in Directory.EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories)
-                .Select(full => (Full: full, Relative: Path.GetRelativePath(sourcePath, full).Replace('\\', '/')))
-                .OrderBy(item => item.Relative, StringComparer.Ordinal)) {
+            foreach (var file in files) {
                 cancellationToken.ThrowIfCancellationRequested();
+                await using var input = File.OpenRead(file.Full);
+                ValidateZipEntrySize(file.Relative, input.Length);
                 var entry = archive.CreateEntry(file.Relative, CompressionLevel.Optimal);
                 entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
-                await using var input = File.OpenRead(file.Full);
                 await using var output = entry.Open();
                 await input.CopyToAsync(output, cancellationToken);
             }
+        }
+        private static void ValidateZipEntrySize(string path, long length) {
+            // match the Service Worker's extracted-size limit before writing an incompatible package
+            if (length > MaxZipEntrySize) throw new InvalidOperationException($"ZIP entry '{path}' exceeds the Service Worker's 256 MiB entry limit.");
         }
         private static async Task<string> ComputeHashAsync(string path, CancellationToken cancellationToken) {
             // hash canonical package paths and bytes, independent of ZIP metadata and staging location
@@ -335,7 +346,9 @@ namespace DProjects.XShell.Services {
             Directory.CreateDirectory(destination);
             foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).OrderBy(file => file, StringComparer.Ordinal)) {
                 cancellationToken.ThrowIfCancellationRequested();
-                var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+                var relative = Path.GetRelativePath(source, file);
+                ValidateZipEntrySize(relative, new FileInfo(file).Length);
+                var target = Path.Combine(destination, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.Copy(file, target);
             }

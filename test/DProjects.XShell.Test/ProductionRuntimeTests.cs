@@ -1,0 +1,88 @@
+using System.Reflection;
+using System.Text.Json;
+
+using DProjects.XShell.Services;
+
+namespace DProjects.XShell.Test {
+
+    public sealed class ProductionRuntimeTests {
+
+        [Fact]
+        public async Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() {
+            Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XSHELL_TEST_BROWSER")),
+                "Set XSHELL_TEST_BROWSER to a Chromium executable.");
+            var token = TestContext.Current.CancellationToken;
+            var assembly = typeof(Extensions).Assembly;
+            var project = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
+            var resources = Path.Combine(project, "Resources", "DProjects.XShell");
+            var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "production-runtime.mjs"));
+            var workspace = Directory.CreateTempSubdirectory("xshell-production-runtime-");
+            try {
+                // Read the actual authored identities and dependencies for the browser fixture.
+                var manifests = new List<ModuleIndexBuilder.ManifestInfo>();
+                foreach (var directory in Directory.GetDirectories(resources)) {
+                    var manifest = ModuleIndexBuilder.FindManifest(directory);
+                    if (manifest != null) manifests.Add(await ModuleIndexBuilder.ReadManifestAsync(manifest, token));
+                }
+                var app = manifests.Single(module => module.Module == "x-demo");
+                var descriptor = ModuleIndexBuilder.FindManifest(Path.Combine(resources, app.Module))!;
+                using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token));
+                using var developmentIndex = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(descriptor, token));
+                var dependencies = developmentIndex.RootElement.GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
+                Assert.Equal(app.Dependencies, dependencies.EnumerateObject().Select(property => new KeyValuePair<string, string>(property.Name, property.Value.GetString()!)));
+                using var developmentDescriptor = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor, DescriptorKind.Module, token));
+                var developmentPage = developmentDescriptor.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("files")
+                    .EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/02-pages/02-html-page.html").GetProperty("resource");
+                var expected = Path.Combine(workspace.FullName, "expected.json");
+                await File.WriteAllTextAsync(expected, JsonSerializer.Serialize(new { manifests, catalog = developmentCatalog.RootElement, developmentPage }), token);
+
+                // Let the harness bind ephemeral ports before generating the real host files.
+                using var process = NodeTestRuntime.Start(harness, [workspace.FullName, resources, assembly.Location, expected], redirectInput: true);
+                var stderr = process.StandardError.ReadToEndAsync(token);
+                try {
+                    var origin = await process.StandardOutput.ReadLineAsync(token);
+                    Assert.True(origin?.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) == true,
+                        origin ?? await stderr);
+                    foreach (var (name, basePath, source) in new[] {
+                        ("root", "", "/repository/index.json"),
+                        ("prefix", "/apps/demo", "/repository/index.json"),
+                        ("cross", "", origin + "/repository/index.json")
+                    }) {
+                        var csp = new Extensions.ServerConfig().ContentSecurityPolicy;
+                        if (name == "cross") csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal);
+                        var config = new Extensions.Configuration {
+                            App = new Extensions.AppConfig {
+                                Module = $"module:{app.Module}:{app.Version}", BasePath = basePath, Sources = [source],
+                                Params = new Dictionary<string, string> { ["integration"] = "packed + static" }
+                            },
+                            Server = new Extensions.ServerConfig { ContentSecurityPolicy = csp },
+                            Temp = new Extensions.TempConfig { BasePath = basePath + "/temp" }
+                        };
+                        var folder = Path.Combine(workspace.FullName, name);
+                        Directory.CreateDirectory(folder);
+                        var files = new BootstrapFilesBuilder().Build(config, "Production", Path.Combine(resources, "bootstrap"));
+                        foreach (var (path, content) in files) {
+                            await File.WriteAllTextAsync(Path.Combine(folder, path.TrimStart('/')), content, token);
+                        }
+                    }
+                    await process.StandardInput.WriteLineAsync("ready");
+                    process.StandardInput.Close();
+                    var output = await process.StandardOutput.ReadToEndAsync(token);
+                    var errors = await stderr;
+                    await process.WaitForExitAsync(token);
+                    Assert.True(process.ExitCode == 0, output + errors);
+                    Assert.Contains("Verified production browser scenarios", output);
+                    Console.Write(output);
+                } finally {
+                    if (!process.HasExited) {
+                        process.Kill(entireProcessTree: true);
+                        // Cleanup must finish even when the test itself has been cancelled.
+                        await process.WaitForExitAsync(CancellationToken.None);
+                    }
+                }
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
+    }
+}

@@ -119,19 +119,21 @@ then updates the root catalog last. Each index replacement is atomic. Readers ca
 If the operation fails or is cancelled, completed updates and unreferenced packages may remain. Run Pack again after resolving the error to finish
 publication.
 
-## Current production boundary
+## Production startup validation
 
-The generated repository can be served over HTTP(S) by a host configured for its URLs. Uploading, hosting, remote publication, and complete
-production startup and Service Worker integration validation remain separate steps.
+The Cookbook runs from the generated production repository and the host bootstrap files on a static HTTP server. The Chromium integration test
+packs the bundled modules, reads the actual ZIPs through the Service Worker extractor, and launches the Cookbook with the real bootstrap and
+worker. It exercises same-origin startup at `/` and `/apps/demo/`, cross-origin package hosting, friendly routes, a compiled HTML Page,
+and incremental generation selection in the same profile. See [Static production hosting](40-hosting.md#static-production-hosting).
 
-The following runtime behavior is already implemented.
+Use a current Chromium executable by setting `XSHELL_TEST_BROWSER` before running the .NET tests. To run just the integration test after building:
 
-- bootstrap accepts HTTP(S) repository, module-index, manifest, expanded-directory, and ZIP asset URLs subject to browser fetch/CORS and CSP;
-- non-Development generations require an index-provided hash and use `<version>.<hash>` virtual paths;
-- descriptor inventories are self-contained and require no separate inventory request; and
-- the Service Worker supports expanded-directory and ZIP-backed mapping destinations.
+```bash
+dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll --filter-class DProjects.XShell.Test.ProductionRuntimeTests
+```
 
-The Service Worker fetches and caches a ZIP package, parses the supported ZIP subset, and serves individual virtual resource requests.
+The developer supplies the static host and uploads the repository when needed. Features that call backend services still require the appropriate
+endpoints, including Temp uploads and server-backed filesystem shares.
 
 ## Authoring rules that remain valid
 

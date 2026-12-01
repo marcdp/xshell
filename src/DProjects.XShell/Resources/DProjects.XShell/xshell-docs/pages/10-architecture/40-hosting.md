@@ -61,6 +61,49 @@ There is one `xshell:app.source` element per configured source. The current host
 registers mappings, imports the selected runtime, freezes the configuration, and calls `xshell.init(config)`. It does not import a framework
 `bootstrap.js`.
 
+## Static production hosting
+
+From the repository root, build the local production repository and copy the existing host assets.
+
+```bash
+xshell pack src/DProjects.XShell/Resources/DProjects.XShell www/repository
+cp src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/{index.js,sw.js,favicon.svg,index.html} www/
+```
+
+Use `BootstrapFilesBuilder` from the existing host integration to supply the startup values. For a minimal static setup, edit the copied
+`index.html` template with the same values. Set App.Description to the application description, App.BasePath and App.Params to empty strings,
+App.Module to `module:x-demo:<version>` using the version in `www/repository/x-demo/index.json`, and environment to `Production`. Replace the
+source and override placeholders with these elements.
+
+```html
+<meta name="xshell:app.source" content="/repository/index.json">
+<meta name="xshell:services.temp.options.url" content="/temp">
+```
+
+Set the CSP placeholder to the existing host default.
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:
+```
+
+Serve `www/` over HTTPS or loopback HTTP. For a local launch at the root, run `python -m http.server 8000 --bind 127.0.0.1 --directory www`
+and open `http://127.0.0.1:8000/`. Use an HTML fallback for direct navigation and reloads at friendly app URLs. Serve repository
+`index.json` files, manifests, ZIPs, and host assets from their exact paths with their own content types. Keep virtual asset paths available to
+the Service Worker. Package resource files are served from ZIPs through that worker.
+
+For a base path such as `/apps/demo`, put the startup files under that path and use the same path in the HTML base-path metadata,
+startup script URL, favicon URL, and application fallback. Bootstrap registers `/apps/demo/sw.js` with scope `/apps/demo/`. The effective
+`/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
+outside the application base path. Set its source URL to its actual location.
+
+For a separate repository origin, use its absolute catalog URL, allow that origin in the application's CSP `connect-src`, and serve the
+catalog, module indexes, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
+and its worker script stay on the application origin. If the worker script has its own CSP response header, its `connect-src` must also allow
+the repository. Revalidate mutable indexes so reloads can see new selections. Immutable package URLs can be cached by generation.
+
+The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
+separate endpoints for backend-dependent features such as Temp uploads and hosted filesystem shares.
+
 ## Development repository endpoints
 
 In Development, `ResourcesMiddleware` generates:

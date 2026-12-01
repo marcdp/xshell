@@ -24,7 +24,9 @@ namespace DProjects.XShell.Services {
                 cancellationToken.ThrowIfCancellationRequested();
                 var id = Path.GetFileName(directory);
                 var indexPath = Path.Combine(directory, IndexName);
-                if (!ModuleIds.IsValid(id) || !File.Exists(indexPath)) continue;
+                if (!ModuleIds.IsValid(id)) continue;
+                RequireFilePath(indexPath);
+                if (!File.Exists(indexPath)) continue;
                 var content = await File.ReadAllTextAsync(indexPath, cancellationToken);
                 existing.Add(id, (ModuleIndexBuilder.ParseProduction(content, id), content));
             }

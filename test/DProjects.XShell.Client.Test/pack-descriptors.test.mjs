@@ -542,6 +542,20 @@ test("invalid existing selections and filesystem conflicts are rejected before a
     assertNoTemporaryFiles(root);
 });
 
+test("pack rejects an unrelated directory occupying a module index path", t => {
+    const root = fixture(t);
+    const source = join(root, "source");
+    const output = join(root, "repository");
+    module(source, "incoming");
+    const obstructed = join(output, "unrelated", "index.json");
+    mkdirSync(obstructed, { recursive: true });
+
+    assertPackFails(source, output, /Cannot publish index .*unrelated.*directory occupies its path/);
+    assert.deepEqual(readdirSync(output), ["unrelated"]);
+    assert.deepEqual(readdirSync(join(output, "unrelated")), ["index.json"]);
+    assertNoTemporaryFiles(root);
+});
+
 for (const [description, secondId, secondVersion] of [
     ["identical packages", "app", "1.0.0"],
     ["different modules", "other", "1.0.0"],

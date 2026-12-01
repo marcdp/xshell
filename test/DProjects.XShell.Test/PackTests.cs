@@ -18,6 +18,21 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
+        public async Task PackRejectsResourceLargerThanTheServiceWorkerZipEntryLimit() {
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            var output = workspace.PathFor("repository");
+            using (var file = File.Create(Path.Combine(source, "large.bin"))) {
+                file.SetLength(256L * 1024 * 1024 + 1);
+            }
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => PackAsync(source, output));
+            Assert.Contains("large.bin", error.Message);
+            Assert.Contains("256 MiB entry limit", error.Message);
+            Assert.False(Directory.Exists(output));
+        }
+
+        [Fact]
         public async Task Module_PublishesImmutableZipAndInventory() {
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));

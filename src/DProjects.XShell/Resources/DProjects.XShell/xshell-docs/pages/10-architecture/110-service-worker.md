@@ -43,11 +43,14 @@ client: /_assets/<module-id>/<generation>/<resource>
 must use `/_assets/<module-id>/<generation>/...` and remain independent of whether storage is expanded or packaged. A destination whose URL pathname
 ends in `.zip` is ZIP-backed; the worker loads the complete immutable package, indexes its central directory, and serves the matched package-relative
 entry. Other destinations retain expanded-directory URL rewriting. ZIP bytes are cached by physical package URL in deployment-specific Cache Storage,
-while parsed indexes and concurrent loads are shared in memory for the worker lifetime. The ZIP reader supports stored and DEFLATE entries produced by
-Pack and rejects malformed, encrypted, ZIP64, duplicate-name, unsupported-compression, size-invalid, and CRC-invalid content.
+while parsed indexes and concurrent loads are shared in memory for the worker lifetime. The ZIP reader accepts single-disk classic ZIP archives
+with stored or DEFLATE entries, UTF-8-compatible filenames, and a 256 MiB extracted-size limit per entry. It checks safe relative
+names, duplicate names, local and central header consistency, sizes, and CRC32. Encrypted entries and ZIP64 are rejected. Pack enforces the entry
+size limit, the classic ZIP entry count limit, and the classic ZIP archive size limit before publication.
 
-The mapped fetch has no explicit `mode` option; the source's `same-origin` option is commented out. Cross-origin destinations remain subject to
-fetch/CORS and the host CSP, whose default connect policy is same-origin. Arbitrary CDN backing is not a supported deployment guarantee.
+Cross-origin ZIP fetches require a readable CORS response and compatible CSP. The production Chromium test exercises cross-origin ZIPs,
+generation-specific cache keys, historic generation reselection, and reuse of cached bytes after restarting the browser in the same profile.
+See [Static production hosting](40-hosting.md#static-production-hosting).
 
 The worker owns one application-scope mapping registry and persists it in a scope-specific version-one IndexedDB database, in the fixed `state`
 object store. It derives the prefix independently from the pathname of `self.registration.scope`, normalizes it to leading and trailing slashes,
