@@ -15,7 +15,6 @@ namespace DProjects.XShell.Middlewares {
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
-            public bool PublishClientConfiguration { get; init; } = true;
         }
 
         // vars
@@ -82,10 +81,8 @@ namespace DProjects.XShell.Middlewares {
 
         // methods
         public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
-            // Publish the HTTP endpoint alone and let additional instances opt out.
-            return options.PublishClientConfiguration
-                ? new() { ["services.temp.options.url"] = string.IsNullOrEmpty(path) ? "/" : path }
-                : new();
+            // Publish the configured HTTP endpoint.
+            return new() { ["services.temp.options.url"] = string.IsNullOrEmpty(path) ? "/" : path };
         }
 
         public async Task InvokeAsync(HttpContext context) {

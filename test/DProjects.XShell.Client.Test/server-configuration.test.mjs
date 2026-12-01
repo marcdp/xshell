@@ -104,17 +104,13 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         middlewares: [{
             implementation: "DProjects.XShell.Middlewares.TempMiddleware",
             path: "/demo/temp",
-            options: { directory: "./private-storage-location", fileSizeLimit: 100 }
-        }, {
-            implementation: "DProjects.XShell.Middlewares.TempMiddleware",
-            path: "/temp",
-            options: { directory: "${env:XSHELL_TEST_SECOND_TEMP}/second", publishClientConfiguration: false }
+            options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
         }, {
             implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
             options: { urlPath: "/demo/configured", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }
         }]
     });
-    const { child, url } = await startServer(config, { ...env, XSHELL_TEST_SECOND_TEMP: directory });
+    const { child, url } = await startServer(config, { ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location" });
     try {
         const base = url + "/demo";
         const redirect = await fetch(base, { redirect: "manual" });
@@ -140,7 +136,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/manifest.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
         for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text()]) {
-            assert.doesNotMatch(body, /private-storage-location|private-share-location|private-host\.jsonc|fileSizeLimit|publishClientConfiguration/);
+            assert.doesNotMatch(body, /private-storage-location|private-share-location|private-host\.jsonc|fileSizeLimit/);
         }
 
         const payload = new FormData();
@@ -151,14 +147,6 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.match(temp.pathname, /^\/[a-f0-9]{32}\/test\.txt$/);
         assert.equal(await (await fetch(base + "/temp" + temp.pathname)).text(), "temporary content");
         assert.equal(readFileSync(join(directory, "private-storage-location", temp.pathname.slice(1)), "utf8"), "temporary content");
-        assert.equal((await fetch(url + "/temp" + temp.pathname)).status, 404);
-        const second = await fetch(url + "/temp/", { method: "POST", body: payload });
-        assert.equal(second.status, 201);
-        const secondPath = new URL(await second.text()).pathname;
-        assert.match(secondPath, /^\/[a-f0-9]{32}\/test\.txt$/);
-        assert.equal(await (await fetch(url + "/temp" + secondPath)).text(), "temporary content");
-        assert.equal((await fetch(base + "/temp" + secondPath)).status, 404);
-        assert.equal(readFileSync(join(directory, "second", secondPath.slice(1)), "utf8"), "temporary content");
         const large = new FormData();
         large.set("file", new Blob([new Uint8Array(101)]), "large.bin");
         assert.equal((await fetch(base + "/temp", { method: "POST", body: large })).status, 413);

@@ -139,7 +139,7 @@ namespace DProjects.XShell.Test {
         public void Prepare_TempPublishesOnlyItsHttpMount(string mountPath, string expected) {
             var prepared = MiddlewareRegistration.Prepare([
                 Declaration<TempMiddleware>(mountPath, """{"directory":"private-marker"}"""),
-                Declaration<TempMiddleware>("/secondary", """{"directory":"private-marker","publishClientConfiguration":false}""")
+                Declaration<TempMiddleware>(mountPath, """{"directory":"other-private-marker"}""")
             ]);
 
             var contribution = Assert.Single(prepared.ClientConfiguration);

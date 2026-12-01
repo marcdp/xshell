@@ -241,9 +241,9 @@ configure its full HTTP endpoint. Temp publishes that mount as `services.temp.op
 `options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
 `path` controls the HTTP mount independently of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
-`fileSizeLimit` to `104857600` bytes. Both limits must be positive. Use distinct paths and HTTP endpoints for independent registrations.
+`fileSizeLimit` to `104857600` bytes. Both limits must be positive.
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp handles requests at the root ahead of XShell's bootstrap routes.
-Set `options.publishClientConfiguration` to `false` on additional Temp registrations that should serve files without publishing a browser endpoint.
+Each Temp registration publishes its endpoint. Registrations that publish different endpoints conflict at startup.
 An explicit `services.temp.options.url` override can replace the published endpoint.
 The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
 
