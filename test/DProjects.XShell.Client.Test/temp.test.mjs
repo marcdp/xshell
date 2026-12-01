@@ -63,7 +63,8 @@ function installBrowserFakes() {
     const previous = {
         File: globalThis.File,
         FormData: globalThis.FormData,
-        XMLHttpRequest: globalThis.XMLHttpRequest
+        XMLHttpRequest: globalThis.XMLHttpRequest,
+        document: globalThis.document
     };
     globalThis.File = FakeFile;
     globalThis.FormData = FakeFormData;
@@ -100,6 +101,23 @@ test("Temp uploads in parallel, preserves input order, reports named progress, a
 
         assert.deepEqual(await resultPromise, ["temp:/first.txt", "error: HTTP 500: Server Error"]);
         assert.deepEqual(progress, [{ name: "first.txt", loaded: 25, total: 100, percent: 25 }]);
+    } finally {
+        restore();
+    }
+});
+
+test("Temp uses origin-root URLs for a root endpoint under a prefixed application", async () => {
+    const restore = installBrowserFakes();
+    globalThis.document = { baseURI: "https://example.test/demo/" };
+    FakeXMLHttpRequest.instances = [];
+    try {
+        const temp = new Temp({}, { url: "/" });
+        const result = temp.upload(new FakeFile("test.txt"));
+        const [request] = FakeXMLHttpRequest.instances;
+        assert.equal(new URL(request.url).pathname, "/");
+        request.respond(201, "temp:/folder/test.txt");
+        assert.deepEqual(await result, ["temp:/folder/test.txt"]);
+        assert.equal(temp.getAbsoluteUrl("temp:/folder/test.txt"), "https://example.test/folder/test.txt");
     } finally {
         restore();
     }

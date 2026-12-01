@@ -115,8 +115,7 @@ namespace DProjects.XShell.Services {
             ValidateShares(result.Shares);
             ValidateMiddlewares(result.Middlewares);
             foreach (var (key, value) in result.Overrides) {
-                if (value == null || key.StartsWith("app.", StringComparison.Ordinal) || key.StartsWith("xshell.", StringComparison.Ordinal) ||
-                    key.Split('.').Any(part => part.Length == 0 || part is "__proto__" or "prototype" or "constructor")) {
+                if (value == null || !IsClientOverridePath(key)) {
                     throw new ServerConfigurationException("overrides requires dotted paths relative to config.xshell with string values. Host app.* metadata is reserved.");
                 }
             }
@@ -128,6 +127,12 @@ namespace DProjects.XShell.Services {
             }
             return result;
         }
+        internal static bool IsClientOverridePath(string path) =>
+            !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
+            !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
+
+        internal static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
+
         private static bool HasProperty(JsonElement section, string name) =>
             section.ValueKind == JsonValueKind.Object && section.TryGetProperty(name, out _);
 

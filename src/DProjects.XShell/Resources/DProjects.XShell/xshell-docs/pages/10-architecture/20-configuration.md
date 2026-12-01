@@ -226,7 +226,9 @@ Override paths have these current restrictions:
 - the final property is assigned directly and may replace or add a property on the resolved object; and
 - overrides do not rerun manifest normalization or resolver-rule generation.
 
-Set `services.temp.options.url` explicitly in `overrides` when using a hosted Temp endpoint. See [Temporary storage](40-hosting.md#temporary-storage).
+Configured middleware can contribute typed values through [Middleware client configuration](40-hosting.md#middleware-client-configuration).
+The host validates middleware contributions together, then applies explicit overrides. Temp publishes its mount at `services.temp.options.url`
+by default. Set an explicit override when the browser should use a different endpoint.
 
 ## Generated framework and resolver configuration
 

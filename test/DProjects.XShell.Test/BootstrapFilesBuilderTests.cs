@@ -67,6 +67,78 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("name=\"xshell:services.commands.options.label\"\"", index);
         }
         [Fact]
+        public async Task Build_ContributedJsonRetainsItsTypesThroughTheBrowserParser() {
+            var config = new Extensions.Configuration {
+                Overrides = new() {
+                    ["services.example.options.mode"] = "123",
+                    ["services.other.options.value"] = "\"true\""
+                }
+            };
+            const string markup = "<img onload=\"example\"> &";
+            var contributions = new Dictionary<string, JsonElement> {
+                ["services.example.options"] = JsonSerializer.SerializeToElement(new {
+                    truth = "true", number = "123", nullText = "null", json = "[1]", objectText = "{\"data\":1}",
+                    empty = "", missing = (string?)null, flags = new object[] { true, 123, new { markup } }, mode = "published"
+                }),
+                ["services.other.options.value"] = JsonSerializer.SerializeToElement(false)
+            };
+            var files = new BootstrapFilesBuilder().Build(config, "Development", GetBootstrapPath(), contributions);
+            var html = files["/index.html"];
+            Assert.DoesNotContain(markup, html);
+            Assert.Contains("&quot;", html);
+            Assert.Equal(["\"true\""], GetOverrideValues(html, "services.other.options.value"));
+
+            // Read the generated metadata as a browser would and execute the real bootstrap parser.
+            var elements = Regex.Matches(html, "<meta name=\"(?<name>xshell:[^\"]*)\" content=\"(?<content>[^\"]*)\">")
+                .Select(match => new { name = WebUtility.HtmlDecode(match.Groups["name"].Value), content = WebUtility.HtmlDecode(match.Groups["content"].Value) });
+            var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
+            try {
+                File.WriteAllText(Path.Combine(directory.FullName, "bootstrap.js"), files["/index.js"]);
+                File.WriteAllText(Path.Combine(directory.FullName, "metadata.json"), JsonSerializer.Serialize(elements));
+                var harness = Path.Combine(directory.FullName, "harness.mjs");
+                File.WriteAllText(harness, """
+                    import { readFileSync } from "node:fs";
+                    import { runInNewContext } from "node:vm";
+
+                    const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
+                    const metadata = JSON.parse(load("metadata.json"));
+                    const source = load("bootstrap.js").replace(/\/\/ main\s+main\(\);\s*$/,
+                        'fillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }).xshell.services;');
+                    const services = runInNewContext(source, {
+                        URL, performance,
+                        document: {
+                            querySelector: () => null,
+                            querySelectorAll: selector => selector === 'meta[name^="xshell:"]' ? metadata : []
+                        }
+                    });
+                    console.log(JSON.stringify(services));
+                    """);
+                var token = TestContext.Current.CancellationToken;
+                using var process = NodeTestRuntime.Start(harness);
+                var output = await process.StandardOutput.ReadToEndAsync(token);
+                var error = await process.StandardError.ReadToEndAsync(token);
+                await process.WaitForExitAsync(token);
+                Assert.True(process.ExitCode == 0, error);
+                using var result = JsonDocument.Parse(output);
+                var options = result.RootElement.GetProperty("example").GetProperty("options");
+                Assert.Equal("true", options.GetProperty("truth").GetString());
+                Assert.Equal("123", options.GetProperty("number").GetString());
+                Assert.Equal("null", options.GetProperty("nullText").GetString());
+                Assert.Equal("[1]", options.GetProperty("json").GetString());
+                Assert.Equal("{\"data\":1}", options.GetProperty("objectText").GetString());
+                Assert.Equal("", options.GetProperty("empty").GetString());
+                Assert.Equal(JsonValueKind.Null, options.GetProperty("missing").ValueKind);
+                Assert.True(options.GetProperty("flags")[0].GetBoolean());
+                Assert.Equal(123, options.GetProperty("flags")[1].GetInt32());
+                Assert.Equal(markup, options.GetProperty("flags")[2].GetProperty("markup").GetString());
+                Assert.Equal(123, options.GetProperty("mode").GetInt32());
+                Assert.Equal("true", result.RootElement.GetProperty("other").GetProperty("options").GetProperty("value").GetString());
+            } finally {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Fact]
         public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
             var index = BuildIndex(new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = "module:app:1.0.0", BasePath = "/app" },

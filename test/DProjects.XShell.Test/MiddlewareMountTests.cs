@@ -85,7 +85,7 @@ namespace DProjects.XShell.Test {
         private static RequestDelegate BuildPipeline(IServiceProvider services, params Extensions.MiddlewareConfig[] declarations) {
             // Exercise the same native middleware registration used by UseXShell.
             var builder = new ApplicationBuilder(services);
-            var middleware = MiddlewareRegistration.Prepare(declarations);
+            var middleware = MiddlewareRegistration.Prepare(declarations).Registrations;
             for (var index = 0; index < middleware.Length; index++) middleware[index].Register(builder, index);
             builder.Run(context => {
                 TracePath(context, "end");

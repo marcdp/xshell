@@ -51,7 +51,7 @@ namespace DProjects.XShell {
         // methods
         public static void UseXShell(this WebApplication app, Configuration config) => UseXShell(app, config, null);
 
-        internal static void UseXShell(this WebApplication app, Configuration config, MiddlewareRegistration[]? middlewares) {
+        internal static void UseXShell(this WebApplication app, Configuration config, MiddlewareRegistration.Prepared? middlewares) {
 
             // validate static host configuration before resolving resources or registering middleware
             ArgumentNullException.ThrowIfNull(app);
@@ -59,8 +59,8 @@ namespace DProjects.XShell {
             ValidateConfiguration(config);
             // Add configured middleware before the resource routes and SPA fallback.
             var configured = middlewares ?? MiddlewareRegistration.Prepare(config.Middlewares);
-            for (var index = 0; index < configured.Length; index++) {
-                configured[index].Register(app, index);
+            for (var index = 0; index < configured.Registrations.Length; index++) {
+                configured.Registrations[index].Register(app, index);
             }
 
             // config webapplication
@@ -100,7 +100,7 @@ namespace DProjects.XShell {
 
             // bootstrap files /
             var bootstrapPath = System.IO.Path.Combine(resourcePath, "bootstrap");
-            var bootstrapFiles = (new Services.BootstrapFilesBuilder()).Build(config, environment, bootstrapPath);
+            var bootstrapFiles = (new Services.BootstrapFilesBuilder()).Build(config, environment, bootstrapPath, configured.ClientConfiguration);
 
             // SPA fallback
             app.Use(async (context, next) => {

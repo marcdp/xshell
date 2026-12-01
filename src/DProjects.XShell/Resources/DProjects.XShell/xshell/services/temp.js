@@ -22,7 +22,8 @@ export default class Temp {
 
     // ctor
     constructor(services, options) {
-        this.#url = toAbsoluteUrl(options.url.replace(/\/+$/, ""));
+        // Keep a root endpoint at the document's origin even when the application is mounted below it.
+        this.#url = options.url === "/" ? new URL("/", document.baseURI).origin : toAbsoluteUrl(options.url.replace(/\/+$/, ""));
     }
 
     // methods

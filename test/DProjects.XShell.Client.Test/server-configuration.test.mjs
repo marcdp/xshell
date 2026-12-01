@@ -100,7 +100,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         app: { module: "module:x-demo:0.9.0", basePath: "/demo", description: "Hosted demo", params: { tenant: "north" } },
         server: { environment: "Development", contentSecurityPolicy: "default-src 'self'", unhandledPrefixes: ["/private-api", "/_"] },
         shares: { shares: [{ urlPath: "/demo/shares/sample", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }] },
-        overrides: { "services.navigation.options.mode": "hash", "services.temp.options.url": "/demo/temp" },
+        overrides: { "services.navigation.options.mode": "hash" },
         middlewares: [{
             implementation: "DProjects.XShell.Middlewares.TempMiddleware",
             path: "/demo/temp",
@@ -108,7 +108,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         }, {
             implementation: "DProjects.XShell.Middlewares.TempMiddleware",
             path: "/temp",
-            options: { directory: "${env:XSHELL_TEST_SECOND_TEMP}/second" }
+            options: { directory: "${env:XSHELL_TEST_SECOND_TEMP}/second", publishClientConfiguration: false }
         }, {
             implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
             options: { urlPath: "/demo/configured", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }
@@ -129,7 +129,8 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
         assert.match(html, /name="xshell:app.source" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="hash"/);
-        assert.match(html, /name="xshell:services.temp.options.url" content="\/demo\/temp"/);
+        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/temp&quot;"/);
+        assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
 
@@ -139,7 +140,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/manifest.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
         for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text()]) {
-            assert.doesNotMatch(body, /private-storage-location|private-share-location|private-host\.jsonc/);
+            assert.doesNotMatch(body, /private-storage-location|private-share-location|private-host\.jsonc|fileSizeLimit|publishClientConfiguration/);
         }
 
         const payload = new FormData();
@@ -185,6 +186,40 @@ test("server preserves explicit sources and uses the deployed resources in Produ
         assert.doesNotMatch(html, /xshell:services.temp.options.url/);
         assert.equal((await fetch(url + "/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/_resources/DProjects.XShell/xshell/xshell.js")).status, 200);
+    } finally {
+        await stopServer(child);
+    }
+});
+
+test("an explicit override cannot hide conflicting Temp publications", () => {
+    const config = writeConfig("conflicting-temp.jsonc", {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: ["/temp", "/demo/uploads"].map(path => ({
+            implementation: "DProjects.XShell.Middlewares.TempMiddleware",
+            path,
+            options: { directory: "./private-storage-marker" }
+        })),
+        overrides: { "services.temp.options.url": "/override" }
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /middlewares\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from middlewares\[0\]/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-storage-marker|Now listening on:/);
+});
+
+test("root-mounted Temp accepts uploads and serves their downloads at the origin root", async () => {
+    const config = writeConfig("root-temp.jsonc", {
+        app: { module: "module:x-demo:0.9.0", basePath: "/demo" },
+        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", path: "/", options: { directory: "./root-store" } }]
+    });
+    const { child, url } = await startServer(config);
+    try {
+        const payload = new FormData();
+        payload.set("file", new Blob(["root-mounted content"]), "test.txt");
+        const uploaded = await fetch(url + "/", { method: "POST", body: payload });
+        assert.equal(uploaded.status, 201);
+        const file = new URL(await uploaded.text());
+        assert.equal(await (await fetch(url + file.pathname)).text(), "root-mounted content");
     } finally {
         await stopServer(child);
     }

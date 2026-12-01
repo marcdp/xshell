@@ -19,8 +19,7 @@ app.UseXShell(new Extensions.Configuration {
         Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./temp" })
     }],
     Overrides = new Dictionary<string, string> {
-        ["services.navigation.options.mode"] = "hash",
-        ["services.temp.options.url"] = "/prefix/temp"
+        ["services.navigation.options.mode"] = "hash"
     }
 });
 app.Run();
@@ -48,14 +47,14 @@ The generated HTML uses these current interfaces:
 <meta name="xshell:app.params" content="tenant=acme">
 <meta name="xshell:app.environment" content="Development">
 <meta name="xshell:app.source" content="/prefix/_resources/DProjects.XShell/index.json">
-<meta name="xshell:services.temp.options.url" content="/prefix/temp">
+<meta name="xshell:services.temp.options.url" content="&quot;/prefix/temp&quot;">
 <script type="module" src="/prefix/index.js"></script>
 ```
 
 There is one `xshell:app.source` element per configured source. The current host does not use `xshell:source`,
 `xshell:app.configPath`, or `xshell:xshell.environment`.
 
-`BootstrapFilesBuilder` emits the entries in `Configuration.Overrides`. Every override becomes a
+`BootstrapFilesBuilder` emits middleware contributions followed by the entries in `Configuration.Overrides`. Each entry becomes a
 `<meta name="xshell:<path>" content="<value>">` element; its dotted path is relative to `config.xshell`.
 
 `index.js` owns the complete startup pipeline. It resolves the root and dependencies, downloads manifests, merges effective configuration,
@@ -227,7 +226,7 @@ the failing declaration by array index and report the property when available. B
 
 Temporary storage is optional. In a `DProjects.XShell.Middlewares.TempMiddleware` declaration, move the former `options.basePath` to
 the declaration's `path` and rename the former physical `options.path` to `options.directory`. For an application hosted at `/demo`,
-configure its full HTTP endpoint and the client override explicitly.
+configure its full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
 
 ```jsonc
 "middlewares": [
@@ -236,21 +235,52 @@ configure its full HTTP endpoint and the client override explicitly.
         "path": "/demo/temp",
         "options": { "directory": "./temp" }
     }
-],
-"overrides": { "services.temp.options.url": "/demo/temp" }
+]
 ```
 
 `options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
 `path` controls the HTTP mount independently of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
 `fileSizeLimit` to `104857600` bytes. Both limits must be positive. Use distinct paths and HTTP endpoints for independent registrations.
+An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp handles requests at the root ahead of XShell's bootstrap routes.
+Set `options.publishClientConfiguration` to `false` on additional Temp registrations that should serve files without publishing a browser endpoint.
+An explicit `services.temp.options.url` override can replace the published endpoint.
 The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
+
+## Middleware client configuration
+
+Middleware can publish client values through one optional public static `GetClientConfiguration` method. The method receives the configured mount
+path as authored, or an empty string when omitted. When a middleware declares a nested `Options` class, the same instance is passed to the method
+and to middleware activation. The host calls the method once per declaration during preparation, before activating any middleware.
+
+```csharp
+public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() {
+    ["services.example.options.url"] = path,
+    ["services.example.options.enabled"] = true
+};
+```
+
+Middleware without options uses the one-parameter signature. A contribution may replace a complete object.
+
+```csharp
+public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
+    ["services.example.options"] = new { url = path, limit = 100, features = new[] { "upload", "download" } }
+};
+```
+
+Keys are dotted paths relative to `config.xshell`. Values may be strings, numbers, booleans, null, arrays, dictionaries, serializable objects,
+or JSON elements. An empty dictionary publishes nothing. The host snapshots the returned values as JSON and HTML-encodes them in the existing
+metadata transport so strings resembling JSON literals retain their string type. Middleware authors must return public data only.
+
+Equal contributions to the same path coexist, including objects whose keys appear in different orders. Different values at the same path and
+ancestor/descendant paths fail startup. Host metadata paths, paths prefixed with `xshell`, and prototype-sensitive keys in paths or nested values
+are rejected. The host checks these conflicts before applying explicit application overrides.
 
 ## Configuration overrides
 
 The server file supplies a string map in `overrides`. Programmatic hosts use `Extensions.Configuration.Overrides`. Use dotted paths relative to
 `config.xshell`, for example `"services.temp.options.url": "/uploads"`. The host reserves `app.*` for bootstrap metadata. Bootstrap applies
-overrides after manifest merging and resolver generation and before initialization. See [Configuration](20-configuration.md#host-overrides)
+overrides after manifest merging, resolver generation and middleware contributions, and before initialization. See [Configuration](20-configuration.md#host-overrides)
 for JSON parsing and path restrictions.
 
 See [Bootstrap](10-bootstrap.md), [Packaging](50-packaging.md), [Service Worker](110-service-worker.md), and [Temp](../30-subsystems/50-temp.md).

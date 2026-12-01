@@ -56,8 +56,9 @@ Progress receives `{ name, loaded, total, percent }` only for length-computable 
 reports independently. There is no cancellation argument.
 
 `getAbsoluteUrl(resource)` replaces leading `temp:/` with `xshell.services.temp.options.url`, preserving path/query. It performs string conversion
-rather than validation or Resolver/Loader processing; call it only on a successful identifier. Configure the HTTP endpoint explicitly with
-the `services.temp.options.url` host override when using the optional [Temp middleware](../10-architecture/40-hosting.md#temporary-storage).
+rather than validation or Resolver/Loader processing; call it only on a successful identifier. The optional
+[Temp middleware](../10-architecture/40-hosting.md#temporary-storage) publishes its mount as `services.temp.options.url` by default.
+Set `publishClientConfiguration` to `false` in the options of additional instances. An explicit host override can replace the published URL.
 
 ## HTTP contract
 
