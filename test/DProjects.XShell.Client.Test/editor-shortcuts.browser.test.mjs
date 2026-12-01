@@ -7,13 +7,13 @@ async function verifyEditorShortcuts() {
     const [
         {default: Areas}, {default: Menus}, {default: Navigation}, {default: Shortcuts}, {default: Events}, {default: Logger},
         {default: Services}, {createXPageClass}, {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition},
-        {default: renderEngine}, {default: noRender}, {default: stateEngine}, {default: editor}, {EditorView}, {EntryType}
+        {default: renderEngine}, {default: noRender}, {default: stateEngine}, {default: editor}, {EditorView}, {EntryType}, {default: SchemaLoader}
     ] = await Promise.all([
         "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/shortcuts.js",
         "xshell/services/events.js", "xshell/services/logger.js", "xshell/services.js", "xshell/x-page.js",
         "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/render-engines/none.js",
         "xshell/state-engines/proxy.js", "x-filesystem/pages/editor-text.js", "codemirror/vendor/codemirror/6.0.2/codemirror.js",
-        "x-filesystem/providers/filesystem.js"
+        "x-filesystem/providers/filesystem.js", "xshell/loaders/schema-json.js"
     ].map(load));
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const waitFor = async (read, message) => {
@@ -48,7 +48,12 @@ async function verifyEditorShortcuts() {
     const resolver = {};
     const navigation = new Navigation({logger, areas, menus, config, bus, resolver}, {mode: "path"});
     const pages = new Map();
+    const schemaLoader = new SchemaLoader();
     const loader = {async load(resource) {
+        // Validate the real definitions, including the shared contract schema.
+        if (resource === "schema:component" || resource === "schema:page") {
+            return schemaLoader.load("/resources/xshell/schemas/" + resource.slice(7) + ".schema.json");
+        }
         if (resource === "state-engine:proxy") return stateEngine;
         if (resource === "render-engine:x-client") return renderEngine;
         if (resource === "render-engine:none") return noRender;

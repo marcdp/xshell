@@ -861,10 +861,10 @@ async function main() {
             console.log("bootstrap: service worker: waiting for ready ...");
             await navigator.serviceWorker.ready;
             if (!navigator.serviceWorker.controller) {
+                // Let the new document start after the worker takes control.
                 console.log("bootstrap: page is not controlled ... forcing reload");
                 location.reload();
-                return;
-                //throw new Error("Service Worker installation failed: page is not controlled.");
+                return false;
             }
             // register mappings with the service worker
             console.log("bootstrap: service worker: registering mappings ...");
@@ -891,7 +891,7 @@ async function main() {
             console.log("bootstrap: service worker: ready");
             return true;
         }
-        await installServiceWorker(config)
+        if (!await installServiceWorker(config)) return;
         timings.record("service worker installed");
 
 

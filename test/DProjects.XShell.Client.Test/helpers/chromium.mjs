@@ -33,7 +33,7 @@ export async function runInChromium(verify, scenarios, {realTime = false} = {}) 
             if (request.method === "POST") ready.resolve();
             else await ready.promise;
             response.writeHead(204).end();
-        } else if (assetStyle || /^\/resources\/[\w./-]+\.(?:js|jsonc)$/.test(path)) {
+        } else if (assetStyle || /^\/resources\/[\w./-]+\.(?:js|jsonc?)$/.test(path)) {
             try {
                 const resource = assetStyle ? assetStyle[1] + assetStyle[2] : path.slice(11);
                 const content = await readFile(new URL("./" + resource, root));

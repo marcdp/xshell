@@ -21,7 +21,7 @@ export default {
             badgeClass: {type:"string", default:"plain", attribute:true, state:true, description:""},
             command:   {type:"string", default:"", attribute:true, state:true, description:""},
             disabled:  {type:"boolean", default:false, attribute:true, state:true, description:"Disables activation of the button."},
-            shortcut:  {type:"any", default:"", attribute:true, state:true, description:"Page keyboard shortcut. Use a string or bind an array of alternatives. The first combination is displayed.", jsonSchema:{oneOf:[{type:"string"}, {type:"array", minItems:1, items:{type:"string"}}]}},
+            shortcut:  {type:"any", default:"", attribute:true, state:true, description:"Page keyboard shortcut. Use a string or bind an array of alternatives. The first combination is displayed.", schema:{oneOf:[{type:"string"}, {type:"array", minItems:1, items:{type:"string"}}]}},
             href:      {type:"string", default:"", attribute:true, state:true, description:""},
             autofocus: {type:"boolean", default:false, attribute:true, state:true, description:""},
             tooltip:    {type:"string", default:"", attribute:true, state:true, description:""}
