@@ -2,7 +2,6 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
@@ -18,8 +17,6 @@ namespace DProjects.XShell {
 
         // inner class
         public class Configuration {
-            [JsonInclude, JsonPropertyName("$schema")]
-            internal string Schema { get; init; } = "";
             public AppConfig App { get; init; } = new AppConfig();
             public TempConfig Temp { get; init; } = new TempConfig();            
             public ServerConfig Server { get; init; } = new ServerConfig();

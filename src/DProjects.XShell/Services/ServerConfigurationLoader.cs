@@ -68,7 +68,7 @@ namespace DProjects.XShell.Services {
                 } catch (EnvironmentReferenceException exception) {
                     throw new ServerConfigurationException($"{exception.Path}: {exception.Detail}");
                 } catch (JsonException exception) {
-                    throw new ServerConfigurationException($"Unknown property or invalid value at {exception.Path ?? "$"}. Check the server configuration schema.");
+                    throw new ServerConfigurationException($"Unknown property or invalid value at {exception.Path ?? "$"}. Check the property name and value.");
                 }
                 return Normalize(config, root, Path.GetDirectoryName(path)!);
             }
@@ -101,7 +101,6 @@ namespace DProjects.XShell.Services {
             var tempPath = HasProperty(temp, "path") ? ResolveTempPath(config.Temp.Path, directory) :
                 Path.Combine(Path.GetTempPath(), app.Module.Replace(':', '-').Replace('*', '-'), "temp");
             var result = new Extensions.Configuration {
-                Schema = config.Schema,
                 App = new Extensions.AppConfig { Module = app.Module, BasePath = app.BasePath, Description = app.Description, Params = app.Params, Sources = sources },
                 Temp = new Extensions.TempConfig {
                     Path = tempPath,

@@ -11,7 +11,6 @@ namespace DProjects.XShell.Test {
             using var file = new ConfigFile("""
                 {
                     // JSONC allows comments and trailing commas.
-                    "$schema": "./schemas/server.schema.json",
                     "app": {
                         "module": "module:x-demo:^0.9.0", "basePath": "/demo", "description": "Demo",
                         "params": { "tenant": "North", "mode": "a=b", }, "sources": ["./catalog/index.json", "https://example.test/index.json"],
@@ -128,6 +127,7 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{},\"app\":{}}", "duplicate property")]
         [InlineData("[]", "JSON object")]
         [InlineData("{}", "app is required")]
+        [InlineData("{\"$schema\":\"sensitive\",\"app\":{\"module\":\"module:x-demo:0.9.0\"}}", "$.$schema")]
         [InlineData("{\"app\":{}}", "app.module")]
         [InlineData("{\"app\":{\"module\":\"https://sensitive\"}}", "app.module")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"typo\":\"sensitive\"}}", "$.app.typo")]

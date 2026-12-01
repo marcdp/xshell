@@ -50,10 +50,10 @@ No npm install is required for the current client test package; it uses Node's b
 From the `xshell` repository root:
 
 ```bash
-dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config src/DProjects.XShell/server.demo.jsonc
+dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config config/server.demo.jsonc
 ```
 
-The [demo configuration](src/DProjects.XShell/server.demo.jsonc) starts the ASP.NET host with the `x-demo` root and development repository catalog.
+The [demo configuration](config/server.demo.jsonc) starts the ASP.NET host with the `x-demo` root and development repository catalog.
 Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell x-demo"`.
 See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
 for configuration fields, defaults, and migration from earlier server commands.

@@ -26,7 +26,7 @@ namespace DProjects.XShell {
             var commandManager = app.Services.GetRequiredService<CommandsManager>();
             int result = await commandManager.ExecuteAsync(args, CancellationToken.None);
 
-            // return command exit code
+            // return 
             return result;
 
         }

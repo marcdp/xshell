@@ -141,8 +141,7 @@ xshell server --config server.jsonc
 
 The command requires one explicit file. Edit the file to change server settings. For migration from a previous command, move the module, base path,
 parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`. Replace each share connection
-string with an object in `shares.shares`. The checked-in demo profile uses `src/DProjects.XShell/server.demo.jsonc`. Use the host
-`schemas/server.schema.json` beside it for editor validation.
+string with an object in `shares.shares`. The checked-in demo profile uses `config/server.demo.jsonc`. The host validates the file at startup.
 
 ```jsonc
 {
