@@ -22,7 +22,7 @@ namespace DProjects.XShell.Test {
                           "mode": "readWrite", "authorizationPolicy": "Docs", "allowAnonymous": true,
                           "allowIfNotModifiedHeader": false, "allowDefaultDocument": true },
                     ] },
-                    "services": {},
+                    "middlewares": [],
                     "overrides": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" },
                 }
                 """);
@@ -52,7 +52,7 @@ namespace DProjects.XShell.Test {
             Assert.True(share.AllowAnonymous);
             Assert.False(share.AllowIfNotModifiedHeader);
             Assert.True(share.AllowDefaultDocument);
-            Assert.Empty(config.Services);
+            Assert.Empty(config.Middlewares);
             Assert.Equal("hash", config.Overrides["services.navigation.options.mode"]);
             Assert.Equal("/custom-uploads", config.Overrides["services.temp.options.url"]);
         }
@@ -79,7 +79,7 @@ namespace DProjects.XShell.Test {
             Assert.Null(config.Server.Environment);
             Assert.Equal(new Extensions.ServerConfig().ContentSecurityPolicy, config.Server.ContentSecurityPolicy);
             Assert.Equal(["/_", "/api", "/temp", "/shares"], config.Server.UnhandledPrefixes);
-            Assert.Empty(config.Services);
+            Assert.Empty(config.Middlewares);
             Assert.Empty(config.Overrides);
         }
 
@@ -140,7 +140,17 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{}]}}", "shares.shares[0].filesystemUrl")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{\"filesystemUrl\":\"mem:\",\"mode\":1}]}}", "$.shares.shares[0].mode")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"services\":{\"storage\":{\"options\":{\"token\":\"sensitive\"}}}}", "Declarative server services are not implemented")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"services\":{}}", "$.services")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":{}}", "$.middlewares")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":null}", "$.middlewares")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[null]}", "middlewares[0] must be an object")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[42]}", "$.middlewares[0]")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{}]}", "middlewares[0].implementation")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\" \"}]}", "middlewares[0].implementation")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":42}]}", "$.middlewares[0].implementation")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"options\":[]} ]}", "middlewares[0].options")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"options\":null}]}", "middlewares[0].options")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"enabled\":true}]}", "$.middlewares[0].enabled")]
         public async Task LoadAsync_RejectsInvalidConfigurationWithoutEchoingValues(string json, string error) {
             using var file = new ConfigFile(json);
 
@@ -148,6 +158,29 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
+        }
+
+        [Fact]
+        public async Task LoadAsync_PreservesMiddlewareOrderDuplicatesAndOpaqueOptions() {
+            // Declarations are data and can name implementations that are unavailable at runtime.
+            using var file = new ConfigFile("""
+                {
+                    "app": { "module": "module:x-demo:0.9.0" },
+                    "middlewares": [
+                        { "implementation": "Example.First", "options": { "path": "./temp", "data": [42, "${env:}"], }, },
+                        { "implementation": "Example.Second" },
+                        { "implementation": "Example.First", "options": { "custom": true } },
+                    ],
+                }
+                """);
+
+            var config = await file.LoadAsync();
+
+            Assert.Equal(["Example.First", "Example.Second", "Example.First"], config.Middlewares.Select(item => item.Implementation));
+            Assert.Equal("./temp", config.Middlewares[0].Options.GetProperty("path").GetString());
+            Assert.Equal("${env:}", config.Middlewares[0].Options.GetProperty("data")[1].GetString());
+            Assert.Equal("{}", config.Middlewares[1].Options.GetRawText());
+            Assert.True(config.Middlewares[2].Options.GetProperty("custom").GetBoolean());
         }
 
         [Fact]

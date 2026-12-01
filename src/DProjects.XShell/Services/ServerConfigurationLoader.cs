@@ -57,9 +57,6 @@ namespace DProjects.XShell.Services {
                 if (!root.TryGetProperty("app", out var app) || app.ValueKind != JsonValueKind.Object) {
                     throw new ServerConfigurationException("app is required and must be an object containing module.");
                 }
-                if (root.TryGetProperty("services", out var services) && services.ValueKind == JsonValueKind.Object && services.EnumerateObject().Any()) {
-                    throw new ServerConfigurationException("Declarative server services are not implemented. Use an empty services object.");
-                }
 
                 // Deserialize only data and report property locations without including the input values.
                 Extensions.Configuration config;
@@ -111,11 +108,12 @@ namespace DProjects.XShell.Services {
                 Shares = new Extensions.SharesConfig {
                     BasePath = HasProperty(shares, "basePath") ? config.Shares.BasePath : app.BasePath + "/shares", Shares = config.Shares.Shares
                 },
-                Server = config.Server, Services = config.Services, Overrides = config.Overrides
+                Server = config.Server, Middlewares = config.Middlewares, Overrides = config.Overrides
             };
 
             // Check host and client projection properties before registering middleware.
             ValidateShares(result.Shares);
+            ValidateMiddlewares(result.Middlewares);
             foreach (var (key, value) in result.Overrides) {
                 if (value == null || key.StartsWith("app.", StringComparison.Ordinal) || key.StartsWith("xshell.", StringComparison.Ordinal) ||
                     key.Split('.').Any(part => part.Length == 0 || part is "__proto__" or "prototype" or "constructor")) {
@@ -132,6 +130,20 @@ namespace DProjects.XShell.Services {
         }
         private static bool HasProperty(JsonElement section, string name) =>
             section.ValueKind == JsonValueKind.Object && section.TryGetProperty(name, out _);
+
+        private static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
+            // Validate declarations while leaving implementation-specific options opaque.
+            for (var index = 0; index < middlewares.Length; index++) {
+                var middleware = middlewares[index];
+                if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
+                if (string.IsNullOrWhiteSpace(middleware.Implementation)) {
+                    throw new ServerConfigurationException($"middlewares[{index}].implementation is required and must be a nonempty string.");
+                }
+                if (middleware.Options.ValueKind != JsonValueKind.Object) {
+                    throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
+                }
+            }
+        }
 
         private static string ResolveTempPath(string path, string directory) {
             // Only Temp storage uses a native path. Share URLs and virtual paths are passed to their providers as authored.

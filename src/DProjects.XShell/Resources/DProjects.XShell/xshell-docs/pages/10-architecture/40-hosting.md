@@ -154,7 +154,7 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
     "server": { "environment": "Development" },
     "temp": { "path": "./temp" },
     "shares": { "shares": [] },
-    "services": {},
+    "middlewares": [],
     "overrides": { "services.navigation.options.mode": "hash" },
 }
 ```
@@ -165,17 +165,21 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
 | `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
 | `temp` | `path` defaults to the module's subdirectory in the system temp directory. `basePath` defaults to `<app.basePath>/temp`, `expirationTime` to `"01:00:00"`, and `fileSizeLimit` to `104857600` bytes. |
 | `shares` | `basePath` defaults to `<app.basePath>/shares` and `shares` defaults to an empty array. Each share uses its own full `urlPath`. |
-| `services` | Omit this section or use an empty object. Declarative server registration is currently unavailable. The reserved registration vocabulary is `contract`, `implementation`, `lifetime` and `options`. |
+| `middlewares` | An ordered array that defaults to empty. Startup rejects any nonempty array because declarative middleware registration is pending. |
 | `overrides` | An optional string map of client configuration overrides. |
 
 Share objects require `filesystemUrl` and accept `filesystemPath` (defaults to `/` within the provider), `urlPath` (defaults to the server root),
 `mode` (`readOnly`, `readWrite`, or `writeOnly`, default `readOnly`), `authorizationPolicy` (default empty), `allowAnonymous` (default `false`),
 `allowIfNotModifiedHeader` (default `true`), and `allowDefaultDocument` (default `false`).
 
+Each middleware declaration requires a nonempty `implementation` string and accepts an optional `options` object that defaults to `{}`.
+The loader preserves declaration order and accepts repeated implementations. It validates the declaration fields and retains option data as authored.
+Leave `middlewares` empty or omit it to start the server.
+
 JSONC supports comments and trailing commas. Relative `temp.path` values resolve beside the configuration file. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
 the variable is missing. References are expanded once as text after JSON parsing. Numbers, booleans, share modes and Temp durations use their
-literal schema types.
+literal configuration types.
 
 Store the configuration outside directories exposed by resources, filesystem shares, or external static hosts. Use private fields such as
 `shares.shares[].filesystemUrl` for credentials. Application metadata, `server.environment`, CSP, the Temp URL and `overrides` are sent to the browser.

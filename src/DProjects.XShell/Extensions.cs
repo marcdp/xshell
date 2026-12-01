@@ -21,7 +21,7 @@ namespace DProjects.XShell {
             public TempConfig Temp { get; init; } = new TempConfig();            
             public ServerConfig Server { get; init; } = new ServerConfig();
             public SharesConfig Shares { get; init; } = new SharesConfig();
-            public Dictionary<string, JsonElement> Services { get; init; } = new();
+            public MiddlewareConfig[] Middlewares { get; init; } = [];
             public Dictionary<string, string> Overrides { get; init; } = new();
         }
         public class AppConfig {
@@ -46,6 +46,12 @@ namespace DProjects.XShell {
             public string BasePath { get; init; } = "/shares";
             public FilesystemHttpMiddleware.Options[] Shares { get; init; }  = Array.Empty<FilesystemHttpMiddleware.Options>();  
         }
+        public class MiddlewareConfig {
+            private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
+
+            public string Implementation { get; init; } = "";
+            public JsonElement Options { get; init; } = EmptyOptions;
+        }
 
 
         // methods
@@ -55,6 +61,9 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(app);
             ArgumentNullException.ThrowIfNull(config);
             ValidateConfiguration(config);
+            if (config.Middlewares is not { Length: 0 }) {
+                throw new ServerConfigurationException("Declarative middleware registration is not implemented yet. Omit middlewares or use an empty array.");
+            }
 
             // config webapplication
             var environment = (string.IsNullOrEmpty(config.Server.Environment) ? app.Environment.EnvironmentName : config.Server.Environment);
@@ -185,7 +194,6 @@ namespace DProjects.XShell {
             if (config.App == null) throw new ArgumentNullException(nameof(config.App), "XShell App configuration is required.");
             if (config.Temp == null) throw new ArgumentNullException(nameof(config.Temp), "XShell Temp configuration is required.");
             if (config.Server == null) throw new ArgumentNullException(nameof(config.Server), "XShell Server configuration is required.");
-            if (config.Services is not { Count: 0 }) throw new ArgumentException("Declarative server services are not implemented. Use an empty services object.", nameof(config));
             if (config.App.Description == null) throw new ArgumentNullException(nameof(config.App.Description), "XShell App.Description must not be null.");
             if (config.App.Params == null) throw new ArgumentNullException(nameof(config.App.Params), "XShell App.Params must not be null.");
             if (config.Overrides == null) throw new ArgumentNullException(nameof(config.Overrides), "XShell Overrides must not be null.");

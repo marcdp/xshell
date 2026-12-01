@@ -102,7 +102,7 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         temp: { path: "./private-storage-location", fileSizeLimit: 100 },
         shares: { shares: [{ urlPath: "/demo/shares/sample", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }] },
         overrides: { "services.navigation.options.mode": "hash" },
-        services: {}
+        middlewares: []
     });
     const { child, url } = await startServer(config);
     try {
@@ -163,6 +163,17 @@ test("server preserves explicit sources and uses the deployed resources in Produ
     } finally {
         await stopServer(child);
     }
+});
+
+test("server rejects declarative middleware before listening", () => {
+    const config = writeConfig("pending-middleware.jsonc", {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: [{ implementation: "DProjects.XShell.Middlewares.TempMiddleware", options: { path: "private-options-marker" } }]
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /Declarative middleware registration is not implemented yet/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
 test("server redacts filesystem provider errors during startup", () => {
