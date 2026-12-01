@@ -172,6 +172,55 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
+        public async Task LoadAsync_PreservesAuthoredMiddlewarePaths() {
+            using var file = new ConfigFile("""
+                {
+                    "app": { "module": "module:x-demo:0.9.0" },
+                    "middlewares": [
+                        { "implementation": "Example" },
+                        { "implementation": "Example", "path": "" },
+                        { "implementation": "Example", "path": "/" },
+                        { "implementation": "Example", "path": "/Shares/Documents" }
+                    ]
+                }
+                """);
+
+            var config = await file.LoadAsync();
+
+            Assert.Equal(["", "", "/", "/Shares/Documents"], config.Middlewares.Select(item => item.Path));
+        }
+
+        [Theory]
+        [InlineData("\"sensitive-relative\"")]
+        [InlineData("\"/temp/\"")]
+        [InlineData("\"/temp//data\"")]
+        [InlineData("\"//temp\"")]
+        [InlineData("\"/temp/./data\"")]
+        [InlineData("\"/temp/..\"")]
+        [InlineData("\"/temp?q=sensitive\"")]
+        [InlineData("\"/temp#sensitive\"")]
+        [InlineData("\"/temp\\\\data\"")]
+        [InlineData("\"/sensitive data\"")]
+        [InlineData("false")]
+        [InlineData("null")]
+        public async Task LoadAsync_RejectsInvalidMiddlewareMountPaths(string pathJson) {
+            using var file = new ConfigFile($$"""
+                {
+                    "app": { "module": "module:x-demo:0.9.0" },
+                    "middlewares": [
+                        { "implementation": "Example" },
+                        { "implementation": "Example", "path": {{pathJson}} }
+                    ]
+                }
+                """);
+
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
+
+            Assert.Contains("middlewares[1].path", exception.Message);
+            Assert.DoesNotContain("sensitive", exception.Message);
+        }
+
+        [Fact]
         public async Task LoadAsync_RejectsConfigurationInThePublicResourceTree() {
             var path = Path.Combine(Extensions.GetResourcePath(true), "x-demo", "manifest.jsonc");
 

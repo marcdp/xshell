@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services {
 
-    internal sealed class MiddlewareRegistration(Type implementation, object[] arguments, ParameterInfo[] invocationDependencies) {
+    internal sealed class MiddlewareRegistration(Type implementation, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies) {
 
         // methods
         internal static MiddlewareRegistration[] Prepare(Extensions.MiddlewareConfig[] declarations) {
@@ -19,7 +19,7 @@ namespace DProjects.XShell.Services {
                 var type = ResolveType(declaration.Implementation, field);
                 var dependencies = GetInvocationDependencies(type, field);
                 var arguments = BindArguments(type, declaration.Options, field);
-                registrations[index] = new MiddlewareRegistration(type, arguments, dependencies);
+                registrations[index] = new MiddlewareRegistration(type, new PathString(declaration.Path), arguments, dependencies);
             }
             return registrations;
         }
@@ -39,11 +39,54 @@ namespace DProjects.XShell.Services {
             }
 
             // Use native middleware activation and redact initialization errors before ASP.NET Core logs them.
-            Extensions.UsePrivateMiddleware(app, implementation,
-                $"middlewares[{index}].implementation: Middleware initialization failed. Check its constructor dependencies and options.", arguments);
+            var error = $"middlewares[{index}].implementation: Middleware initialization failed. Check its constructor dependencies and options.";
+            if (!mountPath.HasValue || mountPath == "/") {
+                Extensions.UsePrivateMiddleware(app, implementation, error, arguments);
+            } else {
+                app.Use(next => BuildMountedMiddleware(app, next, error));
+            }
         }
 
         // methods (private)
+        private RequestDelegate BuildMountedMiddleware(IApplicationBuilder app, RequestDelegate next, string error) {
+            // Activate once and keep the original paths available to the mounted middleware's continuation.
+            var pathStateKey = new object();
+            var mounted = Extensions.BuildPrivateMiddleware(app, ContinueAsync, implementation, error, arguments);
+            return InvokeAsync;
+
+            async Task InvokeAsync(HttpContext context) {
+                var request = context.Request;
+                if (!request.Path.StartsWithSegments(mountPath, out var matched, out var remaining)) {
+                    await next(context);
+                    return;
+                }
+
+                // Present the matching middleware with its local path and restore the caller's view on exit.
+                var original = (request.Path, request.PathBase);
+                context.Items[pathStateKey] = original;
+                try {
+                    request.Path = remaining;
+                    request.PathBase = original.PathBase.Add(matched);
+                    await mounted(context);
+                } finally {
+                    (request.Path, request.PathBase) = original;
+                    context.Items.Remove(pathStateKey);
+                }
+            }
+
+            async Task ContinueAsync(HttpContext context) {
+                // Downstream mounts match the original request, then the calling middleware resumes in its own path.
+                var request = context.Request;
+                var local = (request.Path, request.PathBase);
+                try {
+                    (request.Path, request.PathBase) = ((PathString, PathString))context.Items[pathStateKey]!;
+                    await next(context);
+                } finally {
+                    (request.Path, request.PathBase) = local;
+                }
+            }
+        }
+
         private static Type ResolveType(string reference, string field) {
             // Use standard assembly-name resolution. Unqualified names belong to XShell's assembly.
             Type? type = null;

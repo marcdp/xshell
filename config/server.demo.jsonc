@@ -9,7 +9,8 @@
     "middlewares": [
         {
             "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
-            "options": { "path": "../obj/demo-temp" }
+            "path": "/temp",
+            "options": { "directory": "../obj/demo-temp" }
         }
     ],
     "overrides": {

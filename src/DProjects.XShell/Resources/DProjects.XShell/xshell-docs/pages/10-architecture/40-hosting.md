@@ -15,7 +15,8 @@ app.UseXShell(new Extensions.Configuration {
     },
     Middlewares = [new Extensions.MiddlewareConfig {
         Implementation = "DProjects.XShell.Middlewares.TempMiddleware",
-        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { path = "./temp", basePath = "/prefix/temp" })
+        Path = "/prefix/temp",
+        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./temp" })
     }],
     Overrides = new Dictionary<string, string> {
         ["services.navigation.options.mode"] = "hash",
@@ -184,6 +185,16 @@ The host resolves and binds all declarations before starting the HTTP pipeline. 
 resource routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
 
+Set the optional `path` to an HTTP mount such as `/uploads` or `/shares/documents`. Omit it or use `""` for global middleware.
+A root mount (`"/"`) also leaves the request path intact. Other mounts match complete segments, so `/uploads` matches `/uploads/file.txt`
+and skips `/uploads-other`. Use a rooted path without whitespace, backslashes, query strings, fragments, empty segments, dot segments,
+or a trailing slash. The root mount is the exception to the trailing-slash rule.
+
+On a match, ASP.NET Core's path handling moves the matched segments from `Request.Path` to the end of `Request.PathBase`. The query is preserved.
+When middleware delegates, subsequent registrations see the original path and base. When control returns, the calling middleware sees its
+local path again. The host restores the original values when the mounted middleware finishes or throws. Duplicate and overlapping mounts
+follow declaration order.
+
 ```jsonc
 "middlewares": [
     {
@@ -214,22 +225,24 @@ the failing declaration by array index and report the property when available. B
 
 ## Temporary storage
 
-Temporary storage is optional. Move any root-level `temp` settings into a `DProjects.XShell.Middlewares.TempMiddleware` declaration.
-For an application hosted at `/demo`, configure its full HTTP endpoint and the client override explicitly.
+Temporary storage is optional. In a `DProjects.XShell.Middlewares.TempMiddleware` declaration, move the former `options.basePath` to
+the declaration's `path` and rename the former physical `options.path` to `options.directory`. For an application hosted at `/demo`,
+configure its full HTTP endpoint and the client override explicitly.
 
 ```jsonc
 "middlewares": [
     {
         "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
-        "options": { "path": "./temp", "basePath": "/demo/temp" }
+        "path": "/demo/temp",
+        "options": { "directory": "./temp" }
     }
 ],
 "overrides": { "services.temp.options.url": "/demo/temp" }
 ```
 
-`path` is a required writable physical directory. Relative paths resolve against the configuration file's directory through the
+`options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
-`basePath` defaults to `/temp`, independent of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
+`path` controls the HTTP mount independently of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
 `fileSizeLimit` to `104857600` bytes. Both limits must be positive. Use distinct paths and HTTP endpoints for independent registrations.
 The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
 

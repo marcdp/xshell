@@ -78,7 +78,7 @@ namespace DProjects.XShell.Test {
             try {
                 var config = Configuration([
                     Declaration(typeof(NoOptionsMiddleware)),
-                    Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{variable}}}","path":"/handled"}"""),
+                    Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{variable}}}"}""", "/handled"),
                     Declaration(typeof(ExampleMiddleware)),
                     Declaration(typeof(ExampleMiddleware))
                 ]);
@@ -101,7 +101,7 @@ namespace DProjects.XShell.Test {
                 var html = await fallback.Content.ReadAsStringAsync(token);
                 Assert.Contains("xshell:app.module", html);
                 Assert.DoesNotContain(typeof(ExampleMiddleware).FullName!, html);
-                Assert.Equal(["no-options", "first", "default", "default"], fallback.Headers.GetValues("X-Example"));
+                Assert.Equal(["no-options", "default", "default"], fallback.Headers.GetValues("X-Example"));
                 var options = app.Services.GetRequiredService<ActivationLog>().Options;
                 Assert.Equal(3, options.Count);
                 Assert.Equal(3, options.Distinct().Count());
@@ -137,10 +137,10 @@ namespace DProjects.XShell.Test {
             App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
             Middlewares = declarations
         };
-        private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null) {
+        private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null, string path = "") {
             var reference = type.AssemblyQualifiedName!;
-            if (options == null) return new Extensions.MiddlewareConfig { Implementation = reference };
-            return new Extensions.MiddlewareConfig { Implementation = reference, Options = JsonSerializer.Deserialize<JsonElement>(options) };
+            if (options == null) return new Extensions.MiddlewareConfig { Implementation = reference, Path = path };
+            return new Extensions.MiddlewareConfig { Implementation = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
         }
 
         // Test middleware follows the same conventions as an external assembly.

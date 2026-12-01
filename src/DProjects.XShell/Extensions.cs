@@ -43,6 +43,7 @@ namespace DProjects.XShell {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
             public string Implementation { get; init; } = "";
+            public string Path { get; init; } = "";
             public JsonElement Options { get; init; } = EmptyOptions;
         }
 
@@ -166,18 +167,19 @@ namespace DProjects.XShell {
         private static void UsePrivateMiddleware<T>(WebApplication app, object options, string error) =>
             UsePrivateMiddleware(app, typeof(T), error, options);
 
-        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type implementation, string error, params object[] arguments) {
+        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type implementation, string error, params object[] arguments) =>
+            app.Use(next => BuildPrivateMiddleware(app, next, implementation, error, arguments));
+
+        internal static RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, Type implementation, string error, object[] arguments) {
             // Sanitize initialization failures before ASP.NET logs them. Provider errors can contain credentials.
-            app.Use(next => {
-                try {
-                    var branch = app.New();
-                    branch.UseMiddleware(implementation, arguments);
-                    branch.Run(next);
-                    return branch.Build();
-                } catch (Exception exception) when (exception is not OperationCanceledException) {
-                    throw new ServerConfigurationException(error);
-                }
-            });
+            try {
+                var branch = app.New();
+                branch.UseMiddleware(implementation, arguments);
+                branch.Run(next);
+                return branch.Build();
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                throw new ServerConfigurationException(error);
+            }
         }
         private static async Task WriteGeneratedTextAsync(HttpContext context, string content, string contentType) {
             var bytes = Encoding.UTF8.GetBytes(content);

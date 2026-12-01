@@ -361,7 +361,8 @@ namespace DProjects.XShell.Test {
                         },
                         Middlewares = enableTemp ? [new Extensions.MiddlewareConfig {
                             Implementation = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
-                            Options = JsonSerializer.SerializeToElement(new { path = tempPath })
+                            Path = "/temp",
+                            Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
                         }] : [],
                     });
                     await app.StartAsync(TestContext.Current.CancellationToken);

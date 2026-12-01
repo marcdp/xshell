@@ -1,0 +1,140 @@
+using System.Text.Json;
+using DProjects.XShell.Services;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DProjects.XShell.Test {
+
+    public sealed class MiddlewareMountTests {
+
+        [Theory]
+        [InlineData("", "/ordinary", "/gateway", "/ordinary")]
+        [InlineData("/", "/ordinary", "/gateway", "/ordinary")]
+        [InlineData("/temp", "/temp", "/gateway/temp", "")]
+        [InlineData("/temp", "/Temp/", "/gateway/Temp", "/")]
+        [InlineData("/shares/documents", "/shares/documents/file.txt", "/gateway/shares/documents", "/file.txt")]
+        public async Task Register_ExposesLocalPathsAndPreservesDownstreamRequest(string mountPath, string path, string localBase, string localPath) {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var app = BuildPipeline(services, Declaration(mountPath, "mounted"));
+            var context = CreateRequest(path);
+
+            await app(context);
+
+            Assert.Equal([
+                $"mounted before:{localBase}|{localPath}|?key=value",
+                $"end:/gateway|{path}|?key=value",
+                $"mounted after:{localBase}|{localPath}|?key=value"
+            ], context.Response.Headers["X-Path"].ToArray());
+            AssertOriginalPaths(context, path);
+        }
+
+        [Theory]
+        [InlineData("/temporary")]
+        [InlineData("/temp-other")]
+        [InlineData("/unrelated/temp")]
+        public async Task Register_MatchesCompleteSegments(string path) {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var app = BuildPipeline(services, Declaration("/temp", "mounted"));
+            var context = CreateRequest(path);
+
+            await app(context);
+
+            Assert.Equal([$"end:/gateway|{path}|?key=value"], context.Response.Headers["X-Path"].ToArray());
+            AssertOriginalPaths(context, path);
+        }
+
+        [Fact]
+        public async Task Register_OverlappingAndDuplicateMountsRunInOrderUntilHandled() {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var app = BuildPipeline(services, Declaration("/temp", "first"), Declaration("/temp/files", "second"),
+                Declaration("/temp", "third", stop: true), Declaration("/temp/files", "unreached"));
+            var context = CreateRequest("/temp/files/item");
+
+            await app(context);
+
+            Assert.Equal([
+                "first before:/gateway/temp|/files/item|?key=value",
+                "second before:/gateway/temp/files|/item|?key=value",
+                "third before:/gateway/temp|/files/item|?key=value",
+                "second after:/gateway/temp/files|/item|?key=value",
+                "first after:/gateway/temp|/files/item|?key=value"
+            ], context.Response.Headers["X-Path"].ToArray());
+            Assert.Equal(StatusCodes.Status202Accepted, context.Response.StatusCode);
+            AssertOriginalPaths(context, "/temp/files/item");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task Register_RestoresOriginalPathsWhenMiddlewareThrows(bool throwDownstream) {
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var app = BuildPipeline(services, Declaration("/temp", "first", fail: !throwDownstream),
+                Declaration("/temp/files", "second", fail: throwDownstream));
+            var context = CreateRequest("/temp/files/item");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => app(context));
+
+            AssertOriginalPaths(context, "/temp/files/item");
+            if (throwDownstream) {
+                Assert.Contains("first after:/gateway/temp|/files/item|?key=value", context.Response.Headers["X-Path"].ToArray());
+            }
+        }
+
+        // methods (private)
+        private static RequestDelegate BuildPipeline(IServiceProvider services, params Extensions.MiddlewareConfig[] declarations) {
+            // Exercise the same native middleware registration used by UseXShell.
+            var builder = new ApplicationBuilder(services);
+            var middleware = MiddlewareRegistration.Prepare(declarations);
+            for (var index = 0; index < middleware.Length; index++) middleware[index].Register(builder, index);
+            builder.Run(context => {
+                TracePath(context, "end");
+                return Task.CompletedTask;
+            });
+            return builder.Build();
+        }
+        private static Extensions.MiddlewareConfig Declaration(string path, string name, bool stop = false, bool fail = false) => new() {
+            Implementation = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
+            Path = path,
+            Options = JsonSerializer.SerializeToElement(new { name, stop, fail })
+        };
+        private static DefaultHttpContext CreateRequest(string path) {
+            var context = new DefaultHttpContext();
+            context.Request.Path = path;
+            context.Request.PathBase = "/gateway";
+            context.Request.QueryString = new QueryString("?key=value");
+            return context;
+        }
+        private static void AssertOriginalPaths(HttpContext context, string path) {
+            Assert.Equal(path, context.Request.Path.Value);
+            Assert.Equal("/gateway", context.Request.PathBase.Value);
+            Assert.Equal("?key=value", context.Request.QueryString.Value);
+            Assert.Empty(context.Items);
+        }
+        private static void TracePath(HttpContext context, string label) =>
+            context.Response.Headers.Append("X-Path", $"{label}:{context.Request.PathBase}|{context.Request.Path}|{context.Request.QueryString}");
+
+        public sealed class PathTraceMiddleware(RequestDelegate next, PathTraceMiddleware.Options options) {
+            public sealed class Options {
+                public string Name { get; init; } = "";
+                public bool Stop { get; init; }
+                public bool Fail { get; init; }
+            }
+
+            public async Task InvokeAsync(HttpContext context) {
+                // Observe both sides of the continuation and exercise early exits.
+                TracePath(context, options.Name + " before");
+                if (options.Fail) throw new InvalidOperationException();
+                if (options.Stop) {
+                    context.Response.StatusCode = StatusCodes.Status202Accepted;
+                    return;
+                }
+                try {
+                    await next(context);
+                } finally {
+                    TracePath(context, options.Name + " after");
+                }
+            }
+        }
+    }
+}

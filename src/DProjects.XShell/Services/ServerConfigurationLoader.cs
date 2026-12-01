@@ -140,6 +140,10 @@ namespace DProjects.XShell.Services {
                 if (string.IsNullOrWhiteSpace(middleware.Implementation)) {
                     throw new ServerConfigurationException($"middlewares[{index}].implementation is required and must be a nonempty string.");
                 }
+                if (middleware.Path != "/" && (!Extensions.IsRequestBasePath(middleware.Path, true) ||
+                    middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {
+                    throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
+                }
                 if (middleware.Options.ValueKind != JsonValueKind.Object) {
                     throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
                 }

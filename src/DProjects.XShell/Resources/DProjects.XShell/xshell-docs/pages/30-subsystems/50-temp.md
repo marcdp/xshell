@@ -61,7 +61,8 @@ the `services.temp.options.url` host override when using the optional [Temp midd
 
 ## HTTP contract
 
-POST is accepted only at the configured prefix, with form content and exactly one file. No particular field name is required by the server.
+POST is accepted at the configured mount, with or without a trailing slash, with form content and exactly one file.
+No particular field name is required by the server.
 Success creates a GUID directory and returns **201**, `text/plain`, without a JSON wrapper or Location header:
 
 ```text
@@ -70,7 +71,7 @@ temp:/<guid-N>/<escaped-file-name>?size=<bytes>&type=<extension-mime-type>&hash=
 
 `size` is stored length, `type` is inferred from the filename extension, `hash` covers stored bytes, and `expiration` is a UTC Unix timestamp.
 
-GET uses the middleware's `basePath/<guid>/<escaped-file-name>`; metadata query parameters are not checked.
+GET uses the middleware declaration's `path` followed by `/<guid>/<escaped-file-name>`. The server does not check metadata query parameters.
 The middleware validates the GUID, normalizes filenames to their basename, rejects empty/`.`/`..` names, and checks containment inside the root.
 It streams the stored file with content length and extension-based content type, falling back to `application/octet-stream`.
 Only `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `text/plain`, and `application/pdf` are served with
@@ -85,8 +86,7 @@ Unsupported methods, including HEAD/DELETE, and POST to child paths return **405
 
 | Host setting | Default |
 | --- | --- |
-| `path` | Required physical storage directory |
-| `basePath` | `/temp` |
+| `directory` | Required physical storage directory |
 | `expirationTime` | One hour |
 | `fileSizeLimit` | `104857600` bytes (100 MiB) |
 

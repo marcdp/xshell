@@ -6,21 +6,21 @@ using Microsoft.Extensions.Hosting;
 using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Middlewares {
+
+
     public sealed class TempMiddleware : IDisposable {
 
-        // inner class
+        // options
         public sealed class Options {
-            public string Path { get; init; } = "";
-            public string BasePath { get; init; } = "/temp";
+            public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
         }
 
         // vars
         private static readonly HashSet<string> InlineContentTypes = new(StringComparer.OrdinalIgnoreCase) {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "text/plain", "application/pdf"};
-        private readonly RequestDelegate mNext;
         private readonly Options mOptions;
-        private readonly string mStoragePath;
+        private readonly string mStorageDirectory;
         private readonly FileExtensionContentTypeProvider mContentTypes = new();
         private readonly Timer mTimer;
         private readonly CancellationTokenRegistration mShutdown;
@@ -29,19 +29,17 @@ namespace DProjects.XShell.Middlewares {
         public TempMiddleware(RequestDelegate next, Options options, IHostEnvironment environment, ServerConfigurationContext? configuration = null,
             IHostApplicationLifetime? lifetime = null) {
             // Validate and resolve storage settings independently of the selected application.
-            mNext = next;
             mOptions = options;
-            if (!Extensions.IsRequestBasePath(options.BasePath, false)) throw new ArgumentException("Expected a rooted HTTP base path without a trailing slash.", nameof(options.BasePath));
             if (options.ExpirationTime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options.ExpirationTime));
             if (options.FileSizeLimit <= 0) throw new ArgumentOutOfRangeException(nameof(options.FileSizeLimit));
-            mStoragePath = ResolveStoragePath(options.Path, configuration?.DirectoryPath ?? environment.ContentRootPath);
+            mStorageDirectory = ResolveStorageDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
 
             // Keep the private configuration outside the storage tree and check directory writability.
-            var directory = Directory.CreateDirectory(mStoragePath);
+            var directory = Directory.CreateDirectory(mStorageDirectory);
             if (configuration != null && IsInside(configuration.FilePath, ServerConfigurationContext.ResolveLinks(directory))) {
-                throw new ArgumentException("Temporary storage must not contain the private server configuration file.", nameof(options.Path));
+                throw new ArgumentException("Temporary storage must not contain the private server configuration file.", nameof(options.Directory));
             }
-            using (new FileStream(Path.Combine(mStoragePath, Guid.NewGuid().ToString("N") + ".probe"), FileMode.CreateNew,
+            using (new FileStream(Path.Combine(mStorageDirectory, Guid.NewGuid().ToString("N") + ".probe"), FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
 
             // Preserve the five-minute cleanup interval and stop it when the host shuts down.
@@ -56,7 +54,7 @@ namespace DProjects.XShell.Middlewares {
         internal void RemoveExpiredFiles(DateTime now) {
             // Expire only GUID upload directories and leave links untouched.
             try {
-                foreach (var directory in new DirectoryInfo(mStoragePath).EnumerateDirectories()) {
+                foreach (var directory in new DirectoryInfo(mStorageDirectory).EnumerateDirectories()) {
                     if (!Guid.TryParse(directory.Name, out _) || directory.LinkTarget != null) continue;
                     if (directory.CreationTimeUtc.Add(mOptions.ExpirationTime) < now) {
                         try {
@@ -67,37 +65,32 @@ namespace DProjects.XShell.Middlewares {
             } catch { }
         }
 
-        private static string ResolveStoragePath(string path, string directory) {
+        private static string ResolveStorageDirectory(string directory, string baseDirectory) {
             // Resolve physical paths only and keep provider URLs out of this option.
-            ArgumentException.ThrowIfNullOrWhiteSpace(path);
-            var drivePath = OperatingSystem.IsWindows() && path.Length > 2 && path[1] == ':' && (path[2] == '/' || path[2] == '\\');
-            if (path.Contains("://", StringComparison.Ordinal) || (!drivePath && Regex.IsMatch(path, @"\A[a-zA-Z][a-zA-Z0-9+.-]*:"))) {
-                throw new ArgumentException("Expected a physical filesystem path.", nameof(path));
+            ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+            var drivePath = OperatingSystem.IsWindows() && directory.Length > 2 && directory[1] == ':' && (directory[2] == '/' || directory[2] == '\\');
+            if (directory.Contains("://", StringComparison.Ordinal) || (!drivePath && Regex.IsMatch(directory, @"\A[a-zA-Z][a-zA-Z0-9+.-]*:"))) {
+                throw new ArgumentException("Expected a physical storage directory.", nameof(directory));
             }
-            var absolute = Path.GetFullPath(path, directory);
+            var absolute = Path.GetFullPath(directory, baseDirectory);
             if (absolute[Path.GetPathRoot(absolute)!.Length..].Split(Path.DirectorySeparatorChar)
-                .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException("Invalid filesystem path.", nameof(path));
+                .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException("Invalid storage directory.", nameof(directory));
             return absolute;
         }
 
 
         // methods
         public async Task InvokeAsync(HttpContext context) {
-            // check if the request path starts with the middleware's configured base path
-            if (!context.Request.Path.StartsWithSegments(mOptions.BasePath, out var remaining)) {
-                await mNext(context);
-                return;
-            }
-
-            // route POST requests to the upload handler when path exactly matches the base
-            if (HttpMethods.IsPost(context.Request.Method) && remaining == PathString.Empty) {
+            // Handle uploads at the mount itself, including its trailing-slash form.
+            var path = context.Request.Path;
+            if (HttpMethods.IsPost(context.Request.Method) && (!path.HasValue || path == "/")) {
                 await PostAsync(context);
                 return;
             }
 
             // route GET requests to the download handler
             if (HttpMethods.IsGet(context.Request.Method)) {
-                await GetAsync(context, remaining);
+                await GetAsync(context, path);
                 return;
             }
 
@@ -140,7 +133,7 @@ namespace DProjects.XShell.Middlewares {
             }
             // create a unique directory for this upload and compute the target file path
             var id = Guid.NewGuid().ToString("N");
-            var directory = Path.Combine(mStoragePath, id);
+            var directory = Path.Combine(mStorageDirectory, id);
             var filePath = Path.Combine(directory, filename);
 
             Directory.CreateDirectory(directory);
@@ -187,7 +180,7 @@ namespace DProjects.XShell.Middlewares {
                 return;
             }
             // compose the physical paths for the stored file
-            var directory = Path.Combine(mStoragePath, parts[0]);
+            var directory = Path.Combine(mStorageDirectory, parts[0]);
             var filePath = Path.Combine(directory, filename);
 
             // ensure the file exists and the path does not escape the intended directory

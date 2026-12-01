@@ -12,12 +12,14 @@ namespace DProjects.XShell.Test {
     public sealed class TempMiddlewareTests {
 
         // methods
-        [Fact]
-        public async Task Upload_StoresExactBytesInOneGuidDirectoryAndReturnsTempUrl() {
+        [Theory]
+        [InlineData("")]
+        [InlineData("/")]
+        public async Task Upload_StoresExactBytesInOneGuidDirectoryAndReturnsTempUrl(string path) {
             using var harness = new TempHarness();
             byte[] contents = [0, 1, 127, 128, 255];
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("report.txt", contents));
+            var response = await harness.SendAsync(HttpMethods.Post, path, new UploadFile("report.txt", contents));
 
             Assert.Equal(StatusCodes.Status201Created, response.StatusCode);
             Assert.StartsWith("text/plain", response.ContentType);
@@ -34,7 +36,7 @@ namespace DProjects.XShell.Test {
             byte[] contents = [0, 1, 127, 128, 255];
             var before = DateTimeOffset.UtcNow.Add(TempHarness.Expiration).ToUnixTimeSeconds();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("report.txt", contents));
+            var response = await harness.SendAsync(HttpMethods.Post, "", new UploadFile("report.txt", contents));
 
             var after = DateTimeOffset.UtcNow.Add(TempHarness.Expiration).ToUnixTimeSeconds();
             var url = new Uri(response.Text);
@@ -51,9 +53,9 @@ namespace DProjects.XShell.Test {
             using var harness = new TempHarness();
             byte[] contents = Encoding.UTF8.GetBytes("file with spaces");
 
-            var upload = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("my report.txt", contents));
+            var upload = await harness.SendAsync(HttpMethods.Post, "", new UploadFile("my report.txt", contents));
             var url = new Uri(upload.Text);
-            var download = await harness.SendAsync(HttpMethods.Get, "/temp" + url.AbsolutePath);
+            var download = await harness.SendAsync(HttpMethods.Get, url.AbsolutePath);
 
             Assert.Equal(StatusCodes.Status201Created, upload.StatusCode);
             Assert.Contains("my%20report.txt", upload.Text);
@@ -68,7 +70,7 @@ namespace DProjects.XShell.Test {
         public async Task Upload_StripsClientPathSegments(string clientFilename) {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile(clientFilename, [1, 2, 3]));
+            var response = await harness.SendAsync(HttpMethods.Post, "", new UploadFile(clientFilename, [1, 2, 3]));
 
             Assert.Equal(StatusCodes.Status201Created, response.StatusCode);
             Assert.Equal("report.txt", Path.GetFileName(new Uri(response.Text).AbsolutePath));
@@ -80,7 +82,7 @@ namespace DProjects.XShell.Test {
         public async Task NonFormPost_Returns415WithoutCreatingUpload() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", (UploadFile[]?)null);
+            var response = await harness.SendAsync(HttpMethods.Post, "", (UploadFile[]?)null);
 
             Assert.Equal(StatusCodes.Status415UnsupportedMediaType, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -90,7 +92,7 @@ namespace DProjects.XShell.Test {
         public async Task FormWithNoFiles_Returns400WithoutCreatingUpload() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", []);
+            var response = await harness.SendAsync(HttpMethods.Post, "", []);
 
             Assert.Equal(StatusCodes.Status400BadRequest, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -99,7 +101,7 @@ namespace DProjects.XShell.Test {
         public async Task FormWithMultipleFiles_Returns400WithoutCreatingUpload() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("one.txt", [1]), new UploadFile("two.txt", [2]));
+            var response = await harness.SendAsync(HttpMethods.Post, "", new UploadFile("one.txt", [1]), new UploadFile("two.txt", [2]));
 
             Assert.Equal(StatusCodes.Status400BadRequest, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -110,7 +112,7 @@ namespace DProjects.XShell.Test {
         public async Task InvalidFilename_Returns400WithoutCreatingUpload(string filename) {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile(filename, [1]));
+            var response = await harness.SendAsync(HttpMethods.Post, "", new UploadFile(filename, [1]));
 
             Assert.Equal(StatusCodes.Status400BadRequest, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -119,9 +121,9 @@ namespace DProjects.XShell.Test {
         public async Task Get_ReturnsUploadedBytesLengthAndContentType() {
             using var harness = new TempHarness();
             byte[] contents = [0, 1, 127, 128, 255];
-            var upload = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("file.txt", contents));
+            var upload = await harness.SendAsync(HttpMethods.Post, "", new UploadFile("file.txt", contents));
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp" + new Uri(upload.Text).AbsolutePath);
+            var response = await harness.SendAsync(HttpMethods.Get, new Uri(upload.Text).AbsolutePath);
 
             Assert.Equal(StatusCodes.Status201Created, upload.StatusCode);
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
@@ -133,9 +135,9 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task Get_UnknownExtensionUsesOctetStream() {
             using var harness = new TempHarness();
-            var upload = await harness.SendAsync(HttpMethods.Post, "/temp", new UploadFile("file.xshellunknown", [1, 2]));
+            var upload = await harness.SendAsync(HttpMethods.Post, "", new UploadFile("file.xshellunknown", [1, 2]));
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp" + new Uri(upload.Text).AbsolutePath);
+            var response = await harness.SendAsync(HttpMethods.Get, new Uri(upload.Text).AbsolutePath);
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.Equal("application/octet-stream", response.ContentType);
@@ -144,7 +146,7 @@ namespace DProjects.XShell.Test {
         public async Task Get_InvalidGuidReturns404() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp/not-a-guid/file.txt");
+            var response = await harness.SendAsync(HttpMethods.Get, "/not-a-guid/file.txt");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.Equal(0, harness.NextCalls);
@@ -153,7 +155,7 @@ namespace DProjects.XShell.Test {
         public async Task Get_MissingFileReturns404() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp/" + Guid.NewGuid().ToString("N") + "/missing.txt");
+            var response = await harness.SendAsync(HttpMethods.Get, "/" + Guid.NewGuid().ToString("N") + "/missing.txt");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
         }
@@ -162,7 +164,7 @@ namespace DProjects.XShell.Test {
         [InlineData(true)]
         public async Task Get_MalformedPathReturns404(bool extraSegment) {
             using var harness = new TempHarness();
-            var path = "/temp/" + Guid.NewGuid().ToString("N") + (extraSegment ? "/file/extra" : "");
+            var path = "/" + Guid.NewGuid().ToString("N") + (extraSegment ? "/file/extra" : "");
 
             var response = await harness.SendAsync(HttpMethods.Get, path);
 
@@ -179,28 +181,17 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(Path.Combine(harness.Root, "secret.txt"), "outside secret");
             File.WriteAllText(Path.Combine(harness.Root, id, "allowed.txt"), "allowed");
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp/" + id + "/" + filename);
+            var response = await harness.SendAsync(HttpMethods.Get, "/" + id + "/" + filename);
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.DoesNotContain("outside secret", response.Text);
             Assert.Equal(0, harness.NextCalls);
         }
         [Fact]
-        public async Task OutsidePrefix_FallsThroughOnce() {
-            using var harness = new TempHarness();
-
-            var response = await harness.SendAsync(HttpMethods.Get, "/other/file");
-
-            Assert.Equal(1, harness.NextCalls);
-            Assert.Equal(StatusCodes.Status204NoContent, response.StatusCode);
-            Assert.Empty(response.Body);
-            Assert.Null(response.ContentType);
-        }
-        [Fact]
         public async Task GetAtTempRoot_Returns404() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Get, "/temp");
+            var response = await harness.SendAsync(HttpMethods.Get, "");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -209,7 +200,7 @@ namespace DProjects.XShell.Test {
         public async Task PostBelowTempRoot_Returns405() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Post, "/temp/something", new UploadFile("file.txt", [1]));
+            var response = await harness.SendAsync(HttpMethods.Post, "/something", new UploadFile("file.txt", [1]));
 
             Assert.Equal(StatusCodes.Status405MethodNotAllowed, response.StatusCode);
             Assert.Empty(Directory.GetFileSystemEntries(harness.Root));
@@ -219,25 +210,15 @@ namespace DProjects.XShell.Test {
         public async Task UnsupportedMethodInsideTempRoot_Returns405() {
             using var harness = new TempHarness();
 
-            var response = await harness.SendAsync(HttpMethods.Put, "/temp/" + Guid.NewGuid().ToString("N") + "/file.txt");
+            var response = await harness.SendAsync(HttpMethods.Put, "/" + Guid.NewGuid().ToString("N") + "/file.txt");
 
             Assert.Equal(StatusCodes.Status405MethodNotAllowed, response.StatusCode);
             Assert.Equal(0, harness.NextCalls);
         }
-        [Theory]
-        [InlineData("")]
-        [InlineData("   ")]
-        [InlineData("/")]
-        public void InvalidRequestRoot_IsRejected(string requestPath) {
-            using var workspace = new TemporaryDirectory();
-
-            Assert.Throws<ArgumentException>(() => new TempMiddleware(_ => Task.CompletedTask, new TempMiddleware.Options { Path = workspace.Root, BasePath = requestPath }, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root }));
-        }
-
         [Fact]
         public void ProgrammaticHosting_ResolvesRelativePathAgainstContentRootAndExpiresUploads() {
             using var workspace = new TemporaryDirectory();
-            var options = new TempMiddleware.Options { Path = "./uploads" };
+            var options = new TempMiddleware.Options { Directory = "./uploads" };
             using var middleware = new TempMiddleware(_ => Task.CompletedTask, options,
                 new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root });
             var root = Path.Combine(workspace.Root, "uploads");
@@ -262,7 +243,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root };
             Assert.ThrowsAny<ArgumentException>(() => new TempMiddleware(_ => Task.CompletedTask,
-                new TempMiddleware.Options { Path = path, ExpirationTime = TimeSpan.FromHours(expirationHours), FileSizeLimit = sizeLimit }, environment));
+                new TempMiddleware.Options { Directory = path, ExpirationTime = TimeSpan.FromHours(expirationHours), FileSizeLimit = sizeLimit }, environment));
         }
 
         [Fact]
@@ -272,7 +253,7 @@ namespace DProjects.XShell.Test {
             var path = Path.Combine(workspace.Root, "file");
             File.WriteAllText(path, "");
             var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root };
-            Assert.ThrowsAny<IOException>(() => new TempMiddleware(_ => Task.CompletedTask, new TempMiddleware.Options { Path = path }, environment));
+            Assert.ThrowsAny<IOException>(() => new TempMiddleware(_ => Task.CompletedTask, new TempMiddleware.Options { Directory = path }, environment));
         }
 
         // inner classes
@@ -294,13 +275,13 @@ namespace DProjects.XShell.Test {
             public int NextCalls { get; private set; }
 
             // ctor
-            public TempHarness(string requestPath = "/temp") {
+            public TempHarness() {
                 RequestDelegate next = context => {
                     NextCalls++;
                     context.Response.StatusCode = StatusCodes.Status204NoContent;
                     return Task.CompletedTask;
                 };
-                mMiddleware = new TempMiddleware(next, new TempMiddleware.Options { Path = Root, BasePath = requestPath }, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = Root });
+                mMiddleware = new TempMiddleware(next, new TempMiddleware.Options { Directory = Root }, new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = Root });
             }
 
             // methods
