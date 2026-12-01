@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
 using DProjects.Utils;
-using DProjects.Fs.Http;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell {
@@ -19,7 +18,6 @@ namespace DProjects.XShell {
         public class Configuration {
             public AppConfig App { get; init; } = new AppConfig();
             public ServerConfig Server { get; init; } = new ServerConfig();
-            public SharesConfig Shares { get; init; } = new SharesConfig();
             public MiddlewareConfig[] Middlewares { get; init; } = [];
             public Dictionary<string, string> Overrides { get; init; } = new();
         }
@@ -34,10 +32,6 @@ namespace DProjects.XShell {
             public string? Environment { get; init; } = null;
             public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
             public string[] UnhandledPrefixes { get; init; } = new string[] { "/_", "/api", "/temp", "/shares" };
-        }
-        public class SharesConfig {
-            public string BasePath { get; init; } = "/shares";
-            public FilesystemHttpMiddleware.Options[] Shares { get; init; }  = Array.Empty<FilesystemHttpMiddleware.Options>();  
         }
         public class MiddlewareConfig {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
@@ -72,12 +66,6 @@ namespace DProjects.XShell {
 
             // /_resources
             app.UseMiddleware<Middlewares.ResourcesMiddleware>(resourcePath, resourceBasePath, isDevelopment);
-
-            // /_shares
-            for (var index = 0; index < config.Shares.Shares.Length; index++) {
-                UsePrivateMiddleware<FilesystemHttpMiddleware>(app, config.Shares.Shares[index],
-                    $"Could not initialize shares.shares[{index}]. Check its filesystem URL, credentials and accessibility.");
-            }
 
             // redirect canonical base URL
             app.Use(async (context, next) => {
@@ -164,9 +152,6 @@ namespace DProjects.XShell {
         }
 
         // private methods
-        private static void UsePrivateMiddleware<T>(WebApplication app, object options, string error) =>
-            UsePrivateMiddleware(app, typeof(T), error, options);
-
         internal static void UsePrivateMiddleware(IApplicationBuilder app, Type implementation, string error, params object[] arguments) =>
             app.Use(next => BuildPrivateMiddleware(app, next, implementation, error, arguments));
 

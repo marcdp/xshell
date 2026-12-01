@@ -1,8 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using DProjects.Fs.Http;
-using DProjects.Utils;
 
 namespace DProjects.XShell.Services {
 
@@ -17,7 +15,7 @@ namespace DProjects.XShell.Services {
             AllowTrailingCommas = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             RespectNullableAnnotations = true,
-            Converters = { new EnvironmentStringConverter(), new ShareModeConverter() }
+            Converters = { new EnvironmentStringConverter() }
         };
 
         // methods
@@ -60,7 +58,7 @@ namespace DProjects.XShell.Services {
                 }
 
                 var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
-                return (Normalize(config, root), new ServerConfigurationContext(path, resolvedPath));
+                return (Normalize(config), new ServerConfigurationContext(path, resolvedPath));
             }
         }
 
@@ -81,7 +79,7 @@ namespace DProjects.XShell.Services {
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
 
-        private static Extensions.Configuration Normalize(Extensions.Configuration config, JsonElement root) {
+        private static Extensions.Configuration Normalize(Extensions.Configuration config) {
             // Match the root reference and source URL conventions used by browser bootstrap.
             var app = config.App;
             if (!ModuleReference().IsMatch(app.Module)) {
@@ -101,18 +99,12 @@ namespace DProjects.XShell.Services {
                 }
             }
 
-            // Derive the omitted shares base path from the application base.
-            root.TryGetProperty("shares", out var shares);
             var result = new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = app.Module, BasePath = app.BasePath, Description = app.Description, Params = app.Params, Sources = sources },
-                Shares = new Extensions.SharesConfig {
-                    BasePath = HasProperty(shares, "basePath") ? config.Shares.BasePath : app.BasePath + "/shares", Shares = config.Shares.Shares
-                },
                 Server = config.Server, Middlewares = config.Middlewares, Overrides = config.Overrides
             };
 
             // Check host and client projection properties before registering middleware.
-            ValidateShares(result.Shares);
             ValidateMiddlewares(result.Middlewares);
             foreach (var (key, value) in result.Overrides) {
                 if (value == null || !IsClientOverridePath(key)) {
@@ -133,9 +125,6 @@ namespace DProjects.XShell.Services {
 
         internal static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
 
-        private static bool HasProperty(JsonElement section, string name) =>
-            section.ValueKind == JsonValueKind.Object && section.TryGetProperty(name, out _);
-
         internal static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
             // Validate declarations while leaving implementation-specific options opaque.
             if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
@@ -155,30 +144,6 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        private static void ValidateShares(Extensions.SharesConfig config) {
-            if (!Extensions.IsRequestBasePath(config.BasePath, false)) {
-                throw new ServerConfigurationException("shares.basePath must be a rooted HTTP path without a trailing slash.");
-            }
-            for (var index = 0; index < config.Shares.Length; index++) {
-                var share = config.Shares[index];
-                var field = $"shares.shares[{index}]";
-                if (share == null || string.IsNullOrWhiteSpace(share.FilesystemUrl)) {
-                    throw new ServerConfigurationException($"{field}.filesystemUrl is required.");
-                }
-                if (share.UrlPath != "/" && !Extensions.IsRequestBasePath(share.UrlPath, true, true)) {
-                    throw new ServerConfigurationException($"{field}.urlPath must be empty or a rooted HTTP path.");
-                }
-                ValidateVirtualPath(share.UrlPath == "" ? "/" : share.UrlPath, field + ".urlPath");
-                ValidateVirtualPath(share.FilesystemPath, field + ".filesystemPath");
-            }
-        }
-        private static void ValidateVirtualPath(string path, string field) {
-            try {
-                PathUtils.NormalizeStrict(path);
-            } catch (ArgumentException) {
-                throw new ServerConfigurationException($"{field} must be a rooted path without empty, '.' or '..' segments.");
-            }
-        }
         private static string EnsurePrivate(string path) {
             // Reject both paths under a public tree and links that point into one.
             var resolved = ServerConfigurationContext.ResolveLinks(new FileInfo(path));
@@ -228,19 +193,5 @@ namespace DProjects.XShell.Services {
             internal string Detail { get; } = detail;
         }
 
-        private sealed class ShareModeConverter : JsonConverter<FilesystemHttpMiddleware.Modes> {
-            public override FilesystemHttpMiddleware.Modes Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
-                // Accept the three schema names as single, case-sensitive values.
-                if (reader.TokenType != JsonTokenType.String) throw new JsonException();
-                return reader.GetString() switch {
-                    "readOnly" => FilesystemHttpMiddleware.Modes.ReadOnly,
-                    "readWrite" => FilesystemHttpMiddleware.Modes.ReadWrite,
-                    "writeOnly" => FilesystemHttpMiddleware.Modes.WriteOnly,
-                    _ => throw new JsonException()
-                };
-            }
-            public override void Write(Utf8JsonWriter writer, FilesystemHttpMiddleware.Modes value, JsonSerializerOptions options) =>
-                writer.WriteStringValue(JsonNamingPolicy.CamelCase.ConvertName(value.ToString()));
-        }
     }
 }

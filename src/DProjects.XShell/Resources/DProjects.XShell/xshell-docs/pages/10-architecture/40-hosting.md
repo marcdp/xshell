@@ -1,6 +1,6 @@
 # ASP.NET Hosting
 
-`app.UseXShell(configuration)` installs configured middleware, development resources, share middleware, generated startup files, and the SPA fallback.
+`app.UseXShell(configuration)` installs configured middleware, development resources, generated startup files, and the SPA fallback.
 
 ```csharp
 using DProjects.XShell;
@@ -140,8 +140,8 @@ xshell server --config server.jsonc
 ```
 
 The command requires one explicit file. Edit the file to change server settings. For migration from a previous command, move the module, base path,
-parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`. Replace each share connection
-string with an object in `shares.shares`. The checked-in demo profile uses `config/server.demo.jsonc`. The host validates the file at startup.
+parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`.
+The checked-in demo profile uses `config/server.demo.jsonc`. The host validates the file at startup.
 
 ```jsonc
 {
@@ -152,7 +152,6 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
         "sources": [],
     },
     "server": { "environment": "Development" },
-    "shares": { "shares": [] },
     "middlewares": [],
     "overrides": { "services.navigation.options.mode": "hash" },
 }
@@ -162,13 +161,8 @@ string with an object in `shares.shares`. The checked-in demo profile uses `conf
 | --- | --- |
 | `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. An empty or omitted `sources` list uses `<app.basePath>/_resources/DProjects.XShell/index.json`, the repository catalog generated in Development. Specify the production catalog when deploying with packaged resources. |
 | `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
-| `shares` | `basePath` defaults to `<app.basePath>/shares` and `shares` defaults to an empty array. Each share uses its own full `urlPath`. |
 | `middlewares` | Ordered middleware declarations. The array defaults to empty. |
 | `overrides` | An optional string map of client configuration overrides. |
-
-Share objects require `filesystemUrl` and accept `filesystemPath` (defaults to `/` within the provider), `urlPath` (defaults to the server root),
-`mode` (`readOnly`, `readWrite`, or `writeOnly`, default `readOnly`), `authorizationPolicy` (default empty), `allowAnonymous` (default `false`),
-`allowIfNotModifiedHeader` (default `true`), and `allowDefaultDocument` (default `false`).
 
 JSONC supports comments and trailing commas. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
@@ -176,7 +170,8 @@ the variable is missing. References are expanded once as text after JSON parsing
 literal configuration types.
 
 Store the configuration outside directories exposed by resources, filesystem shares, or external static hosts. Use private fields such as
-`shares.shares[].filesystemUrl` for credentials. Application metadata, `server.environment`, CSP, the Temp URL and `overrides` are sent to the browser.
+`options.filesystemUrl` on a filesystem share for credentials. Application metadata, `server.environment`, CSP, the Temp URL and
+`overrides` are sent to the browser.
 
 ## Declarative middleware
 
@@ -197,9 +192,9 @@ follow declaration order.
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware",
+        "path": "/memory",
         "options": {
-            "urlPath": "/memory",
             "filesystemUrl": "mem:",
             "allowAnonymous": true
         }
@@ -214,6 +209,7 @@ A configurable implementation is a public, concrete class with a single public c
 nested `Options` class parameter when that convention is used. It exposes one public `Invoke` or `InvokeAsync` method returning `Task` and taking
 `HttpContext` first. Native ASP.NET Core DI supplies other constructor and invocation dependencies from the host's registrations.
 `IMiddleware` factory activation requires a different convention and is unsupported.
+An optional `PathString mountPath` constructor parameter receives the configured mount when a middleware needs it for HTTP integration.
 
 The optional `options` object defaults to `{}`. The host binds it using camelCase property names and the option class's defaults. Unknown
 properties and invalid types fail startup. String properties support `${env:NAME}` references. Implementations validate their own option
@@ -221,6 +217,42 @@ values and resolve physical paths according to their own rules. Middleware witho
 
 Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
 the failing declaration by array index and report the property when available. Bound options remain private to the host.
+
+## Filesystem shares
+
+Shares are optional. Replace the former root-level `shares` section with one `DProjects.XShell.Middlewares.FilesystemShareMiddleware`
+declaration per share. Move each former `urlPath` to the declaration's `path`. Use the full HTTP mount, including any XShell application prefix
+that should be part of the share URL. The old `shares.basePath` setting can be dropped.
+
+```jsonc
+"middlewares": [
+    {
+        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware, DProjects.XShell",
+        "path": "/shares/documents",
+        "options": {
+            "filesystemUrl": "file:///data/documents",
+            "filesystemPath": "/public",
+            "mode": "readOnly",
+            "allowAnonymous": true
+        }
+    }
+]
+```
+
+The XShell adapter delegates filesystem operations, permissions and authorization to `DProjects.Fs.Http.FilesystemHttpMiddleware`.
+The dependency uses its own `UrlPath` for redirect locations, path-prefix response headers and copy, move and sync source paths.
+The adapter supplies that prefix from the declared mount. Leave `options.urlPath` omitted or empty. When a programmatic host uses an upstream
+ASP.NET `PathBase`, redirects and prefix headers include it. Copy, move and sync source paths are relative to that upstream base.
+
+Each mount binds its own options. `filesystemUrl` is a required provider reference such as `mem:` or `file:///data/documents`.
+`filesystemPath` is a rooted path within the provider and defaults to `/`. The mode names are `readOnly` (the default), `readWrite`, and
+`writeOnly`. The current dependency blocks mutations in `readOnly` and permits reads in all three modes. `allowAnonymous` defaults to `false`.
+When authentication is required, `authorizationPolicy` names a policy registered by the host and defaults to empty.
+`allowIfNotModifiedHeader` defaults to `true` and `allowDefaultDocument` defaults to `false`.
+
+The server already registers filesystem factories through native DI. Shares publish no client configuration. Keep the private config outside
+all shared folders and any storage reachable through symbolic links, hard links, or composite providers. Filesystem providers control how links
+are followed during file operations.
 
 ## Temporary storage
 

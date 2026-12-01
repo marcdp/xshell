@@ -1,4 +1,5 @@
 using DProjects.Fs.Http;
+using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
@@ -16,12 +17,14 @@ namespace DProjects.XShell.Test {
                         "params": { "tenant": "North", "mode": "a=b", }, "sources": ["./catalog/index.json", "https://example.test/index.json"],
                     },
                     "server": { "environment": "Custom", "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"] },
-                    "shares": { "basePath": "/shares", "shares": [
-                        { "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "urlPath": "/demo/documents",
-                          "mode": "readWrite", "authorizationPolicy": "Docs", "allowAnonymous": true,
-                          "allowIfNotModifiedHeader": false, "allowDefaultDocument": true },
-                    ] },
-                    "middlewares": [],
+                    "middlewares": [{
+                        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware, DProjects.XShell",
+                        "path": "/demo/documents",
+                        "options": {
+                            "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "mode": "readWrite",
+                            "authorizationPolicy": "Docs", "allowAnonymous": true, "allowIfNotModifiedHeader": false, "allowDefaultDocument": true
+                        }
+                    }],
                     "overrides": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" },
                 }
                 """);
@@ -37,17 +40,17 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Custom", config.Server.Environment);
             Assert.Equal("default-src 'none'", config.Server.ContentSecurityPolicy);
             Assert.Equal(["/external/"], config.Server.UnhandledPrefixes);
-            Assert.Equal("/shares", config.Shares.BasePath);
-            var share = Assert.Single(config.Shares.Shares);
+            var declaration = Assert.Single(config.Middlewares);
+            var share = (FilesystemShareMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemShareMiddleware.Options));
             Assert.Equal("file:///data/documents", share.FilesystemUrl);
             Assert.Equal("/public/", share.FilesystemPath);
-            Assert.Equal("/demo/documents", share.UrlPath);
+            Assert.Equal("/demo/documents", declaration.Path);
+            Assert.Empty(share.UrlPath);
             Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, share.Mode);
             Assert.Equal("Docs", share.AuthorizationPolicy);
             Assert.True(share.AllowAnonymous);
             Assert.False(share.AllowIfNotModifiedHeader);
             Assert.True(share.AllowDefaultDocument);
-            Assert.Empty(config.Middlewares);
             Assert.Equal("hash", config.Overrides["services.navigation.options.mode"]);
             Assert.Equal("/custom-uploads", config.Overrides["services.temp.options.url"]);
         }
@@ -65,8 +68,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal([basePath + "/_resources/DProjects.XShell/index.json"], config.App.Sources);
             Assert.Empty(config.App.Params);
             Assert.Empty(config.App.Description);
-            Assert.Equal(basePath + "/shares", config.Shares.BasePath);
-            Assert.Empty(config.Shares.Shares);
             Assert.Null(config.Server.Environment);
             Assert.Equal(new Extensions.ServerConfig().ContentSecurityPolicy, config.Server.ContentSecurityPolicy);
             Assert.Equal(["/_", "/api", "/temp", "/shares"], config.Server.UnhandledPrefixes);
@@ -83,13 +84,15 @@ namespace DProjects.XShell.Test {
                 using var file = new ConfigFile($$"""
                     {
                         "app": { "module": "module:x-demo:0.9.0" },
-                        "shares": { "shares": [{ "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" }] }
+                        "middlewares": [{ "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware", "path": "/shares",
+                            "options": { "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" } }]
                     }
                     """);
 
                 var config = await file.LoadAsync();
 
-                var share = Assert.Single(config.Shares.Shares);
+                var declaration = Assert.Single(config.Middlewares);
+                var share = (FilesystemShareMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemShareMiddleware.Options));
                 Assert.Equal("provider:" + value, share.FilesystemUrl);
                 Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, share.Mode);
                 Assert.False(share.AllowAnonymous);
@@ -118,6 +121,7 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{},\"app\":{}}", "duplicate property")]
         [InlineData("[]", "JSON object")]
         [InlineData("{}", "app is required")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{}}", "$.shares")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"temp\":{}}", "$.temp")]
         [InlineData("{\"$schema\":\"sensitive\",\"app\":{\"module\":\"module:x-demo:0.9.0\"}}", "$.$schema")]
         [InlineData("{\"app\":{}}", "app.module")]
@@ -125,8 +129,6 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"typo\":\"sensitive\"}}", "$.app.typo")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"basePath\":\"/demo/\"}}", "app.basePath")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"sources\":[\"file:///sensitive/index.json\"]}}", "app.sources[0]")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{}]}}", "shares.shares[0].filesystemUrl")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"shares\":{\"shares\":[{\"filesystemUrl\":\"mem:\",\"mode\":1}]}}", "$.shares.shares[0].mode")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"services\":{}}", "$.services")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":{}}", "$.middlewares")]

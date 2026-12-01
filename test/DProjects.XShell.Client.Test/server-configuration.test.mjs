@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
+const shareImplementation = "DProjects.XShell.Middlewares.FilesystemShareMiddleware, DProjects.XShell";
 let directory;
 
 before(() => {
@@ -94,23 +95,35 @@ test("server requires one explicit configuration path and retains command help",
 
 test("server hosts the demo catalog, temp storage, shares and SPA from private configuration", async () => {
     const sharePath = join(directory, "private-share-location");
-    mkdirSync(sharePath);
-    writeFileSync(join(sharePath, "sample.txt"), "shared content");
+    mkdirSync(join(sharePath, "public", "nested"), { recursive: true });
+    writeFileSync(join(sharePath, "private.txt"), "outside the virtual root");
+    writeFileSync(join(sharePath, "public", "nested", "sample.txt"), "shared content");
+    writeFileSync(join(sharePath, "public", "nested", "index.html"), "default document");
+    writeFileSync(join(sharePath, "public", "index.html"), "share home");
+    const uploadsPath = join(directory, "uploaded-files");
+    mkdirSync(join(uploadsPath, "folder"), { recursive: true });
+    writeFileSync(join(uploadsPath, "folder", "safe.txt"), "safe to copy");
     const config = writeConfig("private-host.jsonc", {
         app: { module: "module:x-demo:0.9.0", basePath: "/demo", description: "Hosted demo", params: { tenant: "north" } },
         server: { environment: "Development", contentSecurityPolicy: "default-src 'self'", unhandledPrefixes: ["/private-api", "/_"] },
-        shares: { shares: [{ urlPath: "/demo/shares/sample", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }] },
         overrides: { "services.navigation.options.mode": "hash" },
         middlewares: [{
             implementation: "DProjects.XShell.Middlewares.TempMiddleware",
             path: "/demo/temp",
             options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
         }, {
-            implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-            options: { urlPath: "/demo/configured", filesystemUrl: pathToFileURL(sharePath).href, allowAnonymous: true }
+            implementation: shareImplementation,
+            path: "/demo/shares/documents",
+            options: { filesystemUrl: "${env:XSHELL_TEST_SHARE_DIR}", filesystemPath: "/public", mode: "readOnly", allowAnonymous: true, allowDefaultDocument: true }
+        }, {
+            implementation: shareImplementation,
+            path: "/shares",
+            options: { filesystemUrl: pathToFileURL(uploadsPath).href, mode: "readWrite", allowAnonymous: true }
         }]
     });
-    const { child, url } = await startServer(config, { ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location" });
+    const { child, url } = await startServer(config, {
+        ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location", XSHELL_TEST_SHARE_DIR: pathToFileURL(sharePath).href
+    });
     try {
         const base = url + "/demo";
         const redirect = await fetch(base, { redirect: "manual" });
@@ -150,12 +163,49 @@ test("server hosts the demo catalog, temp storage, shares and SPA from private c
         const large = new FormData();
         large.set("file", new Blob([new Uint8Array(101)]), "large.bin");
         assert.equal((await fetch(base + "/temp", { method: "POST", body: large })).status, 413);
-        const shared = await fetch(base + "/shares/sample/sample.txt");
+        const share = base + "/shares/documents";
+        const shared = await fetch(share + "/nested/sample.txt");
         assert.equal(shared.status, 200);
         assert.equal(await shared.text(), "shared content");
-        const configured = await fetch(base + "/configured/sample.txt");
-        assert.equal(configured.status, 200);
-        assert.equal(await configured.text(), "shared content");
+        assert.equal(shared.headers.get("x-dprojects-fs-path-prefix"), "/demo/shares/documents");
+        assert.equal((await fetch(share + "/nested/sample.txt", { headers: { "if-modified-since": shared.headers.get("last-modified") } })).status, 304);
+        for (const relative of ["", "/nested"]) {
+            const response = await fetch(share + relative, { redirect: "manual" });
+            assert.equal(response.status, 302);
+            assert.equal(response.headers.get("location"), "/demo/shares/documents" + relative + "/");
+        }
+        assert.equal(await (await fetch(share + "/")).text(), "share home");
+        assert.equal(await (await fetch(share + "/nested/")).text(), "default document");
+        assert.equal((await fetch(share + "/private.txt")).status, 404);
+        assert.equal((await fetch(share + "/private-host.jsonc")).status, 404);
+        assert.equal((await fetch(share + "/%252e%252e/private.txt")).status, 400);
+        assert.equal((await fetch(share + "/written.txt", { method: "PUT", body: "denied" })).status, 405);
+        assert.equal(await (await fetch(share + "-other/nested/sample.txt")).text(), html);
+
+        const uploads = url + "/shares";
+        const put = await fetch(uploads + "/written.txt", { method: "PUT", body: "uploaded" });
+        assert.equal(put.status, 201, await put.text());
+        for (const [operation, destination, source] of [
+            ["copy", "copied.txt", "/shares/written.txt"],
+            ["move", "moved.txt", "/shares/copied.txt"]
+        ]) {
+            const result = await fetch(uploads + "/" + destination, {
+                method: "PUT", headers: { "content-type": `application/vnd.dprojects.fs.${operation}+json` },
+                body: JSON.stringify({ source, overwrite: true })
+            });
+            assert.equal(result.status, 201, await result.text());
+            assert.equal(await (await fetch(uploads + "/" + destination)).text(), "uploaded");
+        }
+        const snapshot = await fetch(uploads + "/snapshot", {
+            method: "PUT", headers: { "content-type": "application/vnd.dprojects.fs.copy+json" },
+            body: JSON.stringify({ source: "/shares/folder", recursive: true })
+        });
+        assert.equal(snapshot.status, 201);
+        assert.equal(await (await fetch(uploads + "/snapshot/safe.txt")).text(), "safe to copy");
+        assert.equal((await fetch(uploads + "/snapshot", { method: "DELETE" })).status, 200);
+        assert.equal((await fetch(uploads + "/folder", { method: "DELETE" })).status, 200);
+        assert.equal(JSON.parse(readFileSync(config, "utf8")).app.module, "module:x-demo:0.9.0");
+        assert.equal((await fetch(share + "/written.txt")).status, 404);
     } finally {
         await stopServer(child);
     }
@@ -173,6 +223,7 @@ test("server preserves explicit sources and uses the deployed resources in Produ
         assert.match(html, /name="xshell:app.source" content="https:\/\/example.test\/other\/index.json"/);
         assert.doesNotMatch(html, /xshell:services.temp.options.url/);
         assert.equal((await fetch(url + "/temp", { method: "POST" })).status, 404);
+        assert.equal((await fetch(url + "/shares/missing.txt")).status, 404);
         assert.equal((await fetch(url + "/_resources/DProjects.XShell/xshell/xshell.js")).status, 200);
     } finally {
         await stopServer(child);
@@ -224,18 +275,19 @@ test("server rejects invalid mount paths before listening", () => {
     assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
-test("server redacts errors during declarative middleware activation", () => {
+test("server redacts invalid provider references during declarative middleware activation", () => {
     const config = writeConfig("invalid-middleware-options.jsonc", {
         app: { module: "module:x-demo:0.9.0" },
         middlewares: [{
-            implementation: "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-            options: { filesystemUrl: "private-provider-marker:", urlPath: "/share" }
+            implementation: shareImplementation,
+            path: "/share",
+            options: { filesystemUrl: "${env:XSHELL_TEST_SHARE_URL}" }
         }]
     });
-    const result = command(["--config", config]);
+    const result = command(["--config", config], { env: { ...env, XSHELL_TEST_SHARE_URL: "private-provider-marker:user:password" } });
     assert.equal(result.status, 126, result.error ?? result.stderr);
     assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-provider-marker|Now listening on:/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-provider-marker|password|Now listening on:/);
 });
 
 test("server refuses Temp storage that contains the selected private configuration", () => {
@@ -269,13 +321,33 @@ test("server rejects unknown and obsolete Temp options without echoing their val
     }
 });
 
-test("server redacts filesystem provider errors during startup", () => {
-    const config = writeConfig("failed-startup.jsonc", {
+test("the filesystem adapter rejects its dependency's nonempty urlPath option", () => {
+    const config = writeConfig("legacy-url-path.jsonc", {
         app: { module: "module:x-demo:0.9.0" },
-        shares: { shares: [{ filesystemUrl: "${env:XSHELL_TEST_SHARE_URL}", urlPath: "/share" }] }
+        middlewares: [{
+            implementation: shareImplementation, path: "/shares",
+            options: { filesystemUrl: "mem:", urlPath: "/private-duplicate-mount" }
+        }]
     });
-    const result = command(["--config", config], { env: { ...env, XSHELL_TEST_SHARE_URL: "private-token-marker:share" } });
+    const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /Could not initialize shares.shares\[0\]/);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-token-marker|Now listening on:/);
+    assert.match(result.stderr, /middlewares\[0\]\.implementation: Middleware initialization failed/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-duplicate-mount|Now listening on:/);
+});
+
+test("root-mounted shares preserve the provider's writeOnly behavior", async () => {
+    const sharePath = join(directory, "root-share");
+    mkdirSync(sharePath);
+    const config = writeConfig("root-share.jsonc", {
+        app: { module: "module:x-demo:0.9.0" },
+        middlewares: [{ implementation: shareImplementation, path: "/", options: { filesystemUrl: pathToFileURL(sharePath).href, mode: "writeOnly", allowAnonymous: true } }]
+    });
+    const { child, url } = await startServer(config);
+    try {
+        const put = await fetch(url + "/draft.txt", { method: "PUT", body: "draft" });
+        assert.equal(put.status, 201, await put.text());
+        assert.equal(await (await fetch(url + "/draft.txt")).text(), "draft");
+    } finally {
+        await stopServer(child);
+    }
 });
