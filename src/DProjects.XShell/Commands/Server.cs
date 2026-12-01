@@ -12,23 +12,17 @@ namespace DProjects.XShell.Commands {
     [Description("Launch a web server from a JSONC configuration file")]
     [Synopsis("server --config <file>", "A single JSONC configuration file is required")]
     [Example("xshell server --config server.jsonc", "Launch the configured application")]
-    public class Server() : ICommand {
+    public class Server(IEnvironment environment) : ICommand {
 
         // props
-        [Raw("Server arguments", "", true)]
-        public string[] Arguments { get; init; } = [];
+        [Flag('c', "Config file", null)]
+        public string Config { get; init; } = default!;
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
-            // Require one file and reject legacy flags without printing their values.
-            if (Arguments.Length != 2 || Arguments[0] != "--config" || Arguments[1].StartsWith("--", StringComparison.Ordinal)) {
-                await Console.Error.WriteLineAsync("server: specify --config <file> exactly once. Use 'xshell server --help' for usage.");
-                return Errors.ERROR_INVALID_ARGUMENTS;
-            }
-
             try {
                 // validate the private configuration before creating the web host
-                var config = await ServerConfigurationLoader.LoadAsync(Arguments[1], cancellationToken);
+                var config = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
 
                 // register the dependencies used by XShell middleware
                 var builder = WebApplication.CreateBuilder();
@@ -41,9 +35,13 @@ namespace DProjects.XShell.Commands {
                 await using var app = builder.Build();
                 app.UseXShell(config);
                 await app.RunAsync(cancellationToken);
+
+                // return
                 return 0;
             } catch (ServerConfigurationException exception) {
-                await Console.Error.WriteLineAsync($"server: {exception.Message}");
+                // error
+                await environment.Err.WriteLineAsync($"server: {exception.Message}");
+                // return
                 return Errors.ERROR_INVALID_ARGUMENTS;
             }
         }

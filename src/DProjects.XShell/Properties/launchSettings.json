@@ -2,7 +2,7 @@
     "profiles": {
         "DProjects.XShell x-demo": {
             "commandName": "Project",
-            "commandLineArgs": "server --config server.demo.jsonc"
+            "commandLineArgs": "server --config ../../../../../config/server.demo.jsonc"
         },
         "DProjects.XShell pack": {
             "commandName": "Project",

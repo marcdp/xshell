@@ -1,0 +1,10 @@
+{
+    "$schema": "../src/DProjects.XShell/schemas/server.schema.json",
+    "app": {
+        "module": "module:x-demo:0.9.0",
+        "sources": []
+    },
+    "server": {
+        "environment": "Development"
+    }
+}
