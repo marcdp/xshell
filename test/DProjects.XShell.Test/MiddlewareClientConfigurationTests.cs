@@ -79,6 +79,14 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
+        public void Prepare_ChecksAllDeclarationsBeforeCollectingContributions() {
+            var exception = Assert.Throws<ServerConfigurationException>(() =>
+                MiddlewareRegistration.Prepare([Declaration<CanceledPublisher>(), Declaration<NoContribution>("/invalid/")]));
+
+            Assert.StartsWith("middlewares[1].path:", exception.Message);
+        }
+
+        [Fact]
         public void Prepare_AcceptsEqualValuesRegardlessOfObjectPropertyOrder() {
             var values = MiddlewareRegistration.Prepare([
                 Value("example.config", """{"one":1,"two":[2,3]}"""),

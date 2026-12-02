@@ -142,10 +142,11 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"middlewares\":[{\"handler\":\"Example\",\"options\":[]} ]}", "middlewares[0].options")]
         [InlineData("{\"middlewares\":[{\"handler\":\"Example\",\"options\":null}]}", "middlewares[0].options")]
         [InlineData("{\"middlewares\":[{\"handler\":\"Example\",\"enabled\":true}]}", "$.middlewares[0].enabled")]
-        public async Task LoadAsync_RejectsInvalidConfigurationWithoutEchoingValues(string json, string error) {
+        public async Task Configuration_RejectsInvalidDeclarationsWithoutEchoingValues(string json, string error) {
             using var file = new ConfigFile(json);
 
-            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(async () =>
+                MiddlewareRegistration.Prepare((await file.LoadAsync()).Middlewares));
 
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
@@ -206,7 +207,7 @@ namespace DProjects.XShell.Test {
         [InlineData("\"/sensitive data\"")]
         [InlineData("false")]
         [InlineData("null")]
-        public async Task LoadAsync_RejectsInvalidMiddlewareMountPaths(string pathJson) {
+        public async Task Configuration_RejectsInvalidMiddlewareMountPaths(string pathJson) {
             using var file = new ConfigFile($$"""
                 {
 
@@ -217,7 +218,8 @@ namespace DProjects.XShell.Test {
                 }
                 """);
 
-            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => file.LoadAsync());
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(async () =>
+                MiddlewareRegistration.Prepare((await file.LoadAsync()).Middlewares));
 
             Assert.Contains("middlewares[1].path", exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);

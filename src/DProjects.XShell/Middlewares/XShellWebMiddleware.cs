@@ -6,6 +6,7 @@ using DProjects.Utils;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Middlewares {
@@ -34,7 +35,8 @@ namespace DProjects.XShell.Middlewares {
 
         // ctor
         public XShellWebMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
-            IReadOnlyDictionary<string, JsonElement> contributions, ServerConfigurationContext? configuration = null) {
+            [FromKeyedServices(MiddlewareRegistration.ClientConfigurationKey)] IReadOnlyDictionary<string, JsonElement> contributions,
+            ServerConfigurationContext? configuration = null) {
             // Validate application options and merge client settings before loading bundled resources.
             Validate(options);
             mClient = MergeClient(options.Client, contributions);
@@ -105,7 +107,7 @@ namespace DProjects.XShell.Middlewares {
             // Exact app settings override contributions. Parent and child paths would depend on application order.
             var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
             foreach (var (path, value) in client) {
-                if (path is "app" or "xshell" || !ServerConfigurationLoader.IsClientOverridePath(path) ||
+                if (!ServerConfigurationLoader.IsClientOverridePath(path) ||
                     value.ValueKind == JsonValueKind.Undefined || MiddlewareRegistration.HasUnsafeProperties(value)) {
                     throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
                 }

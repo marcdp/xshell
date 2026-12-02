@@ -247,8 +247,8 @@ or a trailing slash. The root mount is the exception to the trailing-slash rule.
 
 On a match, ASP.NET Core's path handling moves the matched segments from `Request.Path` to the end of `Request.PathBase`. The query is preserved.
 When middleware delegates, subsequent registrations see the original path and base. When control returns, the calling middleware sees its
-local path again. The host restores the original values when the mounted middleware finishes or throws. Duplicate and overlapping mounts
-follow declaration order.
+local path again. The host restores the original values when the mounted middleware finishes or throws. Multiple declarations may use the same
+path. Matching handlers run in declaration order, and each handler must pass the request downstream for a later handler to run.
 
 ```jsonc
 "middlewares": [
@@ -275,7 +275,8 @@ nested `Options` class parameter when that convention is used. It exposes one pu
 `IMiddleware` factory activation requires a different convention and is unsupported.
 
 The optional `options` object defaults to `{}`. The host binds it using camelCase property names and the option class's defaults. Unknown
-properties and invalid types fail startup. String properties support `${env:NAME}` references. Enum options use .NET string enum binding with
+properties, duplicate keys, and invalid types fail startup. Typed string properties support `${env:NAME}` references. Strings inside opaque JSON
+values such as `options.client` are kept as authored. Enum options use .NET string enum binding with
 camelCase names. Names are case-insensitive, and unknown names and numbers are rejected. A top-level enum option takes one name unless its type
 has `[Flags]`, which allows comma-separated names. Implementations validate their own option values and resolve physical paths according to their
 own rules. Middleware without a nested `Options` class accepts only empty options.

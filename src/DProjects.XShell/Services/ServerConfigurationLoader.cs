@@ -14,6 +14,7 @@ namespace DProjects.XShell.Services {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             ReadCommentHandling = JsonCommentHandling.Skip,
             AllowTrailingCommas = true,
+            AllowDuplicateProperties = false,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             RespectNullableAnnotations = true,
             TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
@@ -56,7 +57,6 @@ namespace DProjects.XShell.Services {
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException("The configuration must be a JSON object.");
                 var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
-                ValidateMiddlewares(config.Middlewares);
                 return (config, new ServerConfigurationContext(path, resolvedPath));
             }
         }
@@ -89,29 +89,11 @@ namespace DProjects.XShell.Services {
         }
 
         internal static bool IsClientOverridePath(string path) =>
+            path is not ("app" or "xshell") &&
             !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
             !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
 
         internal static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
-
-        internal static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
-            // Validate declarations while leaving handler-specific options opaque.
-            if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
-            for (var index = 0; index < middlewares.Length; index++) {
-                var middleware = middlewares[index];
-                if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
-                if (string.IsNullOrWhiteSpace(middleware.Handler)) {
-                    throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
-                }
-                if (middleware.Path != "/" && (!Extensions.IsRequestBasePath(middleware.Path, true) ||
-                    middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {
-                    throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
-                }
-                if (middleware.Options.ValueKind != JsonValueKind.Object) {
-                    throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
-                }
-            }
-        }
 
         [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
         private static partial Regex Scheme();

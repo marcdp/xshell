@@ -50,6 +50,18 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("private-marker", exception.Message);
         }
 
+        [Theory]
+        [InlineData(typeof(ExampleMiddleware), """{"message":"private-marker","message":"second"}""")]
+        [InlineData(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware),
+            """{"client":{"example.settings":{"name":"private-marker","name":"second"}}}""")]
+        public void Prepare_RejectsDuplicatePropertiesInProgrammaticOptions(Type handler, string options) {
+            var exception = Assert.Throws<ServerConfigurationException>(() =>
+                MiddlewareRegistration.Prepare([Declaration(typeof(NoOptionsMiddleware)), Declaration(handler, options)]));
+
+            Assert.Contains("middlewares[1].options", exception.Message);
+            Assert.DoesNotContain("private-marker", exception.Message);
+        }
+
         [Fact]
         public void Prepare_RejectsOptionsForMiddlewareWithoutAnOptionsClass() {
             var exception = Assert.Throws<ServerConfigurationException>(() =>

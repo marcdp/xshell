@@ -42,13 +42,17 @@ namespace DProjects.XShell.Test {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             builder.AddXShell(new Extensions.Configuration {
-                Middlewares = [new Extensions.MiddlewareConfig { Handler = typeof(XShellWebMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }]
+                Middlewares = [
+                    Declaration("/valid", "module:x-demo:0.9.0", "/repository/index.json", []),
+                    new Extensions.MiddlewareConfig { Handler = typeof(XShellWebMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }
+                ]
             });
             await using var app = builder.Build();
             app.UseXShell();
 
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => app.StartAsync(TestContext.Current.CancellationToken));
 
+            Assert.StartsWith("middlewares[1]:", exception.Message);
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
@@ -71,6 +75,40 @@ namespace DProjects.XShell.Test {
             var html = await client.GetStringAsync("/", token);
 
             Assert.Contains($"name=\"xshell:{path}\" content=\"{System.Net.WebUtility.HtmlEncode(value)}\"", html);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UseXShell_SharesAMountAndUsesItsOwnContributionSnapshot(bool registerUnrelatedFirst) {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+            builder.WebHost.UseTestServer();
+            IReadOnlyDictionary<string, JsonElement> unrelated = new Dictionary<string, JsonElement> {
+                ["example.path"] = JsonSerializer.SerializeToElement("unrelated")
+            };
+            if (registerUnrelatedFirst) builder.Services.AddSingleton(unrelated);
+            builder.AddXShell(new Extensions.Configuration {
+                Middlewares = [
+                    new Extensions.MiddlewareConfig {
+                        Handler = typeof(MiddlewareClientConfigurationTests.LifecyclePublisher).AssemblyQualifiedName!,
+                        Path = "/site",
+                        Options = JsonSerializer.SerializeToElement(new { key = "example.path" })
+                    },
+                    Declaration("/site", "module:x-demo:0.9.0", "/repository/index.json", [])
+                ]
+            });
+            if (!registerUnrelatedFirst) builder.Services.AddSingleton(unrelated);
+            await using var app = builder.Build();
+            app.UseXShell();
+            var token = TestContext.Current.CancellationToken;
+            await app.StartAsync(token);
+            using var client = app.GetTestClient();
+            using var response = await client.GetAsync("/site/route", token);
+            var html = await response.Content.ReadAsStringAsync(token);
+
+            Assert.Equal("1", Assert.Single(response.Headers.GetValues("X-Contribution-Calls")));
+            Assert.Contains("name=\"xshell:example.path\" content=\"&quot;/site&quot;\"", html);
+            Assert.Same(unrelated, app.Services.GetRequiredService<IReadOnlyDictionary<string, JsonElement>>());
         }
 
         [Fact]

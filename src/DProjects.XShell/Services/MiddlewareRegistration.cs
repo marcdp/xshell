@@ -11,13 +11,16 @@ namespace DProjects.XShell.Services {
 
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
+        // consts
+        internal const string ClientConfigurationKey = "DProjects.XShell.ClientConfiguration";
+
         // vars
         private static readonly JsonSerializerOptions ClientJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         // methods
         internal static Prepared Prepare(Extensions.MiddlewareConfig[] declarations) {
             // Resolve and bind every declaration before any middleware can be initialized.
-            ServerConfigurationLoader.ValidateMiddlewares(declarations);
+            ValidateMiddlewares(declarations);
             var registrations = new MiddlewareRegistration[declarations.Length];
             var contributions = new Dictionary<string, (JsonElement Value, int Index)>(StringComparer.Ordinal);
             for (var index = 0; index < declarations.Length; index++) {
@@ -26,14 +29,16 @@ namespace DProjects.XShell.Services {
                 var type = ResolveType(declaration.Handler, field);
                 var dependencies = GetInvocationDependencies(type, field);
                 var mountPath = new PathString(declaration.Path);
-                var arguments = BindArguments(type, declaration.Options, field);
-                CollectClientConfiguration(type, declaration.Path, arguments, index, contributions);
+                var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
+                var arguments = BindArguments(type, optionsType, declaration.Options, field);
+                CollectClientConfiguration(type, optionsType, declaration.Path, arguments, index, contributions);
                 registrations[index] = new MiddlewareRegistration(type, mountPath, arguments, dependencies);
             }
             return new Prepared(registrations, contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly());
         }
 
         internal void Register(IApplicationBuilder app, int index) {
+            var field = $"middlewares[{index}]";
             // Detect missing request dependencies before listening without instantiating scoped services.
             if (invocationDependencies.Length > 0) {
                 var services = app.ApplicationServices.GetRequiredService<IServiceProviderIsService>();
@@ -42,22 +47,38 @@ namespace DProjects.XShell.Services {
                     var registered = key == null ? services.IsService(parameter.ParameterType) :
                         app.ApplicationServices.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(parameter.ParameterType, key) == true;
                     if (!registered) {
-                        throw new ServerConfigurationException($"middlewares[{index}].handler: Register the required Invoke or InvokeAsync dependencies with ASP.NET Core DI.");
+                        throw new ServerConfigurationException($"{field}.handler: Register the required Invoke or InvokeAsync dependencies with ASP.NET Core DI.");
                     }
                 }
             }
 
             // Use native middleware activation and redact initialization errors before ASP.NET Core logs them.
-            var error = $"middlewares[{index}].handler: Middleware initialization failed. Check its constructor dependencies and options.";
-            if (!mountPath.HasValue || mountPath == "/") {
-                Extensions.UsePrivateMiddleware(app, handler, error, arguments);
-            } else {
-                app.Use(next => BuildMountedMiddleware(app, next, error));
-            }
+            app.Use(next => !mountPath.HasValue || mountPath == "/"
+                ? BuildPrivateMiddleware(app, next, field)
+                : BuildMountedMiddleware(app, next, field));
         }
 
         // methods (private)
-        private static void CollectClientConfiguration(Type type, string mountPath, object[] arguments, int index,
+        private static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
+            // Validate every declaration before running any contribution method.
+            if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
+            for (var index = 0; index < middlewares.Length; index++) {
+                var middleware = middlewares[index];
+                if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
+                if (string.IsNullOrWhiteSpace(middleware.Handler)) {
+                    throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
+                }
+                if (middleware.Path != "/" && (!Extensions.IsRequestBasePath(middleware.Path, true) ||
+                    middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {
+                    throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
+                }
+                if (middleware.Options.ValueKind != JsonValueKind.Object) {
+                    throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
+                }
+            }
+        }
+
+        private static void CollectClientConfiguration(Type type, Type? optionsType, string mountPath, object[] arguments, int index,
             Dictionary<string, (JsonElement Value, int Index)> contributions) {
             // Invoke the public convention once with the same options instance used for activation.
             var field = $"middlewares[{index}].GetClientConfiguration";
@@ -67,7 +88,7 @@ namespace DProjects.XShell.Services {
                     BindingFlags.Instance | BindingFlags.FlattenHierarchy).Where(method => method.Name == "GetClientConfiguration").ToArray();
                 if (methods.Length == 0) return;
                 var method = methods[0];
-                Type[] expected = arguments.Length == 0 ? [typeof(string)] : [typeof(string), type.GetNestedType("Options")!];
+                Type[] expected = optionsType == null ? [typeof(string)] : [typeof(string), optionsType];
                 if (methods.Length != 1 || !method.IsPublic || !method.IsStatic || method.IsGenericMethod ||
                     method.ReturnType != typeof(Dictionary<string, object?>) ||
                     !method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(expected)) {
@@ -84,7 +105,7 @@ namespace DProjects.XShell.Services {
 
             // Snapshot only explicitly returned data and compose it before considering application overrides.
             foreach (var (path, value) in values) {
-                if (path is "app" or "xshell" || !ServerConfigurationLoader.IsClientOverridePath(path)) {
+                if (!ServerConfigurationLoader.IsClientOverridePath(path)) {
                     throw new ServerConfigurationException($"{field}: Expected a safe dotted path relative to config.xshell. Host metadata is reserved.");
                 }
                 JsonElement snapshot;
@@ -119,10 +140,26 @@ namespace DProjects.XShell.Services {
             _ => false
         };
 
-        private RequestDelegate BuildMountedMiddleware(IApplicationBuilder app, RequestDelegate next, string error) {
+        private RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
+            // Keep native activation and report only sanitized startup errors.
+            try {
+                var branch = app.New();
+                branch.UseMiddleware(handler, arguments);
+                branch.Run(next);
+                return branch.Build();
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                var failure = exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
+                if (failure is OperationCanceledException) ExceptionDispatchInfo.Throw(failure);
+                throw new ServerConfigurationException(failure is ServerConfigurationException configurationError
+                    ? $"{field}: {configurationError.Message}"
+                    : $"{field}.handler: Middleware initialization failed. Check its constructor dependencies and options.");
+            }
+        }
+
+        private RequestDelegate BuildMountedMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
             // Activate once and keep the original paths available to the mounted middleware's continuation.
             var pathStateKey = new object();
-            var mounted = Extensions.BuildPrivateMiddleware(app, ContinueAsync, handler, error, arguments);
+            var mounted = BuildPrivateMiddleware(app, ContinueAsync, field);
             return InvokeAsync;
 
             async Task InvokeAsync(HttpContext context) {
@@ -196,7 +233,7 @@ namespace DProjects.XShell.Services {
             throw new ServerConfigurationException($"{field}.handler: Expected one public Invoke or InvokeAsync method returning Task and taking HttpContext first.");
         }
 
-        private static object[] BindArguments(Type type, JsonElement options, string field) {
+        private static object[] BindArguments(Type type, Type? optionsType, JsonElement options, string field) {
             // Keep explicit constructor arguments unambiguous when ASP.NET Core matches them by assignability.
             var constructors = type.GetConstructors();
             if (constructors.Length != 1) {
@@ -209,7 +246,6 @@ namespace DProjects.XShell.Services {
             }
 
             // Bind the optional nested Options class independently for each declaration.
-            var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
             if (optionsType == null) {
                 if (options.EnumerateObject().Any()) {
                     throw new ServerConfigurationException($"{field}.options: This middleware does not accept configuration options.");

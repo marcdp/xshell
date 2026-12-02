@@ -1,8 +1,5 @@
-using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using DProjects.XShell.Services;
 
@@ -34,7 +31,7 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(config.Server);
             var prepared = MiddlewareRegistration.Prepare(config.Middlewares);
             builder.Services.AddSingleton(prepared);
-            builder.Services.AddSingleton(prepared.ClientConfiguration);
+            builder.Services.AddKeyedSingleton(MiddlewareRegistration.ClientConfigurationKey, prepared.ClientConfiguration);
         }
         public static void UseXShell(this WebApplication app) {
             // Register handlers in declaration order. WebApplication owns endpoint routing.
@@ -45,24 +42,7 @@ namespace DProjects.XShell {
             }
         }
 
-        // private methods
-        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type handler, string error, params object[] arguments) =>
-            app.Use(next => BuildPrivateMiddleware(app, next, handler, error, arguments));
-
-        internal static RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, Type handler, string error, object[] arguments) {
-            // Sanitize initialization failures before ASP.NET logs them. Provider errors can contain credentials.
-            try {
-                var branch = app.New();
-                branch.UseMiddleware(handler, arguments);
-                branch.Run(next);
-                return branch.Build();
-            } catch (TargetInvocationException exception) when (exception.InnerException is ServerConfigurationException configurationError) {
-                ExceptionDispatchInfo.Throw(configurationError);
-                throw;
-            } catch (Exception exception) when (exception is not (OperationCanceledException or ServerConfigurationException)) {
-                throw new ServerConfigurationException(error);
-            }
-        }
+        // methods (internal)
         internal static bool IsRequestBasePath(string? path, bool allowEmpty, bool allowTrailingSlash = false) {
             if (path == "" && allowEmpty) return true;
             return !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && (allowTrailingSlash || !path.EndsWith('/')) &&
