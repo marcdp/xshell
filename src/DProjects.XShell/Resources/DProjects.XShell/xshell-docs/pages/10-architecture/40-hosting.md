@@ -10,7 +10,7 @@ var configuration = new Extensions.Configuration {
     Server = new Extensions.ServerConfig { Environment = "Development" },
     Middlewares = [
         new Extensions.MiddlewareConfig {
-            Handler = "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            Handler = "DProjects.XShell.Middlewares.DevelopmentMiddleware",
             Path = "/repository",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
         },
@@ -110,11 +110,11 @@ separate endpoints for backend-dependent features such as Temp uploads and hoste
 
 ## Development repository endpoints
 
-Declare `DProjects.XShell.Middlewares.ResourcesMiddleware` to expose a repository. Each registration has its own HTTP mount and physical directory.
+Declare `DProjects.XShell.Middlewares.DevelopmentMiddleware` to expose a repository. Each registration has its own HTTP mount and physical directory.
 
 ```jsonc
 {
-    "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+    "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
     "path": "/_resources/DProjects.XShell",
     "options": {
         "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
@@ -139,7 +139,8 @@ The repository index contains relative module-index URLs. A version index contai
 ending in `/manifest.json`; middleware may generate that response from an authored JSONC file.
 
 Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
-resource root. The dynamic handler serves ordinary files from the same directory and applies no-cache headers to served and generated resources.
+resource root. `DevelopmentMiddleware` delegates ordinary files internally to the shared ASP.NET Core static file pipeline and applies no-cache
+headers to served and generated resources. One middleware declaration serves the entire development repository.
 
 Declare `DProjects.XShell.Middlewares.StaticFilesMiddleware` for prebuilt repositories, ordinary static websites, or assets:
 
@@ -155,8 +156,8 @@ The static handler serves files as authored and uses ASP.NET Core static file ca
 documents and share the same directory resolution and containment checks. For a prebuilt repository, set the application source to
 `/repository/index.json` in this example. XShell continues to generate its application bootstrap from bundled files.
 
-Remove `options.development` from existing declarations. Keep `ResourcesMiddleware` for the former `true` mode and switch to
-`StaticFilesMiddleware` for the former `false` mode or when the option was omitted. Both handlers have only the `directory` option.
+Change the former `ResourcesMiddleware` handler to `DevelopmentMiddleware` for source repositories. Keep the existing mount and directory.
+Use `StaticFilesMiddleware` for prebuilt files. Both handlers take only `directory` and reject the obsolete `options.development` flag.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
 scripts together with the current manifests.
@@ -188,7 +189,7 @@ order and defaults to empty. Include `XShellWebMiddleware` only when the server 
     "server": { "environment": "Development" },
     "middlewares": [
         {
-            "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
             "path": "/repository",
             "options": { "directory": "./resources" }
         },
@@ -220,7 +221,7 @@ order and defaults to empty. Include `XShellWebMiddleware` only when the server 
 
 For multiple applications, declare a handler per mount with its own options. Put resource, API, and upload middleware before a root application
 whose fallback could otherwise handle their URLs. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
-`./wwwroot`, or only `ResourcesMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
+`./wwwroot`, or only `DevelopmentMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
 
 To migrate the former server file, move `app.module`, `app.sources`, `app.description`, and `app.params` into the application handler’s options.
 Use the declaration’s `path` for the former `app.basePath`. Move root-level `overrides` to `options.client` using real JSON values. Move

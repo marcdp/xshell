@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
 
@@ -20,7 +19,7 @@ namespace DProjects.XShell.Middlewares {
             IHostApplicationLifetime lifetime, ServerConfigurationContext? configuration = null) {
             // Build the native static file pipeline for this directory.
             mFiles = new PhysicalFilePipeline(options.Directory, environment, configuration);
-            mPipeline = mFiles.Build(new ApplicationBuilder(services), next, lifetime);
+            mPipeline = mFiles.Build(services, next, lifetime);
         }
 
         // methods

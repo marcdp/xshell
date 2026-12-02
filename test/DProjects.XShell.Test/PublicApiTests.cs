@@ -13,7 +13,7 @@ namespace DProjects.XShell.Test {
             Assert.Null(assembly.GetType("DProjects.XShell.Services.BoostrapFilesBuilder"));
 
             // keep host and documented renderer extension points available to applications
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.ResourcesMiddleware.Options)), exportedNames);
+            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.DevelopmentMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.Configuration)), exportedNames);

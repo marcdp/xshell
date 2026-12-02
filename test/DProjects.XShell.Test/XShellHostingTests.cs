@@ -349,7 +349,7 @@ namespace DProjects.XShell.Test {
                 var middleware = new List<Extensions.MiddlewareConfig>();
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
                     middleware.Add(new Extensions.MiddlewareConfig {
-                        Handler = typeof(ResourcesMiddleware).FullName!,
+                        Handler = typeof(DevelopmentMiddleware).FullName!,
                         Path = appBasePath + "/_resources/DProjects.XShell",
                         Options = JsonSerializer.SerializeToElement(new { directory = XShellWebMiddleware.GetResourcePath(true) })
                     });

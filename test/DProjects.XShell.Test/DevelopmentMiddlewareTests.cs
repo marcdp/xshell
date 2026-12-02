@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace DProjects.XShell.Test {
 
-    public sealed class ResourcesMiddlewareTests {
+    public sealed class DevelopmentMiddlewareTests {
 
         // consts
         private const string ModuleDescriptor = """
@@ -36,14 +36,15 @@ namespace DProjects.XShell.Test {
             workspace.Write("static-other/demo/manifest.jsonc", VersionedDescriptor);
             byte[] package = [0, 1, 128, 255];
             workspace.Write("static-other/demo/package.zip", package);
+            workspace.Write("development/demo/asset.zip", package);
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = workspace.Root, EnvironmentName = "Production" });
             builder.WebHost.UseTestServer();
             await using var app = builder.Build();
             app.UsePathBase("/gateway");
             var registrations = MiddlewareRegistration.Prepare([
-                Declaration(typeof(ResourcesMiddleware), "/repositories/dev", "development"),
+                Declaration(typeof(DevelopmentMiddleware), "/repositories/dev", "development"),
                 Declaration(typeof(StaticFilesMiddleware), "/repositories/static", "static"),
-                Declaration(typeof(ResourcesMiddleware), "/repositories/other", "development-other"),
+                Declaration(typeof(DevelopmentMiddleware), "/repositories/other", "development-other"),
                 Declaration(typeof(StaticFilesMiddleware), "/repository", "static-other")
             ]).Registrations;
             for (var index = 0; index < registrations.Length; index++) registrations[index].Register(app, index);
@@ -73,6 +74,12 @@ namespace DProjects.XShell.Test {
             conditional.Headers.IfNoneMatch.Add(Assert.IsType<System.Net.Http.Headers.EntityTagHeaderValue>(archive.Headers.ETag));
             using var unchanged = await client.SendAsync(conditional, token);
             Assert.Equal(304, (int)unchanged.StatusCode);
+            using var range = new HttpRequestMessage(HttpMethod.Get, "/gateway/repositories/dev/demo/0.9.0.dev/asset.zip");
+            range.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(1, 2);
+            using var partial = await client.SendAsync(range, token);
+            Assert.Equal(206, (int)partial.StatusCode);
+            Assert.Equal(package[1..3], await partial.Content.ReadAsByteArrayAsync(token));
+            Assert.True(partial.Headers.CacheControl?.NoStore);
             using var unsupported = await client.PostAsync(packagePath, null, token);
             Assert.Equal(packagePath, await unsupported.Content.ReadAsStringAsync(token));
             const string missing = "/gateway/repositories/dev/demo/0.9.0.dev/missing.png?view=1";
@@ -900,7 +907,7 @@ namespace DProjects.XShell.Test {
             } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
                 return;
             }
-            foreach (var handler in new[] { typeof(ResourcesMiddleware), typeof(StaticFilesMiddleware) }) {
+            foreach (var handler in new[] { typeof(DevelopmentMiddleware), typeof(StaticFilesMiddleware) }) {
                 foreach (var path in new[] { "/_resources/folder", "/_resources/folder/" }) {
                     var response = await SendAsync(workspace.PathFor("resources"), path, handler: handler);
                     Assert.Equal(404, response.StatusCode);
@@ -908,6 +915,24 @@ namespace DProjects.XShell.Test {
                     Assert.Empty(response.Body);
                 }
             }
+        }
+
+        [Fact]
+        public async Task LinkedAlternativeHtml_OutsideRootIsNotCompiled() {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            workspace.Write("outside/component.html", "<template>outside secret</template>");
+            try {
+                File.CreateSymbolicLink(workspace.PathFor("resources/demo/component.html"), workspace.PathFor("outside/component.html"));
+            } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
+                return;
+            }
+
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/0.9.0.dev/component.js");
+
+            Assert.Equal(404, response.StatusCode);
+            Assert.Empty(response.Body);
+            Assert.Equal(0, response.NextCalls);
         }
         [Fact]
         public async Task VersionedPath_IsDevelopmentOnly_AndUnversionedStillWorks() {
@@ -945,7 +970,7 @@ namespace DProjects.XShell.Test {
                 return Task.CompletedTask;
             };
             var app = new ApplicationBuilder(host.Services);
-            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(ResourcesMiddleware), requestBasePath, resourceRoot)]).Registrations[0].Register(app, 0);
+            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(DevelopmentMiddleware), requestBasePath, resourceRoot)]).Registrations[0].Register(app, 0);
             app.Run(next);
             var context = new DefaultHttpContext();
             context.Request.Method = method ?? HttpMethods.Get;

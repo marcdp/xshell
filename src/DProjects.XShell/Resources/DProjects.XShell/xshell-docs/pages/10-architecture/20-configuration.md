@@ -101,7 +101,7 @@ inputs. `sources` preserves configured order and includes normalized URLs that w
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
 Each ASP.NET application handler requires at least one explicit repository source. List local or independently hosted repository indexes in
-`XShellWebMiddleware`’s `options.sources` in the [server configuration](40-hosting.md#server-command). For local mounts, select `ResourcesMiddleware` for dynamic repositories
+`XShellWebMiddleware`’s `options.sources` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevelopmentMiddleware` for dynamic repositories
 or `StaticFilesMiddleware` for prebuilt files. Both handlers take a physical `directory` resolved relative to the configuration file.
 
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,

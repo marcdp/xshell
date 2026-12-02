@@ -27,7 +27,7 @@ namespace DProjects.XShell.Middlewares {
         }
 
         // methods
-        internal Func<HttpContext, PathString, Task> Build(IApplicationBuilder app, RequestDelegate next, IHostApplicationLifetime lifetime,
+        internal Func<HttpContext, PathString, Task> Build(IServiceProvider services, RequestDelegate next, IHostApplicationLifetime lifetime,
             Action<HttpResponse>? prepareResponse = null) {
             var fileProvider = new PhysicalFileProvider(DirectoryPath);
             var requestPathsKey = new object();
@@ -36,6 +36,8 @@ namespace DProjects.XShell.Middlewares {
             var contentTypeProvider = new FileExtensionContentTypeProvider();
             contentTypeProvider.Mappings[".jsonc"] = "application/json";
             contentTypeProvider.Mappings[".md"] = "text/markdown";
+
+            var app = new ApplicationBuilder(services);
 
             // default files
             app.UseDefaultFiles(new DefaultFilesOptions {

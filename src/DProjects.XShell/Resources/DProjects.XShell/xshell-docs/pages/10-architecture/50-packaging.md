@@ -5,7 +5,7 @@ or uploads the resulting repository. Host-owned application startup is a separat
 
 ## Implemented development representation
 
-The [dynamic repository handler](40-hosting.md#development-repository-endpoints) provides the representation consumed by the active bootstrap:
+`DevelopmentMiddleware` [serves source repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
 - a repository index at `index.json` relative to the configured mount;
 - one module version index at `/<module-id>/index.json`;

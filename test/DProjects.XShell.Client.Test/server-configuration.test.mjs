@@ -10,7 +10,7 @@ const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProje
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
 const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
 const webHandler = "DProjects.XShell.Middlewares.XShellWebMiddleware";
-const dynamicResourcesHandler = "DProjects.XShell.Middlewares.ResourcesMiddleware";
+const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevelopmentMiddleware";
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
 let directory;
 
@@ -335,6 +335,16 @@ test("both resource handlers reject the obsolete development option", () => {
         assert.match(result.stderr, /middlewares\[0\]\.options\.development/);
         assert.doesNotMatch(result.stdout + result.stderr, /private-missing-resources|private-provider|private-resource-host|Now listening on:/);
     }
+});
+
+test("the removed ResourcesMiddleware handler no longer resolves", () => {
+    const config = writeConfig("legacy-resources-handler.jsonc", {
+        middlewares: [{ handler: "DProjects.XShell.Middlewares.ResourcesMiddleware", path: "/repository" }]
+    });
+    const result = command(["--config", config]);
+    assert.equal(result.status, 126, result.error ?? result.stderr);
+    assert.match(result.stderr, /middlewares\[0\]\.handler: Middleware type could not be resolved/);
+    assert.doesNotMatch(result.stdout + result.stderr, /ResourcesMiddleware|Now listening on:/);
 });
 
 test("an explicit override cannot hide conflicting Temp publications", () => {

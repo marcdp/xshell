@@ -4,7 +4,7 @@
     },
     "middlewares": [
         {
-            "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
             "path": "/_resources/DProjects.XShell",
             "options": {
                 "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
