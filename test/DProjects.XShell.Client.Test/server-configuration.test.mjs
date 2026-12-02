@@ -9,6 +9,8 @@ const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShe
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
 const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
+const dynamicResourcesHandler = "DProjects.XShell.Middlewares.ResourcesMiddleware";
+const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
 let directory;
 
 before(() => {
@@ -116,14 +118,21 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     mkdirSync(join(uploadsPath, "folder"), { recursive: true });
     writeFileSync(join(uploadsPath, "folder", "safe.txt"), "safe to copy");
     writeFileSync(join(uploadsPath, "folder", "literal%20name.txt"), "literal percent");
+    const repositoryDirectory = join(directory, "published-repository");
+    mkdirSync(repositoryDirectory);
+    writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
     const config = writeConfig("private-host.jsonc", {
         app: { module: "module:x-demo:0.9.0", basePath: "/demo", sources: ["/demo/_resources/DProjects.XShell/index.json"], description: "Hosted demo", params: { tenant: "north" } },
         server: { environment: "Development", contentSecurityPolicy: "default-src 'self'", unhandledPrefixes: ["/private-api", "/_"] },
         overrides: { "services.navigation.options.mode": "hash" },
         middlewares: [{
-            handler: "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            handler: dynamicResourcesHandler,
             path: "/demo/_resources/DProjects.XShell",
-            options: { directory: relative(directory, join(projectDirectory, "Resources", "DProjects.XShell")), development: true }
+            options: { directory: relative(directory, join(projectDirectory, "Resources", "DProjects.XShell")) }
+        }, {
+            handler: staticFilesHandler,
+            path: "/demo/published",
+            options: { directory: "./published-repository" }
         }, {
             handler: "DProjects.XShell.Middlewares.TempMiddleware",
             path: "/demo/temp",
@@ -163,6 +172,9 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         const resources = base + "/_resources/DProjects.XShell";
         const catalog = await (await fetch(resources + "/index.json")).json();
         assert.ok(catalog.modules["x-demo"]);
+        const published = await fetch(base + "/published/index.json");
+        assert.equal(await published.text(), '{"modules":{}}');
+        assert.equal(published.headers.get("cache-control"), null);
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/manifest.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
         for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text()]) {
@@ -263,18 +275,29 @@ test("server preserves explicit sources and starts without a local repository in
 });
 
 test("resource initialization rejects missing, nonphysical and private directories without exposing their values", () => {
-    for (const resourceOptions of [{}, { directory: "./private-missing-resources" }, { directory: "mem:private-provider" }, { directory: "." }]) {
+    for (const handler of [dynamicResourcesHandler, staticFilesHandler]) {
+        for (const options of [{}, { directory: "./private-missing-resources" }, { directory: "mem:private-provider" }, { directory: "." }]) {
+            const config = writeConfig("private-resource-host.jsonc", {
+                app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+                middlewares: [{ handler, path: "/repository", options }]
+            });
+            const result = command(["--config", config]);
+            assert.equal(result.status, 126, result.error ?? result.stderr);
+            assert.match(result.stderr, /middlewares\[0\]\.handler: Middleware initialization failed/);
+            assert.doesNotMatch(result.stdout + result.stderr, /private-missing-resources|private-provider|private-resource-host|Now listening on:/);
+        }
+    }
+});
+
+test("both resource handlers reject the obsolete development option", () => {
+    for (const [handler, development] of [[dynamicResourcesHandler, true], [staticFilesHandler, false]]) {
         const config = writeConfig("private-resource-host.jsonc", {
             app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
-            middlewares: [{
-                handler: "DProjects.XShell.Middlewares.ResourcesMiddleware",
-                path: "/repository",
-                options: resourceOptions
-            }]
+            middlewares: [{ handler, path: "/repository", options: { directory: "./private-missing-resources", development } }]
         });
         const result = command(["--config", config]);
         assert.equal(result.status, 126, result.error ?? result.stderr);
-        assert.match(result.stderr, /middlewares\[0\]\.handler: Middleware initialization failed/);
+        assert.match(result.stderr, /middlewares\[0\]\.options\.development/);
         assert.doesNotMatch(result.stdout + result.stderr, /private-missing-resources|private-provider|private-resource-host|Now listening on:/);
     }
 });

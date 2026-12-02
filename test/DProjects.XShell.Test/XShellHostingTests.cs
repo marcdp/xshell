@@ -363,7 +363,7 @@ namespace DProjects.XShell.Test {
                             new Extensions.MiddlewareConfig {
                                 Handler = typeof(DProjects.XShell.Middlewares.ResourcesMiddleware).FullName!,
                                 Path = appBasePath + "/_resources/DProjects.XShell",
-                                Options = JsonSerializer.SerializeToElement(new { directory = Extensions.GetResourcePath(true), development = true })
+                                Options = JsonSerializer.SerializeToElement(new { directory = Extensions.GetResourcePath(true) })
                             },
                             ..(enableTemp ? new[] { new Extensions.MiddlewareConfig {
                                 Handler = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,

@@ -20,7 +20,7 @@ app.UseXShell(new Extensions.Configuration {
     }, new Extensions.MiddlewareConfig {
         Handler = "DProjects.XShell.Middlewares.ResourcesMiddleware",
         Path = "/prefix/_resources/DProjects.XShell",
-        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources", development = true })
+        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
     }],
     Overrides = new Dictionary<string, string> {
         ["services.navigation.options.mode"] = "hash"
@@ -117,8 +117,7 @@ Declare `DProjects.XShell.Middlewares.ResourcesMiddleware` to expose a repositor
     "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
     "path": "/_resources/DProjects.XShell",
     "options": {
-        "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
-        "development": true
+        "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
     }
 }
 ```
@@ -128,7 +127,7 @@ hosting, from the host content root. Keep the private server configuration outsi
 that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
 and directories. Add each repository index you want the application to use to `app.sources`.
 
-With `development: true`, the middleware generates:
+The dynamic handler generates:
 
 - the repository catalog at `index.json` relative to the mount;
 - each module's version index at `<module-id>/index.json`;
@@ -140,7 +139,24 @@ The repository index contains relative module-index URLs. A version index contai
 ending in `/manifest.json`; middleware may generate that response from an authored JSONC file.
 
 Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
-resource root. The default `development: false` serves existing files and prebuilt indexes from the configured directory.
+resource root. The dynamic handler serves ordinary files from the same directory and applies no-cache headers to served and generated resources.
+
+Declare `DProjects.XShell.Middlewares.StaticFilesMiddleware` for prebuilt repositories, ordinary static websites, or assets:
+
+```jsonc
+{
+    "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+    "path": "/repository",
+    "options": { "directory": "../dist/repository" }
+}
+```
+
+The static handler serves files as authored and uses ASP.NET Core static file caching and conditional requests. Both handlers support default
+documents and share the same directory resolution and containment checks. For a prebuilt repository, set the application source to
+`/repository/index.json` in this example. XShell continues to generate its application bootstrap from bundled files.
+
+Remove `options.development` from existing declarations. Keep `ResourcesMiddleware` for the former `true` mode and switch to
+`StaticFilesMiddleware` for the former `false` mode or when the option was omitted. Both handlers have only the `directory` option.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
 scripts together with the current manifests.
@@ -153,7 +169,7 @@ endpoint handles them or the remaining path starts with a configured `Server.Unh
 
 `Server.Environment` overrides the ASP.NET environment when nonempty. It becomes `xshell:app.environment` and later
 `config.app.environment`. Bundled bootstrap files come from the project directory in Development and from beside the assembly in other environments.
-The `development` option on each resource middleware declaration controls that mount independently.
+The handler selected in each middleware declaration controls repository serving independently.
 `Server.ContentSecurityPolicy` becomes the HTML CSP meta value.
 
 ## Server command
@@ -179,7 +195,7 @@ The checked-in demo profile uses `config/server.demo.jsonc`. To migrate a host t
     "middlewares": [{
         "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
         "path": "/_resources/DProjects.XShell",
-        "options": { "directory": "./resources", "development": true }
+        "options": { "directory": "./resources" }
     }],
     "overrides": { "services.navigation.options.mode": "hash" },
 }

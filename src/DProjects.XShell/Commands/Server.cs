@@ -11,7 +11,7 @@ namespace DProjects.XShell.Commands {
 
     [Description("Launch a web server from a JSONC configuration file")]
     [Synopsis("xshell server --config <file>", "A single JSONC configuration file is required")]
-    [Example("xshell server --config ../configs/server.demo.json", "Launch the configured application")]
+    [Example("xshell server --config config/server.demo.jsonc", "Launch the configured application")]
     public class Server(IEnvironment environment) : ICommand {
 
         // props

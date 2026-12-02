@@ -14,6 +14,7 @@ namespace DProjects.XShell.Test {
 
             // keep host and documented renderer extension points available to applications
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.ResourcesMiddleware.Options)), exportedNames);
+            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.Configuration)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.AppConfig)), exportedNames);

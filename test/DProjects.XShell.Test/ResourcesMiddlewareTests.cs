@@ -5,13 +5,10 @@ using System.Text.Json;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.Hosting;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
 
 namespace DProjects.XShell.Test {
 
@@ -27,20 +24,27 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
-        public async Task DeclarativeMounts_KeepIndependentModesAndPublicPaths() {
+        public async Task DeclarativeHandlers_CoexistAndPreservePublicPaths() {
             // Host a development repository and an uncompiled static tree under the same application.
             using var workspace = new TemporaryDirectory();
             workspace.Write("development/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("development/demo/folder/index.html", "development document");
+            workspace.Write("development-other/extra/manifest.jsonc", """{"modules":{"extra":{"version":"1.0.0"}}}""");
             workspace.Write("static/site.js", "/* served as authored */");
             workspace.Write("static/folder/index.html", "static document");
-            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = workspace.Root, EnvironmentName = "Development" });
+            workspace.Write("static-other/index.json", """{"modules":{}}""");
+            workspace.Write("static-other/demo/manifest.jsonc", VersionedDescriptor);
+            byte[] package = [0, 1, 128, 255];
+            workspace.Write("static-other/demo/package.zip", package);
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = workspace.Root, EnvironmentName = "Production" });
             builder.WebHost.UseTestServer();
             await using var app = builder.Build();
             app.UsePathBase("/gateway");
             var registrations = MiddlewareRegistration.Prepare([
-                Declaration("/repositories/dev", "development", true),
-                Declaration("/repositories/static", "static")
+                Declaration(typeof(ResourcesMiddleware), "/repositories/dev", "development"),
+                Declaration(typeof(StaticFilesMiddleware), "/repositories/static", "static"),
+                Declaration(typeof(ResourcesMiddleware), "/repositories/other", "development-other"),
+                Declaration(typeof(StaticFilesMiddleware), "/repository", "static-other")
             ]).Registrations;
             for (var index = 0; index < registrations.Length; index++) registrations[index].Register(app, index);
             app.Run(context => context.Response.WriteAsync(context.Request.PathBase + context.Request.Path + context.Request.QueryString));
@@ -51,10 +55,26 @@ namespace DProjects.XShell.Test {
             // Verify that only the development mount builds a catalog and translates versioned paths.
             using var catalog = await client.GetAsync("/gateway/repositories/dev/index.json", token);
             Assert.Contains("\"demo\"", await catalog.Content.ReadAsStringAsync(token));
+            Assert.Contains("\"extra\"", await client.GetStringAsync("/gateway/repositories/other/index.json", token));
             Assert.Equal("/gateway/repositories/static/index.json", await client.GetStringAsync("/gateway/repositories/static/index.json", token));
             using var script = await client.GetAsync("/gateway/repositories/static/site.js", token);
             Assert.Equal("/* served as authored */", await script.Content.ReadAsStringAsync(token));
             Assert.Null(script.Headers.CacheControl);
+            Assert.Equal("""{"modules":{}}""", await client.GetStringAsync("/gateway/repository/index.json", token));
+            Assert.Equal(VersionedDescriptor, await client.GetStringAsync("/gateway/repository/demo/manifest.jsonc", token));
+            const string packagePath = "/gateway/repository/demo/package.zip";
+            using var archive = await client.GetAsync(packagePath, token);
+            Assert.Equal(package, await archive.Content.ReadAsByteArrayAsync(token));
+            using var head = new HttpRequestMessage(HttpMethod.Head, packagePath);
+            using var headResponse = await client.SendAsync(head, token);
+            Assert.Equal(package.Length, headResponse.Content.Headers.ContentLength);
+            Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync(token));
+            using var conditional = new HttpRequestMessage(HttpMethod.Get, packagePath);
+            conditional.Headers.IfNoneMatch.Add(Assert.IsType<System.Net.Http.Headers.EntityTagHeaderValue>(archive.Headers.ETag));
+            using var unchanged = await client.SendAsync(conditional, token);
+            Assert.Equal(304, (int)unchanged.StatusCode);
+            using var unsupported = await client.PostAsync(packagePath, null, token);
+            Assert.Equal(packagePath, await unsupported.Content.ReadAsStringAsync(token));
             const string missing = "/gateway/repositories/dev/demo/0.9.0.dev/missing.png?view=1";
             Assert.Equal(missing, await client.GetStringAsync(missing, token));
             Assert.Equal("/gateway/repositories/dev-other/index.json", await client.GetStringAsync("/gateway/repositories/dev-other/index.json", token));
@@ -75,7 +95,7 @@ namespace DProjects.XShell.Test {
         public async Task StaticRootMount_ServesExistingFiles() {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/index.json", "authored catalog");
-            var response = await SendAsync(workspace.PathFor("resources"), "/index.json", requestBasePath: "/");
+            var response = await SendStaticAsync(workspace.PathFor("resources"), "/index.json", requestBasePath: "/");
             Assert.Equal(200, response.StatusCode);
             Assert.Equal("authored catalog", response.Text);
         }
@@ -85,7 +105,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(workspace.PathFor("resources"),
-                "/_resources/demo/0.9.0.dev/missing.png", true, failDownstream: true));
+                "/_resources/demo/0.9.0.dev/missing.png", failDownstream: true));
         }
 
         [Fact]
@@ -94,7 +114,7 @@ namespace DProjects.XShell.Test {
             byte[] contents = [0, 1, 127, 128, 255];
             workspace.Write("resources/module/file.txt", contents);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/module/file.txt");
+            var response = await SendStaticAsync(workspace.PathFor("resources"), "/_resources/module/file.txt");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.Equal(contents, response.Body);
@@ -105,7 +125,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/module/file.txt", "resource");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/other/file.txt");
+            var response = await SendStaticAsync(workspace.PathFor("resources"), "/other/file.txt");
 
             Assert.Equal(1, response.NextCalls);
             Assert.Equal(StatusCodes.Status204NoContent, response.StatusCode);
@@ -119,7 +139,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/" + fileName, "content");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/" + fileName);
+            var response = await SendStaticAsync(workspace.PathFor("resources"), "/_resources/" + fileName);
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.StartsWith(contentType, response.ContentType, StringComparison.OrdinalIgnoreCase);
@@ -130,8 +150,8 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/file.txt", "content");
 
-            var development = await SendAsync(workspace.PathFor("resources"), "/_resources/file.txt", isDevelopment: true);
-            var production = await SendAsync(workspace.PathFor("resources"), "/_resources/file.txt");
+            var development = await SendAsync(workspace.PathFor("resources"), "/_resources/file.txt");
+            var production = await SendStaticAsync(workspace.PathFor("resources"), "/_resources/file.txt");
 
             Assert.Equal(StatusCodes.Status200OK, development.StatusCode);
             AssertNoCache(development);
@@ -154,7 +174,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/nested/b.txt", "beta");
             workspace.Write("resources/demo/pages/index.js", "export default { meta: { title: \"Home\", description: \"Current metadata\" } };");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.StartsWith("application/json", response.ContentType, StringComparison.OrdinalIgnoreCase);
@@ -175,7 +195,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("/stale.js", File.ReadAllText(workspace.PathFor("resources/demo/manifest.jsonc")));
 
             workspace.Write("resources/demo/pages/index.js", "export default { meta: { title: \"Updated home\" } };");
-            var updatedResponse = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true);
+            var updatedResponse = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json");
             using var updatedDescriptor = JsonDocument.Parse(updatedResponse.Text);
             var updatedPage = updatedDescriptor.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("files").EnumerateArray()
                 .Single(file => file.GetProperty("path").GetString() == "/pages/index.js").GetProperty("resource");
@@ -198,7 +218,7 @@ namespace DProjects.XShell.Test {
                 }
                 """);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             using var descriptor = JsonDocument.Parse(response.Body);
@@ -211,7 +231,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.json", ModuleDescriptor);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.jsonc", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.jsonc");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             using var manifest = JsonDocument.Parse(response.Text);
@@ -223,7 +243,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/module.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.html", "<template><p>Legacy</p></template>");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.js");
 
             Assert.Equal(StatusCodes.Status204NoContent, response.StatusCode);
             Assert.Equal(1, response.NextCalls);
@@ -234,8 +254,8 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/a.txt", "alpha");
 
-            var get = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true);
-            var head = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true, method: HttpMethods.Head);
+            var get = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json");
+            var head = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", method: HttpMethods.Head);
 
             Assert.Equal(StatusCodes.Status200OK, head.StatusCode);
             Assert.Empty(head.Body);
@@ -257,7 +277,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/sw.js", "worker");
             workspace.Write("resources/xshell/contracts/runtime.json", "{ \"label\": \"Runtime\" }");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/xshell/manifest.jsonc", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/xshell/manifest.jsonc");
 
             using var descriptor = JsonDocument.Parse(response.Text);
             var framework = descriptor.RootElement.GetProperty("xshell");
@@ -280,7 +300,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/DProjects.XShell/xshell/bootstrap.js", "bootstrap");
 
             var response = await SendAsync(workspace.PathFor("resources"),
-                "/_resources/DProjects.XShell/xshell/manifest.json", isDevelopment: true);
+                "/_resources/DProjects.XShell/xshell/manifest.json");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             using var descriptor = JsonDocument.Parse(response.Text);
@@ -294,7 +314,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/DProjects.XShell/xshell/bootstrap.js", source);
 
             var response = await SendAsync(workspace.PathFor("resources"),
-                "/_resources/DProjects.XShell/xshell/bootstrap.js", isDevelopment: true);
+                "/_resources/DProjects.XShell/xshell/bootstrap.js");
 
             Assert.True(response.StatusCode == StatusCodes.Status200OK, response.Text);
             Assert.Equal(source, response.Text);
@@ -306,7 +326,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true));
+                SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json"));
 
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
         }
@@ -316,7 +336,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"a\": {}, \"b\": {} } }");
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", isDevelopment: true));
+                SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json"));
 
             Assert.Contains("exactly one local module definition", exception.Message);
         }
@@ -326,7 +346,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/pages/page.html", "<template><p>Hello</p></template>");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/pages/page.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/pages/page.js");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.StartsWith("application/javascript", response.ContentType, StringComparison.OrdinalIgnoreCase);
@@ -342,7 +362,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/module.js", source);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/module.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/module.js");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.Equal(source, response.Text);
@@ -356,8 +376,8 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/component.html", "<template><p>Héllo</p></template>");
 
             var root = workspace.PathFor("resources");
-            var get = await SendAsync(root, "/_resources/demo/component.js", isDevelopment: true);
-            var head = await SendAsync(root, "/_resources/demo/component.js", isDevelopment: true, method: HttpMethods.Head);
+            var get = await SendAsync(root, "/_resources/demo/component.js");
+            var head = await SendAsync(root, "/_resources/demo/component.js", method: HttpMethods.Head);
 
             Assert.Equal(StatusCodes.Status200OK, get.StatusCode);
             Assert.Contains("Héllo", get.Text);
@@ -370,7 +390,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.html", "<template><p>Hello</p></template>");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.html", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.html");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.Empty(response.Body);
@@ -384,7 +404,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/component.html", "<template><p>Hello</p></template>");
 
             var root = workspace.PathFor("resources");
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(root, "/_resources/demo/component.js", isDevelopment: true));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(root, "/_resources/demo/component.js"));
 
             Assert.Contains("component.js", exception.Message);
             Assert.Contains("component.html", exception.Message);
@@ -397,7 +417,7 @@ namespace DProjects.XShell.Test {
             const string source = "export default { meta: { renderEngine: 'html' }, style: `.card { background: url('./image.png'); }` };";
             workspace.Write("resources/demo/component.js", source);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/component.js");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.StartsWith("application/javascript", response.ContentType, StringComparison.OrdinalIgnoreCase);
@@ -412,8 +432,8 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/component.js", "export default { meta: { renderEngine: 'html' }, label: 'café' };");
 
             var root = workspace.PathFor("resources");
-            var get = await SendAsync(root, "/_resources/demo/component.js", isDevelopment: true);
-            var head = await SendAsync(root, "/_resources/demo/component.js", isDevelopment: true, method: HttpMethods.Head);
+            var get = await SendAsync(root, "/_resources/demo/component.js");
+            var head = await SendAsync(root, "/_resources/demo/component.js", method: HttpMethods.Head);
 
             Assert.Equal(StatusCodes.Status200OK, get.StatusCode);
             Assert.Contains("café", get.Text);
@@ -427,7 +447,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/styles/site.css", ".card { background: url('../image.png'); }");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/styles/site.css", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/styles/site.css");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.StartsWith("text/css", response.ContentType, StringComparison.OrdinalIgnoreCase);
@@ -442,8 +462,8 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/styles/site.css", ".café { background: url('../image.png'); }");
 
             var root = workspace.PathFor("resources");
-            var get = await SendAsync(root, "/_resources/demo/styles/site.css", isDevelopment: true);
-            var head = await SendAsync(root, "/_resources/demo/styles/site.css", isDevelopment: true, method: HttpMethods.Head);
+            var get = await SendAsync(root, "/_resources/demo/styles/site.css");
+            var head = await SendAsync(root, "/_resources/demo/styles/site.css", method: HttpMethods.Head);
 
             Assert.Equal(StatusCodes.Status200OK, get.StatusCode);
             Assert.Contains("url('/image.png')", get.Text);
@@ -461,7 +481,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/component.html", "<template><p>Source</p></template>");
             workspace.Write("resources/demo/styles/site.css", ".card { color: red; }");
 
-            var response = await SendAsync(workspace.PathFor("resources"), requestPath, isDevelopment: true, method: method);
+            var response = await SendAsync(workspace.PathFor("resources"), requestPath, method: method);
 
             Assert.Equal(StatusCodes.Status204NoContent, response.StatusCode);
             Assert.Equal(1, response.NextCalls);
@@ -475,7 +495,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/orphan.js", source);
             workspace.Write("manifest.jsonc", ModuleDescriptor);
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/orphan.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/orphan.js");
 
             Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
             Assert.Equal(source, response.Text);
@@ -486,7 +506,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             Directory.CreateDirectory(workspace.PathFor("resources"));
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/missing.js", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/missing.js");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.Equal(0, response.NextCalls);
@@ -494,16 +514,20 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("../outside.txt")]
         [InlineData("../outside.js")]
+        [InlineData("%252e%252e/outside.txt")]
         public async Task Traversal_DoesNotServeFileOutsideResourceRoot(string relativePath) {
             using var workspace = new TemporaryDirectory();
             workspace.Write("outside.txt", "outside secret");
             workspace.Write("outside.js", "outside secret");
             Directory.CreateDirectory(workspace.PathFor("resources"));
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/" + relativePath, isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/" + relativePath);
 
             Assert.True(response.StatusCode is StatusCodes.Status404NotFound or StatusCodes.Status204NoContent);
             Assert.DoesNotContain("outside secret", response.Text);
+            var staticResponse = await SendStaticAsync(workspace.PathFor("resources"), "/_resources/" + relativePath);
+            Assert.Equal(StatusCodes.Status404NotFound, staticResponse.StatusCode);
+            Assert.DoesNotContain("outside secret", staticResponse.Text);
         }
         [Fact]
         public async Task DescriptorTraversal_DoesNotIndexDirectoryOutsideResourceRoot() {
@@ -512,7 +536,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("outside/secret.txt", "outside secret");
             Directory.CreateDirectory(workspace.PathFor("resources"));
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/../outside/manifest.json", isDevelopment: true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/../outside/manifest.json");
 
             Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
             Assert.Empty(response.Body);
@@ -527,8 +551,8 @@ namespace DProjects.XShell.Test {
             var root = workspace.PathFor("resources");
             var path = $"/_resources/{moduleId}/index.json";
 
-            var get = await SendAsync(root, path, true);
-            var head = await SendAsync(root, path, true, HttpMethods.Head);
+            var get = await SendAsync(root, path);
+            var head = await SendAsync(root, path, HttpMethods.Head);
 
             Assert.Equal(200, get.StatusCode);
             Assert.StartsWith("application/json", get.ContentType);
@@ -557,26 +581,26 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentRepository_IndexesAndServesBundledLogsModule(string resourcePath, string implementationName) {
             // Use the resource tree copied by the project build, then follow its generated index URLs.
             var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
-            var catalog = await SendAsync(root, "/_resources/index.json", true);
+            var catalog = await SendAsync(root, "/_resources/index.json");
             Assert.Equal(200, catalog.StatusCode);
             using var repository = JsonDocument.Parse(catalog.Body);
             var entry = repository.RootElement.GetProperty("modules").GetProperty("x-logs");
             Assert.Equal("url", Assert.Single(entry.EnumerateObject()).Name);
             var indexPath = "/_resources/" + entry.GetProperty("url").GetString();
-            var module = await SendAsync(root, indexPath, true);
+            var module = await SendAsync(root, indexPath);
             Assert.Equal(200, module.StatusCode);
             using var index = JsonDocument.Parse(module.Body);
             var generation = Assert.Single(index.RootElement.GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", generation.Name);
             var manifestPath = "/_resources/x-logs/" + generation.Value.GetProperty("url").GetString();
-            var descriptor = await SendAsync(root, manifestPath, true);
+            var descriptor = await SendAsync(root, manifestPath);
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
 
             // Check that development inventory and versioned resource serving expose the same implementation.
             var files = manifest.RootElement.GetProperty("modules").GetProperty("x-logs").GetProperty("files");
             Assert.Contains(files.EnumerateArray(), file => file.GetProperty("path").GetString() == resourcePath);
-            var resource = await SendAsync(root, manifestPath[..manifestPath.LastIndexOf('/')] + resourcePath, true);
+            var resource = await SendAsync(root, manifestPath[..manifestPath.LastIndexOf('/')] + resourcePath);
             Assert.Equal(200, resource.StatusCode);
             Assert.Contains($"export default class {implementationName}", resource.Text);
             Assert.Equal(0, catalog.NextCalls + module.NextCalls + descriptor.NextCalls + resource.NextCalls);
@@ -585,20 +609,20 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentRepository_CompilesLogPagesAndViewer() {
             // Check inventory and compilation for both Pages and the shared Component.
             var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
-            var descriptor = await SendAsync(root, "/_resources/x-logs/0.9.0.dev/manifest.json", true);
+            var descriptor = await SendAsync(root, "/_resources/x-logs/0.9.0.dev/manifest.json");
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
             var files = manifest.RootElement.GetProperty("modules").GetProperty("x-logs").GetProperty("files");
             foreach (var path in new[] { "/pages/logs.js", "/pages/log-record.js", "/pages/live-logs.js", "/components/x-logview.js" }) {
                 Assert.Contains(files.EnumerateArray(), file => file.GetProperty("path").GetString() == path);
-                var resource = await SendAsync(root, "/_resources/x-logs/0.9.0.dev" + path, true);
+                var resource = await SendAsync(root, "/_resources/x-logs/0.9.0.dev" + path);
                 Assert.Equal(200, resource.StatusCode);
                 Assert.Contains("templateRenderer:", resource.Text);
             }
             foreach (var path in new[] { "/contracts/log-reader.json", "/utils/indexeddb.js", "/utils/record.js", "/utils/log-list.js", "/styles/log-list.css" }) {
                 Assert.Contains(files.EnumerateArray(), file => file.GetProperty("path").GetString() == path);
             }
-            var demo = await SendAsync(root, "/_resources/x-demo/0.9.0.dev/manifest.json", true);
+            var demo = await SendAsync(root, "/_resources/x-demo/0.9.0.dev/manifest.json");
             Assert.Equal(200, demo.StatusCode);
             Assert.Contains("module:x-logs:latest", demo.Text);
             Assert.Contains("module:xshell-diagnostics:latest", demo.Text);
@@ -610,7 +634,7 @@ namespace DProjects.XShell.Test {
             // Read the generated inventory and request representative Pages through the versioned resource handler.
             var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
             const string module = "/_resources/xshell-diagnostics/0.9.0.dev";
-            var descriptor = await SendAsync(root, module + "/manifest.json", true);
+            var descriptor = await SendAsync(root, module + "/manifest.json");
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
             var pages = manifest.RootElement.GetProperty("modules").GetProperty("xshell-diagnostics").GetProperty("files").EnumerateArray()
@@ -624,11 +648,11 @@ namespace DProjects.XShell.Test {
                 ("/pages/browser/service-worker.js", "Service Worker"), ("/pages/detail/tasks-detail.js", "Task details")
             }) {
                 Assert.Equal(title, pages[path]);
-                var page = await SendAsync(root, module + path, true);
+                var page = await SendAsync(root, module + path);
                 Assert.Equal(200, page.StatusCode);
                 Assert.Contains("templateRenderer:", page.Text);
             }
-            var oldPage = await SendAsync(root, module + "/pages/modules.js", true);
+            var oldPage = await SendAsync(root, module + "/pages/modules.js");
             Assert.Equal(404, oldPage.StatusCode);
         }
         [Fact]
@@ -636,9 +660,9 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"0.9.0\" } } }");
             var root = workspace.PathFor("resources");
-            var first = await SendAsync(root, "/_resources/demo/index.json", true);
+            var first = await SendAsync(root, "/_resources/demo/index.json");
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"1.0.0\" } } }");
-            var second = await SendAsync(root, "/_resources/demo/index.json", true);
+            var second = await SendAsync(root, "/_resources/demo/index.json");
 
             Assert.Contains("0.9.0", first.Text);
             Assert.Contains("1.0.0", second.Text);
@@ -651,12 +675,12 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/manifest.jsonc", "{ \"xshell\": { \"version\": \"0.9.0\" } }");
             var root = workspace.PathFor("resources");
 
-            var get = await SendAsync(root, "/_resources/index.json", true);
-            var head = await SendAsync(root, "/_resources/index.json", true, HttpMethods.Head);
+            var get = await SendAsync(root, "/_resources/index.json");
+            var head = await SendAsync(root, "/_resources/index.json", HttpMethods.Head);
             workspace.Write("resources/x-filesystem/manifest.jsonc", "{ \"modules\": { \"x-filesystem\": { \"version\": \"2.1.0\" } } }");
-            var updated = await SendAsync(root, "/_resources/index.json", true);
+            var updated = await SendAsync(root, "/_resources/index.json");
             Directory.Delete(workspace.PathFor("resources/x-filesystem"), recursive: true);
-            var removed = await SendAsync(root, "/_resources/index.json", true);
+            var removed = await SendAsync(root, "/_resources/index.json");
 
             Assert.Equal(200, get.StatusCode);
             Assert.StartsWith("application/json", get.ContentType);
@@ -679,8 +703,8 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
 
-            var development = await SendAsync(root, "/prefix/_resources/index.json", true, requestBasePath: "/prefix/_resources");
-            var production = await SendAsync(root, "/_resources/index.json");
+            var development = await SendAsync(root, "/prefix/_resources/index.json", requestBasePath: "/prefix/_resources");
+            var production = await SendStaticAsync(root, "/_resources/index.json");
 
             Assert.Equal(200, development.StatusCode);
             Assert.Contains("demo", development.Text);
@@ -692,7 +716,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ invalid");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/index.json", true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/index.json");
 
             Assert.Equal(StatusCodes.Status500InternalServerError, response.StatusCode);
             Assert.Empty(response.Body);
@@ -707,7 +731,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentModuleIndex_RejectsOrFallsThrough(string path, int status, int nextCalls) {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
-            var response = await SendAsync(workspace.PathFor("resources"), path, true);
+            var response = await SendAsync(workspace.PathFor("resources"), path);
             Assert.Equal(status, response.StatusCode);
             Assert.Equal(nextCalls, response.NextCalls);
         }
@@ -720,7 +744,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentModuleIndex_RejectsNoncanonicalDirectory(string id) {
             using var workspace = new TemporaryDirectory();
             workspace.Write($"resources/{id}/manifest.jsonc", $$"""{ "modules": { "{{id}}": { "version": "0.9.0" } } }""");
-            var response = await SendAsync(workspace.PathFor("resources"), $"/_resources/{id}/index.json", true);
+            var response = await SendAsync(workspace.PathFor("resources"), $"/_resources/{id}/index.json");
             Assert.Equal(404, response.StatusCode);
             Assert.Equal(0, response.NextCalls);
         }
@@ -729,9 +753,9 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             Directory.CreateDirectory(workspace.PathFor("resources/demo"));
             var root = workspace.PathFor("resources");
-            var missing = await SendAsync(root, "/_resources/demo/index.json", true);
+            var missing = await SendAsync(root, "/_resources/demo/index.json");
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
-            var production = await SendAsync(root, "/_resources/demo/index.json");
+            var production = await SendStaticAsync(root, "/_resources/demo/index.json");
 
             Assert.Equal(404, missing.StatusCode);
             Assert.Equal(0, missing.NextCalls);
@@ -748,12 +772,12 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/image.png", new byte[] { 1, 2, 3 });
             var root = workspace.PathFor("resources");
 
-            var descriptor = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json", true);
-            var descriptorHead = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json", true, HttpMethods.Head);
-            var page = await SendAsync(root, "/_resources/demo/0.9.0.dev/pages/page.js", true);
-            var pageHead = await SendAsync(root, "/_resources/demo/0.9.0.dev/pages/page.js", true, HttpMethods.Head);
-            var css = await SendAsync(root, "/_resources/demo/0.9.0.dev/styles/site.css", true);
-            var image = await SendAsync(root, "/_resources/demo/0.9.0.dev/image.png", true);
+            var descriptor = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json");
+            var descriptorHead = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json", HttpMethods.Head);
+            var page = await SendAsync(root, "/_resources/demo/0.9.0.dev/pages/page.js");
+            var pageHead = await SendAsync(root, "/_resources/demo/0.9.0.dev/pages/page.js", HttpMethods.Head);
+            var css = await SendAsync(root, "/_resources/demo/0.9.0.dev/styles/site.css");
+            var image = await SendAsync(root, "/_resources/demo/0.9.0.dev/image.png");
 
             Assert.Equal(200, descriptor.StatusCode);
             using var parsed = JsonDocument.Parse(descriptor.Text);
@@ -763,7 +787,7 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("\"files\"", File.ReadAllText(workspace.PathFor("resources/demo/manifest.jsonc")));
             workspace.Write("resources/demo/pages/page.html",
                 "<template><p>Versioned</p></template><script type=\"module\">export default { contract: { tags: ['demo', 'updated'] } };</script>");
-            var updatedDescriptor = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json", true);
+            var updatedDescriptor = await SendAsync(root, "/_resources/demo/0.9.0.dev/manifest.json");
             using var updatedParsed = JsonDocument.Parse(updatedDescriptor.Text);
             var updatedFiles = updatedParsed.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("files");
             var updatedPage = updatedFiles.EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/page.html").GetProperty("resource");
@@ -790,9 +814,9 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/sw.js", "worker");
             var root = workspace.PathFor("resources");
 
-            var bootstrap = await SendAsync(root, "/_resources/xshell/0.9.0.dev/bootstrap.js", true);
-            var worker = await SendAsync(root, "/_resources/xshell/0.9.0.dev/sw.js", true);
-            var head = await SendAsync(root, "/_resources/xshell/0.9.0.dev/bootstrap.js", true, HttpMethods.Head);
+            var bootstrap = await SendAsync(root, "/_resources/xshell/0.9.0.dev/bootstrap.js");
+            var worker = await SendAsync(root, "/_resources/xshell/0.9.0.dev/sw.js");
+            var head = await SendAsync(root, "/_resources/xshell/0.9.0.dev/bootstrap.js", HttpMethods.Head);
 
             Assert.Equal("bootstrap", bootstrap.Text);
             Assert.Equal("worker", worker.Text);
@@ -818,7 +842,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/file.txt", "inside");
             workspace.Write("outside.txt", "outside secret");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/" + suffix, true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/" + suffix);
 
             Assert.Equal(404, response.StatusCode);
             Assert.DoesNotContain("outside secret", response.Text);
@@ -828,7 +852,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "inside");
-            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/0.9.1.dev/file.txt", true);
+            var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/0.9.1.dev/file.txt");
             Assert.Equal(404, response.StatusCode);
         }
         [Theory]
@@ -839,7 +863,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "inside");
-            var response = await SendAsync(workspace.PathFor("resources"), path, true, HttpMethods.Post);
+            var response = await SendAsync(workspace.PathFor("resources"), path, HttpMethods.Post);
             Assert.Equal(204, response.StatusCode);
             Assert.Empty(response.Body);
             Assert.Equal(1, response.NextCalls);
@@ -854,16 +878,36 @@ namespace DProjects.XShell.Test {
             } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
                 return;
             }
-            var staticResponse = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/nested/secret.txt");
+            var staticResponse = await SendStaticAsync(workspace.PathFor("resources"), "/_resources/demo/nested/secret.txt");
             Assert.Equal(404, staticResponse.StatusCode);
             foreach (var path in new[] { "/_resources/demo/nested/secret.txt", "/_resources/demo/0.9.0.dev/nested/secret.txt" }) {
-                var response = await SendAsync(workspace.PathFor("resources"), path, true);
+                var response = await SendAsync(workspace.PathFor("resources"), path);
                 Assert.Equal(404, response.StatusCode);
                 Assert.DoesNotContain("outside secret", response.Text);
             }
-            var descriptor = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json", true);
+            var descriptor = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/manifest.json");
             Assert.Equal(200, descriptor.StatusCode);
             Assert.DoesNotContain("secret.txt", descriptor.Text);
+        }
+
+        [Fact]
+        public async Task UnsafeDefaultDocument_IsRejectedBeforeServingOrRedirecting() {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("outside.html", "outside secret");
+            var folder = Directory.CreateDirectory(workspace.PathFor("resources/folder"));
+            try {
+                File.CreateSymbolicLink(Path.Combine(folder.FullName, "index.html"), workspace.PathFor("outside.html"));
+            } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
+                return;
+            }
+            foreach (var handler in new[] { typeof(ResourcesMiddleware), typeof(StaticFilesMiddleware) }) {
+                foreach (var path in new[] { "/_resources/folder", "/_resources/folder/" }) {
+                    var response = await SendAsync(workspace.PathFor("resources"), path, handler: handler);
+                    Assert.Equal(404, response.StatusCode);
+                    Assert.False(response.Headers.ContainsKey("Location"));
+                    Assert.Empty(response.Body);
+                }
+            }
         }
         [Fact]
         public async Task VersionedPath_IsDevelopmentOnly_AndUnversionedStillWorks() {
@@ -872,26 +916,26 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/file.txt", "source");
             var root = workspace.PathFor("resources");
 
-            var production = await SendAsync(root, "/_resources/demo/0.9.0.dev/file.txt");
-            var unversioned = await SendAsync(root, "/_resources/demo/file.txt", true);
+            var production = await SendStaticAsync(root, "/_resources/demo/0.9.0.dev/file.txt");
+            var unversioned = await SendAsync(root, "/_resources/demo/file.txt");
 
             Assert.Equal(204, production.StatusCode);
             Assert.Equal("source", unversioned.Text);
         }
 
         // methods (private)
-        private static Extensions.MiddlewareConfig Declaration(string mount, string directory, bool? development = null) => new() {
-            Handler = typeof(ResourcesMiddleware).FullName!,
+        private static Extensions.MiddlewareConfig Declaration(Type handler, string mount, string directory) => new() {
+            Handler = handler.FullName!,
             Path = mount,
-            Options = development is bool enabled ? JsonSerializer.SerializeToElement(new { directory, development = enabled }) :
-                JsonSerializer.SerializeToElement(new { directory })
+            Options = JsonSerializer.SerializeToElement(new { directory })
         };
-        private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, bool isDevelopment = false, string? method = null,
-            string requestBasePath = "/_resources", bool failDownstream = false) {
-            var serviceCollection = new ServiceCollection().AddLogging();
-            var environment = new TestWebHostEnvironment(resourceRoot, isDevelopment);
-            serviceCollection.AddSingleton<IWebHostEnvironment>(environment).AddSingleton<IHostEnvironment>(environment);
-            using var services = serviceCollection.BuildServiceProvider();
+        private static Task<MiddlewareResponse> SendStaticAsync(string resourceRoot, string requestPath, string requestBasePath = "/_resources") =>
+            SendAsync(resourceRoot, requestPath, requestBasePath: requestBasePath, handler: typeof(StaticFilesMiddleware));
+        private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, string? method = null,
+            string requestBasePath = "/_resources", bool failDownstream = false, Type? handler = null) {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = resourceRoot });
+            builder.WebHost.UseTestServer();
+            await using var host = builder.Build();
             var nextCalls = 0;
             RequestDelegate next = context => {
                 Assert.Equal(requestPath, context.Request.Path.Value);
@@ -900,8 +944,8 @@ namespace DProjects.XShell.Test {
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return Task.CompletedTask;
             };
-            var app = new ApplicationBuilder(services);
-            MiddlewareRegistration.Prepare([Declaration(requestBasePath, resourceRoot, isDevelopment)]).Registrations[0].Register(app, 0);
+            var app = new ApplicationBuilder(host.Services);
+            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(ResourcesMiddleware), requestBasePath, resourceRoot)]).Registrations[0].Register(app, 0);
             app.Run(next);
             var context = new DefaultHttpContext();
             context.Request.Method = method ?? HttpMethods.Get;
@@ -912,6 +956,7 @@ namespace DProjects.XShell.Test {
             try {
                 await app.Build()(context);
             } finally {
+                await host.StopAsync();
                 Assert.Equal(requestPath, context.Request.Path.Value);
                 Assert.Equal(PathString.Empty, context.Request.PathBase);
             }
@@ -951,23 +996,6 @@ namespace DProjects.XShell.Test {
 
             // props
             public string Text => Encoding.UTF8.GetString(Body);
-        }
-        private sealed class TestWebHostEnvironment : IWebHostEnvironment {
-
-            // props
-            public string ApplicationName { get; set; } = "DProjects.XShell.Test";
-            public string EnvironmentName { get; set; } = "";
-            public string ContentRootPath { get; set; } = "";
-            public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-            public string WebRootPath { get; set; } = "";
-            public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
-
-            // ctor
-            public TestWebHostEnvironment(string root, bool isDevelopment) {
-                EnvironmentName = isDevelopment ? "Development" : "Production";
-                ContentRootPath = root;
-                WebRootPath = root;
-            }
         }
         private sealed class TemporaryDirectory : IDisposable {
 
