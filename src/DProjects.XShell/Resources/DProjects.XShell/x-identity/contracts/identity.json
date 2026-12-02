@@ -1,0 +1,29 @@
+{
+    "$schema": "../../xshell/schemas/service.schema.json",
+    "label": "Identity",
+    "description": "Common contract for a realm-scoped request authentication provider instance.",
+    "properties": {
+        "realm": {"type": "string", "readonly": true, "description": "Normalized absolute realm URL."},
+        "authenticationType": {"type": "string", "readonly": true, "description": "Configured authentication provider identifier."},
+        "claims": {
+            "type": "array",
+            "readonly": true,
+            "description": "Informational local claims. Multiple claims may share a type.",
+            "schema": {
+                "items": {
+                    "type": "object",
+                    "required": ["type", "value"],
+                    "properties": {"type": {"type": "string"}, "value": {"type": "string"}},
+                    "additionalProperties": false
+                }
+            }
+        }
+    },
+    "methods": {
+        "authenticate": {
+            "description": "Validates the realm and prepares a native Request for explicit Fetch.",
+            "parameters": [{"name": "request", "type": "object", "required": true}],
+            "returns": {"type": "object", "description": "Promise resolving to the authenticated native Request."}
+        }
+    }
+}

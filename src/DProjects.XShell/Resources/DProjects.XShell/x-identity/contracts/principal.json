@@ -1,0 +1,37 @@
+{
+    "$schema": "../../xshell/schemas/service.schema.json",
+    "label": "Principal",
+    "description": "Browser-local registry of Identities for explicit request authentication.",
+    "properties": {
+        "identities": {"type": "array", "readonly": true, "description": "Read-only snapshot of the restored Identity instances."}
+    },
+    "methods": {
+        "ready": {
+            "description": "Restores the persistent registry before synchronous reads.",
+            "returns": {"type": "void", "description": "Promise that resolves when the registry is available."}
+        },
+        "getIdentity": {
+            "description": "Resolves the most specific matching realm from the restored registry.",
+            "parameters": [{"name": "url", "type": "string", "required": true}],
+            "returns": {"type": "any", "schema": {"type": ["object", "null"]}, "description": "A matching Identity or null."}
+        },
+        "addIdentity": {
+            "description": "Creates and persists an Identity for a unique normalized realm.",
+            "parameters": [{"name": "options", "type": "object", "required": true, "description": "Realm, authentication type, optional claims, and provider-specific options."}],
+            "returns": {"type": "object", "description": "Promise resolving to the registered Identity."}
+        },
+        "removeIdentity": {
+            "description": "Removes the exact normalized realm and its provider-owned persistent credentials.",
+            "parameters": [{"name": "realm", "type": "string", "required": true}],
+            "returns": {"type": "boolean", "description": "Promise resolving to whether the Identity existed."}
+        },
+        "authenticate": {
+            "description": "Prepares a Request using its most specific matching Identity.",
+            "parameters": [
+                {"name": "request", "type": "object", "required": true, "description": "Native Request to authenticate."},
+                {"name": "options", "type": "object", "description": "Set required to true to reject requests without a matching Identity."}
+            ],
+            "returns": {"type": "object", "description": "Promise resolving to a native Request. Unmatched optional requests are returned unchanged."}
+        }
+    }
+}

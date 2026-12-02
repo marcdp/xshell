@@ -1,134 +1,90 @@
 # Authentication
 
-Authentication is provided by the optional `x-identity` module. It is not a global XShell Core subsystem and does not add an
-`xshell.identity` configuration section or an identity-provider resolver.
+The optional [`x-identity` module](70-identity.md) prepares native Requests for explicit Fetch calls. Each Identity authenticates requests for its own
+realm. The destination server decides whether to trust the credential and authorize the operation.
 
-## Server-driven conversation
+## Preparing and sending a request
 
-The browser Login Page is a generic presenter for `DProjects.Identity.Abstractions.ISignIn`. It starts with an empty request and renders each
-`DataRequired` response without assuming login/password fields or a fixed number of steps:
+```js
+const principal = services.resolve("principal");
+const request = new Request("https://storage.example.com/files?limit=20");
+const prepared = await principal.authenticate(request, {required: true});
+const response = await fetch(prepared);
+```
+
+Use the returned Request directly. Authentication can consume the original body. Overriding its headers, method, target, body, or credentials and
+redirect options can invalidate authentication. A matching Identity prepares the Request with `credentials: "omit"` and `redirect: "error"`. It
+preserves the cancellation signal and rejects `no-cors` and navigation Requests, unavailable credentials, and existing authentication fields.
+Requests with `Authorization`, `Proxy-Authorization`, `Cookie`, `Cookie2`, `Signature`, `Signature-Input`, `Content-Digest` or `Digest` conflict.
+
+If no realm matches, optional authentication returns the same Request object. Use `required: true` when you intend only authenticated access.
+Preparation failures propagate to the caller. Filesystem, Store, Temp and Loader retain their existing transport behavior.
+
+## Bearer requests
+
+The provider reads the current token from its named [Secrets](100-secrets.md) entry and sets `Authorization: Bearer <token>`. The token must use
+[RFC 6750 bearer syntax](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1). HTTPS protects the bearer token in transit.
+
+## HTTP Message Signature profile
+
+The `publicKey` provider uses [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) HTTP Message Signatures and
+[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html) Content-Digest.
+
+| Field or parameter | Value |
+| --- | --- |
+| Signature label | `xshell` |
+| `alg` | `ecdsa-p256-sha256` |
+| `tag` | `xshell-v1` |
+| `keyid` | SHA-256 [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638.html) JWK thumbprint, unpadded Base64url |
+| `created` | Current Unix timestamp in seconds |
+| `expires` | `created + 60` |
+| `nonce` | Fresh 128 cryptographically random bits, unpadded Base64url |
+| Signature | 64-byte ECDSA `r \|\| s` concatenation, encoded as a Structured Fields byte sequence |
+
+Coverage order is `@method`, `@target-uri`, `content-digest`, `content-type` when present, then all other supported application-supplied headers
+in ascending order by lowercase name. This includes Range, conditional fields, Content-Encoding, and operation-specific fields. The target URI
+comes from the final native Request URL with its percent encoding, query order and repeated query keys intact. Header values use the native
+Fetch Headers representation, which strips outer whitespace and joins repeated values with comma and space. V0 supports printable ASCII and
+horizontal tab in field values and rejects unsupported values. Use one field value for headers whose HTTP semantics do not allow lists.
+
+Browser-generated fields added during transport are outside coverage. If any of these fields is visible on the input Request, signing rejects
+it because its value cannot be reliably controlled or preserved:
 
 ```text
-SignInRequest { headers }
-    -> POST signinUrl
-    <- SignInResponse { status, headers, fields, claimsPrincipal }
+accept-charset, accept-encoding, access-control-request-headers, access-control-request-method,
+connection, content-length, date, dnt, expect, host, keep-alive, origin, priority, referer,
+set-cookie, te, trailer, transfer-encoding, upgrade, user-agent, via, sec-*, proxy-*
 ```
 
-`status` is `DataRequired`, `Failure`, or `Success`. Fields use `Title`, `Paragraph`, `Text`, `Password`, or `Value` and contain `name`, `label`,
-`description`, `placeHolder`, `required`, and `value`. All request and response header values are strings. Non-control response headers are opaque
-continuation metadata and are carried into the next request. The client consumes `retry` as a control header instead of echoing it; when the user
-accepts an allowed retry, the client increments the string `attempt` request header. No `step` or client-side wizard model is used.
+Fetch may already discard a forbidden field while constructing the input Request. Set referrer behavior using Fetch's Request options.
 
-Password fields are cleared after the request that uses them and are not automatically resent. Conversation data remains only in the live Page;
-it is not placed in browser storage or URLs. Labels and descriptions are rendered as text.
+The signature base uses RFC 9421 quoted component identifiers, a colon and space before each component value, and LF between lines.
+The final line is `"@signature-params"` and contains the serialized inner list followed by `created`, `expires`, `nonce`, `alg`, `keyid`, and
+`tag` in that order. `Signature-Input` carries the inner list and parameters under `xshell`, and `Signature` carries the signature byte sequence
+under the same label. Web Crypto performs ECDSA's SHA-256 hashing over the signature base. Each authentication creates a fresh signature and nonce.
 
-## Configuration
+### Content integrity
 
-The root module selects `x-identity` through repository dependency metadata and contributes application or absolute HTTP(S) endpoint URLs to the
-effective module configuration:
+`Content-Digest` has the form `sha-256=:BASE64_DIGEST:`. The digest covers the exact serialized body, including encoded text, binary data and any
+multipart boundaries. Requests without a body carry the SHA-256 digest of empty content. Both the digest and signature byte sequences use standard
+Base64. The provider reads and buffers up to 8 MiB, checks the bound as it reads, and rejects oversized, unreadable, locked or consumed bodies.
+The prepared Request carries the buffered bytes and the original Content-Type, including the boundary generated for FormData.
 
-```jsonc
-{
-    "modules": {
-        "app": {
-            "dependencies": {
-                "x-identity": "module:x-identity:latest"
-            }
-        },
-        "x-identity": {
-            "configUrl": "url:../x-identity/manifest.jsonc",
-            "params": {
-                "signinUrl": "app:/api/identity/signin",
-                "sessionUrl": "app:/api/identity/session",
-                "signoutUrl": "app:/api/identity/signout"
-            }
-        }
-    }
-}
-```
+## Cross-origin and server verification
 
-The version-index dependency selects the package. In this contribution, `configUrl` only distinguishes the nonlocal `modules.x-identity` entry for
-the current manifest/index tooling; browser discovery does not follow it. Whole-manifest merging applies the root's later `params` contribution to
-the already selected definition.
+A cross-origin server must allow the application's origin, the request method, and the relevant request headers in CORS. Allow `Authorization`
+explicitly for bearer authentication. Allow `Content-Digest`, `Signature-Input`, `Signature` and the applicable application headers for signed requests.
+The browser sends preflight requests without an Identity. The destination must handle preflight before checking request authentication.
 
-`app:` preserves deployments under a non-root application base. The module provides no default provider and reports a configuration error when a
-required endpoint is absent.
+Successful verification demonstrates possession of the signing credential. The server must determine key trust, validate the content digest
+against the received bytes, enforce its required signature coverage, check the profile and validity window, prevent replay with nonce tracking,
+and authorize the operation. Agree on the target URI and header representation across proxies and gateways before verifying signatures.
 
-## HTTP endpoint contract
-
-All requests use `credentials: "same-origin"` and `cache: "no-store"`. The server owns validation, workflow state, expiry, attempt limiting,
-replay protection, session issuance, cookie invalidation, and authorization.
-
-### Sign in
-
-`POST signinUrl` uses `Content-Type: application/json` and `Accept: application/json`:
-
-```json
-{ "headers": { "provider-defined-name": "string value" } }
-```
-
-A successful HTTP response contains the complete `SignInResponse` shape:
-
-```json
-{
-  "status": "DataRequired",
-  "headers": { "conversation": "opaque-server-value" },
-  "fields": [
-    {
-      "name": "provider-defined-name",
-      "label": "Prompt",
-      "type": "Text",
-      "description": "",
-      "placeHolder": "",
-      "required": true,
-      "value": ""
-    }
-  ],
-  "claimsPrincipal": null
-}
-```
-
-Authentication `Failure` is still an HTTP-successful protocol response. Non-2xx status codes are transport failures; their response bodies are not
-shown to the user. A `Success` response must include a well-formed ClaimsPrincipal representation, but the browser does not trust it alone: it
-immediately restores the authoritative server session before updating Principal.
-
-### Current session
-
-`GET sessionUrl` uses `Accept: application/json`. HTTP 200 returns:
-
-```json
-{
-  "claimsPrincipal": {
-    "identities": [
-      {
-        "authenticationType": "password",
-        "claims": [
-          { "type": "name", "value": "example" }
-        ]
-      }
-    ]
-  }
-}
-```
-
-Multiple identities and every claim are preserved. The explicit anonymous or expired-session response is HTTP 200 with
-`{ "claimsPrincipal": null }`. Non-2xx responses mean retrieval failed and place Principal in `error`, rather than pretending the user is
-anonymous.
-
-### Sign out
-
-`POST signoutUrl` invalidates the server session and expires its cookies. A 2xx response, including 204, confirms success; only then does the Session
-service clear local Principal. A non-2xx response leaves Principal authenticated and reports that logout failed.
-
-## CSRF and security boundary
-
-Sign-in and sign-out are credentialed state-changing requests. The server must apply its CSRF strategy to these endpoints, for example validating
-Origin/Fetch Metadata or a host-managed anti-forgery mechanism, and must not disable protection for the browser adapter. Endpoint URLs should remain
-same-origin when cookie authentication is used; `credentials: "same-origin"` deliberately does not send cookies cross-origin. X-Identity never logs
-request headers, credentials, tokens, or server response bodies.
+Server handlers, key trust and revocation management, signed URLs, streaming signatures, WebSocket authentication, OAuth, OpenID Connect,
+DPoP, X.509, and credential synchronization are outside V0.
 
 ## Related documentation
 
-- [Subsystems](index.md)
 - [Identity](70-identity.md)
-- [Application Specification](../50-specifications/application.md)
+- [Subsystems](index.md)
+- [ADR-0007](../60-adr/0007-client-realm-identity.md)

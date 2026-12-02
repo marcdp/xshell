@@ -25,6 +25,6 @@ virtualizes assets, initializes services/modules, and activates Pages through Ar
 [Architecture](10-architecture/index.md), [Specifications](50-specifications/index.md), [Extensions](40-extensions/index.md), and [ADRs](60-adr/index.md)
 provide detailed reference and decision context.
 
-Authentication and Identity are implemented by the optional `x-identity` module; they are not XShell Core subsystems. Navigation intent mapping and
-dispatch remain outside V0. Runtime ZIP loading is implemented for Service Worker destinations whose pathname ends in `.zip`; it is separate from
-Pack's responsibility for creating the archives. Descriptive contracts do not enforce every type or emit events.
+The optional `x-identity` module prepares explicitly authenticated requests for Fetch using realm-based bearer or public-key Identities.
+Navigation intent mapping and dispatch remain outside V0. The Service Worker loads ZIPs at runtime from destinations whose pathname ends in
+`.zip`. Pack creates those archives. Descriptive contracts do not enforce every type or emit events.

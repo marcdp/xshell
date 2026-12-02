@@ -12,7 +12,7 @@ const browser = process.env.XSHELL_TEST_BROWSER;
 export const chromiumOnly = { skip: !browser && "Set XSHELL_TEST_BROWSER to a Chromium executable" };
 const chromiumFlags = ["--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run"];
 
-export async function runInChromium(verify, scenarios, {realTime = false} = {}) {
+export async function runInChromium(verify, scenarios, {realTime = false, handleRequest} = {}) {
     // Serve the actual runtime modules to an isolated Chromium profile for each scenario.
     const root = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     let ready;
@@ -45,7 +45,7 @@ export async function runInChromium(verify, scenarios, {realTime = false} = {}) 
             } catch {
                 response.writeHead(404).end();
             }
-        } else {
+        } else if (!await handleRequest?.(request, response)) {
             response.writeHead(404).end();
         }
     });

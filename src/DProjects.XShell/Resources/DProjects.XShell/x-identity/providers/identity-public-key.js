@@ -1,0 +1,93 @@
+import {base64, fingerprint, signRequest} from "../utils/http-signature.js";
+import KeyDatabase from "../utils/key-database.js";
+import {prepareRequest} from "../utils/request.js";
+
+const algorithm = {name: "ECDSA", namedCurve: "P-256"};
+
+function checkReference(config) {
+    // Validate the persisted credential reference before using it as a storage key.
+    if (!config || typeof config.key !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(config.key) ||
+        typeof config.fingerprint !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(config.fingerprint)) {
+        throw new Error("Public-key Identity has an invalid credential reference.");
+    }
+}
+
+function matchesKey(key, type, extractable, usage) {
+    return key instanceof CryptoKey && key.type === type && key.extractable === extractable && key.algorithm.name === algorithm.name &&
+        key.algorithm.namedCurve === algorithm.namedCurve && key.usages.length === 1 && key.usages[0] === usage;
+}
+
+class PublicKeyIdentity {
+    #publicKey;
+    #getPrivateKey;
+    #allowInsecureLocalhost;
+
+    constructor(metadata, publicKey, keyId, getPrivateKey, allowInsecureLocalhost) {
+        // Expose public metadata only and keep signing access behind the provider.
+        Object.assign(this, metadata, {fingerprint: keyId});
+        this.#publicKey = publicKey;
+        this.#getPrivateKey = getPrivateKey;
+        this.#allowInsecureLocalhost = allowInsecureLocalhost;
+        Object.freeze(this);
+    }
+
+    async authenticate(request) {
+        const prepared = prepareRequest(request, this.realm, this.#allowInsecureLocalhost);
+        return signRequest(prepared, await this.#getPrivateKey(), this.fingerprint);
+    }
+
+    async exportPublicKey(format) {
+        // Export only the public key in the caller's requested representation.
+        if (format === "jwk") return crypto.subtle.exportKey("jwk", this.#publicKey);
+        if (format !== "pem") throw new TypeError("Public key format must be 'jwk' or 'pem'.");
+        const spki = base64(await crypto.subtle.exportKey("spki", this.#publicKey));
+        return `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+    }
+}
+
+export default class PublicKeyProvider {
+    #database;
+    #allowInsecureLocalhost;
+
+    constructor({services, allowInsecureLocalhost}) {
+        this.#database = new KeyDatabase(services);
+        this.#allowInsecureLocalhost = allowInsecureLocalhost;
+    }
+
+    async create(metadata, options) {
+        // Generate a separate key pair and commit its native CryptoKeys before publishing the definition.
+        if (Object.keys(options).length) throw new TypeError("The publicKey provider does not accept additional creation options.");
+        const pair = await crypto.subtle.generateKey(algorithm, false, ["sign", "verify"]);
+        const config = {key: crypto.randomUUID(), fingerprint: await fingerprint(pair.publicKey)};
+        await this.#database.add(config.key, pair);
+        return {config, identity: this.#identity(metadata, config, pair.publicKey)};
+    }
+
+    async restore(metadata, config) {
+        // Treat lost or changed key material as an error without generating a new credential.
+        checkReference(config);
+        const {publicKey} = await this.#readKeys(config);
+        return this.#identity(metadata, config, publicKey);
+    }
+
+    async remove(metadata, config) {
+        // Only this provider owns the pair referenced by its persisted definition.
+        checkReference(config);
+        await this.#database.delete(config.key);
+    }
+
+    #identity(metadata, config, publicKey) {
+        return new PublicKeyIdentity(metadata, publicKey, config.fingerprint, async () => (await this.#readKeys(config)).privateKey,
+            this.#allowInsecureLocalhost);
+    }
+
+    async #readKeys(config) {
+        // Read again at signing time so an old Identity reference cannot use a removed private key.
+        const pair = await this.#database.get(config.key);
+        if (!matchesKey(pair?.privateKey, "private", false, "sign") || !matchesKey(pair?.publicKey, "public", true, "verify") ||
+            await fingerprint(pair.publicKey) !== config.fingerprint) {
+            throw new Error("Public-key Identity credential is missing or damaged.");
+        }
+        return pair;
+    }
+}
