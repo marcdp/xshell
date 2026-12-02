@@ -4,11 +4,11 @@
     "description": "Common contract for a realm-scoped request authentication provider instance.",
     "properties": {
         "realm": {"type": "string", "readonly": true, "description": "Normalized absolute realm URL."},
-        "authenticationType": {"type": "string", "readonly": true, "description": "Configured authentication provider identifier."},
+        "authenticationType": {"type": "string", "readonly": true, "description": "Current authentication provider identifier, such as httpBasic, httpBearer, or httpSignature."},
         "claims": {
             "type": "array",
             "readonly": true,
-            "description": "Informational local claims. Multiple claims may share a type.",
+            "description": "Read-only snapshot of informational local claims. Providers may replace the snapshot. Multiple claims may share a type.",
             "schema": {
                 "items": {
                     "type": "object",

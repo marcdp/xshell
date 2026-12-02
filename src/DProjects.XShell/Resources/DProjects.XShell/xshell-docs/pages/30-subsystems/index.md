@@ -7,7 +7,7 @@ Implemented V0 runtime capabilities:
 - [Dialogs](30-dialogs.md) — Helpers and results from dialog Pages.
 - [i18n](40-i18n.md) — Language configuration, translations, and date/time formatting.
 - [Temp](50-temp.md) — Upload/download identifiers and server cleanup.
-- [Authentication](60-authentication.md) — Explicit Fetch request preparation with bearer tokens or HTTP Message Signatures.
+- [Authentication](60-authentication.md) — Explicit Fetch request preparation with HTTP Basic, HTTP Bearer, or HTTP Message Signatures.
 - [Identity](70-identity.md) — Optional browser-local Principal, URL realms, and Identity providers.
 - [Tasks](80-tasks.md) — Asynchronous execution, reporting, cancellation, ownership, and global visibility.
 - [Commands](90-commands.md) — Command resolution, argument validation, and Task-backed execution.

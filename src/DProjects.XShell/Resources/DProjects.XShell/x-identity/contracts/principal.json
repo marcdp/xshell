@@ -3,21 +3,28 @@
     "label": "Principal",
     "description": "Browser-local registry of Identities for explicit request authentication.",
     "properties": {
-        "identities": {"type": "array", "readonly": true, "description": "Read-only snapshot of the restored Identity instances."}
+        "identities": {"type": "array", "readonly": true, "description": "Read-only snapshot of registered Identities with valid common metadata."}
     },
     "methods": {
         "ready": {
-            "description": "Restores the persistent registry before synchronous reads.",
+            "description": "Loads registered realms, retries pending removals, and attempts independent Identity restoration.",
             "returns": {"type": "void", "description": "Promise that resolves when the registry is available."}
         },
         "getIdentity": {
-            "description": "Resolves the most specific matching realm from the restored registry.",
+            "description": "Resolves the most specific registered realm. An unavailable registration never falls back to another realm.",
             "parameters": [{"name": "url", "type": "string", "required": true}],
             "returns": {"type": "any", "schema": {"type": ["object", "null"]}, "description": "A matching Identity or null."}
         },
+        "listProviders": {
+            "description": "Discovers configured authentication providers and returns defensive schema and default snapshots.",
+            "returns": {"type": "array", "description": "Promise resolving to entries in provider ID order with id, label, description, optionsSchema, credentialsSchema, and defaults."}
+        },
         "addIdentity": {
             "description": "Creates and persists an Identity for a unique normalized realm.",
-            "parameters": [{"name": "options", "type": "object", "required": true, "description": "Realm, authentication type, optional claims, and provider-specific options."}],
+            "parameters": [
+                {"name": "definition", "type": "object", "required": true, "description": "Realm, authentication type, optional claims, and non-secret provider options."},
+                {"name": "credentials", "type": "object", "description": "Optional sensitive payload validated separately against the provider credentials schema."}
+            ],
             "returns": {"type": "object", "description": "Promise resolving to the registered Identity."}
         },
         "removeIdentity": {
@@ -26,7 +33,7 @@
             "returns": {"type": "boolean", "description": "Promise resolving to whether the Identity existed."}
         },
         "authenticate": {
-            "description": "Prepares a Request using its most specific matching Identity.",
+            "description": "Selects the most specific registered realm and prepares a Request through its Identity. An unavailable match throws.",
             "parameters": [
                 {"name": "request", "type": "object", "required": true, "description": "Native Request to authenticate."},
                 {"name": "options", "type": "object", "description": "Set required to true to reject requests without a matching Identity."}

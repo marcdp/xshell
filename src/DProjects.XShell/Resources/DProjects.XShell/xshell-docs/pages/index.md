@@ -25,6 +25,6 @@ virtualizes assets, initializes services/modules, and activates Pages through Ar
 [Architecture](10-architecture/index.md), [Specifications](50-specifications/index.md), [Extensions](40-extensions/index.md), and [ADRs](60-adr/index.md)
 provide detailed reference and decision context.
 
-The optional `x-identity` module prepares explicitly authenticated requests for Fetch using realm-based bearer or public-key Identities.
+The optional `x-identity` module prepares explicitly authenticated requests for Fetch using realm-based HTTP Basic, HTTP Bearer, or HTTP Message Signature Identities.
 Navigation intent mapping and dispatch remain outside V0. The Service Worker loads ZIPs at runtime from destinations whose pathname ends in
 `.zip`. Pack creates those archives. Descriptive contracts do not enforce every type or emit events.

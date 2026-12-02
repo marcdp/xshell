@@ -149,6 +149,11 @@ When generating, modifying, or refactoring code for XShell, follow these convent
 
 6. **Complete code:** When asked to generate a Component, Page, or Service, provide complete, directly usable code unless a partial implementation is explicitly requested.
 
+7. **JavaScript class sections:** Place `// class` immediately before each class declaration. Use the applicable labels immediately before each
+   section in this order: `// static` for general static members, `// options schema`, `// options definition`, `// credentials definition`,
+   `// fields`, `// ctor`, `// props`, `// methods`, and `// methods private`. Omit empty sections. Include private fields under `// fields` and
+   place private methods after public methods where practical. Keep meaningful single-line comments inside methods for functional blocks.
+
 ### UI Composition and CSS
 When generating or modifying XShell Pages, prioritize reusing existing XShell UI Components instead of implementing custom HTML/CSS presentation structures.
 

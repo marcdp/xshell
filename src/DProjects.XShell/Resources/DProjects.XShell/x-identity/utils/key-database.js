@@ -1,13 +1,22 @@
 const STORE = "keypairs";
 
+// class
 export default class KeyDatabase {
+    // fields
     #services;
     #opening;
 
+    // ctor
     constructor(services) {
         this.#services = services;
     }
 
+    // methods
+    get(id) { return this.#request("readonly", store => store.get(id)); }
+    add(id, pair) { return this.#request("readwrite", store => store.add(pair, id)); }
+    delete(id) { return this.#request("readwrite", store => store.delete(id)); }
+
+    // methods private
     async #open() {
         // Share the connection and release a failed or closed handle so it can be reopened.
         const opening = this.#opening ??= this.#connect();
@@ -61,7 +70,4 @@ export default class KeyDatabase {
         });
     }
 
-    get(id) { return this.#request("readonly", store => store.get(id)); }
-    add(id, pair) { return this.#request("readwrite", store => store.add(pair, id)); }
-    delete(id) { return this.#request("readwrite", store => store.delete(id)); }
 }

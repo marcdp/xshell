@@ -3,12 +3,13 @@ import KeyDatabase from "../utils/key-database.js";
 import {prepareRequest} from "../utils/request.js";
 
 const algorithm = {name: "ECDSA", namedCurve: "P-256"};
+const conflictingHeaders = ["authorization", "proxy-authorization", "cookie", "cookie2", "signature", "signature-input", "content-digest", "digest"];
 
 function checkReference(config) {
     // Validate the persisted credential reference before using it as a storage key.
     if (!config || typeof config.key !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(config.key) ||
         typeof config.fingerprint !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(config.fingerprint)) {
-        throw new Error("Public-key Identity has an invalid credential reference.");
+        throw new Error("HTTP Message Signature Identity has an invalid credential reference.");
     }
 }
 
@@ -17,11 +18,14 @@ function matchesKey(key, type, extractable, usage) {
         key.algorithm.namedCurve === algorithm.namedCurve && key.usages.length === 1 && key.usages[0] === usage;
 }
 
-class PublicKeyIdentity {
+// class
+class HttpSignatureIdentity {
+    // fields
     #publicKey;
     #getPrivateKey;
     #allowInsecureLocalhost;
 
+    // ctor
     constructor(metadata, publicKey, keyId, getPrivateKey, allowInsecureLocalhost) {
         // Expose public metadata only and keep signing access behind the provider.
         Object.assign(this, metadata, {fingerprint: keyId});
@@ -31,8 +35,9 @@ class PublicKeyIdentity {
         Object.freeze(this);
     }
 
+    // methods
     async authenticate(request) {
-        const prepared = prepareRequest(request, this.realm, this.#allowInsecureLocalhost);
+        const prepared = prepareRequest(request, this.realm, this.#allowInsecureLocalhost, {conflictingHeaders});
         return signRequest(prepared, await this.#getPrivateKey(), this.fingerprint);
     }
 
@@ -45,18 +50,25 @@ class PublicKeyIdentity {
     }
 }
 
-export default class PublicKeyProvider {
+// class
+export default class HttpSignatureProvider {
+    // options definition
+    static optionsDefinition = {schema: {type: "object", properties: {}, additionalProperties: false}};
+
+    // fields
     #database;
     #allowInsecureLocalhost;
 
+    // ctor
     constructor({services, allowInsecureLocalhost}) {
         this.#database = new KeyDatabase(services);
         this.#allowInsecureLocalhost = allowInsecureLocalhost;
     }
 
+    // methods
     async create(metadata, options) {
         // Generate a separate key pair and commit its native CryptoKeys before publishing the definition.
-        if (Object.keys(options).length) throw new TypeError("The publicKey provider does not accept additional creation options.");
+        if (Object.keys(options).length) throw new TypeError("The httpSignature provider does not accept additional creation options.");
         const pair = await crypto.subtle.generateKey(algorithm, false, ["sign", "verify"]);
         const config = {key: crypto.randomUUID(), fingerprint: await fingerprint(pair.publicKey)};
         await this.#database.add(config.key, pair);
@@ -76,8 +88,9 @@ export default class PublicKeyProvider {
         await this.#database.delete(config.key);
     }
 
+    // methods private
     #identity(metadata, config, publicKey) {
-        return new PublicKeyIdentity(metadata, publicKey, config.fingerprint, async () => (await this.#readKeys(config)).privateKey,
+        return new HttpSignatureIdentity(metadata, publicKey, config.fingerprint, async () => (await this.#readKeys(config)).privateKey,
             this.#allowInsecureLocalhost);
     }
 
@@ -86,7 +99,7 @@ export default class PublicKeyProvider {
         const pair = await this.#database.get(config.key);
         if (!matchesKey(pair?.privateKey, "private", false, "sign") || !matchesKey(pair?.publicKey, "public", true, "verify") ||
             await fingerprint(pair.publicKey) !== config.fingerprint) {
-            throw new Error("Public-key Identity credential is missing or damaged.");
+            throw new Error("HTTP Message Signature Identity credential is missing or damaged.");
         }
         return pair;
     }

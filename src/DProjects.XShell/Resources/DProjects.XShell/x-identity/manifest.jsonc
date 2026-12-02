@@ -15,8 +15,13 @@
                 "lifetime": "singleton",
                 "options": {
                     "providers": {
-                        "bearer": {"implementation": "/providers/identity-bearer.js"},
-                        "publicKey": {"implementation": "/providers/identity-public-key.js"}
+                        "httpBasic": {"implementation": "/providers/identity-http-basic.js", "label": "HTTP Basic"},
+                        "httpBearer": {
+                            "implementation": "/providers/identity-http-bearer.js",
+                            "label": "HTTP Bearer",
+                            "description": "Supports API keys sent as bearer credentials, JWT access tokens, and other compatible bearer tokens."
+                        },
+                        "httpSignature": {"implementation": "/providers/identity-http-signature.js", "label": "HTTP Message Signature"}
                     }
                 }
             }

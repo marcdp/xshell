@@ -11,13 +11,23 @@ and path. A previous documentation draft described server-driven sign-in and coo
 
 ## Decision
 
-Principal registers one local Identity per normalized realm and resolves the longest matching scope. Each Identity provider enforces the realm
-boundary and prepares a native Request. Callers explicitly pass that Request to Fetch. Authenticated requests omit ambient credentials and reject
-redirects.
+Principal registers one local Identity per normalized realm and resolves the longest registered scope before restoring its Identity. An unavailable
+Identity or pending removal reserves its realm and fails authentication there. Authentication against unrelated realms proceeds independently.
 
-Principal uses application-scoped Preferences for definitions and native Web Locks to coordinate registry operations. The bearer provider
-references shared Secrets entries. The public-key provider owns its IndexedDB key pairs and uses non-extractable private CryptoKeys with
-RFC 9421 HTTP Message Signatures, RFC 9530 Content-Digest and RFC 7638 thumbprints. Authentication and modification await restoration.
+Each Identity provider applies common realm and transport checks and prepares a native Request with its own credential and header policy.
+Callers explicitly pass that Request to Fetch. Request preparation rejects redirects. All built-in providers omit ambient credentials.
+
+Principal discovers provider options and credentials schemas independently of the providers' credential lifecycles. Creation validates non-secret
+options and caller-supplied credentials separately. These schemas can drive future management Pages.
+
+Built-in provider IDs name their HTTP mechanisms: `httpBasic`, `httpBearer`, and `httpSignature`. Protocol-specific modules use
+`identity-{protocol}-{mechanism}.js`, while broader flows use `identity-{mechanism}.js`. Owned Secrets references use the provider ID in their namespace.
+
+Principal uses application-scoped Preferences for definitions and native Web Locks to coordinate registry operations. Bearer can reference a shared
+Secrets entry or create an owned entry. Basic uses an owned Secrets entry and sends UTF-8 credentials under RFC 7617. The public-key provider
+owns its IndexedDB key pairs and uses non-extractable private CryptoKeys with
+RFC 9421 HTTP Message Signatures, RFC 9530 Content-Digest and RFC 7638 thumbprints. Registry modifications read stored realm definitions, and
+authentication restores only the selected Identity when needed. Principal persists initial claims. Providers may replace their read-only claims snapshots.
 
 ## Consequences
 

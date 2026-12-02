@@ -5,6 +5,7 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 
 async function verifyIdentityStorage() {
     const {default: Principal} = await import("/resources/x-identity/services/principal.js");
+    const {default: JsonValidator} = await import("/resources/xshell/services/json-validator.js");
     const {default: Preferences} = await import("/resources/xshell/services/preferences.js");
     const {default: Secrets} = await import("/resources/xshell/services/secrets.js");
     const {default: Resolver} = await import("/resources/xshell/services/resolver.js");
@@ -19,15 +20,17 @@ async function verifyIdentityStorage() {
     const preferences = new Preferences({config, logger});
     const secrets = new Secrets({config, logger}, {});
     const services = {resolve(name) { return {config, resolver, secrets}[name]; }};
-    const create = (allowInsecureLocalhost = false) => new Principal({config, preferences, services}, {allowInsecureLocalhost, providers: {
-        bearer: {implementation: "/resources/x-identity/providers/identity-bearer.js"},
-        publicKey: {implementation: "/resources/x-identity/providers/identity-public-key.js"}
+    const jsonValidator = new JsonValidator();
+    const create = (allowInsecureLocalhost = false) => new Principal({config, preferences, services, jsonValidator}, {allowInsecureLocalhost, providers: {
+        httpBasic: {implementation: "/resources/x-identity/providers/identity-http-basic.js"},
+        httpBearer: {implementation: "/resources/x-identity/providers/identity-http-bearer.js"},
+        httpSignature: {implementation: "/resources/x-identity/providers/identity-http-signature.js"}
     }});
     const principal = create();
     const realm = "https://storage.example.test/files/";
     const secondRealm = "https://storage.example.test/other/";
     const bearerRealm = "https://api.example.test/";
-    const publicOptions = {realm, authenticationType: "publicKey", claims: [{type: "role", value: "reader"}]};
+    const publicOptions = {realm, authenticationType: "httpSignature", claims: [{type: "role", value: "reader"}]};
     const scenario = new URLSearchParams(location.search).get("scenario");
 
     function check(condition, message) {
@@ -79,6 +82,82 @@ async function verifyIdentityStorage() {
         check(emptyQuery.ok, await emptyQuery.text());
         await rejects(async () => fetch(await client.authenticate(new Request(location.origin + "/app/identity-redirect"), {required: true})),
             /failed to fetch/i);
+
+        // Send a Basic-authenticated request through native Fetch while an ambient cookie is available.
+        await secrets.initialize({password: "browser integration vault"});
+        const basicRealm = location.origin + "/app/basic/";
+        await client.addIdentity({realm: basicRealm, authenticationType: "httpBasic"}, {username: "Aladdin", password: "open sesame"});
+        const basicRequest = new Request(basicRealm + "submit", {method: "POST", body: "payload", credentials: "include",
+            headers: {"Content-Digest": "sha-256=:AAAA:"}});
+        const basicResult = await fetch(await client.authenticate(basicRequest, {required: true}));
+        check(basicResult.ok, await basicResult.text());
+        await rejects(async () => fetch(await client.authenticate(new Request(basicRealm + "redirect"), {required: true})), /failed to fetch/i);
+        return;
+    }
+
+    if (scenario === "credentials") {
+        const password = "browser credentials vault";
+        const basicRealm = "https://basic.example.test/reports/";
+        const ownedBearerRealm = "https://bearer.example.test/";
+        const basic = {realm: basicRealm, authenticationType: "httpBasic", options: {}};
+        const ownedBearer = {realm: ownedBearerRealm, authenticationType: "httpBearer"};
+        if (!sessionStorage.getItem("identity-credentials")) {
+            // Provision both owned credentials and one independently named reference using the real encrypted vault.
+            await secrets.initialize({password});
+            await secrets.set("shared", "shared-token");
+            await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", options: {secret: "shared"}});
+            await principal.addIdentity(basic, {username: "Zoe\u0308", password: "pass:乡"});
+            await principal.addIdentity(ownedBearer, {token: "owned-browser-token"});
+            const definitions = JSON.stringify(await preferences.list("x-identity:"));
+            check(!/Zoe|pass:|owned-browser-token|shared-token/.test(definitions), "Preferences contained credential material");
+            sessionStorage.setItem("identity-credentials", "created");
+            location.reload();
+            await new Promise(() => {});
+        }
+
+        // Discovery and restoration work while the vault is locked. Authenticating requires vault access.
+        await secrets.ready();
+        const descriptions = await principal.listProviders();
+        check(descriptions.map(item => item.id).join() === "httpBasic,httpBearer,httpSignature", "Discovery returned unexpected provider IDs");
+        await principal.ready();
+        check(principal.identities.length === 3 && secrets.status === "locked", "Discovery or restoration changed the vault state");
+        for (const [url, authenticationType] of [[basicRealm, "httpBasic"], [ownedBearerRealm, "httpBearer"]]) {
+            const definition = await preferences.get("x-identity:" + url);
+            check(definition.authenticationType === authenticationType && definition.config.secret.startsWith(`x-identity:credentials:${authenticationType}:`),
+                "Owned vault entry did not use its provider namespace");
+        }
+        await rejects(() => principal.authenticate(new Request(basicRealm)), /locked|unlock/i);
+        await secrets.unlock({password});
+        const prepared = await principal.authenticate(new Request(basicRealm, {credentials: "include", redirect: "follow", method: "POST",
+            body: "payload", headers: {"Content-Digest": "sha-256=:AAAA:"}}));
+        const bytes = Uint8Array.from(atob(prepared.headers.get("authorization").slice(6)), character => character.charCodeAt(0));
+        check(new TextDecoder().decode(bytes) === "Zoë:pass:乡", "Basic credentials did not restore as NFC UTF-8 bytes");
+        check(prepared.redirect === "error" && prepared.credentials === "omit" && await prepared.text() === "payload", "Basic changed Fetch policy or body");
+        check(prepared.headers.get("Content-Digest") === "sha-256=:AAAA:", "Basic discarded an independent content digest");
+        await rejects(() => principal.getIdentity(basicRealm).authenticate(new Request("https://basic.example.test/reports-other")), /outside/);
+        check((await principal.authenticate(new Request(ownedBearerRealm))).headers.get("authorization") === "Bearer owned-browser-token",
+            "Provider-owned token did not survive reload");
+
+        // A failed definition write rolls back its new vault entry, and interrupted cleanup retains the owned reference for retry.
+        const before = (await secrets.list()).length;
+        const set = preferences.set;
+        preferences.set = async () => { throw new Error("definition write failure"); };
+        await rejects(() => principal.addIdentity({...basic, realm: "https://failed.example.test/"}, {username: "user", password: ""}),
+            /definition write failure/);
+        preferences.set = set;
+        check((await secrets.list()).length === before, "Failed registration retained a new vault entry");
+        const {config: basicConfig} = await preferences.get("x-identity:" + basicRealm);
+        const {config: ownedConfig} = await preferences.get("x-identity:" + ownedBearerRealm);
+        secrets.lock();
+        await rejects(() => principal.removeIdentity(basicRealm), /cleanup could not be completed/);
+        check((await preferences.get("x-identity:" + basicRealm)).removing && await secrets.has(basicConfig.secret), "Interrupted removal lost its reference");
+        await rejects(() => principal.authenticate(new Request(basicRealm)), /unavailable/);
+        await secrets.unlock({password});
+        await principal.ready();
+        check(!await secrets.has(basicConfig.secret) && principal.getIdentity(basicRealm) === null, "Pending Basic cleanup did not recover");
+        await principal.removeIdentity(ownedBearerRealm);
+        await principal.removeIdentity(bearerRealm);
+        check(!await secrets.has(ownedConfig.secret) && await secrets.get("shared") === "shared-token", "Cleanup crossed credential ownership boundaries");
         return;
     }
 
@@ -87,7 +166,7 @@ async function verifyIdentityStorage() {
         if (!beforeReload) {
             await secrets.initialize({password: "browser integration password"});
             await secrets.set("api", "stored-token");
-            await principal.addIdentity({realm: bearerRealm, authenticationType: "bearer", secret: "api"});
+            await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", secret: "api"});
             const identity = await principal.addIdentity(publicOptions);
             const other = await principal.addIdentity({...publicOptions, realm: secondRealm});
             check(identity.fingerprint !== other.fingerprint, "Different realms shared a key");
@@ -100,6 +179,8 @@ async function verifyIdentityStorage() {
             }
             const definitions = JSON.stringify(await preferences.list("x-identity:"));
             check(!/stored-token|privateKey|publicKey":\s*\{/.test(definitions), "Preferences contained credential material");
+            const definition = await preferences.get("x-identity:" + realm);
+            sessionStorage.setItem("identity-signature-config", JSON.stringify(definition.config));
             sessionStorage.setItem("identity-fingerprint", identity.fingerprint);
             location.reload();
             await new Promise(() => {});
@@ -117,6 +198,10 @@ async function verifyIdentityStorage() {
         const prepared = await principal.authenticate(request, {required: true});
         const identity = principal.getIdentity(realm);
         check(identity.fingerprint === beforeReload && identity.claims[0].value === "reader", "Key or claims changed after reload");
+        const definition = await preferences.get("x-identity:" + realm);
+        check(identity.constructor.name === "HttpSignatureIdentity" && definition.authenticationType === "httpSignature",
+            "The HTTP Message Signature provider did not restore");
+        check(JSON.stringify(definition.config) === sessionStorage.getItem("identity-signature-config"), "Reload changed the key reference");
         check(principal.identities.length === 3 && prepared.redirect === "error" && prepared.credentials === "omit", "Restoration or request policy failed");
         check(prepared.referrerPolicy === "no-referrer" && prepared.headers.get("content-type") === request.headers.get("content-type"), "Request options changed");
         const bytes = await prepared.arrayBuffer();
@@ -145,6 +230,7 @@ async function verifyIdentityStorage() {
         await rejects(() => identity.authenticate(new Request("https://storage.example.test/files-other")), /outside/);
         await rejects(() => identity.authenticate(new Request(realm, {mode: "no-cors"})), /no-cors/);
         await rejects(() => identity.authenticate(new Request(realm, {headers: {"Signature-Input": "external"}})), /already has/);
+        await rejects(() => identity.authenticate(new Request(realm, {headers: {"Content-Digest": "sha-256=:AAAA:"}})), /already has/);
 
         // The vault controls unlocking and token ownership after reload.
         await rejects(() => principal.authenticate(new Request(bearerRealm)), /locked|unlock/i);
@@ -157,17 +243,27 @@ async function verifyIdentityStorage() {
         await principal.removeIdentity(secondRealm);
         check((await keys()).length === 1, "Owned key pair was not deleted");
 
-        // An external deletion invalidates both reload and a live Identity reference. It never rotates the key.
+        // Missing keys reserve their exact realms while both a broader and an unrelated bearer Identity keep working.
+        const broad = new URL(realm).origin + "/";
+        await principal.addIdentity({realm: broad, authenticationType: "httpBearer", secret: "api"});
+        await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", secret: "api"});
         await principal.addIdentity({...publicOptions, realm: secondRealm});
         await keyStore("readwrite", store => store.clear());
         await rejects(() => identity.authenticate(new Request(realm)), /missing or damaged/);
-        await rejects(() => create().authenticate(new Request("https://unrelated.example.test/")), /missing or damaged/);
-        check((await keys()).length === 0, "A replacement key was silently generated");
         const recovery = create();
+        await recovery.ready();
+        for (const url of [bearerRealm, broad + "healthy"]) {
+            check((await recovery.authenticate(new Request(url))).headers.get("authorization") === "Bearer new-token", "A healthy realm could not authenticate");
+        }
+        check(recovery.getIdentity(realm).realm === realm && recovery.identities.length === 4, "Missing key did not reserve its realm");
+        await rejects(() => recovery.authenticate(new Request(realm + "report")), /unavailable/);
+        await rejects(() => recovery.authenticate(new Request(secondRealm), {required: true}), /unavailable/);
+        check((await keys()).length === 0, "A replacement key was silently generated");
         check(await recovery.removeIdentity(realm), "Could not remove a definition after its key was lost");
-        await rejects(() => recovery.ready(), /missing or damaged/);
+        await recovery.ready();
+        await rejects(() => recovery.getIdentity(secondRealm).authenticate(new Request(secondRealm)), /unavailable/);
         check(await recovery.removeIdentity(secondRealm), "Could not remove a second damaged definition");
-        check(recovery.identities.length === 0, "Recovery did not leave an empty registry");
+        check(recovery.identities.length === 2, "Credential recovery changed unrelated registrations");
         return;
     }
 
@@ -189,10 +285,12 @@ async function verifyIdentityStorage() {
     const identity = await principal.addIdentity(publicOptions);
     const remove = preferences.delete;
     preferences.delete = async () => { throw new Error("definition delete failure"); };
-    await rejects(() => principal.removeIdentity(realm), /definition delete failure/);
+    await rejects(() => principal.removeIdentity(realm), /cleanup could not be completed/);
     check((await keys()).length === 0, "Credential cleanup did not commit");
     await rejects(() => identity.authenticate(new Request(realm)), /missing or damaged/);
-    await rejects(() => create().authenticate(new Request(realm)), /definition delete failure/);
+    await rejects(() => create().authenticate(new Request(realm)), /unavailable/);
+    const marked = await preferences.get("x-identity:" + realm);
+    check(marked.authenticationType === "httpSignature" && marked.removing, "The pending removal lost its provider ID");
     preferences.delete = remove;
     const recovered = create();
     await recovered.ready();
@@ -202,25 +300,35 @@ async function verifyIdentityStorage() {
 test("x-identity persists native browser credentials across reload and recovers failed persistence", chromiumOnly,
     () => runInChromium(verifyIdentityStorage, ["scenario=persistence", "scenario=failures"], {realTime: true}));
 
-test("native Fetch sends the signed bytes, original target, and no ambient credentials or redirects", chromiumOnly, async () => {
-    let publicKey, verified = 0, redirected = 0, followed = 0;
+test("Basic and owned bearer credentials survive browser reload and recover interrupted vault cleanup", chromiumOnly,
+    () => runInChromium(verifyIdentityStorage, ["scenario=credentials"], {realTime: true}));
+
+test("native Fetch sends HTTP Basic and signed requests without ambient credentials or redirects", chromiumOnly, async () => {
+    let publicKey, verified = 0, basicRequests = 0, redirected = 0, followed = 0;
     await runInChromium(verifyIdentityStorage, ["scenario=wire"], {
         realTime: true,
         async handleRequest(request, response) {
-            if (!request.url.startsWith("/app/identity-")) return false;
+            if (!request.url.startsWith("/app/identity-") && !request.url.startsWith("/app/basic/")) return false;
             try {
-                // Verify the actual HTTP request without importing the runtime signing implementation.
+                // Verify the credentials and signature using the actual HTTP request.
                 const chunks = [];
                 for await (const chunk of request) chunks.push(chunk);
                 const content = Buffer.concat(chunks);
                 if (request.url === "/app/identity-key") {
                     publicKey = createPublicKey({key: JSON.parse(content), format: "jwk"});
-                } else if (request.url === "/app/identity-redirect") {
+                } else if (request.url === "/app/identity-redirect" || request.url === "/app/basic/redirect") {
                     redirected++;
                     response.writeHead(307, {Location: "/app/identity-followed"}).end();
                     return true;
                 } else if (request.url === "/app/identity-followed") {
                     followed++;
+                } else if (request.url === "/app/basic/submit") {
+                    assert.equal(request.method, "POST");
+                    assert.equal(request.headers.authorization, "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
+                    assert.equal(request.headers.cookie, undefined);
+                    assert.equal(request.headers["content-digest"], "sha-256=:AAAA:");
+                    assert.equal(content.toString(), "payload");
+                    basicRequests++;
                 } else {
                     const {method, headers} = request;
                     const target = `http://${headers.host}${request.url}`;
@@ -245,5 +353,5 @@ test("native Fetch sends the signed bytes, original target, and no ambient crede
             return true;
         }
     });
-    assert.deepEqual({verified, redirected, followed}, {verified: 2, redirected: 1, followed: 0});
+    assert.deepEqual({verified, basicRequests, redirected, followed}, {verified: 2, basicRequests: 1, redirected: 2, followed: 0});
 });
