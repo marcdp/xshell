@@ -2,11 +2,18 @@
     "profiles": {
         "DProjects.XShell x-demo": {
             "commandName": "Project",
-            "commandLineArgs": "server --config ../../../../../config/server.demo.jsonc"
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "server --config ../../config/server.demo.jsonc"
+        },
+        "DProjects.XShell x-demo Production": {
+            "commandName": "Project",
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "server --config ../../config/server.demo-prod.json"
         },
         "DProjects.XShell pack": {
             "commandName": "Project",
-            "commandLineArgs": "pack ./Resources/DProjects.XShell ./obj/module-repository"
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "pack ./Resources/DProjects.XShell ../../dist"
         }
     }
 }

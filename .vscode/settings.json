@@ -9,7 +9,7 @@
         "**/obj": true,
         ".vs": true,
         ".tmp": true,
-        "dist": true,
+        "temp": true,
         "**/__pycache__": true,
         "artifacts": true
     }

@@ -58,6 +58,20 @@ Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `
 See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
 for configuration fields, defaults, and migration from earlier server commands.
 
+## Pack and run the production Cookbook
+
+From the `xshell` repository root:
+
+```bash
+dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist
+dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo-prod.json
+```
+
+Open the URL reported by ASP.NET. The [production configuration](config/server.demo-prod.json) serves the packed repository at
+`/_resources/DProjects.XShell` and starts the Cookbook in Production. Pack writes directly to the Git-ignored `dist/` directory and preserves existing
+package generations. From `src/DProjects.XShell`, you can also run the `DProjects.XShell pack` and `DProjects.XShell x-demo Production` launch profiles
+with `dotnet run --launch-profile "<profile name>"`.
+
 ## Build and test
 
 Restore and build the solution:

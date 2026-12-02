@@ -1,0 +1,38 @@
+{
+    "server": {
+        "environment": "Production"
+    },
+    "middlewares": [
+        {
+            "path": "/_resources/DProjects.XShell",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "options": {
+                "directory": "../dist"
+            }
+        },
+        {
+            "path": "/api/temp",
+            "handler": "DProjects.XShell.Middlewares.TempMiddleware",
+            "options": {
+                "directory": "../obj/demo-prod-temp"
+            }
+        },
+        {
+            "path": "/api/filesystems/documents",
+            "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+            "options": {
+                "filesystemUrl": "mem:",
+                "mode": "readWrite",
+                "allowAnonymous": true
+            }
+        },
+        {
+            "path": "/",
+            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "options": {
+                "module": "module:x-demo:0.9.0",
+                "sources": ["/_resources/DProjects.XShell/index.json"]
+            }
+        }
+    ]
+}

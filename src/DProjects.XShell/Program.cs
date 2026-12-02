@@ -11,7 +11,7 @@ namespace DProjects.XShell {
         public static async Task<int> Main(string[] args) {
              
             // Leave server arguments to the command parser instead of importing them into host settings.
-            var builder = Host.CreateApplicationBuilder(args.FirstOrDefault() == "server" ? [] : args);
+            var builder = Host.CreateApplicationBuilder();
 
             // commands manager
             builder.Services.AddCommandsManager(cfg => {

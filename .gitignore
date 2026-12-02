@@ -5,6 +5,7 @@
 
 # production
 /dist
+/.dist.pack.lock
 
 *.swp
 *.*~
