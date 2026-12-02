@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import datasetDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dataset.js";
 import LoaderDatasetUrl from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/dataset-url.js";
-import validateDataset from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/validation/dataset.js";
+import datasetSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/dataset.schema.json" with { type: "json" };
 
 function deferred() {
     let resolve;
@@ -119,20 +119,19 @@ test("x-dataset direct values invalidate pending source results", async () => {
     assert.deepEqual(component.state.tables[0].rows, datasetB.tables[0].rows);
 });
 
-test("DataSet validation rejects invalid roots through the normal validation error", async t => {
-    t.mock.method(console, "error", () => {});
-    for (const value of [null, "dataset", 42, true, [], {}, { tables: "invalid" }]) {
-        await assert.rejects(validateDataset("test.json", value), /Invalid dataset: test\.json/);
-    }
-    await assert.doesNotReject(validateDataset("valid.json", datasetA));
-});
-
 test("dataset-url returns valid DataSets and rejects invalid parsed values", async t => {
     t.mock.method(console, "error", () => {});
     const loader = new LoaderDatasetUrl();
-    t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => datasetA }));
-    assert.equal(await loader.load("valid.json"), datasetA);
+    const context = { services: { loader: { async load(resource) {
+        assert.equal(resource, "schema:dataset");
+        return datasetSchema;
+    } } } };
+    let dataset = datasetA;
+    t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => dataset }));
+    assert.equal(await loader.load("valid.json", context), datasetA);
 
-    globalThis.fetch.mock.mockImplementation(async () => ({ ok: true, json: async () => null }));
-    await assert.rejects(loader.load("invalid.json"), /Invalid dataset: invalid\.json/);
+    for (const value of [null, "dataset", 42, true, [], {}, { tables: "invalid" }]) {
+        dataset = value;
+        await assert.rejects(loader.load("invalid.json", context), /Invalid dataset: invalid\.json/);
+    }
 });

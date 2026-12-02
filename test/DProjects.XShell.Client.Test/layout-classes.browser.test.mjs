@@ -42,7 +42,6 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                     for (const common of sizes) cases[name].push(name + "-size-" + size + " size-" + common);
                 }
             }
-            cases.main.push("main-layout-fill toggled");
             writeFileSync(file, `<!doctype html><meta charset="utf-8"><body data-result="pending"><script>
                 try {
                     const layouts = ${JSON.stringify(layouts)};
@@ -66,14 +65,16 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                             const body = root.querySelector(name === "dialog" ? "dialog" : ".body");
                             const initialClass = body.className;
                             const panel = root.querySelector(".panel");
+                            const panelClass = panel?.className;
                             const main = root.querySelector("main");
                             const container = root.querySelector(".container");
                             const snapshots = results[viewport][name] = {};
                             for (const classes of cases[name]) {
-                                body.className = [initialClass, classes].filter(Boolean).join(" ");
+                                body.className = [initialClass, panel ? "" : classes].filter(Boolean).join(" ");
+                                if (panel) panel.className = [panelClass, classes].filter(Boolean).join(" ");
                                 const bodyStyle = style(body);
                                 if (main) {
-                                    snapshots[classes] = [style(main.firstElementChild).maxWidth, style(main).position, style(main).left];
+                                    snapshots[classes] = [style(main.firstElementChild).maxWidth, style(main).position, style(main).overflowY];
                                 } else if (panel) {
                                     const panelStyle = style(panel);
                                     snapshots[classes] = [panelStyle.width, panelStyle.borderTopLeftRadius, panelStyle.overflow,
@@ -126,14 +127,14 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                         }
                     }
 
-                    // Check fill behavior, including the Main drawer offset and Stack scrollbar.
+                // Check the Main scrolling surface and Stack scrollbar.
                     const fill = snapshots["layout-fill"];
                     assert.deepEqual(snapshots[name + "-layout-fill"], fill, `${label}, fill alias`);
                     if (name === "main" && desktop) {
-                        assert.deepEqual(fill, ["none", "absolute", "304px"], "open drawer fill");
-                        assert.deepEqual(snapshots["main-layout-fill toggled"], ["none", "absolute", "0px"], "closed drawer fill");
+                        assert.deepEqual(fill, ["none", "relative", "auto"], "Main fill scrolling");
                     } else if (name === "stack") {
-                        assert.deepEqual(fill.slice(2), ["hidden", "none", "absolute"], `${label}, panel overflow and body fill`);
+                        if (desktop) assert.deepEqual(fill.slice(2), ["hidden", "none", "absolute"], `${label}, panel overflow and body fill`);
+                        if (!desktop) assert.deepEqual(fill, baseline, "Mobile Stack fill");
                         assert.equal(baseline[0], desktop ? "876px" : "700px", `${label}, default panel width`);
                     } else if (name === "dialog" && desktop) {
                         assert.deepEqual(fill.slice(3), ["flex", "flex"], "container and body fill");

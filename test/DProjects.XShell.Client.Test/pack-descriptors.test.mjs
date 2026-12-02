@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,8 +49,8 @@ function successfulPack(source, output) {
     const paths = result.stdout.trim().split(/\r?\n/);
     for (const path of paths) {
         assert.equal(basename(path), "manifest.json");
-        assert.equal(dirname(dirname(dirname(path))), output);
         assert.equal(existsSync(path), true);
+        assert.equal(realpathSync.native(dirname(dirname(dirname(path)))), realpathSync.native(output));
     }
     return paths;
 }

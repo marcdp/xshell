@@ -1,20 +1,51 @@
 # List View Selection
 
-`x-listview` manages direct `x-listview-item` children of its `x-listview-body`. Each item's `selected` property is the selection state. The list keeps a separate active item and Shift-selection anchor. Hidden items are skipped.
+`x-listview` manages direct `x-listview-item` children of its `x-listview-body`. Each item's `selected` property holds its selection state.
+Changing between list, details, icons, and tiles views preserves the selection.
 
 An item can use `value` for its generic application-defined identity and `path` for an optional path/location identity. The properties are independent:
 an item may set either, both, or neither, and XShell does not copy one to the other. Use `x-prop:value` for numbers, objects, and other arbitrary
 JavaScript values so the binding preserves the original value and type; a plain `value` attribute uses normal attribute semantics.
 
-With `multiple`, a click selects one item, Ctrl/Cmd+click toggles an item, Shift+click selects a range, and Ctrl/Cmd+Shift+click adds a range. Ctrl/Cmd+A selects all visible items. Arrow keys, Home, and End move the active selection; Shift extends the range. Space toggles the active item, Escape clears selection, and Enter or double-click activates an item. Right-click keeps the selection when the item is already selected and selects it alone otherwise.
+A plain click selects one item. With `multiple` enabled, **Ctrl+click** toggles the clicked item and **Shift+click** adds the range from the pointer
+selection anchor to the clicked item. Without an anchor, Shift+click adds just the clicked item. Ctrl takes precedence when both keys are held.
+Right-click preserves the selection if the clicked item is already selected. Right-clicking an unselected item selects it alone.
 
-`select(path)` selects one path, `selectPaths(paths)` selects several paths in multiple mode, and `clear()` removes the selection. The bubbling,
-composed `select` event includes `value` for the event item, `values` for the selected items in displayed order, and the existing `path` and `paths`
-identities. It also includes `item`, `index`, `selected`, `selectedItems` in displayed order, and `sourceEvent` for user input. The `activate` event likewise
-exposes the activated item's `value` and the `values` corresponding to its existing `paths` collection. Changing between list, details, icons, and tiles
-views keeps the selection.
+## Keyboard shortcuts
 
-`x-filesystem-list` enables multiple selection and exposes `selectPaths(paths)`, `getSelectedPaths()`, and `getSelectedEntries()`. Its `select` event includes the active `path` and `entry`, all selected `paths` and `entries`, and `sourceEvent`. Refresh keeps paths that still exist in the current directory; navigation clears the previous directory's selection. The parent `x-filesystem` explorer deletes multiple selected entries with one confirmation while keeping open, rename, and properties as single-target actions.
+When focus enters a list with no selection, the list attempts to select and focus its first item.
+
+| Key | Action |
+| --- | --- |
+| `ArrowUp` / `ArrowDown` | Select the item before the first selected item or after the last selected item, respectively. |
+| `PageUp` / `PageDown` | Move up from the first selected item or down from the last selected item by up to ten items. |
+| `Shift` with an arrow or page key above | Keep the current selection and add the destination item. A page jump adds just its destination. |
+| `Enter` without `Alt` | Activate the first selected item in list order. |
+
+## Hidden items
+
+The `hidden` attribute hides an item visually. While the item remains in the list body, it still participates in selection, keyboard navigation,
+indexing, and category grouping. It can remain selected and appear in event details. With `auto-scroll` enabled, a growing list can target a hidden
+last item. To exclude an item from these operations, leave it out of the rendered list.
+
+## Selection methods and events
+
+`select(path)` sets the selection to items whose `path` exactly matches the argument. `clear()` clears the selection. These methods update the items
+directly. User interactions emit a bubbling `select` event whose `value` and `path` identify the item involved and whose `values` and `paths` describe
+the resulting selection. For example, on a Ctrl+click that deselects an item, the singular fields identify that item while the arrays reflect the
+remaining selection.
+
+A double-click emits a bubbling `activate` event with the clicked item as its only entry in `values` and `paths`. `Enter` on a selected item with an
+`href` invokes its link. For an item without an `href`, `Enter` emits `activate` with the first selected item in `value` and `path`, and the current
+selection in `values` and `paths`. The separate `contextmenuitem` event carries `item`, `path`, `index`, and the pointer coordinates `x` and `y`.
+
+## Filesystem list
+
+`x-filesystem-list` enables multiple selection. Its `select` event carries `path` and `entry`, and its `activate` event also carries `paths` and
+`entries`. `refresh({ selectedPath })` clears the list selection and selects the requested path if it exists. The `selectedPath` option is optional.
+
+In the filesystem explorer, `Alt+Enter` opens properties, `F2` renames the selected entry, and `Backspace` goes to the parent directory. `Delete`
+passes the selected paths to the explorer, which asks for one confirmation before deleting them.
 
 ## Pagination
 

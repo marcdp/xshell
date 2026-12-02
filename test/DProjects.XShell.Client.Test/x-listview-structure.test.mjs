@@ -8,8 +8,8 @@ const structureFiles = [
     "x-demo/pages/01-components/05-listviews.js",
     "xshell-diagnostics/pages/runtime/bus.js",
     "xshell-diagnostics/pages/ui/components.js",
-    "xshell-diagnostics/pages/apis/commands.js",
-    "xshell-diagnostics/pages/apis/contracts.js",
+    "xshell-diagnostics/pages/services/commands.js",
+    "xshell-diagnostics/pages/services/contracts.js",
     "xshell-diagnostics/pages/ui/icons.js",
     "xshell-diagnostics/pages/resources/loader.js",
     "xshell-diagnostics/pages/application/modules.js",
@@ -18,7 +18,7 @@ const structureFiles = [
     "xshell-diagnostics/pages/resources/resolver.js",
     "xshell-diagnostics/pages/resources/schemas.js",
     "xshell-diagnostics/pages/browser/service-worker.js",
-    "xshell-diagnostics/pages/apis/services.js"
+    "xshell-diagnostics/pages/services/services.js"
 ];
 
 function readSource(path) {
@@ -53,8 +53,8 @@ test("details listviews preserve expected column counts and interactive headers"
     const expectedColumns = new Map([
         ["xshell-diagnostics/pages/runtime/bus.js", [4]],
         ["xshell-diagnostics/pages/ui/components.js", [9]],
-        ["xshell-diagnostics/pages/apis/commands.js", [8]],
-        ["xshell-diagnostics/pages/apis/contracts.js", [9]],
+        ["xshell-diagnostics/pages/services/commands.js", [8]],
+        ["xshell-diagnostics/pages/services/contracts.js", [9]],
         ["xshell-diagnostics/pages/ui/icons.js", [6]],
         ["xshell-diagnostics/pages/resources/loader.js", [7]],
         ["xshell-diagnostics/pages/application/modules.js", [10]],
@@ -63,7 +63,7 @@ test("details listviews preserve expected column counts and interactive headers"
         ["xshell-diagnostics/pages/resources/resolver.js", [5]],
         ["xshell-diagnostics/pages/resources/schemas.js", [7]],
         ["xshell-diagnostics/pages/browser/service-worker.js", [5]],
-        ["xshell-diagnostics/pages/apis/services.js", [12]]
+        ["xshell-diagnostics/pages/services/services.js", [12]]
     ]);
 
     for (const [path, counts] of expectedColumns) {

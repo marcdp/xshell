@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import layoutDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/layouts/x-layout-main.js";
+import appMenuDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-app-menu.js";
 import tasksPageDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/tasks.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
@@ -29,32 +29,32 @@ test("Tasks Page projects and counts only background Tasks", () => {
     assert.equal(invalidations, 1);
 });
 
-test("main layout badge counts only pending and running background Tasks", () => {
+test("application menu badge counts only pending and running background Tasks", () => {
     const allTasks = [
         { background: false, status: "pending" },
         { background: false, status: "running" },
         { background: true, status: "finished" }
     ];
-    const state = { runningTasks: 0 };
+    const state = { tasksRunning: 0 };
     let expansions = 0;
-    const controller = layoutDefinition.controller({
+    const controller = appMenuDefinition.controller({
         state,
         tasks: { list: () => allTasks },
         host: { shadowRoot: { querySelector: () => ({ expand() { expansions++; } }) } }
     });
 
     controller.refreshTasks();
-    assert.equal(state.runningTasks, 0);
+    assert.equal(state.tasksRunning, 0);
     assert.equal(expansions, 0);
 
     allTasks.push({ background: true, status: "pending" });
     controller.refreshTasks();
-    assert.equal(state.runningTasks, 1);
+    assert.equal(state.tasksRunning, 1);
     assert.equal(expansions, 1);
 
     allTasks.push({ background: true, status: "running" });
     controller.refreshTasks();
-    assert.equal(state.runningTasks, 2);
+    assert.equal(state.tasksRunning, 2);
     assert.equal(expansions, 1);
 });
 

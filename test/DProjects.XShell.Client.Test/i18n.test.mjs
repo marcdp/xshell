@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import I18n from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/i18n.js";
+import I18n from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/i18n.js";
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 
-const validator = new Validator(ConfigSchema, "2020-12");
+const validator = new Validator(I18n.optionsSchema, "2020-12");
 
 function i18nConfiguration(overrides = {}) {
     return {
@@ -17,40 +17,11 @@ function i18nConfiguration(overrides = {}) {
     };
 }
 
-function configuration(i18n) {
-    return {
-        app: {
-            id: "test",
-            label: "Test",
-            version: "1.0.0",
-            copyright: "",
-            icon: "",
-            basePath: "/",
-            baseUrl: "https://example.test/",
-            params: {}
-        },
-        modules: {},
-        xshell: {
-            version: "1.0.0",
-            environment: "test",
-            assets: { basePath: "/_assets", path: "/_assets/xshell", url: "https://example.test/xshell/" },
-            areas: { default: null, definitions: {} },
-            services: { navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } } },
-            resolver: {},
-            ui: { layout: {}, component: {} },
-            i18n,
-            configUrl: "https://example.test/xshell/manifest.json",
-            serviceWorker: { mappings: [] },
-            files: []
-        }
-    };
-}
-
 function validate(i18n) {
-    return validator.validate(configuration(i18n));
+    return validator.validate(i18n);
 }
 
-test("i18n schema accepts the effective configuration", () => {
+test("i18n schema accepts the service options", () => {
     const result = validate(i18nConfiguration());
 
     assert.equal(result.valid, true, JSON.stringify(result.errors));
@@ -74,18 +45,15 @@ test("i18n schema rejects non-string translations", () => {
     assert.equal(result.valid, false);
 });
 
-test("init uses the supplied effective configuration", async () => {
+test("construction uses the supplied effective configuration", async () => {
     const config = i18nConfiguration({ lang: "es", strings: { es: { Save: "Guardar" } } });
-    const i18n = new I18n();
-
-    await i18n.init(config);
+    const i18n = new I18n({}, config);
 
     assert.equal(i18n.config, config);
 });
 
 test("translate uses the active language dictionary and falls back to the source label", async () => {
-    const i18n = new I18n();
-    await i18n.init(i18nConfiguration({ lang: "es", strings: { es: { Save: "Guardar", Empty: "" } } }));
+    const i18n = new I18n({}, i18nConfiguration({ lang: "es", strings: { es: { Save: "Guardar", Empty: "" } } }));
 
     assert.equal(i18n.translate("Save"), "Guardar");
     assert.equal(i18n.translate("Empty"), "");
@@ -93,8 +61,7 @@ test("translate uses the active language dictionary and falls back to the source
 });
 
 test("translate falls back when the active language has no dictionary", async () => {
-    const i18n = new I18n();
-    await i18n.init(i18nConfiguration({ lang: "fr", strings: { es: { Save: "Guardar" } } }));
+    const i18n = new I18n({}, i18nConfiguration({ lang: "fr", strings: { es: { Save: "Guardar" } } }));
 
     assert.equal(i18n.translate("Save"), "Save");
 });

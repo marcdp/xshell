@@ -49,6 +49,7 @@ class FakeNode {
 }
 
 class FakeElement extends FakeNode {
+    style = { setProperty() {} };
     constructor() {
         super();
         this._attributes = new Map();

@@ -469,6 +469,7 @@ test("Navigation keeps canonical asset destinations Area-aware through public UR
 test("x-page resolves embed resources and supplies stack classes before connecting the layout", async t => {
     // Supply the DOM operations used by x-page and forward src changes through its attribute callback.
     globalThis.HTMLElement = class extends EventTarget {
+        style = { setProperty() {} };
         attributes = new Map();
         attachShadow() {
             this.shadowRoot = { appendChild(node) {

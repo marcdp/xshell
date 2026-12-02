@@ -25,7 +25,7 @@ export default {
 
             <x-datafield label="Vault" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
-                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser before managing secrets and passkeys.">
+                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser before managing secrets, credentials and passkeys.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
                     </x-empty>                    
                 </p>

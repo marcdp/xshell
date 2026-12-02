@@ -22,7 +22,7 @@ export default {
                 name: "basic",
                 description: "Display a sticky toolbar and resizable sidebar.",
                 template: `
-                    <x-layout>
+                    <x-sidebar>
                         <x-toolbar slot="top">
                             <x-button label="Save"></x-button>
                             <x-button label="Cancel"></x-button>
@@ -35,7 +35,7 @@ export default {
                         <div>
                             <p>Main content</p>
                         </div>
-                    </x-layout>
+                    </x-sidebar>
                 `
             }
         ]

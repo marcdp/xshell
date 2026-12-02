@@ -28,9 +28,6 @@ class TestMutationObserver {
         this.options = options;
     }
 
-    disconnect() {
-        this.disconnected = true;
-    }
 }
 
 globalThis.CustomEvent ??= TestCustomEvent;
@@ -63,6 +60,7 @@ function createItem(label, attributes = {}) {
     item.events = [];
     item.dispatchEvent = event => { item.events.push(event); return true; };
     item.closest = selector => selector === "x-listview-item" ? item : null;
+    item.focus = () => { item.focused = true; };
     item.scrollIntoView = options => { item.scrolled = options; };
     item.activate = () => { item.activated = true; };
     item.shadowRoot = {
@@ -92,14 +90,6 @@ function createListView(options = {}) {
             querySelector(selector) { return selector === '[ref="items"]' ? collection : null; }
         },
         addEventListener(name, listener) { listeners.set(name, listener); },
-        removeEventListener(name, listener) {
-            if (listeners.get(name) === listener) listeners.delete(name);
-        },
-        querySelector(selector) {
-            if (selector === ":scope > x-listview-head") return head;
-            if (selector === ":scope > x-listview-body") return body;
-            return null;
-        },
         querySelectorAll(selector) {
             if (selector === ":scope > x-listview-head > x-listview-column") return columns;
             if (selector === ":scope > x-listview-body > x-listview-item") return items;
@@ -116,8 +106,9 @@ function createListView(options = {}) {
         availableViews: []
     };
     const events = {on() {}};
-    const controller = listViewDefinition.controller({state, events, host});
-    return {body, collection, columns, controller, head, host, items, listeners, state, styles};
+    const timer = {setTimeout(callback) { callback(); }};
+    const controller = listViewDefinition.controller({state, events, host, timer});
+    return {controller, host, listeners, state, styles};
 }
 
 function pointerEvent(path) {
@@ -153,14 +144,13 @@ test("x-listview renders the selector only for two or more normalized views", ()
 test("changing views preserves item selection and propagates presentation state", () => {
     const selected = createItem("Selected", {selected:true});
     const other = createItem("Other");
-    const {body, controller, head, state} = createListView({items:[selected, other], view:"list", views:"list,details"});
+    const {controller, state, styles} = createListView({items:[selected, other], view:"list", views:"list,details"});
     controller.refreshViews();
     state.view = "details";
     controller.refreshView();
     assert.equal(selected.selected, true);
-    assert.equal(head.getAttribute("data-view"), "details");
-    assert.equal(body.getAttribute("data-view"), "details");
-    assert.equal(selected.getAttribute("data-view"), "details");
+    assert.equal(styles.get("--x-listview-view"), "'details'");
+    assert.match(itemDefinition.style, /@container style\(--x-listview-view: 'details'\)/);
 });
 
 test("details grid tracks use declarative widths and the default track", () => {
@@ -176,7 +166,7 @@ test("details grid tracks use declarative widths and the default track", () => {
 test("column headers accept arbitrary default-slot content with a label fallback", () => {
     assert.match(columnDefinition.template, /<slot>[\s\S]*state\.label[\s\S]*<\/slot>/);
     assert.match(columnDefinition.style, /::slotted\(\*\)/);
-    assert.match(columnDefinition.style, /\.content > span \{flex:1/);
+    assert.match(columnDefinition.style, /\.content span \{padding-left:/);
 });
 
 test("x-listview-item exposes an attribute-enabled, state-backed generic value", () => {
@@ -239,60 +229,53 @@ test("double-click and Enter activation expose value collections with unchanged 
     assert.deepEqual(enterDetail.paths, ["/first", "/second"]);
 });
 
-test("single selection replaces the previous item and emits useful detail", () => {
-    const first = createItem("First", {selected:true});
-    const second = createItem("Second");
-    const {controller} = createListView({items:[first, second]});
-    controller.selectItem(second);
+test("single pointer selection replaces the previous item and emits useful detail", async () => {
+    const first = createItem("First", {selected:true, path:"/first"});
+    const second = createItem("Second", {path:"/second", value:2});
+    const {controller, host} = createListView({items:[first, second]});
+    await controller.click({event:pointerEvent([second, host])});
     assert.equal(first.selected, false);
     assert.equal(second.selected, true);
     assert.equal(second.events.at(-1).type, "select");
-    assert.equal(second.events.at(-1).detail.index, 1);
-    assert.deepEqual(second.events.at(-1).detail.selectedItems, [second]);
+    assert.deepEqual(second.events.at(-1).detail, {path:"/second", paths:["/second"], value:2, values:[2]});
 });
 
-test("multiple selection toggles items independently", () => {
-    const first = createItem("First");
-    const second = createItem("Second");
-    const {controller} = createListView({items:[first, second], multiple:true});
-    controller.selectItem(first, {toggle:true});
-    controller.selectItem(second, {toggle:true});
-    assert.equal(first.selected, true);
-    assert.equal(second.selected, true);
-    controller.selectItem(first, {toggle:true});
-    assert.equal(first.selected, false);
-    assert.equal(second.selected, true);
+test("Ctrl toggles individual items and Shift selects a range", async () => {
+    const items = [createItem("First"), createItem("Second"), createItem("Third")];
+    const {controller, host} = createListView({items, multiple:true});
+    const click = (item, modifiers) => controller.click({event:{...pointerEvent([item, host]), ...modifiers}});
+    await click(items[0], {ctrlKey:true});
+    await click(items[1], {ctrlKey:true});
+    assert.deepEqual(items.map(item => item.selected), [true, true, false]);
+    await click(items[0], {ctrlKey:true});
+    assert.deepEqual(items.map(item => item.selected), [false, true, false]);
+    await click(items[2], {shiftKey:true});
+    assert.deepEqual(items.map(item => item.selected), [true, true, true]);
 });
 
-test("keyboard navigation supports arrows, Home, End, Space, and Enter activation", () => {
-    const items = [createItem("First"), createItem("Second"), createItem("Third", {href:"page.js"})];
+test("keyboard navigation supports arrows, PageUp, PageDown, and Enter activation", async () => {
+    const items = Array.from({length: 15}, (_, index) => createItem("Item " + index, {selected:index === 0, href:"page.js"}));
     const {controller} = createListView({items});
-    controller.activeItem = items[0];
+    const press = async key => {
+        const event = {...pointerEvent([]), key};
+        await controller.keydown({event});
+        assert.equal(event.defaultPrevented, true);
+    };
 
-    const down = pointerEvent([]);
-    down.key = "ArrowDown";
-    controller.keydown({event:down});
-    assert.equal(items[1].selected, true);
-
-    const end = pointerEvent([]);
-    end.key = "End";
-    controller.keydown({event:end});
-    assert.equal(items[2].selected, true);
-
-    const enter = pointerEvent([]);
-    enter.key = "Enter";
-    controller.keydown({event:enter});
-    assert.equal(items[2].activated, true);
-    assert.equal(items[2].events.some(event => event.type === "activate"), true);
-    assert.equal(enter.defaultPrevented, true);
+    for (const [key, index] of [["ArrowDown", 1], ["PageDown", 11], ["ArrowUp", 10], ["PageUp", 0]]) {
+        await press(key);
+        assert.deepEqual(items.filter(item => item.selected), [items[index]]);
+    }
+    await press("Enter");
+    assert.equal(items[0].activated, true);
 });
 
-test("nested interactive controls do not change selection", () => {
-    const item = createItem("Item");
-    const button = {localName:"button", getRootNode() { return {}; }};
+test("clicking the empty list surface preserves selection", async () => {
+    const item = createItem("Item", {selected:true});
+    const surface = {closest() { return null; }};
     const {controller, host} = createListView({items:[item]});
-    controller.click({event:pointerEvent([button, item, host])});
-    assert.equal(item.selected, false);
+    await controller.click({event:pointerEvent([surface, host])});
+    assert.equal(item.selected, true);
     assert.equal(item.events.length, 0);
 });
 
@@ -325,37 +308,21 @@ test("dynamic insertions and removals refresh indexes and grouping without overw
     observer.callback([{type:"childList"}]);
     await Promise.resolve();
     assert.equal(second.index, 0);
-    await controller.unload();
 });
 
-test("hidden items neither consume category headings nor become auto-scroll targets", async () => {
-    const hidden = createItem("Hidden", {category:"Documents", hidden:""});
-    const visible = createItem("Visible", {category:"Documents"});
-    const items = [hidden, visible];
-    const {controller} = createListView({items, view:"details", autoScroll:true});
-    await controller.load();
-
-    assert.equal(hidden.hasAttribute("data-category-visible"), false);
-    assert.equal(visible.hasAttribute("data-category-visible"), true);
-
-    const anotherHidden = createItem("Also hidden", {hidden:""});
-    items.push(anotherHidden);
-    TestMutationObserver.instances.at(-1).callback([{type:"childList"}]);
-    await new Promise(resolve => setTimeout(resolve, 35));
-    assert.equal(anotherHidden.scrolled, undefined);
-    await controller.unload();
-});
-
-test("load and unload attach and clean up observers and DOM listeners", async () => {
-    const {controller, host, listeners} = createListView();
-    await controller.load();
+test("load observes item mutations and routes focus and keyboard events", () => {
+    const item = createItem("Item", {path:"/item"});
+    const {controller, host, listeners} = createListView({items:[item]});
+    controller.load();
     const observer = TestMutationObserver.instances.at(-1);
     assert.equal(observer.target, host);
     assert.equal(observer.options.subtree, true);
-    assert.deepEqual([...listeners.keys()].sort(), ["click", "dblclick", "keydown"]);
-    await controller.unload();
-    assert.equal(observer.disconnected, true);
-    assert.equal(listeners.size, 0);
+    assert.deepEqual(observer.options.attributeFilter, ["width", "category", "selected"]);
+    assert.deepEqual([...listeners.keys()].sort(), ["focusin", "keydown"]);
+    assert.match(listViewDefinition.template, /x-on:click="click" x-on:dblClick="dblClick"/);
+    listeners.get("focusin")();
+    assert.equal(item.focused, true);
+    assert.deepEqual(item.events[0].detail.paths, ["/item"]);
 });
 
 test("auto-scroll runs only when the item collection grows", async () => {
@@ -372,5 +339,4 @@ test("auto-scroll runs only when the item collection grows", async () => {
     await Promise.resolve();
     await new Promise(resolve => setTimeout(resolve, 35));
     assert.deepEqual(second.scrolled, {block:"end", behavior:"smooth"});
-    await controller.unload();
 });

@@ -115,6 +115,7 @@ export default {
         .title .breadcrumb x-button {
             margin-right:.5em;
         }
+        .header-actions {display:flex; align-items:center; gap:.25em;}
             
         .title .breadcrumb x-page-breadcrumb {
             font-size:var(--x-font-size-small);

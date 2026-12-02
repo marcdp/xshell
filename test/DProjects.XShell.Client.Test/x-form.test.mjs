@@ -30,7 +30,7 @@ function validator(errors) {
 function createForm({ fields = [], assertions = [], wizard = false, current = [] } = {}) {
     const listeners = new Map();
     const dispatched = [];
-    const panel = { querySelectorAll: selector => selector === "x-datafield, x-form-assert" ? current : [] };
+    const panel = { querySelectorAll: selector => selector === "x-datafield, x-form-assert, x-schema" ? current : [] };
     const host = {
         dataset: { recordId: "42" },
         shadowRoot: {
@@ -39,7 +39,7 @@ function createForm({ fields = [], assertions = [], wizard = false, current = []
         },
         querySelector(selector) { return selector.startsWith(":scope > *:nth-child(") ? panel : null; },
         querySelectorAll(selector) {
-            if (selector === "x-datafield, x-form-assert") return [...fields, ...assertions];
+            if (selector === "x-datafield, x-form-assert, x-schema") return [...fields, ...assertions];
             if (selector === ":scope > *[label]") return [];
             return [];
         },
@@ -173,7 +173,7 @@ test("x-schema renders write-only strings as password fields", async () => {
     assert.match(state.generated, /type="password"/);
 });
 
-function createInvoke(contract, initialArgs = {}, editorErrors = [], options = {}) {
+function createInvoke(contract, initialArgs = {}, options = {}) {
     const calls = [];
     const closed = [];
     const contexts = [];
@@ -194,12 +194,8 @@ function createInvoke(contract, initialArgs = {}, editorErrors = [], options = {
             await options.dispose?.call(this);
         }
     }
-    const editor = { validate: detail => {
-        assert.equal(detail, true);
-        return editorErrors;
-    } };
     const page = {
-        host: { layout: options.layout || "page", querySelector: selector => selector === 'x-schema[ref="arguments"]' ? editor : null },
+        host: { layout: options.layout || "page" },
         close(value) { closed.push(value); },
         invalidate() {}
     };
@@ -226,7 +222,7 @@ test("invoke starts in the arguments phase and executes Commands through Tasks",
     assert.equal(invoke.state.result, "done");
     assert.equal(typeof invoke.state.taskDuration, "number");
     assert.match(invoke.state.taskDurationText, /^\d+\.\d{2} ms$/);
-    assert.match(invokeDefinition.template, /Execution time:.*taskDurationText/s);
+    assert.match(invokeDefinition.template, /Process finished in.*taskDurationText/s);
 });
 
 test("invoke converts command parameters to x-schema and applies defaults", async () => {
@@ -258,24 +254,30 @@ test("invoke converts command parameters to x-schema and applies defaults", asyn
     assert.equal(invoke.state.ready, true);
 });
 
-test("invoke validates x-schema before executing and preserves positional arguments", async () => {
+test("invoke submits a validated form and preserves positional arguments", async () => {
     const errors = [{ label: "Name", message: "Required" }];
     const invoke = createInvoke({ execute: { parameters: [
         { name: "name", type: "string", required: true },
         { name: "count", type: "integer" },
         { name: "note", type: "string" }
-    ] } }, { name: "Ada", count: 2 }, errors);
+    ] } }, { name: "Ada", count: 2 });
     await invoke.controller.load();
 
-    await invoke.controller.submit();
+    // The form validates its x-schema before dispatching the Page's submit command.
+    const form = createForm({ fields: [validator(errors)] });
+    assert.match(invokeDefinition.template, /<x-form command="submit"[\s\S]*<x-schema/);
+    form.controller.submit();
+    assert.deepEqual(form.dispatched, []);
     assert.deepEqual(invoke.calls, []);
     assert.equal(invoke.constructions, 0);
     assert.equal(invoke.tasks.list().length, 0);
-    assert.equal(invoke.state.error, "Name: Required");
+    assert.deepEqual(form.state.errors, errors);
     assert.equal(invoke.state.phase, "arguments");
 
     errors.length = 0;
-    await invoke.controller.submit();
+    form.controller.submit();
+    assert.equal(form.dispatched[0].detail.command, "submit");
+    await invoke.controller[form.dispatched[0].detail.command]();
     assert.deepEqual(invoke.calls, [["Ada", 2, undefined]]);
     assert.equal(invoke.constructions, 1);
     assert.equal(invoke.state.completed, true);
@@ -293,40 +295,41 @@ test("invoke validates x-schema before executing and preserves positional argume
 test("invoke rejects unsupported and incompatible parameter schemas clearly", async () => {
     const unsupportedType = createInvoke({ execute: { parameters: [{ name: "options", type: "array" }] } });
     await unsupportedType.controller.load();
-    assert.match(unsupportedType.state.error, /unsupported type 'array'/);
+    assert.match(unsupportedType.state.errors[0]?.message, /unsupported type 'array'/);
     assert.equal(unsupportedType.state.ready, false);
 
     const unsupportedConstraint = createInvoke({ execute: { parameters: [
         { name: "name", type: "string", schema: { minItems: 1 } }
     ] } });
     await unsupportedConstraint.controller.load();
-    assert.match(unsupportedConstraint.state.error, /unsupported schema keyword 'minItems'/);
+    assert.match(unsupportedConstraint.state.errors[0]?.message, /unsupported schema keyword 'minItems'/);
 
     const unknownType = createInvoke({ types: {}, execute: { parameters: [{ name: "value", ref: "missing" }] } });
     await unknownType.controller.load();
-    assert.match(unknownType.state.error, /Unknown parameter type 'missing'/);
+    assert.match(unknownType.state.errors[0]?.message, /Unknown parameter type 'missing'/);
 });
 
-test("invoke displays execution errors and closes dialogs with successful results", async () => {
-    const failing = createInvoke({ execute: { parameters: [] } }, {}, [], {
+test("invoke displays execution errors and keeps a successful foreground result in the dialog", async () => {
+    const failing = createInvoke({ execute: { parameters: [] } }, {}, {
         execute() { throw new Error("Command failed"); }
     });
     await failing.controller.load();
     await failing.controller.submit();
-    assert.equal(failing.state.error, "");
+    assert.deepEqual(failing.state.errors, []);
     assert.equal(failing.state.taskStatus, "error");
     assert.equal(failing.state.taskError.message, "Command failed");
     assert.equal(typeof failing.state.taskDuration, "number");
     assert.equal(failing.state.running, false);
     assert.equal(failing.state.phase, "execution");
 
-    const dialog = createInvoke({ execute: { parameters: [], returns: { type: "string", format: "url" } } }, {}, [], {
+    const dialog = createInvoke({ execute: { parameters: [], returns: { type: "string", format: "url" } } }, {}, {
         layout: "dialog", execute() { return "https://example.test/report.pdf"; }
     });
     await dialog.controller.load();
     dialog.controller.mount();
     await dialog.controller.submit();
-    assert.deepEqual(dialog.closed, ["https://example.test/report.pdf"]);
+    assert.deepEqual(dialog.closed, []);
+    assert.equal(dialog.state.result, "https://example.test/report.pdf");
     assert.equal(dialog.state.taskStatus, "finished");
 });
 
@@ -340,7 +343,7 @@ test("invoke projects Command return metadata and selects presentation without v
     ];
 
     for (const [returns, result, type, format] of cases) {
-        const invoke = createInvoke({ execute: { parameters: [], returns } }, {}, [], { execute() { return result; } });
+        const invoke = createInvoke({ execute: { parameters: [], returns } }, {}, { execute() { return result; } });
         await invoke.controller.load();
         await invoke.controller.submit();
         assert.equal(invoke.state.resultType, type);
@@ -374,7 +377,7 @@ test("invoke projects Command task reporting and result in output order", async 
         label: "Reporting command",
         description: "Reports execution",
         execute: { parameters: [{ name: "value", type: "integer" }] }
-    }, { value: 2 }, [], {
+    }, { value: 2 }, {
         execute(value) {
             const task = this.context.task;
             task.setDescription("Working");
@@ -402,7 +405,6 @@ test("invoke projects Command task reporting and result in output order", async 
     assert.equal(await task.getResult(), 123);
     assert.equal(invoke.state.taskStatus, "finished");
     assert.equal(invoke.state.taskDuration, task.duration);
-    assert.equal(invoke.state.taskNoticeType, "success");
     assert.equal(invoke.state.taskNoticeLabel, "Completed");
     assert.deepEqual(invoke.state.taskOutput.map(({ level, text }) => ({ level, text })), [
         { level: "log", text: "first" },
@@ -419,6 +421,7 @@ test("invoke creates a background Task when the Advanced option is selected", as
     await invoke.controller.submit();
 
     assert.equal(invoke.tasks.list()[0].background, true);
+    assert.deepEqual(invoke.closed, [undefined]);
 });
 
 test("invoke resets execution presentation before rerunning with edited arguments", async () => {
@@ -427,7 +430,7 @@ test("invoke resets execution presentation before rerunning with edited argument
     let run = 0;
     const invoke = createInvoke({
         execute: { parameters: [{ name: "value", type: "integer" }] }
-    }, { value: 1 }, [], {
+    }, { value: 1 }, {
         async execute(value) {
             run++;
             this.context.task.log(`run ${run}`);
@@ -481,7 +484,7 @@ test("invoke refreshes live Task duration every 100 ms and clears timers", async
         let started, release;
         const running = new Promise(resolve => { started = resolve; });
         const blocked = new Promise(resolve => { release = resolve; });
-        const invoke = createInvoke({ execute: { parameters: [] } }, {}, [], {
+        const invoke = createInvoke({ execute: { parameters: [] } }, {}, {
             async execute() {
                 started();
                 await blocked;
@@ -509,7 +512,7 @@ test("invoke refreshes live Task duration every 100 ms and clears timers", async
         let backgroundStarted, backgroundRelease;
         const backgroundRunning = new Promise(resolve => { backgroundStarted = resolve; });
         const backgroundBlocked = new Promise(resolve => { backgroundRelease = resolve; });
-        const background = createInvoke({ execute: { parameters: [] } }, {}, [], {
+        const background = createInvoke({ execute: { parameters: [] } }, {}, {
             async execute() {
                 backgroundStarted();
                 await backgroundBlocked;
@@ -520,13 +523,13 @@ test("invoke refreshes live Task duration every 100 ms and clears timers", async
         await background.controller.load();
         const backgroundSubmission = background.controller.submit();
         await backgroundRunning;
-        const backgroundIntervalId = [...intervals.keys()][0];
+        assert.equal(intervals.size, 0);
         background.controller.unload();
         assert.equal(intervals.size, 0);
-        assert.equal(cleared.includes(backgroundIntervalId), true);
 
         backgroundRelease();
         await backgroundSubmission;
+        await background.tasks.list()[0].wait();
     } finally {
         globalThis.setInterval = originalSetInterval;
         globalThis.clearInterval = originalClearInterval;
@@ -537,7 +540,7 @@ test("invoke refreshes description, progress and output while a Command is runni
     let started, release;
     const running = new Promise(resolve => { started = resolve; });
     const blocked = new Promise(resolve => { release = resolve; });
-    const invoke = createInvoke({ execute: { parameters: [] } }, {}, [], {
+    const invoke = createInvoke({ execute: { parameters: [] } }, {}, {
         async execute() {
             this.context.task.setDescription("Halfway");
             this.context.task.setProgress(1, 2);
@@ -567,7 +570,7 @@ test("invoke refreshes description, progress and output while a Command is runni
 test("invoke cancels a running Command through its task signal", async () => {
     let started;
     const running = new Promise(resolve => { started = resolve; });
-    const invoke = createInvoke({ execute: { parameters: [] } }, {}, [], {
+    const invoke = createInvoke({ execute: { parameters: [] } }, {}, {
         async execute() {
             started();
             await new Promise((resolve, reject) => {
@@ -605,7 +608,7 @@ test("invoke unload detaches its listener and cancels its foreground Task", asyn
         },
         list: () => baseTasks.list()
     };
-    const invoke = createInvoke({ execute: { parameters: [] } }, {}, [], {
+    const invoke = createInvoke({ execute: { parameters: [] } }, {}, {
         tasks,
         async execute() {
             started();
@@ -631,7 +634,7 @@ test("invoke unload lets a background Task continue to completion", async () => 
     let started, release;
     const running = new Promise(resolve => { started = resolve; });
     const blocked = new Promise(resolve => { release = resolve; });
-    const invoke = createInvoke({ execute: { parameters: [] } }, {}, [], {
+    const invoke = createInvoke({ execute: { parameters: [] } }, {}, {
         async execute() {
             started();
             await blocked;

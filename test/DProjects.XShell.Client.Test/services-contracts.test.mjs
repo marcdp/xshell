@@ -7,10 +7,26 @@ import ToastContract from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
 import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast-default.js";
-import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts.js";
+import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
-import validateServiceContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/validation/service.js";
+import RawServiceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
+import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
+
+const ServiceSchema = { ...RawServiceSchema, $defs: { ...RawServiceSchema.$defs, [ContractSchema.$id]: ContractSchema } };
+
+async function validateContract(file, contract) {
+    // Feed the real Contracts service one generated framework inventory entry.
+    const path = "/_assets/xshell/contracts/" + file;
+    const contracts = new Contracts({
+        config: { app: { baseUrl: "https://example.test/" }, modules: {} },
+        loader: { async load(resource) {
+            assert.ok(resource === "schema:service" || resource === "contract:" + file.slice(0, -5), resource);
+            return resource === "schema:service" ? ServiceSchema : contract;
+        } }
+    }, { xshellAssetsPath: "/_assets/xshell", xshellFiles: [{ path }] });
+    await contracts.init();
+}
 
 function createContractItem(id, methods = {}, properties = {}) {
     return {
@@ -34,7 +50,7 @@ function createServices(definitions, implementations, contractItems, { moduleId 
             }
         },
         xshell: {
-            services: definitions,
+            services: Object.fromEntries(Object.entries(definitions).map(([id, definition]) => [id, { lifetime: "singleton", ...definition }])),
             files: frameworkFiles
         }
     };
@@ -51,11 +67,7 @@ function createServices(definitions, implementations, contractItems, { moduleId 
                 return contractItems[id];
             }
         },
-        areas: {
-            getModuleId() {
-                return moduleId;
-            }
-        }
+        resolver: { resolve: () => ({ definition: { moduleId } }) }
     });
     return { config, loads, services };
 }
@@ -80,18 +92,18 @@ test("service value descriptors retain direct types and accept optional JSON Sch
     };
 
     for (const [name, createContract] of Object.entries(valueDescriptorContracts)) {
-        await validateServiceContract(`${name}-compact.json`, createContract({ type: "string" }));
-        await validateServiceContract(`${name}-structured.json`, createContract({ type: "object", schema: nestedSchema }));
+        await validateContract(`${name}-compact.json`, createContract({ type: "string" }));
+        await validateContract(`${name}-structured.json`, createContract({ type: "object", schema: nestedSchema }));
     }
 
-    await validateServiceContract("boolean-true.json", valueDescriptorContracts.property({ type: "any", schema: true }));
-    await validateServiceContract("boolean-false.json", valueDescriptorContracts.returnValue({ type: "any", schema: false }));
+    await validateContract("boolean-true.json", valueDescriptorContracts.property({ type: "any", schema: true }));
+    await validateContract("boolean-false.json", valueDescriptorContracts.returnValue({ type: "any", schema: false }));
 });
 
-test("service value descriptors reject schema without type or ref and removed recursive properties", async () => {
+test("service value descriptors reject schema without type or ref and unsupported value types", async () => {
     for (const [name, createContract] of Object.entries(valueDescriptorContracts)) {
         await assert.rejects(validateContract(`${name}-missing-type.json`, createContract({ schema: { type: "object" } })), /Invalid contract/);
-        await assert.rejects(validateContract(`${name}-old-properties.json`, createContract({ type: "object", properties: { id: { type: "string" } } })), /Invalid contract/);
+        await assert.rejects(validateContract(`${name}-invalid-type.json`, createContract({ type: "record" })), /Invalid contract/);
     }
 
     await assert.rejects(validateContract("invalid-schema.json", valueDescriptorContracts.methodParameter({ type: "object", schema: "object" })), /Invalid contract/);
@@ -214,7 +226,7 @@ test("configured services load eagerly but instantiate lazily as singletons", as
 
     assert.deepEqual(loads, ["esm:/_assets/test/services/example.js"]);
     assert.equal(constructions, 0);
-    assert.equal(services.getServiceInfo("example").state, "registered");
+    assert.equal(services.getServiceInfo("example").state, "");
 
     const first = services.resolve("example");
     const second = services.resolve("example");
@@ -559,10 +571,12 @@ test("service inspection returns independent read-only metadata snapshots", asyn
     assert.deepEqual(example, {
         id: "example",
         lifetime: "singleton",
-        state: "registered",
+        state: "",
         initializationState: "not-initialized",
         contractId: "example",
         contractUrl: "/_assets/contracts/example.json",
+        label: "example",
+        tags: [],
         description: "example contract",
         icon: null,
         moduleId: "test",
@@ -580,18 +594,18 @@ test("service inspection returns independent read-only metadata snapshots", asyn
     assert.notStrictEqual(services.getServiceInfo("example"), example);
     assert.equal(services.getServiceInfo("missing"), undefined);
     assert.deepEqual(snapshot.find(item => item.id === "runtime"), {
-        id: "runtime", lifetime: "singleton", state: "created", initializationState: "not-initialized", contractId: null, contractUrl: null, description: null, icon: null,
+        id: "runtime", lifetime: "singleton", state: "created", initializationState: "not-initialized", contractId: null, contractUrl: null, label: null, tags: [], description: null, icon: null,
         moduleId: null, implementationName: null, url: null, size: null, time: null
     });
 
     assert.throws(() => { example.state = "broken"; }, TypeError);
     assert.throws(() => { snapshot[0] = { id: "broken" }; }, TypeError);
     assert.throws(() => { snapshot.push({ id: "broken" }); }, TypeError);
-    assert.equal(services.getServiceInfo("example").state, "registered");
+    assert.equal(services.getServiceInfo("example").state, "");
     assert.equal(services.has("broken"), false);
     assert.strictEqual(services.resolve("runtime"), runtime);
     assert.equal(services.resolve("example").execute(), 42);
-    assert.equal(example.state, "registered");
+    assert.equal(example.state, "");
     assert.equal(services.registry.find(item => item.id === "example").state, "created");
 });
 
@@ -646,7 +660,7 @@ test("the framework Temp service loads lazily, validates its contract, and remai
     services.register("config", config);
     await services.init();
     assert.deepEqual(loads, [`esm:${implementation}`]);
-    assert.equal(services.getServiceInfo("temp").state, "registered");
+    assert.equal(services.getServiceInfo("temp").state, "");
 
     const temp = services.resolve("temp");
 
@@ -659,6 +673,8 @@ test("the framework Temp service loads lazily, validates its contract, and remai
         initializationState: "not-initialized",
         contractId: "temp",
         contractUrl: "/_assets/contracts/temp.json",
+        label: TempContract.label,
+        tags: TempContract.tags ?? [],
         description: TempContract.description,
         icon: null,
         moduleId: "xshell",
@@ -691,13 +707,12 @@ test("an alternative configured Temp implementation replaces the framework defau
     assert.equal(services.resolve("temp").getAbsoluteUrl("temp:/file.txt"), "alternative:temp:/file.txt");
 });
 
-test("XShell exposes Temp only through the service registry compatibility accessor", () => {
-    const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/xshell.js", import.meta.url), "utf8");
-
-    assert.doesNotMatch(source, /import Temp from/);
-    assert.doesNotMatch(source, /new Temp\s*\(/);
-    assert.doesNotMatch(source, /register\("temp"/);
-    assert.match(source, /get temp\(\) \{ return this\._services\?\.has\("temp"\) \? this\._services\.resolve\("temp"\) : null; \}/);
+test("the framework manifest registers Temp as a configured singleton", () => {
+    const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
+    const { xshell } = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
+    assert.deepEqual(xshell.services.temp, {
+        contract: "temp", implementation: "/services/temp.js", lifetime: "singleton", options: { url: null }
+    });
 });
 
 test("x-datafield continues to request Temp through controller injection", () => {
@@ -941,8 +956,8 @@ test("Contracts.init rejects duplicate global IDs defensively", async () => {
                 auth: { assets: { path: "/_assets/auth" }, files: [{ path: "/_assets/auth/contracts/identity.json", size: 2 }] }
             }
         },
-        loader: { async load() { return contract; } }
-    });
+        loader: { async load(resource) { return resource === "schema:service" ? ServiceSchema : contract; } }
+    }, {});
 
     await assert.rejects(
         () => contracts.init(),
@@ -968,11 +983,12 @@ test("Contracts.init ignores lookalike directories and non-JSON files", async ()
         },
         loader: {
             async load(resource) {
+                if (resource === "schema:service") return ServiceSchema;
                 loads.push(resource);
                 return createContractItem("toast").contract;
             }
         }
-    });
+    }, {});
 
     await contracts.init();
 
@@ -992,19 +1008,16 @@ test("Contracts.init discovers the framework Temp contract", async () => {
     const contracts = new Contracts({
         config: {
             app: { basePath: "/app", baseUrl: "https://example.test/app/" },
-            modules: {},
-            xshell: {
-                assets: { path: "/_assets/xshell" },
-                files: [{ path: "/_assets/xshell/contracts/temp.json", size: 123 }]
-            }
+            modules: {}
         },
         loader: {
             async load(resource) {
+                if (resource === "schema:service") return ServiceSchema;
                 loads.push(resource);
                 return TempContract;
             }
         }
-    });
+    }, { xshellAssetsPath: "/_assets/xshell", xshellFiles: [{ path: "/_assets/xshell/contracts/temp.json", size: 123 }] });
 
     await contracts.init();
 
@@ -1035,8 +1048,8 @@ test("Contracts.init deeply freezes validated contract documents", async () => {
                 x: { assets: { path: "/_assets/x" }, files: [{ path: "/_assets/x/contracts/executor.json", size: 1 }] }
             }
         },
-        loader: { async load() { return contract; } }
-    });
+        loader: { async load(resource) { return resource === "schema:service" ? ServiceSchema : contract; } }
+    }, {});
 
     await contracts.init();
 

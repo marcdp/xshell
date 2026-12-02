@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import Bus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bus.js";
+import Bus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/bus.js";
 
 function createBus(t) {
-    const bus = new Bus();
+    const bus = new Bus({}, {});
     t.after(() => {
         bus._channel.port1.close();
         bus._channel.port2.close();

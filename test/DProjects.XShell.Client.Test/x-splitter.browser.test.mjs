@@ -7,7 +7,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 
 import splitter from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-splitter.js";
-import filesystem from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/components/x-filesystem.js";
+import sidebar from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-sidebar.js";
 import store from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/pages/store.js";
 import workspace from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/workspace.js";
 import layout from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/layouts/x-layout-main.js";
@@ -26,11 +26,12 @@ async function verifyLayout(splitter, layout, styles) {
         if (!(Math.abs(actual - expected) <= 0.05)) throw new Error(`${label}: received ${actual}, expected ${expected}`);
     }
 
-    function mount(name, markup, css, width = 1200) {
+    function mount(name, markup, css, width = 1200, slots = "") {
         const fixture = document.body.appendChild(document.createElement("main"));
+        fixture.innerHTML = slots;
         const root = fixture.attachShadow({ mode: "open" });
         root.innerHTML = `<div class="fixture">${markup}</div>`;
-        applyStyle(root, `.fixture {width:${width}px} ${css.replaceAll(":scope", ".fixture")}`);
+        applyStyle(root, `:host {--x-layout-main-drawer-width:19em} .fixture {width:${width}px} ${css.replaceAll(":scope", ".fixture")}`);
         const host = root.querySelector("x-splitter");
         host.attachShadow({ mode: "open" }).innerHTML = splitter.template;
         applyStyle(host.shadowRoot, splitter.style);
@@ -70,13 +71,12 @@ async function verifyLayout(splitter, layout, styles) {
         };
     }
 
-    for (const [name, markup, style, max] of [
-        ["Filesystem", '<div class="container"><x-filesystem-tree></x-filesystem-tree><x-splitter></x-splitter><x-filesystem-list></x-filesystem-list></div>',
-            styles.filesystem, 1200 - 448 - 2.4],
+    for (const [name, markup, style, max, slots] of [
+        ["Filesystem sidebar", styles.sidebarTemplate, styles.sidebar, 600, '<x-filesystem-tree slot="sidebar"></x-filesystem-tree><x-filesystem-list></x-filesystem-list>'],
         ["Store", '<div class="workspace"><section class="collections"></section><x-splitter></x-splitter><section class="documents"></section></div>',
             styles.store, 384]
     ]) {
-        const ui = mount(name, markup, style);
+        const ui = mount(name, markup, style, 1200, slots);
         const total = ui.size(ui.parent) - ui.size(ui.host);
         const before = ui.size(ui.pane);
         ui.drag(50);
@@ -208,7 +208,7 @@ test("splitter resizes consumer panes under CSP in a Chromium browser", { skip: 
     const temp = mkdtempSync(join(tmpdir(), "xshell-splitter-"));
     try {
         const file = join(temp, "splitter.html");
-        const styles = { filesystem: filesystem.style, store: store.style, workspace: workspace.style, layout: layout.style };
+        const styles = { sidebar: sidebar.style, sidebarTemplate: sidebar.template, store: store.style, workspace: workspace.style, layout: layout.style };
         writeFileSync(file, `<!doctype html><meta charset="utf-8">
             <meta http-equiv="Content-Security-Policy" content="style-src 'self'; style-src-attr 'none'">
             <body data-result="pending"><script>

@@ -106,7 +106,7 @@ test("Public UI usage examples validate against the definition schemas and refer
     const pages = new Map();
     for (const [module, kind, definitions] of [
         ["x", "components", components], ["x-demo", "components", components], ["x-filesystem", "components", components],
-        ["x-home", "components", components], ["codemirror", "components", components], ["x", "pages", pages]
+        ["codemirror", "components", components], ["x", "pages", pages]
     ]) {
         const directory = new URL(`${module}/${kind}/`, resourceDirectory);
         for (const file of readdirSync(directory).filter(file => file.endsWith(".js"))) {

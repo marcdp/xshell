@@ -39,7 +39,7 @@ test("repository-authored complete service definitions declare explicit lifetime
     const manifests = ["xshell", "x", "x-filesystem", "x-vault", "xshell-docs", "xshell-diagnostics", "x-demo"];
     for (const moduleId of manifests) {
         const source = readFileSync(new URL(`../../src/DProjects.XShell/Resources/DProjects.XShell/${moduleId}/manifest.jsonc`, import.meta.url), "utf8");
-        const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, ""));
+        const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
         for (const [name, definition] of Object.entries(manifest.xshell?.services ?? {})) {
             if (!Object.hasOwn(definition, "contract") && !Object.hasOwn(definition, "implementation")) continue;
             assert.equal(typeof definition.contract, "string", `${moduleId}:${name} contract`);

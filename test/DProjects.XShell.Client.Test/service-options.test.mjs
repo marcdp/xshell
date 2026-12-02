@@ -185,10 +185,12 @@ test("Navigation validates service options before lazy singleton construction", 
             services.register("bus", bus);
             services.register("config", config);
             services.register("resolver", resolver);
+            services.register("menus", {});
+            services.register("logger", {});
 
             await services.init();
 
-            assert.equal(services.getServiceInfo("navigation").state, "registered");
+            assert.equal(services.getServiceInfo("navigation").state, "");
             const first = services.resolve("navigation");
             assert.strictEqual(services.resolve("navigation"), first);
             assert.equal(first.mode, mode);
@@ -209,7 +211,7 @@ test("Areas validates options and injects config and bus before lazy singleton c
 
     await services.init();
 
-    assert.equal(services.getServiceInfo("areas").state, "registered");
+    assert.equal(services.getServiceInfo("areas").state, "");
     const first = services.resolve("areas");
     assert.strictEqual(services.resolve("areas"), first);
     assert.equal(first.getDefaultArea().id, "main");
@@ -235,7 +237,7 @@ test("Areas rejects missing, invalid, and unknown service options without constr
 
 test("Navigation receives the configured Areas singleton through service injection", async () => {
     const definitions = {
-        areas: { contract: "areas", implementation: "/services/areas.js", lifetime: "singleton", options: { default: null, definitions: {} } },
+        areas: { contract: "areas", implementation: "/services/areas.js", lifetime: "singleton", options: { default: "main", definitions: { main: { prefix: "/main" } } } },
         navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } }
     };
     const implementations = {
@@ -259,6 +261,8 @@ test("Navigation receives the configured Areas singleton through service injecti
     services.register("bus", bus);
     services.register("config", config);
     services.register("resolver", resolver);
+    services.register("menus", {});
+    services.register("logger", {});
     const originalDocument = globalThis.document;
     globalThis.document = { body: { querySelectorAll() { return []; } } };
     try {

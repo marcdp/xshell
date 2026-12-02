@@ -72,6 +72,7 @@ test("Secrets authentication Page validates initialization input and selected du
     await page.controller.load();
     assert.deepEqual(page.state.rememberOptions, [
         {value:"0", label:"Do not keep unlocked"},
+        {value:"1", label:"1 minute"},
         {value:"15", label:"15 minutes"},
         {value:"30", label:"30 minutes"},
         {value:"480", label:"8 hours"}

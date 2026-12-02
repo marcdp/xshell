@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import assertionDefinition, { contract } from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-form-assert.js";
+import assertionDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-form-assert.js";
+
+const { contract } = assertionDefinition;
 
 globalThis.CustomEvent = class {
     constructor(type, options = {}) {

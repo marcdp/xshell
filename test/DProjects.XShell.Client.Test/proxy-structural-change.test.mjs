@@ -119,7 +119,6 @@ test("x-json receives change:value after a modified same-reference value is reas
 
     const { createComponentClassFromJsDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/component-js.js");
     const { default: xJsonDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-json.js");
-    const { default: filesystemEditDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/pages/edit.js");
     let receivedOptions;
     class StateEngineFactory {
         constructor(stateSkeleton, context, options) {
@@ -139,7 +138,8 @@ test("x-json receives change:value after a modified same-reference value is reas
             return resource.startsWith("state-engine:") ? StateEngineFactory : RenderEngineFactory;
         }
     };
-    const services = { logger: new Logger({}), config, loader, modules: { shadowStyleSheets: [], getModuleById() { return {}; } } };
+    const services = { events: { on(target, names, listener) { for (const name of names) target.addEventListener(name, listener); } },
+        logger: new Logger({}), config, loader, modules: { shadowStyleSheets: [], getModuleById() { return {}; } } };
     const rootServices = {
         beginScope() {
             return {
@@ -170,5 +170,4 @@ test("x-json receives change:value after a modified same-reference value is reas
     assert.deepEqual(events[0].oldValue, { value: "Initial" });
     assert.equal(events[0].newValue, value);
     assert.match(xJson._state.jsonColorized, /Updated/);
-    assert.match(filesystemEditDefinition.template, /<x-json x-prop:value="state\.value"><\/x-json>/);
 });

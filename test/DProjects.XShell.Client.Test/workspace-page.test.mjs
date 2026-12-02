@@ -127,16 +127,16 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const readManifest = id => JSON.parse(readFileSync(new URL(`${id}/manifest.jsonc`, resources), "utf8")
         .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
-    const ids = ["xshell", "x", "x-filesystem", "xshell-diagnostics", "xshell-docs", "x-home", "x-demo"];
+    const ids = ["xshell", "x", "x-filesystem", "xshell-diagnostics", "xshell-docs", "x-demo"];
     const diagnostics = [
         ["application", "Application", ["app", "config", "modules"]],
-        ["runtime", "Runtime", ["runtime", "errors", "bus", "tasks"]],
+        ["browser", "Browser", ["storage", "service-worker"]],
         ["resources", "Resources", ["resolver", "loader", "schemas"]],
-        ["ui", "UI", ["components", "pages", "navigation", "icons", "i18n"]],
-        ["apis", "APIs", ["services", "contracts", "commands", "queries"]],
-        ["browser", "Browser", ["storage", "service-worker"]]
+        ["runtime", "Runtime", ["runtime", "errors", "bus", "tasks"]],
+        ["apis", "Services", ["services", "contracts", "commands", "queries"]],
+        ["ui", "UI", ["components", "pages", "navigation", "icons", "i18n"]]
     ];
-    const diagnosticPages = diagnostics.flatMap(([group, , pages]) => pages.map(id => `/pages/${group}/${id}.js`));
+    const diagnosticPages = diagnostics.flatMap(([group, , pages]) => pages.map(id => `/pages/${group === "apis" ? "services" : group}/${id}.js`));
     const detailPages = ["contract-detail", "service-inspector", "tasks-detail"];
     const modules = ids.map(name => {
         const manifest = readManifest(name);
@@ -165,7 +165,6 @@ test("bundled manifests select named Area navigation menus and compose global sh
 
     for (const [areaId, name, home] of [
         ["cookbook", "cookbook", "/cookbook/"],
-        ["launcher", "home", "/launcher/home"],
         ["xshell-diagnostics", "diagnostics", "/xshell-diagnostics/"],
         ["xshell-docs", "documentation", "/xshell-docs/"]
     ]) {

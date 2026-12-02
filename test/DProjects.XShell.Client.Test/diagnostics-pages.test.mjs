@@ -6,14 +6,14 @@ import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/
 import DiagnosticsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/index.js";
 import BusPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/runtime/bus.js";
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/application/modules.js";
-import ServicesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/apis/services.js";
+import ServicesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/services.js";
 import InspectorPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/detail/service-inspector.js";
 import LoaderPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/resources/loader.js";
 import ComponentsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/ui/components.js";
 import PagesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/ui/pages.js";
 import SchemasPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/resources/schemas.js";
-import CommandsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/apis/commands.js";
-import ContractsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/apis/contracts.js";
+import CommandsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/commands.js";
+import ContractsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/contracts.js";
 import ContractDetailPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/detail/contract-detail.js";
 import NavigationPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/ui/navigation.js";
 import Anchor from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-anchor.js";
@@ -37,19 +37,36 @@ function createEvents(getController) {
 }
 
 function diagnosticsConsole(items, stored = {}) {
-    // Exercise the Page controller with a different effective menu and an in-memory Preferences service.
+    // Exercise one rendered outlet and record the embedded navigation it receives.
     const state = structuredClone(DiagnosticsPage.state);
+    const requests = [];
+    let removed = 0;
+    const outlet = { src: "", async removePage() { removed++; } };
+    const page = { host: { querySelector(selector) {
+        assert.equal(selector, "x-page[outlet='diagnostics-detail']");
+        return outlet;
+    } } };
     const menus = { getMenu(name, area) {
         assert.deepEqual([name, area], ["navigation", "xshell-diagnostics"]);
         return { items };
     } };
-    const preferences = { async get(key) { return stored[key]; }, async set(key, value) { stored[key] = structuredClone(value); } };
-    const controller = DiagnosticsPage.controller({ state, menus, preferences });
-    return { state, controller };
+    const preferences = { async get(key) { return stored[key]; }, async set(key, value) { stored[key] = value; } };
+    const navigation = { async navigate(request) { requests.push(request); outlet.src = request.href; } };
+    let pending;
+    const controller = DiagnosticsPage.controller({ state, menus, preferences, page, navigation,
+        postRender(method, argument) { pending = () => controller[method](argument); } });
+    return { state, controller, requests, page, get removed() { return removed; },
+        mount() { controller.mount(); return pending?.(); },
+        async select(id, modifiers = {}) {
+            const event = { button: 0, ...modifiers, composedPath: () => [{ localName: "a" }, { localName: "x-menuitem", dataset: { item: id } }],
+                preventDefault() { this.defaultPrevented = true; } };
+            await controller.selectItem({ event });
+            return event.defaultPrevented;
+        }
+    };
 }
 
-const navigationPreference = "xshell-diagnostics.navigation";
-const legacyPreference = "xshell-diagnostics.selectedIndex";
+const navigationPreference = "xshell-diagnostics.selectedItem";
 const sampleMenu = [{ id: "console", href: "/console.js", children: [
     { id: "operations", label: "Operations", children: [
         { id: "runtime", href: "/runtime.js" }, { id: "tasks", href: "/tasks.js" }, { id: "detail" }
@@ -105,7 +122,7 @@ test("optional x-logs contributions compose with Diagnostics Runtime and keep th
         }
         assert.deepEqual(menu.items.filter(item => item.id === "console").map(item => item.id), ["console"]);
         const consoleItem = menu.items.find(item => item.id === "console");
-        assert.deepEqual(consoleItem.children.map(group => group.id), ["application", "runtime", "resources", "ui", "apis", "browser"]);
+        assert.deepEqual(consoleItem.children.map(group => group.id), ["application", "browser", "resources", "runtime", "apis", "ui"]);
         const runtime = consoleItem.children.find(item => item.id === "runtime");
         const withLogs = contributions.includes(logs);
         assert.deepEqual(runtime.children.map(item => item.id), withLogs ? [...existing, "logs", "live-logs"] : existing);
@@ -117,65 +134,55 @@ test("optional x-logs contributions compose with Diagnostics Runtime and keep th
             assert.equal(menus.resolvePath("/xshell-diagnostics/" + id), item);
         }
 
-        const stored = { [navigationPreference]: { groupId: "runtime", pageIds: { runtime: "live-logs" } } };
-        const { state, controller } = diagnosticsConsole(menu.items, stored);
-        await controller.load();
-        assert.deepEqual(state.visited, { "/xshell-diagnostics/_assets/x-logs/pages/live-logs.js": true });
-        await controller.selectPage({ event: { currentTarget: { dataset: { groupId: "runtime" } }, detail: { selectedIndex: 4 } } });
-        assert.equal(stored[navigationPreference].pageIds.runtime, "logs");
-        assert.deepEqual(Object.keys(state.visited), ["/xshell-diagnostics/_assets/x-logs/pages/live-logs.js", "/xshell-diagnostics/_assets/x-logs/pages/logs.js"]);
+        const stored = { [navigationPreference]: "live-logs" };
+        const console = diagnosticsConsole(menu.items, stored);
+        await console.controller.load();
+        await console.mount();
+        assert.equal(console.state.selectedItemId, "live-logs");
+        assert.equal(console.requests[0].href, "/xshell-diagnostics/live-logs");
+        await console.select("logs");
+        assert.equal(stored[navigationPreference], "logs");
+        assert.equal(console.requests[1].href, "/xshell-diagnostics/logs");
     }
 });
 
-test("Diagnostics uses the configured groups, remembers each selection and creates only visited Pages", async () => {
-    const stored = {};
-    const { state, controller } = diagnosticsConsole(sampleMenu, stored);
-    await controller.load();
-    assert.deepEqual(state.groups.map(group => [group.id, group.items.map(item => item.id)]),
-        [["operations", ["runtime", "tasks"]], ["overview", ["app", "modules"]]]);
-    assert.equal(state.selectedGroupId, "operations");
-    assert.deepEqual(state.visited, { "/runtime.js": true });
-    assert.deepEqual(stored, {});
+test("Diagnostics restores and persists a selected Page in its single embedded outlet", async () => {
+    const stored = { [navigationPreference]: "modules" };
+    const console = diagnosticsConsole(sampleMenu, stored);
+    await console.controller.load();
+    assert.equal(console.state.selectedGroupId, "overview");
+    assert.equal(console.state.selectedItemId, "modules");
+    assert.deepEqual(console.requests, []);
 
-    const selectPage = (groupId, selectedIndex) =>
-        controller.selectPage({ event: { currentTarget: { dataset: { groupId } }, detail: { selectedIndex } } });
-    await selectPage("operations", 1);
-    assert.deepEqual(stored[navigationPreference].pageIds, { operations: "tasks" });
-    await controller.selectGroup({ groupId: "overview" });
-    await selectPage("overview", 1);
-    await controller.selectGroup({ groupId: "operations" });
-    assert.equal(state.groups[0].selectedIndex, 1);
-    assert.deepEqual(state.visited, { "/runtime.js": true, "/tasks.js": true, "/app.js": true, "/modules.js": true });
-    assert.deepEqual(stored[navigationPreference], { groupId: "operations", pageIds: { operations: "tasks", overview: "modules" } });
+    await console.mount();
+    assert.deepEqual(console.requests, [{ href: "/modules.js", page: console.page, open: "embed", outlet: "diagnostics-detail" }]);
+    assert.equal(await console.select("tasks", { ctrlKey: true }), undefined);
+    assert.equal(await console.select("tasks"), true);
+    assert.equal(console.state.selectedGroupId, "operations");
+    assert.equal(console.state.selectedItemId, "tasks");
+    assert.equal(stored[navigationPreference], "tasks");
 
-    const reopened = diagnosticsConsole(sampleMenu, stored);
-    await reopened.controller.load();
-    assert.deepEqual(reopened.state.visited, { "/tasks.js": true });
-    await reopened.controller.selectGroup({ groupId: "overview" });
-    assert.equal(reopened.state.groups[1].selectedIndex, 1);
-    assert.deepEqual(reopened.state.visited, { "/tasks.js": true, "/modules.js": true });
+    await console.select("tasks");
+    assert.deepEqual(console.requests.map(request => request.href), ["/modules.js", "/tasks.js"]);
+    await console.controller.unmount();
+    assert.equal(console.removed, 1);
 });
 
-test("Diagnostics migrates the former flat ordering and falls back from obsolete or malformed preferences", async () => {
-    const stored = { [legacyPreference]: 10 };
-    const migrated = diagnosticsConsole(sampleMenu, stored);
-    await migrated.controller.load();
-    assert.equal(migrated.state.selectedGroupId, "overview");
-    assert.deepEqual(migrated.state.visited, { "/modules.js": true });
-    assert.equal(stored[navigationPreference].pageIds.overview, "modules");
-
-    for (const invalid of [null, [], { groupId: "obsolete", pageIds: { operations: "removed", overview: "modules" } }]) {
-        const { state, controller } = diagnosticsConsole(sampleMenu, { ...stored, [navigationPreference]: invalid });
-        await controller.load();
-        assert.equal(state.selectedGroupId, "operations");
-        assert.deepEqual(state.visited, { "/runtime.js": true });
-        await controller.selectGroup({ groupId: "obsolete" });
-        assert.equal(state.selectedGroupId, "operations");
+test("Diagnostics falls back from obsolete or malformed preferences to its first actionable Page", async () => {
+    for (const invalid of [null, [], "detail", "removed", { groupId: "overview" }]) {
+        const console = diagnosticsConsole(sampleMenu, { [navigationPreference]: invalid });
+        await console.controller.load();
+        await console.mount();
+        assert.equal(console.state.selectedGroupId, "operations");
+        assert.equal(console.state.selectedItemId, "runtime");
+        assert.equal(console.requests[0].href, "/runtime.js");
     }
 
     const empty = diagnosticsConsole([]);
     await empty.controller.load();
-    assert.deepEqual(empty.state.groups, []);
+    await empty.mount();
+    assert.deepEqual(empty.state.menu, []);
+    assert.deepEqual(empty.requests, []);
 });
 
 test("Modules diagnostics displays and filters the framework alongside the module registry", () => {
@@ -331,7 +338,7 @@ test("Commands diagnostics reads and filters service descriptors without configu
 
 test("Commands diagnostics opens invoke.js in stack mode on keyboard and double-click activation", async t => {
     const id = "filesystem.entry.encrypt.aes";
-    const page = {src: "/_assets/xshell-diagnostics/pages/apis/commands.js"};
+    const page = {src: "/_assets/xshell-diagnostics/pages/services/commands.js"};
     const commands = {getInfo: value => value === id ? {id} : null};
     const navigation = {navigate: t.mock.fn()};
     const controller = CommandsPage.controller({commands, navigation, page});
@@ -392,7 +399,7 @@ test("Services diagnostics re-reads the public registry on Refresh", () => {
 test("Double-clicking a service opens and closes a stacked Inspector with the exact service ID", async t => {
     const href = "page:xshell-diagnostics:/pages/detail/service-inspector.js";
     const inspectorPath = "/_assets/xshell-diagnostics/pages/detail/service-inspector.js";
-    const page = { src: "/_assets/xshell-diagnostics/pages/apis/services.js" };
+    const page = { src: "/_assets/xshell-diagnostics/pages/services/services.js" };
     const state = { ...ServicesPage.state, id: "navigation" };
     const serviceId = "navigation /?#&+%=ñ";
     const services = { has: id => id === serviceId };

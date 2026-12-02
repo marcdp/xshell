@@ -8,11 +8,8 @@ function createController({value = "", content = "", language = ""} = {}) {
     const host = {textContent:content};
     const events = {on() {}};
     const opened = [];
-    const services = {resolve(name) {
-        assert.equal(name, "dialog");
-        return {open(options) {opened.push(options);}};
-    }};
-    const controller = Code.controller({state, host, events, services});
+    const dialog = {open(options) {opened.push(options);}};
+    const controller = Code.controller({state, host, events, dialog});
     return {controller, state, opened};
 }
 
@@ -54,6 +51,7 @@ test("x-code opens HTML source in the XTemplate playground", async () => {
 
     assert.deepEqual(opened, [{
         href:"page:x:/pages/playground.js",
-        context:{template:"<p>Preview</p>"}
+        context:{template:"<p>Preview</p>"},
+        classes:["size-wide"]
     }]);
 });

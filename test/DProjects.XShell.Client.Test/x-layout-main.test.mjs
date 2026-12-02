@@ -15,7 +15,7 @@ function setup(getPage = () => null) {
     };
     const pageHost = new EventTarget();
     const host = {getRootNode: () => ({host: pageHost}), shadowRoot:{querySelector: selector => elements[selector] || null}};
-    const state = new Proxy({menuCollapsed:false, dockPosition:"bottom", dockSrc:"/dock.js"}, {set(target, prop, value) {
+    const state = new Proxy({...structuredClone(layout.state), menuCollapsed:false, dockPosition:"bottom", dockSrc:"/dock.js"}, {set(target, prop, value) {
         const oldValue = target[prop];
         target[prop] = value;
         if (oldValue !== value) {

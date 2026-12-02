@@ -49,8 +49,8 @@ async function verifyDiagnostics() {
     const menus = new Menus({ config, areas, bus }, { definitions: { diagnostics } });
     menus.init();
     areas.init({ menus });
-    const prefKey = "xshell-diagnostics.navigation";
-    const persisted = new Map([[prefKey, { groupId: "application", pageIds: { application: "config" } }]]);
+    const prefKey = "xshell-diagnostics.selectedItem";
+    const persisted = new Map([[prefKey, "config"]]);
     const loaded = [];
     const unloaded = [];
     const navigationRequests = [];
@@ -59,7 +59,17 @@ async function verifyDiagnostics() {
     const services = {
         areas, menus, config, bus, logger: new Logger({}),
         modules: { resolveModuleId: path => areas.getModuleId(path) },
-        navigation: { navigate(request) { navigationRequests.push(request); } },
+        navigation: {
+            buildUrlAbsolute({ href }) { return href; },
+            navigate(request) {
+                navigationRequests.push(request);
+                if (request.open === "embed") {
+                    const outlet = request.page.host.querySelector('x-page[outlet="' + request.outlet + '"]');
+                    const item = menus.resolvePath(request.href);
+                    outlet.setAttribute("src", item?.href ?? request.href);
+                }
+            }
+        },
         tasks: { list() { taskReads++; return [task]; }, get: id => id === task.id ? task : undefined },
         preferences: { async get(key) { return persisted.get(key); }, async set(key, value) { persisted.set(key, structuredClone(value)); } }
     };
@@ -96,7 +106,7 @@ async function verifyDiagnostics() {
     bus.addEventListener("xshell:page:unload", event => unloaded.push(event.detail.src));
     customElements.define("x-page", createXPageClass(services));
     for (const [name, folder] of [
-        ["x-button", "components"], ["x-toolbar", "components"], ["x-tabs", "components"], ["x-tab", "components"],
+        ["x-button", "components"], ["x-toolbar", "components"], ["x-anchor", "components"], ["x-menuitem", "components"], ["x-contextmenu", "components"],
         ["x-page-title", "components"], ["x-page-description", "components"], ["x-layout-dock", "layouts"], ["x-layout-embed", "layouts"]
     ]) {
         const path = "/_assets/x/0.9.0.dev/" + folder + "/" + name + ".js";
@@ -106,7 +116,7 @@ async function verifyDiagnostics() {
         });
     }
 
-    // Exercise actual clicks and keyboard selection, and verify the dock and the embedded Page headers.
+    // Exercise the toolbar dropdown and the embedded Page headers.
     const frame = document.body.appendChild(document.createElement("div"));
     frame.style.cssText = "width:360px;height:360px";
     const open = () => {
@@ -116,29 +126,27 @@ async function verifyDiagnostics() {
         return frame.appendChild(host);
     };
     const host = open();
-    const tabs = id => host.querySelector('x-tabs[data-group-id="' + id + '"]');
+    const outletOf = host => host.querySelector('x-page[outlet="diagnostics-detail"]');
     const button = (group, id) => group.querySelector(id)?.shadowRoot.querySelector(".button");
-    const groupButton = id => button(host, 'x-button[data-group-id="' + id + '"]');
-    const tabButton = (id, index) => tabs(id)?.shadowRoot.querySelectorAll("nav a")[index];
-    const visible = group => getComputedStyle(tabs(group)).display !== "none";
-    const tabPage = (group, id) => tabs(group)?.querySelector('x-tab[hash="' + id + '"] > x-page');
-    const configPage = await waitFor(() => tabPage("application", "config")?.page && tabPage("application", "config"), "Saved Config tab did not load");
-    check(loaded.join() === "/pages/index.js,/pages/application/config.js", "An unvisited Page loaded");
-    check(visible("application") && !visible("runtime"), "The wrong group is visible");
-    check(tabButton("application", 1).classList.contains("selected"), "Saved tab is not selected");
+    const anchor = item => item.shadowRoot.querySelector("x-anchor")?.shadowRoot.querySelector("a");
+    const menuItem = (id, host) => host.querySelector('x-toolbar[slot="header-actions"] x-menuitem[data-item="' + id + '"]');
+    const configPage = await waitFor(() => outletOf(host)?.page && outletOf(host), "Saved Config Page did not load");
+    check(loaded.join() === "/pages/index.js,/pages/application/config.js", "An unselected Page loaded");
+    check(menuItem("config", host).selected, "Saved Config item is not selected");
     const header = host.shadowRoot.firstElementChild.shadowRoot.querySelector(".title");
     const actions = host.querySelector('x-toolbar[slot="header-actions"]');
     check(header.querySelector("x-page-title") && host.page.label === "Diagnostics console", "Dock title is missing");
     check(header.querySelector('[icon="x-close"]') && header.querySelector('[icon="x-toggle-panel-bottom"]'), "Dock controls are missing");
-    check(actions.getBoundingClientRect().right <= header.getBoundingClientRect().right, "Group buttons overflow the narrow header");
-    const filter = configPage.querySelector("input");
-    filter.value = "retained filter";
-
-    (await waitFor(() => groupButton("runtime"), "Runtime button did not render")).click();
-    await waitFor(() => visible("runtime") && tabPage("runtime", "runtime")?.page, "Runtime default tab did not load");
-    check(host.querySelector('[data-group-id="runtime"].pressed'), "Runtime group is not selected");
-    tabButton("runtime", 3).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    const tasksPage = await waitFor(() => tabPage("runtime", "tasks")?.page && tabPage("runtime", "tasks"), "Tasks tab did not load");
+    check(actions.getBoundingClientRect().height > 0, "Group controls are not visible");
+    const runtime = Array.from(actions.children).find(item => item.label === "Runtime");
+    await waitFor(() => anchor(runtime), "Runtime group did not render");
+    anchor(runtime).click();
+    await waitFor(() => runtime.shadowRoot.querySelector("x-anchor").hasAttribute("expanded"), "Runtime dropdown did not open");
+    const tasksItem = menuItem("tasks", host);
+    const tasksAnchor = await waitFor(() => anchor(tasksItem), "Tasks item did not render");
+    tasksAnchor.click();
+    const tasksPage = await waitFor(() => outletOf(host)?.page?.label === "Tasks" && outletOf(host), "Tasks Page did not load");
+    check(tasksPage === configPage, "Diagnostics did not reuse its outlet");
     const refresh = await waitFor(() => button(tasksPage, 'x-button[command="refresh"]'), "Tasks Refresh action did not render");
     const taskHeader = tasksPage.shadowRoot.firstElementChild.shadowRoot.querySelector(".header");
     check(taskHeader.querySelector("x-page-title") && tasksPage.page.label === "Tasks", "Embedded Page title is missing");
@@ -151,30 +159,25 @@ async function verifyDiagnostics() {
     tasksPage.querySelector("x-listview").dispatchEvent(new CustomEvent("activate", { detail: { path: task.id } }));
     check(navigationRequests.some(request => request.open === "stack" && request.params.id === task.id
         && request.href === "page:xshell-diagnostics:/pages/detail/tasks-detail.js"), "Tasks detail navigation changed");
-    groupButton("application").click();
-    await waitFor(() => visible("application"), "Application did not reopen");
-    check(tabPage("application", "config") === configPage && configPage.querySelector("input") === filter
-        && filter.value === "retained filter", "Previously visited Page state was lost");
-    groupButton("runtime").click();
-    await waitFor(() => visible("runtime") && tabButton("runtime", 3).classList.contains("selected"), "Runtime did not restore Tasks");
-    check(tabPage("runtime", "tasks") === tasksPage && loaded.length === 4, "A tab was loaded again");
-    check(persisted.get(prefKey).groupId === "runtime" && persisted.get(prefKey).pageIds.runtime === "tasks", "Stable selection was not persisted");
+    check(unloaded.some(src => src.endsWith("/pages/application/config.js")), "Replacing Config did not unload it");
+    check(tasksItem.selected && persisted.get(prefKey) === "tasks", "Task selection was not persisted");
+    check(loaded.length === 3, "Selecting Task loaded an unrelated Page");
     const readsBeforeEvent = taskReads;
     bus.emit("xshell:tasks:updated", {});
     check(taskReads === readsBeforeEvent + 1, "The Tasks monitor subscribed more than once");
 
     // Close and reopen the dock, checking cleanup and the restored selection.
-    host.addEventListener("close", () => host.remove(), { once: true });
+    host.addEventListener("close", () => host.removePage(), { once: true });
     button(header, '[icon="x-close"]').click();
-    await waitFor(() => unloaded.length === 3, "Visited Pages were not unloaded on close");
+    await waitFor(() => unloaded.some(src => src.endsWith("/pages/runtime/tasks.js")), "The active Page was not unloaded on close");
     const readsAfterClose = taskReads;
     bus.emit("xshell:tasks:updated", {});
     check(taskReads === readsAfterClose, "A closed Tasks Page still monitored the bus");
     const reopened = open();
-    await waitFor(() => reopened.querySelector('x-tab[hash="tasks"] > x-page')?.page, "Reopened dock did not restore Tasks");
-    check(loaded.slice(4).join() === "/pages/index.js,/pages/runtime/tasks.js", "Reopening loaded other Pages");
+    await waitFor(() => outletOf(reopened)?.page?.label === "Tasks", "Reopened dock did not restore Tasks");
+    check(loaded.slice(3).join() === "/pages/index.js,/pages/runtime/tasks.js", "Reopening loaded other Pages");
     await reopened.removePage();
 }
 
-test("Diagnostics dock renders two-level navigation, retains visited Pages and disposes them on close", chromiumOnly,
+test("Diagnostics dock selects Pages through dropdowns, reuses its outlet and disposes the active Page on close", chromiumOnly,
     () => runInChromium(verifyDiagnostics, [""]));

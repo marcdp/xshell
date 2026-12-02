@@ -287,7 +287,7 @@ test("the Stack layout applies caller classes before expanding and merges Page d
 test("Stack sizes override inherited depth widths on desktop while mobile uses the full viewport", async () => {
     const globalStyle = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/styles/index.css", import.meta.url), "utf8");
     const [base, desktop, mobile] = stackLayout.style.split(/@media \([^)]+\)/);
-    const widths = Object.fromEntries([...desktop.matchAll(/div\.panel:has\(> \.body\.stack-(size-[\w-]+)\)\s*\{--x-layout-stack-width:([^;]+);/g)]
+    const widths = Object.fromEntries([...desktop.matchAll(/div\.panel\.stack-(size-[\w-]+)\s*\{--x-layout-stack-width:([^;]+);/g)]
         .map(([, name, width]) => [name, width]));
     assert.deepEqual(widths, {
         "size-compact": "clamp(22rem, 25vw, 34rem)", "size-narrow": "clamp(28rem, 40vw, 46rem)",

@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import ThemeContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/theme.json" with { type: "json" };
 import XModule from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/module.js";
-import settingsDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/settings.js";
+import appearanceDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/appearance.js";
+import languageDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/i18n.js";
 import Theme from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/theme-default.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -60,7 +61,7 @@ test("X theme variables use one native light-dark definition", () => {
         "--x-layout-main-border: 1px light-dark(#B4B4BB, #313236) solid;",
         "--x-button-background: light-dark(var(--x-color-background), transparent);",
         "--x-datafield-border-focus: light-dark(#444444, #888899);",
-        "--x-tooltip-color: light-dark(#ffffff, #202124);"
+        "--x-tooltip-color: light-dark(#666666, #999999);"
     ];
     for (const declaration of expectedDeclarations) assert.ok(css.includes(declaration), declaration);
 
@@ -251,14 +252,13 @@ test("theme contract validates and the configured service resolves as a singleto
             config,
             loader: { async load() { return Theme; } },
             contracts: { getContractItemById() { return contractItem; } },
-            areas: { getModuleId() { return "x"; } },
-            bus
+            resolver: { resolve() { return { definition: { moduleId: "x" } }; } }
         });
 
         services.register("bus", bus);
         services.register("preferences", preferences);
         await services.init();
-        assert.equal(services.getServiceInfo("theme").state, "registered");
+        assert.equal(services.getServiceInfo("theme").state, "");
         const theme = services.resolve("theme");
         await settle();
         assert.strictEqual(services.resolve("theme"), theme);
@@ -295,55 +295,46 @@ test("the x module registers and resolves theme through controller injection", (
     assert.doesNotMatch(source, /localStorage|setTheme|toggleTheme|xshell:theme:change|x:theme:changed/);
 });
 
-test("settings uses the injected theme service and preserves language selection", () => {
-    const listeners = new Map();
-    const selectedThemes = [];
-    const selectedLanguages = [];
-    const state = { ...settingsDefinition.state };
+test("Appearance uses the configured theme and follows theme change events", () => {
+    const listeners = new Map(), selected = [];
+    const state = structuredClone(appearanceDefinition.state);
     const theme = {
         mode: "dark",
         getModes() { return ["system", "light", "dark"]; },
-        setMode(mode) { selectedThemes.push(mode); }
+        setMode(mode) { selected.push(mode); }
     };
-    const i18n = {
-        config: {
-            langs: [
-                { id: "en", label: "EN" },
-                { id: "es", label: "ES" }
-            ]
-        },
-        getDefaultLang() { return "es"; },
-        setLanguage(language) { selectedLanguages.push(language); }
-    };
-    const controller = settingsDefinition.controller({
-        state,
-        theme,
-        i18n,
-        bus: {},
-        events: { on(target, name, handler) { listeners.set(name, handler); } }
+    const controller = appearanceDefinition.controller({
+        state, theme, bus: {}, events: { on(target, name, handler) { listeners.set(name, handler); } }
     });
 
     controller.load();
     assert.equal(state.theme, "dark");
     assert.deepEqual(state.themes, [
-        { value: "system", label: "System" },
-        { value: "light", label: "Light" },
-        { value: "dark", label: "Dark" }
+        { value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }
     ]);
-    assert.equal(state.language, "es");
-    assert.deepEqual(state.languages, [{ value: "en", label: "EN" }, { value: "es", label: "ES" }]);
-
     theme.mode = "light";
     listeners.get("x:theme:changed")();
     assert.equal(state.theme, "light");
-
-    state.theme = "light";
     listeners.get("change:theme")();
+    assert.deepEqual(selected, ["light"]);
+});
+
+test("Internationalization preferences use the configured language list and selection", () => {
+    const listeners = new Map(), selected = [];
+    const state = structuredClone(languageDefinition.state);
+    const i18n = {
+        config: { langs: [{ id: "en", label: "EN" }, { id: "es", label: "ES" }] },
+        getDefaultLang() { return "es"; },
+        setLanguage(language) { selected.push(language); }
+    };
+    const controller = languageDefinition.controller({
+        state, i18n, events: { on(target, name, handler) { listeners.set(name, handler); } }
+    });
+
+    controller.load();
+    assert.equal(state.language, "es");
+    assert.deepEqual(state.languages, [{ value: "en", label: "EN" }, { value: "es", label: "ES" }]);
     state.language = "en";
     listeners.get("change:language")();
-    assert.deepEqual(selectedThemes, ["light"]);
-    assert.deepEqual(selectedLanguages, ["en"]);
-
-    const source = readFileSync(new URL("pages/settings.js", xDirectory), "utf8");
-    assert.doesNotMatch(source, /moduleController|localStorage|debugger/);
+    assert.deepEqual(selected, ["en"]);
 });
