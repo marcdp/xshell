@@ -1,3 +1,4 @@
+using DProjects.XShell.Middlewares;
 using System.Reflection;
 using System.Text.Json;
 
@@ -48,19 +49,17 @@ namespace DProjects.XShell.Test {
                         ("prefix", "/apps/demo", "/repository/index.json"),
                         ("cross", "", origin + "/repository/index.json")
                     }) {
-                        var csp = new Extensions.ServerConfig().ContentSecurityPolicy;
+                        var csp = new XShellWebMiddleware.Options().ContentSecurityPolicy;
                         if (name == "cross") csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal);
-                        var config = new Extensions.Configuration {
-                            App = new Extensions.AppConfig {
-                                Module = $"module:{app.Module}:{app.Version}", BasePath = basePath, Sources = [source],
-                                Params = new Dictionary<string, string> { ["integration"] = "packed + static" }
-                            },
-                            Server = new Extensions.ServerConfig { ContentSecurityPolicy = csp },
-                            Overrides = new Dictionary<string, string> { ["services.temp.options.url"] = basePath + "/temp" }
+                        var options = new XShellWebMiddleware.Options {
+                            Module = $"module:{app.Module}:{app.Version}", Sources = [source], ContentSecurityPolicy = csp,
+                            Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
+                            Client = new() { ["services.temp.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp") }
                         };
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
-                        var files = new BootstrapFilesBuilder().Build(config, "Production", Path.Combine(resources, "bootstrap"));
+                        var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
+                        files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath, "Production", options.Client);
                         foreach (var (path, content) in files) {
                             await File.WriteAllTextAsync(Path.Combine(folder, path.TrimStart('/')), content, token);
                         }

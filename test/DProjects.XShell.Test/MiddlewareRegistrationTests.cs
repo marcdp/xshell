@@ -79,13 +79,16 @@ namespace DProjects.XShell.Test {
                     Declaration(typeof(NoOptionsMiddleware)),
                     Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{variable}}}"}""", "/handled"),
                     Declaration(typeof(ExampleMiddleware)),
-                    Declaration(typeof(ExampleMiddleware))
+                    Declaration(typeof(ExampleMiddleware)),
+                    Declaration(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware),
+                        """{"module":"module:x-demo:0.9.0","sources":["/repository/index.json"]}""")
                 ]);
                 var builder = CreateBuilder();
                 builder.Services.AddSingleton<ActivationLog>();
                 builder.Services.AddScoped<RequestDependency>();
+                builder.AddXShell(config);
                 await using var app = builder.Build();
-                app.UseXShell(config);
+                app.UseXShell();
                 var token = TestContext.Current.CancellationToken;
                 await app.StartAsync(token);
                 using var client = app.GetTestClient();
@@ -115,9 +118,10 @@ namespace DProjects.XShell.Test {
         public async Task UseXShell_ReportsMissingDependenciesBeforeServingRequests(bool registerInvocationDependency, string message) {
             var builder = CreateBuilder();
             if (registerInvocationDependency) builder.Services.AddScoped<RequestDependency>();
+            builder.AddXShell(Configuration([Declaration(typeof(ExampleMiddleware))]));
             await using var app = builder.Build();
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(async () => {
-                app.UseXShell(Configuration([Declaration(typeof(ExampleMiddleware))]));
+                app.UseXShell();
                 await app.StartAsync(TestContext.Current.CancellationToken);
             });
 
@@ -133,7 +137,6 @@ namespace DProjects.XShell.Test {
             return builder;
         }
         private static Extensions.Configuration Configuration(Extensions.MiddlewareConfig[] declarations) => new() {
-            App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0", Sources = ["/repository/index.json"] },
             Middlewares = declarations
         };
         private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null, string path = "") {

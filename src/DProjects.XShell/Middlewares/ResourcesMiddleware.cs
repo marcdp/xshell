@@ -46,7 +46,7 @@ namespace DProjects.XShell.Middlewares {
                 var relativeFile = relativePath.TrimStart('/');
                 var requestedFile = Path.GetFullPath(Path.Combine(physicalPath, relativeFile.Replace('/', Path.DirectorySeparatorChar)));
                 var descriptorDirectory = Path.GetDirectoryName(requestedFile) ?? "";
-                if (!PhysicalFilePipeline.IsInside(descriptorDirectory, physicalPath)) {
+                if (!ServerConfigurationContext.IsInside(descriptorDirectory, physicalPath)) {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;
                 }
@@ -116,7 +116,7 @@ namespace DProjects.XShell.Middlewares {
                 // search manifest.json or manifest.jsonc in the file's directory or its parent directories
                 string directory = Path.GetDirectoryName(file) ?? "";
                 string? moduleJson = null;
-                while (!string.IsNullOrEmpty(directory) && PhysicalFilePipeline.IsInside(directory, physicalPath)) {
+                while (!string.IsNullOrEmpty(directory) && ServerConfigurationContext.IsInside(directory, physicalPath)) {
                     var candidate = FindDescriptor(directory);
                     if (candidate != null) {
                         if (Services.DescriptorClassifier.GetKind(candidate) == Services.DescriptorKind.Module) moduleJson = candidate;

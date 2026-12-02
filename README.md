@@ -53,7 +53,7 @@ From the `xshell` repository root:
 dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config config/server.demo.jsonc
 ```
 
-The [demo configuration](config/server.demo.jsonc) starts the ASP.NET host with the `x-demo` root and explicitly mounts its development repository.
+The [demo configuration](config/server.demo.jsonc) declares an `XShellWebMiddleware` application for `x-demo` and explicitly mounts its development repository.
 Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell x-demo"`.
 See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
 for configuration fields, defaults, and migration from earlier server commands.

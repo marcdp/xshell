@@ -1,52 +1,44 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using DProjects.XShell.Middlewares;
 
 namespace DProjects.XShell.Services {
 
-    internal sealed class BootstrapFilesBuilder {
+    internal static partial class BootstrapFilesBuilder {
 
         // methods
-        internal Dictionary<string, string> Build(Extensions.Configuration config, string environment, string bootstrapPath,
-            IReadOnlyDictionary<string, JsonElement>? contributions = null) {
-            var result = new Dictionary<string, string>();
-
-            // scan bootstrap path for files
-            foreach(var file in Directory.EnumerateFiles(bootstrapPath, "*", SearchOption.AllDirectories)) {
-                var relativePath = "/" + Path.GetRelativePath(bootstrapPath, file).Replace("\\", "/");
-                var content = File.ReadAllText(file);
-                if (relativePath.Equals("/index.html")) {
-                    content = ReplacePlaceHolders(content, config, environment, contributions);
-                }
-                result[relativePath] = content;
+        internal static Dictionary<string, string> Load(string bootstrapPath) {
+            // Cache bundled files at startup and exclude linked files and directories.
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            var enumeration = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+            foreach (var file in Directory.EnumerateFiles(bootstrapPath, "*", enumeration)) {
+                var relativePath = "/" + Path.GetRelativePath(bootstrapPath, file).Replace(Path.DirectorySeparatorChar, '/');
+                result.Add(relativePath, File.ReadAllText(file));
             }
-
-            // return
             return result;
         }
 
-        // private methods        
-        private string ReplacePlaceHolders(string content, Extensions.Configuration config, string environment, IReadOnlyDictionary<string, JsonElement>? contributions) {
-            content = content.Replace("{config.App.Description}", EncodeAttribute(config.App.Description));
-            content = content.Replace("{config.Server.ContentSecurityPolicy}", EncodeAttribute(config.Server.ContentSecurityPolicy));
-            content = content.Replace("{config.App.BasePath}", EncodeAttribute(config.App.BasePath));
-            content = content.Replace("{config.App.Module}", EncodeAttribute(config.App.Module));
-            content = content.Replace("{config.App.Params}", EncodeAttribute(string.Join("&",
-                config.App.Params.Select(kv => Uri.EscapeDataString(kv.Key) + "=" + Uri.EscapeDataString(kv.Value)))));
-            content = content.Replace("{environment}", EncodeAttribute(environment));
-            content = content.Replace("{config.App.Sources}", string.Join("\n", config.App.Sources.Select(s => $"<meta name=\"xshell:app.source\" content=\"{EncodeAttribute(s)}\">")));
-            // Encode contributions as JSON. Keep explicit overrides in their existing format and apply them last.
-            var metadata = contributions?.Where(item => !config.Overrides.ContainsKey(item.Key))
-                .Select(item => new KeyValuePair<string, string>(item.Key, item.Value.GetRawText())) ?? [];
-            content = content.Replace(
-                "{config.Overrides}",
-                string.Join("\n", metadata.Concat(config.Overrides).Select(item =>
-                    $"<meta name=\"xshell:{EncodeAttribute(item.Key)}\" content=\"{EncodeAttribute(item.Value)}\">"
-                ))
-            );
-            return content;
+        internal static string RenderIndex(string template, XShellWebMiddleware.Options options, string publicBasePath, string environment,
+            IReadOnlyDictionary<string, JsonElement> client) {
+            // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
+            return Placeholder().Replace(template, match => match.Value switch {
+                "{config.App.Description}" => WebUtility.HtmlEncode(options.Description),
+                "{config.Server.ContentSecurityPolicy}" => WebUtility.HtmlEncode(options.ContentSecurityPolicy),
+                "{config.App.BasePath}" => WebUtility.HtmlEncode(publicBasePath),
+                "{config.App.Module}" => WebUtility.HtmlEncode(options.Module),
+                "{config.App.Params}" => WebUtility.HtmlEncode(string.Join("&", options.Params.Select(item =>
+                    Uri.EscapeDataString(item.Key) + "=" + Uri.EscapeDataString(item.Value)))),
+                "{environment}" => WebUtility.HtmlEncode(environment),
+                "{config.App.Sources}" => string.Join("\n", options.Sources.Select(source =>
+                    $"<meta name=\"xshell:app.source\" content=\"{WebUtility.HtmlEncode(source)}\">")),
+                "{config.Overrides}" => string.Join("\n", client.Select(item =>
+                    $"<meta name=\"xshell:{WebUtility.HtmlEncode(item.Key)}\" content=\"{WebUtility.HtmlEncode(item.Value.GetRawText())}\">")),
+                _ => match.Value
+            });
         }
-        private string EncodeAttribute(string value) {
-            return WebUtility.HtmlEncode(value);
-        }
+
+        [GeneratedRegex(@"\{(?:config\.[\w.]+|environment)\}")]
+        private static partial Regex Placeholder();
     }
 }

@@ -1,37 +1,37 @@
 # ASP.NET Hosting
 
-`app.UseXShell(configuration)` installs configured middleware, generated startup files, and the SPA fallback.
+An XShell server runs its middleware declarations in order. Add `XShellWebMiddleware` to host a browser application. A server can also serve
+repositories, files, or uploads on their own.
 
 ```csharp
 using DProjects.XShell;
 
-var builder = WebApplication.CreateBuilder(args);
+var configuration = new Extensions.Configuration {
+    Server = new Extensions.ServerConfig { Environment = "Development" },
+    Middlewares = [
+        new Extensions.MiddlewareConfig {
+            Handler = "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            Path = "/repository",
+            Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
+        },
+        new Extensions.MiddlewareConfig {
+            Handler = "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            Path = "/prefix",
+            Options = System.Text.Json.JsonSerializer.SerializeToElement(new {
+                module = "module:x-demo:latest", sources = new[] { "/repository/index.json" }
+            })
+        }
+    ]
+};
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = configuration.Server.Environment });
+builder.AddXShell(configuration);
 var app = builder.Build();
-app.UseXShell(new Extensions.Configuration {
-    App = new Extensions.AppConfig {
-        BasePath = "/prefix",
-        Module = "module:x-demo:latest",
-        Sources = ["/prefix/_resources/DProjects.XShell/index.json"]
-    },
-    Middlewares = [new Extensions.MiddlewareConfig {
-        Handler = "DProjects.XShell.Middlewares.TempMiddleware",
-        Path = "/prefix/temp",
-        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./temp" })
-    }, new Extensions.MiddlewareConfig {
-        Handler = "DProjects.XShell.Middlewares.ResourcesMiddleware",
-        Path = "/prefix/_resources/DProjects.XShell",
-        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
-    }],
-    Overrides = new Dictionary<string, string> {
-        ["services.navigation.options.mode"] = "hash"
-    }
-});
+app.UseXShell();
 app.Run();
 ```
 
-`App.BasePath` is empty for root hosting or a rooted request path without a trailing slash. `App.Module` is the root module reference.
-`App.Sources` is a required, ordered list of repository index URLs, exposed through repeatable `xshell:app.source` elements. Point each source at a
-configured repository mount or an independently hosted repository. The demo mounts its repository at `/_resources/DProjects.XShell`.
+`AddXShell` prepares declarations and snapshots client contributions before the host is built. `UseXShell` installs the prepared middleware.
+The application handler uses its public request path base, including any upstream path base, for bootstrap URLs and the Service Worker scope.
 
 ## Generated startup files
 
@@ -58,8 +58,8 @@ The generated HTML uses these current interfaces:
 There is one `xshell:app.source` element per configured source. The current host does not use `xshell:source`,
 `xshell:app.configPath`, or `xshell:xshell.environment`.
 
-`BootstrapFilesBuilder` emits middleware contributions followed by the entries in `Configuration.Overrides`. Each entry becomes a
-`<meta name="xshell:<path>" content="<value>">` element; its dotted path is relative to `config.xshell`.
+The application handler combines the contribution snapshot with its own `options.client`. Each effective entry becomes a
+`<meta name="xshell:<path>" content="<JSON value>">` element. Its dotted path is relative to `config.xshell`.
 
 `index.js` owns the complete startup pipeline. It resolves the root and dependencies, downloads manifests, merges effective configuration,
 registers mappings, imports the selected runtime, freezes the configuration, and calls `xshell.init(config)`. It does not import a framework
@@ -125,7 +125,7 @@ Declare `DProjects.XShell.Middlewares.ResourcesMiddleware` to expose a repositor
 `directory` must be an existing, readable physical directory. Relative paths resolve beside the server configuration file or, for programmatic
 hosting, from the host content root. Keep the private server configuration outside every resource directory. Both modes reject resource paths
 that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
-and directories. Add each repository index you want the application to use to `app.sources`.
+and directories. Add each repository index you want the application to use to the application middleware’s `options.sources`.
 
 The dynamic handler generates:
 
@@ -163,50 +163,68 @@ scripts together with the current manifests.
 
 ## Request routing
 
-Generated startup files answer GET and HEAD at the application base. HEAD has the same representation headers and no body. A request exactly at a
-nonempty `App.BasePath` redirects to the trailing-slash form. Unmatched GET and HEAD requests inside the base receive `index.html` unless a registered
-endpoint handles them or the remaining path starts with a configured `Server.UnhandledPrefixes` entry.
+Generated startup files answer GET and HEAD. HEAD has the same representation headers and no body. A request at a nonempty application mount
+redirects to the trailing-slash URL with its query string intact. Requests outside the mount continue through the surrounding pipeline.
+Within the mount, unhandled GET and HEAD requests fall back to `index.html`. Selected ASP.NET Core endpoints, the virtual `/_assets` namespace,
+and URLs matching `options.unhandledPrefixes` bypass the fallback.
 
-`Server.Environment` overrides the ASP.NET environment when nonempty. It becomes `xshell:app.environment` and later
-`config.app.environment`. Bundled bootstrap files come from the project directory in Development and from beside the assembly in other environments.
-The handler selected in each middleware declaration controls repository serving independently.
-`Server.ContentSecurityPolicy` becomes the HTML CSP meta value.
+In CLI hosting, `server.environment` sets the ASP.NET Core host environment at construction, including environment-specific ASP.NET Core
+settings and defaults. When omitted, ASP.NET Core selects the environment as usual. The application handler uses this effective environment
+for bootstrap metadata and bundled files. Development reads bundles from the source tree and refreshes bootstrap scripts on request.
+Other environments use the files deployed beside the assembly. The application HTML uses the current request base without a path-keyed cache.
+The CLI registers standalone filesystem providers. The `fs:` wrapper requires an injected base filesystem from a programmatic host.
 
 ## Server command
 
 ```bash
-xshell server --config server.jsonc
+xshell server --config config/server.demo.jsonc
 ```
 
-The command requires one explicit file. Edit the file to change server settings. For migration from a previous command, move the module, base path,
-parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`.
-The checked-in demo profile uses `config/server.demo.jsonc`. To migrate a host that relied on automatic resource registration, declare
-`ResourcesMiddleware` at the former mount with its physical resource directory and list the repository index explicitly in `app.sources`.
+The server configuration has two optional sections. `server` contains the host `environment`. `middlewares` lists handlers in declaration
+order and defaults to empty. Include `XShellWebMiddleware` only when the server hosts an application.
 
 ```jsonc
 {
-    "app": {
-        "module": "module:x-demo:0.9.0",
-        "basePath": "/prefix",
-        "params": { "tenant": "acme" },
-        "sources": ["/_resources/DProjects.XShell/index.json"],
-    },
     "server": { "environment": "Development" },
-    "middlewares": [{
-        "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
-        "path": "/_resources/DProjects.XShell",
-        "options": { "directory": "./resources" }
-    }],
-    "overrides": { "services.navigation.options.mode": "hash" },
+    "middlewares": [
+        {
+            "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            "path": "/repository",
+            "options": { "directory": "./resources" }
+        },
+        {
+            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "path": "/prefix",
+            "options": {
+                "module": "module:x-demo:0.9.0",
+                "sources": ["/repository/index.json"],
+                "params": { "tenant": "acme" },
+                "client": { "services.navigation.options.mode": "hash" }
+            }
+        }
+    ]
 }
 ```
 
-| Section | Fields and defaults |
+### Application options
+
+| Option | Meaning |
 | --- | --- |
-| `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. `sources` must list at least one repository index URL. Entries can be relative or HTTP(S) URLs and are used in declaration order. |
-| `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/filesystems"]`. |
-| `middlewares` | Ordered middleware declarations. The array defaults to empty. |
-| `overrides` | An optional string map of client configuration overrides. |
+| `module` | Required root module reference. |
+| `sources` | Required ordered repository index URLs. Supports relative URLs and HTTP(S) sources. |
+| `description` | Optional HTML description, empty by default. |
+| `params` | String map of application parameters, empty by default. |
+| `client` | Typed JSON values keyed by paths relative to `config.xshell`, empty by default. |
+| `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources with inline styles and blob-backed images and fonts. |
+| `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api", "/temp", "/filesystems"]`. |
+
+For multiple applications, declare a handler per mount with its own options. Put resource, API, and upload middleware before a root application
+whose fallback could otherwise handle their URLs. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
+`./wwwroot`, or only `ResourcesMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
+
+To migrate the former server file, move `app.module`, `app.sources`, `app.description`, and `app.params` into the application handler’s options.
+Use the declaration’s `path` for the former `app.basePath`. Move root-level `overrides` to `options.client` using real JSON values. Move
+`server.contentSecurityPolicy` and `server.unhandledPrefixes` into the handler’s options. The strict loader rejects the old fields.
 
 JSONC supports comments and trailing commas. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
@@ -214,13 +232,11 @@ the variable is missing. References are expanded once as text after JSON parsing
 literal configuration types.
 
 Store the configuration outside directories exposed by resources, hosted filesystems, or external static hosts. Use private fields such as
-`options.filesystemUrl` on a hosted filesystem for credentials. Application metadata, `server.environment`, CSP, the Temp URL and
-`overrides` are sent to the browser.
+`options.filesystemUrl` on a hosted filesystem for credentials. Application metadata, the effective environment, CSP, contribution data, and `options.client` are sent to the browser.
 
 ## Declarative middleware
 
-The host resolves and binds all declarations before starting the HTTP pipeline. It registers them in array order, ahead of the existing XShell
-bootstrap routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
+The host resolves and binds all declarations before starting the HTTP pipeline. It registers them in array order, including any application handlers. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
 
 Set the optional `path` to an HTTP mount such as `/uploads` or `/filesystems/documents`. Omit it or use `""` for global middleware.
@@ -318,7 +334,7 @@ configure its full HTTP endpoint. Temp publishes that mount as `services.temp.op
 
 `options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
-`path` controls the HTTP mount independently of `app.basePath`. `expirationTime` defaults to `"01:00:00"` and
+`path` controls the HTTP mount independently of the application handler’s mount. `expirationTime` defaults to `"01:00:00"` and
 `fileSizeLimit` to `104857600` bytes. Both limits must be positive.
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp handles requests at the root ahead of XShell's bootstrap routes.
 Each Temp registration publishes its endpoint. Registrations that publish different endpoints conflict at startup.
@@ -356,9 +372,9 @@ are rejected. The host checks these conflicts before applying explicit applicati
 
 ## Configuration overrides
 
-The server file supplies a string map in `overrides`. Programmatic hosts use `Extensions.Configuration.Overrides`. Use dotted paths relative to
-`config.xshell`, for example `"services.temp.options.url": "/uploads"`. The host reserves `app.*` for bootstrap metadata. Bootstrap applies
-overrides after manifest merging, resolver generation and middleware contributions, and before initialization. See [Configuration](20-configuration.md#host-overrides)
-for JSON parsing and path restrictions.
+Use typed JSON values under the application handler’s `options.client`, keyed by dotted paths relative to `config.xshell`. An exact path in
+that map overrides a middleware contribution. Parent/child overlaps fail startup, and contribution conflicts are checked before applying
+application settings. Bootstrap applies the resulting values after manifest merging and resolver generation, before initialization.
+See [Configuration](20-configuration.md#host-overrides) for the browser metadata format.
 
 See [Bootstrap](10-bootstrap.md), [Packaging](50-packaging.md), [Service Worker](110-service-worker.md), and [Temp](../30-subsystems/50-temp.md).

@@ -221,7 +221,7 @@ host page#!/_assets/test/<generation>/pages/test1.js → Navigation → x-page �
 
 Path mode uses `history.pushState()`, `history.replaceState()`, and `popstate` with the same Pages and encoded stack data as hash mode. It removes the
 configured application base path before interpreting the browser URL. Direct loads and refreshes require host collaboration so a deep application
-path returns the XShell host page. `Extensions.UseXShell()` provides that SPA fallback within `App.BasePath`, while allowing configured reserved
+path returns the XShell host page. `XShellWebMiddleware` provides that SPA fallback within its configured mount, while allowing configured reserved
 prefixes and already-selected ASP.NET endpoints to continue through the pipeline.
 
 After reverse route generation, path mode prepends `App.BasePath` directly. With `App.BasePath` `/app`, Area prefix `/demo`, and public route

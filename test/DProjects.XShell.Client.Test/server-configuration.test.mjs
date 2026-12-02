@@ -9,6 +9,7 @@ const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShe
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
 const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
+const webHandler = "DProjects.XShell.Middlewares.XShellWebMiddleware";
 const dynamicResourcesHandler = "DProjects.XShell.Middlewares.ResourcesMiddleware";
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
 let directory;
@@ -73,7 +74,7 @@ async function stopServer(child) {
 }
 
 test("server requires one explicit configuration path and retains command help", () => {
-    writeConfig("server.jsonc", { app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] } });
+    writeConfig("server.jsonc", { middlewares: [] });
     const help = command(["--help"]);
     assert.equal(help.status, 0, help.stderr);
     assert.match(help.stdout, /server --config <file>/);
@@ -122,9 +123,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     mkdirSync(repositoryDirectory);
     writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
     const config = writeConfig("private-host.jsonc", {
-        app: { module: "module:x-demo:0.9.0", basePath: "/demo", sources: ["/demo/_resources/DProjects.XShell/index.json"], description: "Hosted demo", params: { tenant: "north" } },
-        server: { environment: "Development", contentSecurityPolicy: "default-src 'self'", unhandledPrefixes: ["/private-api", "/_"] },
-        overrides: { "services.navigation.options.mode": "hash" },
+        server: { environment: "Development" },
         middlewares: [{
             handler: dynamicResourcesHandler,
             path: "/demo/_resources/DProjects.XShell",
@@ -145,6 +144,13 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             handler: filesystemHandler,
             path: "/filesystems",
             options: { filesystemUrl: pathToFileURL(uploadsPath).href, mode: "readWrite", allowAnonymous: true }
+        }, {
+            handler: webHandler, path: "/demo",
+            options: {
+                module: "module:x-demo:0.9.0", sources: ["/demo/_resources/DProjects.XShell/index.json"],
+                description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
+                unhandledPrefixes: ["/private-api", "/_"], client: { "services.navigation.options.mode": "hash" }
+            }
         }]
     });
     const { child, url } = await startServer(config, {
@@ -163,7 +169,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="xshell:app.environment" content="Development"/);
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
         assert.match(html, /name="xshell:app.source" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
-        assert.match(html, /name="xshell:services.navigation.options.mode" content="hash"/);
+        assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
@@ -248,7 +254,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(await (await fetch(uploads + "/synced/literal%2520name.txt")).text(), "literal percent");
         assert.equal((await fetch(uploads + "/snapshot", { method: "DELETE" })).status, 200);
         assert.equal((await fetch(uploads + "/folder", { method: "DELETE" })).status, 200);
-        assert.equal(JSON.parse(readFileSync(config, "utf8")).app.module, "module:x-demo:0.9.0");
+        assert.equal(JSON.parse(readFileSync(config, "utf8")).middlewares.at(-1).options.module, "module:x-demo:0.9.0");
         assert.equal((await fetch(filesystemUrl + "/written.txt")).status, 404);
     } finally {
         await stopServer(child);
@@ -257,7 +263,10 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
 
 test("server preserves explicit sources and starts without a local repository in Production", async () => {
     const config = writeConfig("production.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json", "https://example.test/other/index.json"] },
+        middlewares: [{
+            handler: webHandler, path: "/",
+            options: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json", "https://example.test/other/index.json"] }
+        }]
     });
     const { child, url } = await startServer(config);
     try {
@@ -274,11 +283,37 @@ test("server preserves explicit sources and starts without a local repository in
     }
 });
 
+test("standalone servers serve only their configured capabilities", async () => {
+    const root = join(directory, "standalone");
+    mkdirSync(root);
+    writeFileSync(join(root, "welcome.txt"), "static only");
+    for (const [name, middlewares, path, status, content] of [
+        ["empty", [], "/", 404, ""],
+        ["static", [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }], "/welcome.txt", 200, "static only"],
+        ["repository", [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }],
+            "/repository/index.json", 200, { modules: {} }],
+        ["filesystem", [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:", allowAnonymous: true } }],
+            "/filesystems/documents/", 200, ""]
+    ]) {
+        const config = writeConfig(`standalone-${name}.jsonc`, { middlewares });
+        const { child, url } = await startServer(config);
+        try {
+            const response = await fetch(url + path);
+            assert.equal(response.status, status);
+            assert.deepEqual(typeof content === "string" ? await response.text() : await response.json(), content);
+            assert.equal((await fetch(url + "/index.js")).status, 404);
+            assert.equal((await fetch(url + "/unhandled-client-route")).status, 404);
+        } finally {
+            await stopServer(child);
+        }
+    }
+});
+
 test("resource initialization rejects missing, nonphysical and private directories without exposing their values", () => {
     for (const handler of [dynamicResourcesHandler, staticFilesHandler]) {
         for (const options of [{}, { directory: "./private-missing-resources" }, { directory: "mem:private-provider" }, { directory: "." }]) {
             const config = writeConfig("private-resource-host.jsonc", {
-                app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
                 middlewares: [{ handler, path: "/repository", options }]
             });
             const result = command(["--config", config]);
@@ -292,7 +327,7 @@ test("resource initialization rejects missing, nonphysical and private directori
 test("both resource handlers reject the obsolete development option", () => {
     for (const [handler, development] of [[dynamicResourcesHandler, true], [staticFilesHandler, false]]) {
         const config = writeConfig("private-resource-host.jsonc", {
-            app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
             middlewares: [{ handler, path: "/repository", options: { directory: "./private-missing-resources", development } }]
         });
         const result = command(["--config", config]);
@@ -304,13 +339,15 @@ test("both resource handlers reject the obsolete development option", () => {
 
 test("an explicit override cannot hide conflicting Temp publications", () => {
     const config = writeConfig("conflicting-temp.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: ["/temp", "/demo/uploads"].map(path => ({
             handler: "DProjects.XShell.Middlewares.TempMiddleware",
             path,
             options: { directory: "./private-storage-marker" }
-        })),
-        overrides: { "services.temp.options.url": "/override" }
+        })).concat({
+            handler: webHandler, path: "/",
+            options: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"], client: { "services.temp.options.url": "/override" } }
+        })
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
@@ -320,7 +357,6 @@ test("an explicit override cannot hide conflicting Temp publications", () => {
 
 test("root-mounted Temp accepts uploads and serves their downloads at the origin root", async () => {
     const config = writeConfig("root-temp.jsonc", {
-        app: { module: "module:x-demo:0.9.0", basePath: "/demo", sources: ["/repository/index.json"] },
         middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "/", options: { directory: "./root-store" } }]
     });
     const { child, url } = await startServer(config);
@@ -331,6 +367,7 @@ test("root-mounted Temp accepts uploads and serves their downloads at the origin
         assert.equal(uploaded.status, 201);
         const file = new URL(await uploaded.text());
         assert.equal(await (await fetch(url + file.pathname)).text(), "root-mounted content");
+        assert.equal((await fetch(url + "/index.js")).status, 404);
     } finally {
         await stopServer(child);
     }
@@ -338,7 +375,7 @@ test("root-mounted Temp accepts uploads and serves their downloads at the origin
 
 test("server rejects invalid mount paths before listening", () => {
     const config = writeConfig("invalid-middleware.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "private-options-marker", options: { directory: "./data" } }]
     });
     const result = command(["--config", config]);
@@ -349,7 +386,7 @@ test("server rejects invalid mount paths before listening", () => {
 
 test("server redacts invalid provider references during declarative middleware activation", () => {
     const config = writeConfig("invalid-middleware-options.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{
             handler: filesystemHandler,
             path: "/filesystem",
@@ -367,7 +404,7 @@ test("server refuses Temp storage that contains the selected private configurati
     const uploadDirectory = join(storage, "0898cb9771744ff4852d6c8528deea420");
     mkdirSync(uploadDirectory, { recursive: true });
     const config = writeConfig(join("private-config-location", "0898cb9771744ff4852d6c8528deea420", "server.jsonc"), {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "/temp", options: { directory: ".." } }]
     });
     const result = command(["--config", config]);
@@ -379,7 +416,7 @@ test("server refuses Temp storage that contains the selected private configurati
 test("server rejects unknown and obsolete Temp options without echoing their values", () => {
     for (const property of ["path", "basePath", "typo"]) {
         const config = writeConfig("unknown-temp-option.jsonc", {
-            app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
             middlewares: [{
                 handler: "DProjects.XShell.Middlewares.TempMiddleware",
                 path: "/temp",
@@ -395,7 +432,7 @@ test("server rejects unknown and obsolete Temp options without echoing their val
 
 test("direct filesystem registration rejects the removed urlPath option", () => {
     const config = writeConfig("legacy-url-path.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{
             handler: filesystemHandler, path: "/filesystems",
             options: { filesystemUrl: "mem:", urlPath: "/private-duplicate-mount" }
@@ -409,7 +446,7 @@ test("direct filesystem registration rejects the removed urlPath option", () => 
 
 test("the removed filesystem adapter no longer resolves", () => {
     const config = writeConfig("legacy-filesystem-middleware.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{ handler: "DProjects.XShell.Middlewares.FilesystemShareMiddleware", path: "/filesystems" }]
     });
     const result = command(["--config", config]);
@@ -422,7 +459,7 @@ test("root-mounted filesystems preserve the provider's writeOnly behavior", asyn
     const filesystemDirectory = join(directory, "root-filesystem");
     mkdirSync(filesystemDirectory);
     const config = writeConfig("root-filesystem.jsonc", {
-        app: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"] },
+
         middlewares: [{ handler: filesystemHandler, path: "/", options: { filesystemUrl: pathToFileURL(filesystemDirectory).href, mode: "writeOnly", allowAnonymous: true } }]
     });
     const { child, url } = await startServer(config);

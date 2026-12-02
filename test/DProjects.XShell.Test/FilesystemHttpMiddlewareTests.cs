@@ -63,6 +63,13 @@ namespace DProjects.XShell.Test {
             builder.WebHost.UseTestServer();
             builder.Services.AddAuthorization(options => options.AddPolicy("Documents", policy => policy.RequireClaim("scope", "read")));
             builder.Services.AddFactoryByUrl<IFilesystem>(options => options.AddFactory<FilesystemMemFactory>());
+            builder.AddXShell(new Extensions.Configuration {
+                Middlewares = [new Extensions.MiddlewareConfig {
+                    Handler = Handler,
+                    Path = "/filesystems/documents",
+                    Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode = "readWrite", authorizationPolicy = "Documents" })
+                }]
+            });
             await using var app = builder.Build();
             app.UsePathBase("/gateway");
             app.Use(async (context, next) => {
@@ -72,14 +79,7 @@ namespace DProjects.XShell.Test {
                 }
                 await next();
             });
-            app.UseXShell(new Extensions.Configuration {
-                App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0", Sources = ["/repository/index.json"] },
-                Middlewares = [new Extensions.MiddlewareConfig {
-                    Handler = Handler,
-                    Path = "/filesystems/documents",
-                    Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode = "readWrite", authorizationPolicy = "Documents" })
-                }]
-            });
+            app.UseXShell();
             var token = TestContext.Current.CancellationToken;
             await app.StartAsync(token);
             using var client = app.GetTestClient();

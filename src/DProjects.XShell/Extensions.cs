@@ -1,37 +1,22 @@
-
 using System.Reflection;
-using System.Text;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Http;
-using DProjects.Utils;
+using Microsoft.Extensions.DependencyInjection;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell {
 
     public static class Extensions {
 
-        internal const string ResourceName = "DProjects.XShell";
-
-        // inner class
+        // configuration
         public class Configuration {
-            public AppConfig App { get; init; } = new AppConfig();
-            public ServerConfig Server { get; init; } = new ServerConfig();
+            public ServerConfig Server { get; init; } = new();
             public MiddlewareConfig[] Middlewares { get; init; } = [];
-            public Dictionary<string, string> Overrides { get; init; } = new();
-        }
-        public class AppConfig {
-            public string BasePath { get; init; } = "";
-            public string Module { get; init; } = "";
-            public string Description { get; init; } = "";
-            public Dictionary<string, string> Params { get; init; } = new();
-            public string[] Sources { get; init; } = new string[] { };            
         }
         public class ServerConfig {
-            public string? Environment { get; init; } = null;
-            public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
-            public string[] UnhandledPrefixes { get; init; } = new string[] { "/_", "/api", "/temp", "/filesystems" };
+            public string? Environment { get; init; }
         }
         public class MiddlewareConfig {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
@@ -41,108 +26,23 @@ namespace DProjects.XShell {
             public JsonElement Options { get; init; } = EmptyOptions;
         }
 
-
         // methods
-        public static void UseXShell(this WebApplication app, Configuration config) => UseXShell(app, config, null);
-
-        internal static void UseXShell(this WebApplication app, Configuration config, MiddlewareRegistration.Prepared? middlewares) {
-
-            // validate static host configuration before resolving resources or registering middleware
-            ArgumentNullException.ThrowIfNull(app);
+        public static void AddXShell(this WebApplicationBuilder builder, Configuration config) {
+            // Bind declarations once and make the immutable contributions available to handlers through DI.
+            ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(config);
-            ValidateConfiguration(config);
-            // Add configured middleware before the resource routes and SPA fallback.
-            var configured = middlewares ?? MiddlewareRegistration.Prepare(config.Middlewares);
-            for (var index = 0; index < configured.Registrations.Length; index++) {
-                configured.Registrations[index].Register(app, index);
-            }
-
-            // config webapplication
-            var environment = (string.IsNullOrEmpty(config.Server.Environment) ? app.Environment.EnvironmentName : config.Server.Environment);
-            var isDevelopment = environment.Equals("Development", StringComparison.OrdinalIgnoreCase);
-            var bootstrapPath = Path.Combine(GetResourcePath(isDevelopment), "bootstrap");
-
-            // redirect canonical base URL
-            app.Use(async (context, next) => {
-                if (context.Request.Path == config.App.BasePath) {
-                    context.Response.Redirect(config.App.BasePath + "/");
-                    return;
-                } else if (config.App.BasePath.Length > 0 && !context.Request.Path.StartsWithSegments(config.App.BasePath)) {
-                    if (config.App.BasePath.Length > 0 && context.Request.Path.StartsWithSegments(config.App.BasePath)) {
-                    } else {
-                        context.Response.Redirect(config.App.BasePath + "/");
-                        return;
-
-                    }
-                }
-                await next();
-            });
-
-            // select registered endpoints
-            app.UseRouting();
-
-            // bootstrap files /
-            var bootstrapFiles = (new Services.BootstrapFilesBuilder()).Build(config, environment, bootstrapPath, configured.ClientConfiguration);
-
-            // SPA fallback
-            app.Use(async (context, next) => {
-                if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method)) {
-                    await next();
-                    return;
-                }
-
-                // bootstrap files
-                foreach (var aa in bootstrapFiles.Keys) {
-                    if (context.Request.Path == config.App.BasePath + aa) {
-                        var content = bootstrapFiles[aa];
-                        // Keep Development scripts current with the manifests read during the same startup.
-                        if (isDevelopment && aa.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) {
-                            content = await File.ReadAllTextAsync(Path.Combine(bootstrapPath, aa[1..]), context.RequestAborted);
-                            context.Response.Headers.CacheControl = "no-store";
-                        }
-                        await WriteGeneratedTextAsync(context, content, MimeTypeUtils.GetMimeType(context.Request.Path));
-                        return;
-                    }
-                }
-
-                // if routing already found an endpoint, let it handle the request
-                if (context.GetEndpoint() != null) {
-                    await next();
-                    return;
-                }
-
-                // only handle requests inside app.basePath
-                if (!context.Request.Path.StartsWithSegments(config.App.BasePath, out var remaining)) {
-                    await next();
-                    return;
-                }
-
-                var slug = remaining.Value ?? "";
-
-                // reserved prefixes must continue through the pipeline
-                foreach (var unhandledPrefix in config.Server.UnhandledPrefixes) {
-                    if (slug.StartsWith(unhandledPrefix, StringComparison.OrdinalIgnoreCase)) {
-                        await next();
-                        return;
-                    }
-                }
-
-                // SPA fallback
-                await WriteGeneratedTextAsync(context, bootstrapFiles["/index.html"], "text/html");
-            });
-
-
+            ArgumentNullException.ThrowIfNull(config.Server);
+            var prepared = MiddlewareRegistration.Prepare(config.Middlewares);
+            builder.Services.AddSingleton(prepared);
+            builder.Services.AddSingleton(prepared.ClientConfiguration);
         }
-
-        // methods (internal)
-        internal static string GetResourcePath(bool isDevelopment) {
-            // Development and deployed builds use distinct physical resource trees.
-            var assembly = typeof(Extensions).Assembly;
-            var directory = isDevelopment
-                ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "ProjectDirectory")?.Value
-                : Path.GetDirectoryName(assembly.Location);
-            if (string.IsNullOrEmpty(directory)) throw new InvalidOperationException("Unable to determine the DProjects.XShell resource directory.");
-            return Path.Combine(directory, "Resources", ResourceName);
+        public static void UseXShell(this WebApplication app) {
+            // Register handlers in declaration order. WebApplication owns endpoint routing.
+            ArgumentNullException.ThrowIfNull(app);
+            var prepared = app.Services.GetRequiredService<MiddlewareRegistration.Prepared>();
+            for (var index = 0; index < prepared.Registrations.Length; index++) {
+                prepared.Registrations[index].Register(app, index);
+            }
         }
 
         // private methods
@@ -156,54 +56,11 @@ namespace DProjects.XShell {
                 branch.UseMiddleware(handler, arguments);
                 branch.Run(next);
                 return branch.Build();
-            } catch (Exception exception) when (exception is not OperationCanceledException) {
+            } catch (TargetInvocationException exception) when (exception.InnerException is ServerConfigurationException configurationError) {
+                ExceptionDispatchInfo.Throw(configurationError);
+                throw;
+            } catch (Exception exception) when (exception is not (OperationCanceledException or ServerConfigurationException)) {
                 throw new ServerConfigurationException(error);
-            }
-        }
-        private static async Task WriteGeneratedTextAsync(HttpContext context, string content, string contentType) {
-            var bytes = Encoding.UTF8.GetBytes(content);
-            context.Response.ContentType = contentType;
-            context.Response.ContentLength = bytes.Length;
-            if (!HttpMethods.IsHead(context.Request.Method)) {
-                await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
-            }
-        }
-        internal static void ValidateConfiguration(Configuration config) {
-            if (config.App == null) throw new ArgumentNullException(nameof(config.App), "XShell App configuration is required.");
-            if (config.Server == null) throw new ArgumentNullException(nameof(config.Server), "XShell Server configuration is required.");
-            if (config.App.Description == null) throw new ArgumentNullException(nameof(config.App.Description), "XShell App.Description must not be null.");
-            if (config.App.Params == null) throw new ArgumentNullException(nameof(config.App.Params), "XShell App.Params must not be null.");
-            if (config.Overrides == null) throw new ArgumentNullException(nameof(config.Overrides), "XShell Overrides must not be null.");
-            foreach (var path in config.Overrides.Keys) {
-                if (path.StartsWith("app.", StringComparison.Ordinal)) {
-                    throw new ArgumentException($"XShell configuration override '{path}' is reserved for host/bootstrap metadata and cannot be set through Overrides.", nameof(config));
-                }
-            }
-
-            // Validate the required root module reference.
-            if (string.IsNullOrWhiteSpace(config.App.Module)) throw new ArgumentException("XShell App.Module must be a non-empty module specification.", nameof(config));
-
-            // validate independent host request paths without changing their values
-            if (!IsRequestBasePath(config.App.BasePath, true)) throw new ArgumentException("XShell App.BasePath must be empty or a rooted request path starting with '/'.", nameof(config));
-
-            // Require explicit repository sources for the application bootstrap.
-            if (config.App.Sources == null || config.App.Sources.Length == 0 || config.App.Sources.All(string.IsNullOrWhiteSpace)) {
-                throw new ArgumentException("app.sources must list at least one repository index URL, for example /repository/index.json.");
-            }
-            for (var index = 0; index < config.App.Sources.Length; index++) {
-                var source = config.App.Sources[index];
-                if (string.IsNullOrWhiteSpace(source) || !source.EndsWith("index.json", StringComparison.Ordinal) ||
-                    !Uri.TryCreate(new Uri("http://localhost/"), source, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
-                    throw new ArgumentException($"app.sources[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
-                }
-            }
-
-            // validate values consumed by generated HTML and SPA fallback
-            if (config.Server.UnhandledPrefixes == null) throw new ArgumentNullException(nameof(config.Server.UnhandledPrefixes), "XShell Server.UnhandledPrefixes must not be null.");
-            for (var index = 0; index < config.Server.UnhandledPrefixes.Length; index++) {
-                if (!IsRequestBasePath(config.Server.UnhandledPrefixes[index], false, true)) {
-                    throw new ArgumentException($"XShell Server.UnhandledPrefixes[{index}] must be a non-empty rooted request path starting with '/'.", nameof(config));
-                }
             }
         }
         internal static bool IsRequestBasePath(string? path, bool allowEmpty, bool allowTrailingSlash = false) {

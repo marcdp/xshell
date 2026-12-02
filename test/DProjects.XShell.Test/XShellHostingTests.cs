@@ -1,3 +1,4 @@
+using DProjects.XShell.Middlewares;
 using System.Net;
 using System.Collections.Specialized;
 using System.Text.Json;
@@ -193,13 +194,12 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("resources")]
-        [InlineData("/")]
         [InlineData("/prefix/")]
         public async Task InvalidAppBasePath_IsRejected(string appBasePath) {
-            var exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            var exception = await Assert.ThrowsAsync<DProjects.XShell.Services.ServerConfigurationException>(() =>
                 HostingApplication.StartAsync(appBasePath: appBasePath));
 
-            Assert.Contains("XShell App.BasePath must be empty or a rooted request path starting with '/'.", exception.Message);
+            Assert.Contains("middlewares[0].path", exception.Message);
         }
         [Fact]
         public async Task TempRequest_IsHandledBeforeAppBaseRedirect() {
@@ -210,11 +210,13 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
             Assert.Null(response.Headers.Location);
         }
-        [Fact]
-        public async Task RegisteredEndpoint_WinsOverSpaFallback() {
-            await using var host = await HostingApplication.StartAsync(configureEndpoints: app => app.MapGet("/app/server", () => "server-response"));
+        [Theory]
+        [InlineData("/app/server/echo")]
+        [InlineData("/app/index.html")]
+        public async Task RegisteredEndpoint_WinsOverSpaFallback(string path) {
+            await using var host = await HostingApplication.StartAsync(configureEndpoints: app => app.MapGet(path, () => "server-response"));
 
-            using var response = await host.Client.GetAsync("/app/server", TestContext.Current.CancellationToken);
+            using var response = await host.Client.GetAsync(path, TestContext.Current.CancellationToken);
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("server-response", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -265,13 +267,13 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("xshell:app.basePath", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         }
         [Fact]
-        public async Task RequestOutsideAppBase_RedirectsToApp() {
+        public async Task RequestOutsideAppBase_FallsThrough() {
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/outside", TestContext.Current.CancellationToken);
 
-            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-            Assert.Equal("/app/", response.Headers.Location?.OriginalString);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Null(response.Headers.Location);
         } 
         [Fact]
         public async Task RootMountedApp_ServesSpaAndPreservesUnhandledPaths() {
@@ -344,34 +346,33 @@ namespace DProjects.XShell.Test {
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
                 builder.WebHost.UseTestServer();
+                var middleware = new List<Extensions.MiddlewareConfig>();
+                if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
+                    middleware.Add(new Extensions.MiddlewareConfig {
+                        Handler = typeof(ResourcesMiddleware).FullName!,
+                        Path = appBasePath + "/_resources/DProjects.XShell",
+                        Options = JsonSerializer.SerializeToElement(new { directory = XShellWebMiddleware.GetResourcePath(true) })
+                    });
+                }
+                if (enableTemp) middleware.Add(new Extensions.MiddlewareConfig {
+                    Handler = typeof(TempMiddleware).FullName!,
+                    Path = "/temp",
+                    Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
+                });
+                middleware.Add(new Extensions.MiddlewareConfig {
+                    Handler = typeof(XShellWebMiddleware).FullName!,
+                    Path = appBasePath,
+                    Options = JsonSerializer.SerializeToElement(new {
+                        module = "module:x-demo:0.9.0",
+                        sources = sources ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
+                        unhandledPrefixes = unhandledPrefixes ?? new XShellWebMiddleware.Options().UnhandledPrefixes
+                    })
+                });
+                builder.AddXShell(new Extensions.Configuration { Middlewares = [.. middleware] });
                 var app = builder.Build();
                 try {
                     configureEndpoints?.Invoke(app);
-                    app.UseXShell(new Extensions.Configuration {
-                        
-                        App = new Extensions.AppConfig {
-                            BasePath = appBasePath,
-                            Module = "module:x-demo:0.9.0",
-                            Params = new Dictionary<string, string>(),
-                            Sources = sources ?? [appBasePath + "/_resources/DProjects.XShell/index.json"]
-                        },
-                        Server = new Extensions.ServerConfig {
-                            Environment = "Development",
-                            UnhandledPrefixes = unhandledPrefixes ?? new Extensions.ServerConfig().UnhandledPrefixes
-                        },
-                        Middlewares = [
-                            new Extensions.MiddlewareConfig {
-                                Handler = typeof(DProjects.XShell.Middlewares.ResourcesMiddleware).FullName!,
-                                Path = appBasePath + "/_resources/DProjects.XShell",
-                                Options = JsonSerializer.SerializeToElement(new { directory = Extensions.GetResourcePath(true) })
-                            },
-                            ..(enableTemp ? new[] { new Extensions.MiddlewareConfig {
-                                Handler = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
-                                Path = "/temp",
-                                Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
-                            } } : [])
-                        ],
-                    });
+                    app.UseXShell();
                     await app.StartAsync(TestContext.Current.CancellationToken);
                     return new HostingApplication(app, tempPath);
                 } catch {

@@ -100,8 +100,8 @@ Identity and descriptive fields come from the effective root module. `basePath`,
 inputs. `sources` preserves configured order and includes normalized URLs that were unavailable during bootstrap. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
-ASP.NET hosting requires at least one explicit repository source. List local or independently hosted repository indexes in
-`app.sources` in the [server configuration](40-hosting.md#server-command). For local mounts, select `ResourcesMiddleware` for dynamic repositories
+Each ASP.NET application handler requires at least one explicit repository source. List local or independently hosted repository indexes in
+`XShellWebMiddleware`’s `options.sources` in the [server configuration](40-hosting.md#server-command). For local mounts, select `ResourcesMiddleware` for dynamic repositories
 or `StaticFilesMiddleware` for prebuilt files. Both handlers take a physical `directory` resolved relative to the configuration file.
 
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,
@@ -198,8 +198,8 @@ The root module's effective `params` is replaced with the parsed `xshell:app.par
 
 ## Host overrides
 
-The host can override values below `config.xshell` without changing an authored manifest. Set the `overrides` string map in the
-[server configuration](40-hosting.md#server-command) or use `Extensions.Configuration.Overrides` in a programmatic ASP.NET host.
+The host can override values below `config.xshell` without changing an authored manifest. Set typed JSON values in the application handler’s
+`options.client` in the [server configuration](40-hosting.md#server-command).
 Each path is emitted in generated `index.html` as shown below.
 
 ```html

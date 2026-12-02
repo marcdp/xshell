@@ -26,7 +26,7 @@ to resources. Markdown Pages may use their first ATX heading as a title; other M
 ## Implemented reusable package mechanisms
 
 Run Pack with a source directory and a destination local package repository. Serve the resulting files with
-`StaticFilesMiddleware` or another static host, and point `app.sources` at the published index.
+`StaticFilesMiddleware` or another static host, and point `XShellWebMiddleware`’s `options.sources` at the published index.
 
 ```bash
 xshell pack ./resources/x-demo ./repository

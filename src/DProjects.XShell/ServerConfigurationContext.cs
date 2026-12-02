@@ -30,6 +30,13 @@ namespace DProjects.XShell {
             return absolute;
         }
 
+        internal static bool IsInside(string path, string root) {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return path.StartsWith(root, comparison);
+        }
+
         internal static string ResolveLinks(FileSystemInfo item) {
             // Resolve parent links as well as a link at the selected path.
             var parent = item is DirectoryInfo directory ? directory.Parent : ((FileInfo)item).Directory;

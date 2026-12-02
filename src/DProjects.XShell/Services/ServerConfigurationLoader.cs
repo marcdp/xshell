@@ -32,7 +32,7 @@ namespace DProjects.XShell.Services {
             try {
                 if (NonFilePath(path)) throw new ArgumentException();
                 path = Path.GetFullPath(path);
-                resolvedPath = EnsurePrivate(path);
+                resolvedPath = ServerConfigurationContext.ResolveLinks(new FileInfo(path));
                 text = await File.ReadAllTextAsync(path, cancellationToken);
             } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
                 throw new ServerConfigurationException("The file specified by --config does not exist.");
@@ -55,12 +55,8 @@ namespace DProjects.XShell.Services {
             using (document) {
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException("The configuration must be a JSON object.");
-                if (!root.TryGetProperty("app", out var app) || app.ValueKind != JsonValueKind.Object) {
-                    throw new ServerConfigurationException("app is required and must be an object containing module.");
-                }
-
                 var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
-                Validate(config);
+                ValidateMiddlewares(config.Middlewares);
                 return (config, new ServerConfigurationContext(path, resolvedPath));
             }
         }
@@ -92,30 +88,6 @@ namespace DProjects.XShell.Services {
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
 
-        private static void Validate(Extensions.Configuration config) {
-            // Match the root reference conventions used by browser bootstrap.
-            var app = config.App;
-            if (!ModuleReference().IsMatch(app.Module)) {
-                throw new ServerConfigurationException("app.module is required and must be a module reference, for example module:x-demo:0.9.0.");
-            }
-            if (!Extensions.IsRequestBasePath(app.BasePath, true)) {
-                throw new ServerConfigurationException("app.basePath must be empty or a rooted HTTP path without a trailing slash.");
-            }
-            if (app.Params.ContainsValue(null!)) throw new ServerConfigurationException("app.params values must be strings.");
-            // Check host and client projection properties before registering middleware.
-            ValidateMiddlewares(config.Middlewares);
-            foreach (var (key, value) in config.Overrides) {
-                if (value == null || !IsClientOverridePath(key)) {
-                    throw new ServerConfigurationException("overrides requires dotted paths relative to config.xshell with string values. Host app.* metadata is reserved.");
-                }
-            }
-            try {
-                Extensions.ValidateConfiguration(config);
-            } catch (ArgumentException exception) {
-                // The shared host validation uses fixed messages after the override paths have been checked.
-                throw new ServerConfigurationException(exception.Message);
-            }
-        }
         internal static bool IsClientOverridePath(string path) =>
             !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
             !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
@@ -140,26 +112,6 @@ namespace DProjects.XShell.Services {
                 }
             }
         }
-
-        private static string EnsurePrivate(string path) {
-            // Reject both paths under a public tree and links that point into one.
-            var resolved = ServerConfigurationContext.ResolveLinks(new FileInfo(path));
-            foreach (var development in new[] { true, false }) {
-                var root = Extensions.GetResourcePath(development);
-                var realRoot = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(root));
-                if (IsInside(path, root) || IsInside(resolved, realRoot)) {
-                    throw new ServerConfigurationException("Place the server configuration outside the public XShell Resources directory.");
-                }
-            }
-            return resolved;
-        }
-        private static bool IsInside(string path, string root) {
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            return path.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, comparison);
-        }
-
-        [GeneratedRegex(@"\Amodule:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
-        private static partial Regex ModuleReference();
 
         [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
         private static partial Regex Scheme();

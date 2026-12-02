@@ -101,7 +101,7 @@ namespace DProjects.XShell.Services {
                     throw new ServerConfigurationException($"{field}: Conflicting contribution at '{path}' from middlewares[{existing.Index}].");
                 }
                 foreach (var (otherPath, other) in contributions) {
-                    if (path.StartsWith(otherPath + ".", StringComparison.Ordinal) || otherPath.StartsWith(path + ".", StringComparison.Ordinal)) {
+                    if (ClientPathsOverlap(path, otherPath)) {
                         throw new ServerConfigurationException($"{field}: Contribution at '{path}' overlaps '{otherPath}' from middlewares[{other.Index}].");
                     }
                 }
@@ -109,7 +109,10 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        private static bool HasUnsafeProperties(JsonElement value) => value.ValueKind switch {
+        internal static bool ClientPathsOverlap(string first, string second) =>
+            first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
+
+        internal static bool HasUnsafeProperties(JsonElement value) => value.ValueKind switch {
             JsonValueKind.Object => value.EnumerateObject().Any(property =>
                 ServerConfigurationLoader.IsUnsafeClientKey(property.Name) || HasUnsafeProperties(property.Value)),
             JsonValueKind.Array => value.EnumerateArray().Any(HasUnsafeProperties),

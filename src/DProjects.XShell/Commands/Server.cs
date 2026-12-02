@@ -23,19 +23,25 @@ namespace DProjects.XShell.Commands {
             try {
                 // validate the private configuration before creating the web host
                 var (config, configurationContext) = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
-                var middlewares = MiddlewareRegistration.Prepare(config.Middlewares);
 
                 // register the dependencies used by XShell middleware
-                var builder = WebApplication.CreateBuilder();
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions {
+                    EnvironmentName = string.IsNullOrEmpty(config.Server.Environment) ? null : config.Server.Environment
+                });
+                builder.AddXShell(config);
                 builder.Services.AddSingleton(configurationContext);
                 builder.Services.AddAuthorization();
                 builder.Services.AddFactoryByUrl<IFilesystem>(options => {
-                    options.AddFactoriesFromAssembly<DProjects.Fs.Assembly>();
+                    // The fs: wrapper needs a host-provided base filesystem, which the CLI does not register.
+                    foreach (var factory in typeof(DProjects.Fs.Assembly).Assembly.GetTypes().Where(type =>
+                        type != typeof(FilesystemFsFactory) && typeof(IFactoryByUrl<IFilesystem>).IsAssignableFrom(type))) {
+                        options.AddFactory(factory);
+                    }
                 });
 
                 // build and run the configured host
                 await using var app = builder.Build();
-                app.UseXShell(config, middlewares);
+                app.UseXShell();
                 await app.RunAsync(cancellationToken);
 
                 // return

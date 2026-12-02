@@ -1,3 +1,4 @@
+using DProjects.XShell.Middlewares;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
@@ -42,25 +43,28 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_EmitsOnlyExplicitTempOverride() {
-            var generated = BuildIndex(new Extensions.Configuration());
-            var explicitValue = BuildIndex(new Extensions.Configuration {
-                Overrides = new Dictionary<string, string> { ["services.temp.options.url"] = "/explicit-temp" }
+            var generated = BuildIndex(new XShellWebMiddleware.Options());
+            var explicitValue = BuildIndex(new XShellWebMiddleware.Options {
+                Client = new Dictionary<string, JsonElement> { ["services.temp.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
             });
 
             Assert.Empty(GetOverrideValues(generated, "services.temp.options.url"));
-            Assert.Equal(["/explicit-temp"], GetOverrideValues(explicitValue, "services.temp.options.url"));
+            Assert.Equal([JsonSerializer.Serialize("/explicit-temp")], GetOverrideValues(explicitValue, "services.temp.options.url"));
         }
         [Fact]
         public void Build_EmitsMultipleOverridesWithHtmlEncodedPathsAndValues() {
-            var index = BuildIndex(new Extensions.Configuration {
-                Overrides = new Dictionary<string, string> {
-                    ["services.navigation.options.mode"] = "\"hash\"",
-                    ["services.commands.options.label\""] = "España & <commands> \"quoted\""
+            var label = JsonSerializer.SerializeToElement("España & <commands> \"quoted\"", new JsonSerializerOptions {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+            var index = BuildIndex(new XShellWebMiddleware.Options {
+                Client = new Dictionary<string, JsonElement> {
+                    ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash"),
+                    ["services.commands.options.label\""] = label
                 }
             });
 
             Assert.Equal(["\"hash\""], GetOverrideValues(index, "services.navigation.options.mode"));
-            Assert.Equal(["España & <commands> \"quoted\""], GetOverrideValues(index, "services.commands.options.label\""));
+            Assert.Equal([label.GetRawText()], GetOverrideValues(index, "services.commands.options.label\""));
             Assert.Contains("&amp;", index);
             Assert.Contains("&lt;commands&gt;", index);
             Assert.Contains("&quot;", index);
@@ -68,22 +72,24 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Build_ContributedJsonRetainsItsTypesThroughTheBrowserParser() {
-            var config = new Extensions.Configuration {
-                Overrides = new() {
-                    ["services.example.options.mode"] = "123",
-                    ["services.other.options.value"] = "\"true\""
+            var config = new XShellWebMiddleware.Options {
+                Client = new() {
+                    ["services.other.options.value"] = JsonSerializer.SerializeToElement("true"),
+                    ["services.other.options.settings"] = JsonSerializer.SerializeToElement(new {
+                        enabled = true, count = 100, categories = new object?[] { "documents", null }
+                    })
                 }
             };
             const string markup = "<img onload=\"example\"> &";
             var contributions = new Dictionary<string, JsonElement> {
                 ["services.example.options"] = JsonSerializer.SerializeToElement(new {
                     truth = "true", number = "123", nullText = "null", json = "[1]", objectText = "{\"data\":1}",
-                    empty = "", missing = (string?)null, flags = new object[] { true, 123, new { markup } }, mode = "published"
+                    empty = "", missing = (string?)null, flags = new object[] { true, 123, new { markup } }, mode = 123
                 }),
                 ["services.other.options.value"] = JsonSerializer.SerializeToElement(false)
             };
-            var files = new BootstrapFilesBuilder().Build(config, "Development", GetBootstrapPath(), contributions);
-            var html = files["/index.html"];
+            var files = BootstrapFilesBuilder.Load(GetBootstrapPath());
+            var html = BootstrapFilesBuilder.RenderIndex(files["/index.html"], config, "", "Development", XShellWebMiddleware.MergeClient(config.Client, contributions));
             Assert.DoesNotContain(markup, html);
             Assert.Contains("&quot;", html);
             Assert.Equal(["\"true\""], GetOverrideValues(html, "services.other.options.value"));
@@ -133,6 +139,11 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(markup, options.GetProperty("flags")[2].GetProperty("markup").GetString());
                 Assert.Equal(123, options.GetProperty("mode").GetInt32());
                 Assert.Equal("true", result.RootElement.GetProperty("other").GetProperty("options").GetProperty("value").GetString());
+                var settings = result.RootElement.GetProperty("other").GetProperty("options").GetProperty("settings");
+                Assert.True(settings.GetProperty("enabled").GetBoolean());
+                Assert.Equal(100, settings.GetProperty("count").GetInt32());
+                Assert.Equal("documents", settings.GetProperty("categories")[0].GetString());
+                Assert.Equal(JsonValueKind.Null, settings.GetProperty("categories")[1].ValueKind);
             } finally {
                 directory.Delete(recursive: true);
             }
@@ -140,10 +151,10 @@ namespace DProjects.XShell.Test {
 
         [Fact]
         public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
-            var index = BuildIndex(new Extensions.Configuration {
-                App = new Extensions.AppConfig { Module = "module:app:1.0.0", BasePath = "/app" },
-                Overrides = new Dictionary<string, string> { ["services.navigation.options.mode"] = "\"hash\"" }
-            });
+            var index = BuildIndex(new XShellWebMiddleware.Options {
+                Module = "module:app:1.0.0",
+                Client = new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }
+            }, "/app");
 
             Assert.Contains("name=\"xshell:app.module\" content=\"module:app:1.0.0\"", index);
             Assert.Contains("name=\"xshell:app.basePath\" content=\"/app\"", index);
@@ -217,7 +228,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedIndex_UsesEntryUrlForRelativeAndAbsoluteHttpsManifests() {
-            var index = new BootstrapFilesBuilder().Build(new Extensions.Configuration(), "Development", GetBootstrapPath())["/index.js"];
+            var index = BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.js"];
 
             Assert.Contains("new URL(entry.url, indexUrl)", index);
             Assert.Contains("new URL(\".\", manifestUrl)", index);
@@ -302,19 +313,19 @@ namespace DProjects.XShell.Test {
 
         // methods (private)
         private static string BuildIndex(Dictionary<string, string> parameters) {
-            return BuildIndex(new Extensions.Configuration {
-                App = new Extensions.AppConfig { Params = parameters }
+            return BuildIndex(new XShellWebMiddleware.Options {
+                Params = parameters
             });
         }
-        private static string BuildIndex(Extensions.Configuration config) {
-            return new BootstrapFilesBuilder().Build(config, "Development", GetBootstrapPath())["/index.html"];
+        private static string BuildIndex(XShellWebMiddleware.Options options, string basePath = "") {
+            return BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, basePath, "Development", options.Client);
         }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
                 // Use the active catalog, module index and manifest interfaces in the generated bootstrap.
-                File.WriteAllText(Path.Combine(directory, "bootstrap.js"), new BootstrapFilesBuilder().Build(new Extensions.Configuration(), "Development", GetBootstrapPath())["/index.js"]);
+                File.WriteAllText(Path.Combine(directory, "bootstrap.js"), BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.js"]);
                 var indexes = new Dictionary<string, JsonElement> {
                     ["/first/index.json"] = JsonSerializer.Deserialize<JsonElement>(
                         """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"},"x":{"url":"x/index.json"}}}"""),
