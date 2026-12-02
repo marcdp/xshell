@@ -360,7 +360,7 @@ namespace DProjects.XShell.Test {
                             UnhandledPrefixes = unhandledPrefixes ?? new Extensions.ServerConfig().UnhandledPrefixes
                         },
                         Middlewares = enableTemp ? [new Extensions.MiddlewareConfig {
-                            Implementation = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
+                            Handler = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
                             Path = "/temp",
                             Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
                         }] : [],

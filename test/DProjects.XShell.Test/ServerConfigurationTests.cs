@@ -27,7 +27,7 @@ namespace DProjects.XShell.Test {
                     },
                     "server": { "environment": "Custom", "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"] },
                     "middlewares": [{
-                        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+                        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
                         "path": "/demo/documents",
                         "options": {
                             "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "mode": "readWrite",
@@ -50,15 +50,15 @@ namespace DProjects.XShell.Test {
             Assert.Equal("default-src 'none'", config.Server.ContentSecurityPolicy);
             Assert.Equal(["/external/"], config.Server.UnhandledPrefixes);
             var declaration = Assert.Single(config.Middlewares);
-            var share = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
-            Assert.Equal("file:///data/documents", share.FilesystemUrl);
-            Assert.Equal("/public/", share.FilesystemPath);
+            var filesystemOptions = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
+            Assert.Equal("file:///data/documents", filesystemOptions.FilesystemUrl);
+            Assert.Equal("/public/", filesystemOptions.FilesystemPath);
             Assert.Equal("/demo/documents", declaration.Path);
-            Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, share.Mode);
-            Assert.Equal("Docs", share.AuthorizationPolicy);
-            Assert.True(share.AllowAnonymous);
-            Assert.False(share.AllowIfNotModifiedHeader);
-            Assert.True(share.AllowDefaultDocument);
+            Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, filesystemOptions.Mode);
+            Assert.Equal("Docs", filesystemOptions.AuthorizationPolicy);
+            Assert.True(filesystemOptions.AllowAnonymous);
+            Assert.False(filesystemOptions.AllowIfNotModifiedHeader);
+            Assert.True(filesystemOptions.AllowDefaultDocument);
             Assert.Equal("hash", config.Overrides["services.navigation.options.mode"]);
             Assert.Equal("/custom-uploads", config.Overrides["services.temp.options.url"]);
         }
@@ -78,7 +78,7 @@ namespace DProjects.XShell.Test {
             Assert.Empty(config.App.Description);
             Assert.Null(config.Server.Environment);
             Assert.Equal(new Extensions.ServerConfig().ContentSecurityPolicy, config.Server.ContentSecurityPolicy);
-            Assert.Equal(["/_", "/api", "/temp", "/shares"], config.Server.UnhandledPrefixes);
+            Assert.Equal(["/_", "/api", "/temp", "/filesystems"], config.Server.UnhandledPrefixes);
             Assert.Empty(config.Middlewares);
             Assert.Empty(config.Overrides);
         }
@@ -92,7 +92,7 @@ namespace DProjects.XShell.Test {
                 using var file = new ConfigFile($$"""
                     {
                         "app": { "module": "module:x-demo:0.9.0" },
-                        "middlewares": [{ "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http", "path": "/shares",
+                        "middlewares": [{ "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http", "path": "/filesystems",
                             "options": { "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" } }]
                     }
                     """);
@@ -100,12 +100,12 @@ namespace DProjects.XShell.Test {
                 var config = await file.LoadAsync();
 
                 var declaration = Assert.Single(config.Middlewares);
-                var share = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
-                Assert.Equal("provider:" + value, share.FilesystemUrl);
-                Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, share.Mode);
-                Assert.False(share.AllowAnonymous);
-                Assert.True(share.AllowIfNotModifiedHeader);
-                Assert.False(share.AllowDefaultDocument);
+                var filesystemOptions = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
+                Assert.Equal("provider:" + value, filesystemOptions.FilesystemUrl);
+                Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, filesystemOptions.Mode);
+                Assert.False(filesystemOptions.AllowAnonymous);
+                Assert.True(filesystemOptions.AllowIfNotModifiedHeader);
+                Assert.False(filesystemOptions.AllowDefaultDocument);
             } finally {
                 Environment.SetEnvironmentVariable(name, null);
             }
@@ -143,12 +143,13 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":null}", "$.middlewares")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[null]}", "middlewares[0] must be an object")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[42]}", "$.middlewares[0]")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{}]}", "middlewares[0].implementation")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\" \"}]}", "middlewares[0].implementation")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":42}]}", "$.middlewares[0].implementation")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"options\":[]} ]}", "middlewares[0].options")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"options\":null}]}", "middlewares[0].options")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\",\"enabled\":true}]}", "$.middlewares[0].enabled")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{}]}", "middlewares[0].handler")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"implementation\":\"Example\"}]}", "$.middlewares[0].implementation")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"handler\":\" \"}]}", "middlewares[0].handler")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"handler\":42}]}", "$.middlewares[0].handler")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"handler\":\"Example\",\"options\":[]} ]}", "middlewares[0].options")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"handler\":\"Example\",\"options\":null}]}", "middlewares[0].options")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":[{\"handler\":\"Example\",\"enabled\":true}]}", "$.middlewares[0].enabled")]
         public async Task LoadAsync_RejectsInvalidConfigurationWithoutEchoingValues(string json, string error) {
             using var file = new ConfigFile(json);
 
@@ -165,16 +166,16 @@ namespace DProjects.XShell.Test {
                 {
                     "app": { "module": "module:x-demo:0.9.0" },
                     "middlewares": [
-                        { "implementation": "Example.First", "options": { "path": "./temp", "data": [42, "${env:}"], }, },
-                        { "implementation": "Example.Second" },
-                        { "implementation": "Example.First", "options": { "custom": true } },
+                        { "handler": "Example.First", "options": { "path": "./temp", "data": [42, "${env:}"], }, },
+                        { "handler": "Example.Second" },
+                        { "handler": "Example.First", "options": { "custom": true } },
                     ],
                 }
                 """);
 
             var config = await file.LoadAsync();
 
-            Assert.Equal(["Example.First", "Example.Second", "Example.First"], config.Middlewares.Select(item => item.Implementation));
+            Assert.Equal(["Example.First", "Example.Second", "Example.First"], config.Middlewares.Select(item => item.Handler));
             Assert.Equal("./temp", config.Middlewares[0].Options.GetProperty("path").GetString());
             Assert.Equal("${env:}", config.Middlewares[0].Options.GetProperty("data")[1].GetString());
             Assert.Equal("{}", config.Middlewares[1].Options.GetRawText());
@@ -187,17 +188,17 @@ namespace DProjects.XShell.Test {
                 {
                     "app": { "module": "module:x-demo:0.9.0" },
                     "middlewares": [
-                        { "implementation": "Example" },
-                        { "implementation": "Example", "path": "" },
-                        { "implementation": "Example", "path": "/" },
-                        { "implementation": "Example", "path": "/Shares/Documents" }
+                        { "handler": "Example" },
+                        { "handler": "Example", "path": "" },
+                        { "handler": "Example", "path": "/" },
+                        { "handler": "Example", "path": "/Filesystems/Documents" }
                     ]
                 }
                 """);
 
             var config = await file.LoadAsync();
 
-            Assert.Equal(["", "", "/", "/Shares/Documents"], config.Middlewares.Select(item => item.Path));
+            Assert.Equal(["", "", "/", "/Filesystems/Documents"], config.Middlewares.Select(item => item.Path));
         }
 
         [Theory]
@@ -218,8 +219,8 @@ namespace DProjects.XShell.Test {
                 {
                     "app": { "module": "module:x-demo:0.9.0" },
                     "middlewares": [
-                        { "implementation": "Example" },
-                        { "implementation": "Example", "path": {{pathJson}} }
+                        { "handler": "Example" },
+                        { "handler": "Example", "path": {{pathJson}} }
                     ]
                 }
                 """);

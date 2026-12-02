@@ -31,12 +31,12 @@ namespace DProjects.XShell {
         public class ServerConfig {
             public string? Environment { get; init; } = null;
             public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
-            public string[] UnhandledPrefixes { get; init; } = new string[] { "/_", "/api", "/temp", "/shares" };
+            public string[] UnhandledPrefixes { get; init; } = new string[] { "/_", "/api", "/temp", "/filesystems" };
         }
         public class MiddlewareConfig {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
-            public string Implementation { get; init; } = "";
+            public string Handler { get; init; } = "";
             public string Path { get; init; } = "";
             public JsonElement Options { get; init; } = EmptyOptions;
         }
@@ -152,14 +152,14 @@ namespace DProjects.XShell {
         }
 
         // private methods
-        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type implementation, string error, params object[] arguments) =>
-            app.Use(next => BuildPrivateMiddleware(app, next, implementation, error, arguments));
+        internal static void UsePrivateMiddleware(IApplicationBuilder app, Type handler, string error, params object[] arguments) =>
+            app.Use(next => BuildPrivateMiddleware(app, next, handler, error, arguments));
 
-        internal static RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, Type implementation, string error, object[] arguments) {
+        internal static RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, Type handler, string error, object[] arguments) {
             // Sanitize initialization failures before ASP.NET logs them. Provider errors can contain credentials.
             try {
                 var branch = app.New();
-                branch.UseMiddleware(implementation, arguments);
+                branch.UseMiddleware(handler, arguments);
                 branch.Run(next);
                 return branch.Build();
             } catch (Exception exception) when (exception is not OperationCanceledException) {

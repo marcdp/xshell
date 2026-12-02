@@ -8,9 +8,18 @@
     },
     "middlewares": [
         {
-            "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
             "path": "/temp",
+            "handler": "DProjects.XShell.Middlewares.TempMiddleware",
             "options": { "directory": "../obj/demo-temp" }
+        },
+        {
+            "path": "/filesystems/documents",
+            "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+            "options": {
+                "filesystemUrl": "mem:",
+                "mode": "readWrite",
+                "allowAnonymous": true
+            }
         }
     ]
 }

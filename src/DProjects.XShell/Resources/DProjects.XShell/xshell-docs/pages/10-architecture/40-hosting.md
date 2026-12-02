@@ -14,7 +14,7 @@ app.UseXShell(new Extensions.Configuration {
         Sources = ["/prefix/_resources/DProjects.XShell/index.json"]
     },
     Middlewares = [new Extensions.MiddlewareConfig {
-        Implementation = "DProjects.XShell.Middlewares.TempMiddleware",
+        Handler = "DProjects.XShell.Middlewares.TempMiddleware",
         Path = "/prefix/temp",
         Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./temp" })
     }],
@@ -102,7 +102,7 @@ and its worker script stay on the application origin. If the worker script has i
 the repository. Revalidate mutable indexes so reloads can see new selections. Immutable package URLs can be cached by generation.
 
 The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
-separate endpoints for backend-dependent features such as Temp uploads and hosted filesystem shares.
+separate endpoints for backend-dependent features such as Temp uploads and hosted filesystems.
 
 ## Development repository endpoints
 
@@ -160,17 +160,17 @@ The checked-in demo profile uses `config/server.demo.jsonc`. The host validates 
 | Section | Fields and defaults |
 | --- | --- |
 | `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. An empty or omitted `sources` list uses `<app.basePath>/_resources/DProjects.XShell/index.json`, the repository catalog generated in Development. Specify the production catalog when deploying with packaged resources. |
-| `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/shares"]`. |
+| `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/filesystems"]`. |
 | `middlewares` | Ordered middleware declarations. The array defaults to empty. |
 | `overrides` | An optional string map of client configuration overrides. |
 
 JSONC supports comments and trailing commas. Repository URLs, request paths
 and filesystem provider references retain their own resolution rules. String values can include `${env:NAME}` references. Startup fails if
-the variable is missing. References are expanded once as text after JSON parsing. Numbers, booleans, share modes and Temp durations use their
+the variable is missing. References are expanded once as text after JSON parsing. Numbers, booleans, filesystem access modes and Temp durations use their
 literal configuration types.
 
-Store the configuration outside directories exposed by resources, filesystem shares, or external static hosts. Use private fields such as
-`options.filesystemUrl` on a filesystem share for credentials. Application metadata, `server.environment`, CSP, the Temp URL and
+Store the configuration outside directories exposed by resources, hosted filesystems, or external static hosts. Use private fields such as
+`options.filesystemUrl` on a hosted filesystem for credentials. Application metadata, `server.environment`, CSP, the Temp URL and
 `overrides` are sent to the browser.
 
 ## Declarative middleware
@@ -179,7 +179,7 @@ The host resolves and binds all declarations before starting the HTTP pipeline. 
 resource routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
 
-Set the optional `path` to an HTTP mount such as `/uploads` or `/shares/documents`. Omit it or use `""` for global middleware.
+Set the optional `path` to an HTTP mount such as `/uploads` or `/filesystems/documents`. Omit it or use `""` for global middleware.
 A root mount (`"/"`) also leaves the request path intact. Other mounts match complete segments, so `/uploads` matches `/uploads/file.txt`
 and skips `/uploads-other`. Use a rooted path without whitespace, backslashes, query strings, fragments, empty segments, dot segments,
 or a trailing slash. The root mount is the exception to the trailing-slash rule.
@@ -192,7 +192,7 @@ follow declaration order.
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
         "path": "/memory",
         "options": {
             "filesystemUrl": "mem:",
@@ -205,7 +205,10 @@ follow declaration order.
 Use the full type name for a middleware type in the XShell assembly, or a .NET assembly-qualified type name for trusted assemblies available
 to the host. Resolution uses assembly names through the runtime loader. The resource middleware continues to use its existing internal registration.
 
-A configurable implementation is a public, concrete class with a single public constructor taking a `RequestDelegate` and exactly one public
+Each declaration uses `handler` for the middleware type, `path` for its HTTP mount, and `options` for its configuration. Rename the former
+`implementation` property to `handler` in server configuration files. The loader rejects the old property.
+
+A configurable handler is a public, concrete class with a single public constructor taking a `RequestDelegate` and exactly one public
 nested `Options` class parameter when that convention is used. It exposes one public `Invoke` or `InvokeAsync` method returning `Task` and taking
 `HttpContext` first. Native ASP.NET Core DI supplies other constructor and invocation dependencies from the host's registrations.
 `IMiddleware` factory activation requires a different convention and is unsupported.
@@ -219,17 +222,16 @@ own rules. Middleware without a nested `Options` class accepts only empty option
 Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
 the failing declaration by array index and report the property when available. Bound options remain private to the host.
 
-## Filesystem shares
+## Hosted filesystems
 
-Shares are optional. Declare `DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http` once per share. Existing share declarations can
-switch their implementation to that assembly-qualified name. Set `path` to the full HTTP mount, including any XShell application prefix
-that should be part of the share URL.
+Hosted filesystems are optional. Declare `DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http` once per filesystem. Set `path` to the
+full HTTP mount, including any XShell application prefix that should be part of the filesystem URL.
 
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-        "path": "/shares/documents",
+        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+        "path": "/filesystems/documents",
         "options": {
             "filesystemUrl": "file:///data/documents",
             "filesystemPath": "/public",
@@ -240,7 +242,7 @@ that should be part of the share URL.
 ]
 ```
 
-The middleware uses `Request.Path` to address entries within the share. The prefix header and default-document redirects use the public mount
+The middleware uses `Request.Path` to address entries within the filesystem. The prefix header and default-document redirects use the public mount
 from `Request.PathBase`, including any upstream ASP.NET Core path base. Redirects preserve the query string. Copy, move and sync source paths
 use the complete public HTTP path within the same mount.
 
@@ -250,7 +252,7 @@ Each mount binds its own options. `filesystemUrl` is a required provider referen
 When authentication is required, `authorizationPolicy` names a policy registered by the host and defaults to empty.
 `allowIfNotModifiedHeader` defaults to `true` and `allowDefaultDocument` defaults to `false`.
 
-The server already registers filesystem factories through native DI. Shares publish no client configuration. Keep the private config outside
+The server already registers filesystem factories through native DI. Hosted filesystems publish no client configuration. Keep the private config outside
 all shared folders and any storage reachable through symbolic links, hard links, or composite providers. Filesystem providers control how links
 are followed during file operations.
 
@@ -263,7 +265,7 @@ configure its full HTTP endpoint. Temp publishes that mount as `services.temp.op
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.XShell.Middlewares.TempMiddleware",
+        "handler": "DProjects.XShell.Middlewares.TempMiddleware",
         "path": "/demo/temp",
         "options": { "directory": "./temp" }
     }

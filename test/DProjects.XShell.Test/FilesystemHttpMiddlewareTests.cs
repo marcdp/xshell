@@ -16,7 +16,7 @@ namespace DProjects.XShell.Test {
 
     public sealed class FilesystemHttpMiddlewareTests {
 
-        private const string Implementation = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
+        private const string Handler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
 
         [Theory]
         [InlineData(null, FilesystemHttpMiddleware.Modes.ReadOnly)]
@@ -46,8 +46,8 @@ namespace DProjects.XShell.Test {
         public void Prepare_RejectsInvalidFilesystemOptions(string options, string property) {
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 new Extensions.MiddlewareConfig {
-                    Implementation = Implementation,
-                    Path = "/shares",
+                    Handler = Handler,
+                    Path = "/filesystems",
                     Options = JsonSerializer.Deserialize<JsonElement>(options)
                 }
             ]));
@@ -75,8 +75,8 @@ namespace DProjects.XShell.Test {
             app.UseXShell(new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
                 Middlewares = [new Extensions.MiddlewareConfig {
-                    Implementation = Implementation,
-                    Path = "/shares/documents",
+                    Handler = Handler,
+                    Path = "/filesystems/documents",
                     Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode = "readWrite", authorizationPolicy = "Documents" })
                 }]
             });
@@ -84,17 +84,17 @@ namespace DProjects.XShell.Test {
             await app.StartAsync(token);
             using var client = app.GetTestClient();
 
-            using var anonymous = await client.GetAsync("/gateway/shares/documents", token);
-            using var denied = await client.GetAsync("/gateway/shares/documents?identity=other", token);
-            using var authorized = await client.GetAsync("/gateway/shares/documents?identity=read", token);
+            using var anonymous = await client.GetAsync("/gateway/filesystems/documents", token);
+            using var denied = await client.GetAsync("/gateway/filesystems/documents?identity=other", token);
+            using var authorized = await client.GetAsync("/gateway/filesystems/documents?identity=read", token);
 
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.Equal(HttpStatusCode.OK, authorized.StatusCode);
-            Assert.Equal("/gateway/shares/documents", Assert.Single(authorized.Headers.GetValues(FilesystemHttp.HEADER_FS_PATH_PREFIX)));
+            Assert.Equal("/gateway/filesystems/documents", Assert.Single(authorized.Headers.GetValues(FilesystemHttp.HEADER_FS_PATH_PREFIX)));
 
             // Exercise metadata through the directly registered middleware and the DI-created provider.
-            const string directory = "/gateway/shares/documents/reports?identity=read";
+            const string directory = "/gateway/filesystems/documents/reports?identity=read";
             using var contents = new StringContent("", Encoding.UTF8, FilesystemHttp.MIMETYPE_FS_ENTRY_DIRECTORY);
             using var created = await client.PutAsync(directory, contents, token);
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);

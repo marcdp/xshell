@@ -13,7 +13,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/", "/ordinary", "/gateway", "/ordinary")]
         [InlineData("/temp", "/temp", "/gateway/temp", "")]
         [InlineData("/temp", "/Temp/", "/gateway/Temp", "/")]
-        [InlineData("/shares/documents", "/shares/documents/file.txt", "/gateway/shares/documents", "/file.txt")]
+        [InlineData("/filesystems/documents", "/filesystems/documents/file.txt", "/gateway/filesystems/documents", "/file.txt")]
         public async Task Register_ExposesLocalPathsAndPreservesDownstreamRequest(string mountPath, string path, string localBase, string localPath) {
             using var services = new ServiceCollection().BuildServiceProvider();
             var app = BuildPipeline(services, Declaration(mountPath, "mounted"));
@@ -94,7 +94,7 @@ namespace DProjects.XShell.Test {
             return builder.Build();
         }
         private static Extensions.MiddlewareConfig Declaration(string path, string name, bool stop = false, bool fail = false) => new() {
-            Implementation = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
+            Handler = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
             Path = path,
             Options = JsonSerializer.SerializeToElement(new { name, stop, fail })
         };

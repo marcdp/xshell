@@ -16,9 +16,9 @@ namespace DProjects.XShell.Test {
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
         public void Prepare_ResolvesUnqualifiedNamesOnlyWithinXShell(string reference, string message) {
             var exception = Assert.Throws<ServerConfigurationException>(() =>
-                MiddlewareRegistration.Prepare([new Extensions.MiddlewareConfig { Implementation = reference }]));
+                MiddlewareRegistration.Prepare([new Extensions.MiddlewareConfig { Handler = reference }]));
 
-            Assert.StartsWith("middlewares[0].implementation:", exception.Message);
+            Assert.StartsWith("middlewares[0].handler:", exception.Message);
             Assert.Contains(message, exception.Message);
             Assert.DoesNotContain(reference, exception.Message);
         }
@@ -122,7 +122,7 @@ namespace DProjects.XShell.Test {
                 await app.StartAsync(TestContext.Current.CancellationToken);
             });
 
-            Assert.StartsWith("middlewares[0].implementation:", exception.Message);
+            Assert.StartsWith("middlewares[0].handler:", exception.Message);
             Assert.Contains(message, exception.Message);
             Assert.Null(exception.InnerException);
         }
@@ -139,8 +139,8 @@ namespace DProjects.XShell.Test {
         };
         private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null, string path = "") {
             var reference = type.AssemblyQualifiedName!;
-            if (options == null) return new Extensions.MiddlewareConfig { Implementation = reference, Path = path };
-            return new Extensions.MiddlewareConfig { Implementation = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
+            if (options == null) return new Extensions.MiddlewareConfig { Handler = reference, Path = path };
+            return new Extensions.MiddlewareConfig { Handler = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
         }
 
         // Test middleware follows the same conventions as an external assembly.

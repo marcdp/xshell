@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services {
 
-    internal sealed class MiddlewareRegistration(Type implementation, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies) {
+    internal sealed class MiddlewareRegistration(Type handler, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies) {
 
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
@@ -23,7 +23,7 @@ namespace DProjects.XShell.Services {
             for (var index = 0; index < declarations.Length; index++) {
                 var field = $"middlewares[{index}]";
                 var declaration = declarations[index];
-                var type = ResolveType(declaration.Implementation, field);
+                var type = ResolveType(declaration.Handler, field);
                 var dependencies = GetInvocationDependencies(type, field);
                 var mountPath = new PathString(declaration.Path);
                 var arguments = BindArguments(type, declaration.Options, field);
@@ -42,15 +42,15 @@ namespace DProjects.XShell.Services {
                     var registered = key == null ? services.IsService(parameter.ParameterType) :
                         app.ApplicationServices.GetService<IServiceProviderIsKeyedService>()?.IsKeyedService(parameter.ParameterType, key) == true;
                     if (!registered) {
-                        throw new ServerConfigurationException($"middlewares[{index}].implementation: Register the required Invoke or InvokeAsync dependencies with ASP.NET Core DI.");
+                        throw new ServerConfigurationException($"middlewares[{index}].handler: Register the required Invoke or InvokeAsync dependencies with ASP.NET Core DI.");
                     }
                 }
             }
 
             // Use native middleware activation and redact initialization errors before ASP.NET Core logs them.
-            var error = $"middlewares[{index}].implementation: Middleware initialization failed. Check its constructor dependencies and options.";
+            var error = $"middlewares[{index}].handler: Middleware initialization failed. Check its constructor dependencies and options.";
             if (!mountPath.HasValue || mountPath == "/") {
-                Extensions.UsePrivateMiddleware(app, implementation, error, arguments);
+                Extensions.UsePrivateMiddleware(app, handler, error, arguments);
             } else {
                 app.Use(next => BuildMountedMiddleware(app, next, error));
             }
@@ -119,7 +119,7 @@ namespace DProjects.XShell.Services {
         private RequestDelegate BuildMountedMiddleware(IApplicationBuilder app, RequestDelegate next, string error) {
             // Activate once and keep the original paths available to the mounted middleware's continuation.
             var pathStateKey = new object();
-            var mounted = Extensions.BuildPrivateMiddleware(app, ContinueAsync, implementation, error, arguments);
+            var mounted = Extensions.BuildPrivateMiddleware(app, ContinueAsync, handler, error, arguments);
             return InvokeAsync;
 
             async Task InvokeAsync(HttpContext context) {
@@ -168,13 +168,13 @@ namespace DProjects.XShell.Services {
                 // Loader diagnostics can contain the supplied name or assembly location.
             }
             if (type == null) {
-                throw new ServerConfigurationException($"{field}.implementation: Middleware type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
+                throw new ServerConfigurationException($"{field}.handler: Middleware type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
             }
             if (!type.IsClass || !type.IsVisible || type.IsAbstract || type.ContainsGenericParameters) {
-                throw new ServerConfigurationException($"{field}.implementation: Middleware must be a public, concrete class without open generic parameters.");
+                throw new ServerConfigurationException($"{field}.handler: Middleware must be a public, concrete class without open generic parameters.");
             }
             if (typeof(IMiddleware).IsAssignableFrom(type)) {
-                throw new ServerConfigurationException($"{field}.implementation: IMiddleware factory activation is unsupported. Use conventional ASP.NET Core middleware.");
+                throw new ServerConfigurationException($"{field}.handler: IMiddleware factory activation is unsupported. Use conventional ASP.NET Core middleware.");
             }
             return type;
         }
@@ -190,19 +190,19 @@ namespace DProjects.XShell.Services {
                     return parameters[1..];
                 }
             }
-            throw new ServerConfigurationException($"{field}.implementation: Expected one public Invoke or InvokeAsync method returning Task and taking HttpContext first.");
+            throw new ServerConfigurationException($"{field}.handler: Expected one public Invoke or InvokeAsync method returning Task and taking HttpContext first.");
         }
 
         private static object[] BindArguments(Type type, JsonElement options, string field) {
             // Keep explicit constructor arguments unambiguous when ASP.NET Core matches them by assignability.
             var constructors = type.GetConstructors();
             if (constructors.Length != 1) {
-                throw new ServerConfigurationException($"{field}.implementation: Expected a single public middleware constructor.");
+                throw new ServerConfigurationException($"{field}.handler: Expected a single public middleware constructor.");
             }
             var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
             if (parameters.Count(parameter => parameter == typeof(RequestDelegate)) != 1 ||
                 parameters.Count(parameter => parameter.IsAssignableFrom(typeof(RequestDelegate))) != 1) {
-                throw new ServerConfigurationException($"{field}.implementation: The constructor must accept one unambiguous RequestDelegate parameter.");
+                throw new ServerConfigurationException($"{field}.handler: The constructor must accept one unambiguous RequestDelegate parameter.");
             }
 
             // Bind the optional nested Options class independently for each declaration.

@@ -138,13 +138,13 @@ namespace DProjects.XShell.Services {
         internal static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
 
         internal static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
-            // Validate declarations while leaving implementation-specific options opaque.
+            // Validate declarations while leaving handler-specific options opaque.
             if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
             for (var index = 0; index < middlewares.Length; index++) {
                 var middleware = middlewares[index];
                 if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
-                if (string.IsNullOrWhiteSpace(middleware.Implementation)) {
-                    throw new ServerConfigurationException($"middlewares[{index}].implementation is required and must be a nonempty string.");
+                if (string.IsNullOrWhiteSpace(middleware.Handler)) {
+                    throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
                 }
                 if (middleware.Path != "/" && (!Extensions.IsRequestBasePath(middleware.Path, true) ||
                     middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {

@@ -133,7 +133,7 @@ dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll 
 ```
 
 The developer supplies the static host and uploads the repository when needed. Features that call backend services still require the appropriate
-endpoints, including Temp uploads and server-backed filesystem shares.
+endpoints, including Temp uploads and hosted filesystems.
 
 ## Authoring rules that remain valid
 

@@ -65,7 +65,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(CyclicPublisher), "could not be serialized as JSON")]
         public void Prepare_RejectsInvalidConventionsAndValuesWithoutExposingExceptionDetails(Type type, string error) {
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
-                new Extensions.MiddlewareConfig { Implementation = type.AssemblyQualifiedName! }
+                new Extensions.MiddlewareConfig { Handler = type.AssemblyQualifiedName! }
             ]));
 
             Assert.StartsWith("middlewares[0].GetClientConfiguration:", exception.Message);
@@ -150,7 +150,7 @@ namespace DProjects.XShell.Test {
 
         // methods (private)
         private static Extensions.MiddlewareConfig Declaration<T>(string path = "", string options = "{}") => new() {
-            Implementation = typeof(T).AssemblyQualifiedName!,
+            Handler = typeof(T).AssemblyQualifiedName!,
             Path = path,
             Options = JsonSerializer.Deserialize<JsonElement>(options)
         };
