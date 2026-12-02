@@ -11,7 +11,6 @@ namespace DProjects.XShell.Test {
     public sealed class MiddlewareRegistrationTests {
 
         [Theory]
-        [InlineData("DProjects.XShell.Middlewares.ResourcesMiddleware", "public, concrete class")]
         [InlineData("DProjects.XShell.UnknownMiddleware", "could not be resolved")]
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
         public void Prepare_ResolvesUnqualifiedNamesOnlyWithinXShell(string reference, string message) {
@@ -134,7 +133,7 @@ namespace DProjects.XShell.Test {
             return builder;
         }
         private static Extensions.Configuration Configuration(Extensions.MiddlewareConfig[] declarations) => new() {
-            App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
+            App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0", Sources = ["/repository/index.json"] },
             Middlewares = declarations
         };
         private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null, string path = "") {

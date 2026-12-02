@@ -68,12 +68,12 @@ namespace DProjects.XShell.Test {
         [InlineData("/demo")]
         public async Task LoadAsync_DerivesDefaults(string basePath) {
             using var file = new ConfigFile($$"""
-                { "app": { "module": "module:x-demo:latest", "basePath": "{{basePath}}", "sources": [] } }
+                { "app": { "module": "module:x-demo:latest", "basePath": "{{basePath}}", "sources": ["./repository/index.json"] } }
                 """);
 
             var config = await file.LoadAsync();
 
-            Assert.Equal([basePath + "/_resources/DProjects.XShell/index.json"], config.App.Sources);
+            Assert.Equal(["./repository/index.json"], config.App.Sources);
             Assert.Empty(config.App.Params);
             Assert.Empty(config.App.Description);
             Assert.Null(config.Server.Environment);
@@ -91,7 +91,7 @@ namespace DProjects.XShell.Test {
             try {
                 using var file = new ConfigFile($$"""
                     {
-                        "app": { "module": "module:x-demo:0.9.0" },
+                        "app": { "module": "module:x-demo:0.9.0", "sources": ["/repository/index.json"] },
                         "middlewares": [{ "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http", "path": "/filesystems",
                             "options": { "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" } }]
                     }
@@ -125,6 +125,9 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
+        [InlineData("""{"app":{"module":"module:x-demo:0.9.0"}}""", "app.sources")]
+        [InlineData("""{"app":{"module":"module:x-demo:0.9.0","sources":[]}}""", "app.sources")]
+        [InlineData("""{"app":{"module":"module:x-demo:0.9.0","sources":["  "]}}""", "app.sources")]
         [InlineData("{", "Invalid JSONC")]
         [InlineData("{\"app\":{},\"app\":{}}", "duplicate property")]
         [InlineData("[]", "JSON object")]
@@ -137,7 +140,7 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"typo\":\"sensitive\"}}", "$.app.typo")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"basePath\":\"/demo/\"}}", "app.basePath")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"sources\":[\"file:///sensitive/index.json\"]}}", "app.sources[0]")]
-        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
+        [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\",\"sources\":[\"/repository/index.json\"]},\"overrides\":{\"app.module\":\"sensitive\"}}", "overrides")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"services\":{}}", "$.services")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":{}}", "$.middlewares")]
         [InlineData("{\"app\":{\"module\":\"module:x-demo:0.9.0\"},\"middlewares\":null}", "$.middlewares")]
@@ -164,7 +167,7 @@ namespace DProjects.XShell.Test {
             // Declarations are data and can name implementations that are unavailable at runtime.
             using var file = new ConfigFile("""
                 {
-                    "app": { "module": "module:x-demo:0.9.0" },
+                    "app": { "module": "module:x-demo:0.9.0", "sources": ["/repository/index.json"] },
                     "middlewares": [
                         { "handler": "Example.First", "options": { "path": "./temp", "data": [42, "${env:}"], }, },
                         { "handler": "Example.Second" },
@@ -186,7 +189,7 @@ namespace DProjects.XShell.Test {
         public async Task LoadAsync_PreservesAuthoredMiddlewarePaths() {
             using var file = new ConfigFile("""
                 {
-                    "app": { "module": "module:x-demo:0.9.0" },
+                    "app": { "module": "module:x-demo:0.9.0", "sources": ["/repository/index.json"] },
                     "middlewares": [
                         { "handler": "Example" },
                         { "handler": "Example", "path": "" },
@@ -217,7 +220,7 @@ namespace DProjects.XShell.Test {
         public async Task LoadAsync_RejectsInvalidMiddlewareMountPaths(string pathJson) {
             using var file = new ConfigFile($$"""
                 {
-                    "app": { "module": "module:x-demo:0.9.0" },
+                    "app": { "module": "module:x-demo:0.9.0", "sources": ["/repository/index.json"] },
                     "middlewares": [
                         { "handler": "Example" },
                         { "handler": "Example", "path": {{pathJson}} }

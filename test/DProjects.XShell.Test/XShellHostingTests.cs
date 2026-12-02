@@ -359,11 +359,18 @@ namespace DProjects.XShell.Test {
                             Environment = "Development",
                             UnhandledPrefixes = unhandledPrefixes ?? new Extensions.ServerConfig().UnhandledPrefixes
                         },
-                        Middlewares = enableTemp ? [new Extensions.MiddlewareConfig {
-                            Handler = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
-                            Path = "/temp",
-                            Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
-                        }] : [],
+                        Middlewares = [
+                            new Extensions.MiddlewareConfig {
+                                Handler = typeof(DProjects.XShell.Middlewares.ResourcesMiddleware).FullName!,
+                                Path = appBasePath + "/_resources/DProjects.XShell",
+                                Options = JsonSerializer.SerializeToElement(new { directory = Extensions.GetResourcePath(true), development = true })
+                            },
+                            ..(enableTemp ? new[] { new Extensions.MiddlewareConfig {
+                                Handler = typeof(DProjects.XShell.Middlewares.TempMiddleware).FullName!,
+                                Path = "/temp",
+                                Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
+                            } } : [])
+                        ],
                     });
                     await app.StartAsync(TestContext.Current.CancellationToken);
                     return new HostingApplication(app, tempPath);

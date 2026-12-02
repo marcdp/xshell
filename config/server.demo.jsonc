@@ -1,12 +1,20 @@
 {
     "app": {
         "module": "module:x-demo:0.9.0",
-        "sources": []
+        "sources": ["/_resources/DProjects.XShell/index.json"]
     },
     "server": {
         "environment": "Development"
     },
     "middlewares": [
+        {
+            "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+            "path": "/_resources/DProjects.XShell",
+            "options": {
+                "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
+                "development": true
+            }
+        },
         {
             "path": "/temp",
             "handler": "DProjects.XShell.Middlewares.TempMiddleware",

@@ -3,9 +3,13 @@ using System.Text;
 using System.Text.Json;
 
 using DProjects.XShell.Middlewares;
+using DProjects.XShell.Services;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Hosting;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 
@@ -22,6 +26,68 @@ namespace DProjects.XShell.Test {
             """;
 
         // methods
+        [Fact]
+        public async Task DeclarativeMounts_KeepIndependentModesAndPublicPaths() {
+            // Host a development repository and an uncompiled static tree under the same application.
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("development/demo/manifest.jsonc", VersionedDescriptor);
+            workspace.Write("development/demo/folder/index.html", "development document");
+            workspace.Write("static/site.js", "/* served as authored */");
+            workspace.Write("static/folder/index.html", "static document");
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = workspace.Root, EnvironmentName = "Development" });
+            builder.WebHost.UseTestServer();
+            await using var app = builder.Build();
+            app.UsePathBase("/gateway");
+            var registrations = MiddlewareRegistration.Prepare([
+                Declaration("/repositories/dev", "development", true),
+                Declaration("/repositories/static", "static")
+            ]).Registrations;
+            for (var index = 0; index < registrations.Length; index++) registrations[index].Register(app, index);
+            app.Run(context => context.Response.WriteAsync(context.Request.PathBase + context.Request.Path + context.Request.QueryString));
+            var token = TestContext.Current.CancellationToken;
+            await app.StartAsync(token);
+            using var client = app.GetTestClient();
+
+            // Verify that only the development mount builds a catalog and translates versioned paths.
+            using var catalog = await client.GetAsync("/gateway/repositories/dev/index.json", token);
+            Assert.Contains("\"demo\"", await catalog.Content.ReadAsStringAsync(token));
+            Assert.Equal("/gateway/repositories/static/index.json", await client.GetStringAsync("/gateway/repositories/static/index.json", token));
+            using var script = await client.GetAsync("/gateway/repositories/static/site.js", token);
+            Assert.Equal("/* served as authored */", await script.Content.ReadAsStringAsync(token));
+            Assert.Null(script.Headers.CacheControl);
+            const string missing = "/gateway/repositories/dev/demo/0.9.0.dev/missing.png?view=1";
+            Assert.Equal(missing, await client.GetStringAsync(missing, token));
+            Assert.Equal("/gateway/repositories/dev-other/index.json", await client.GetStringAsync("/gateway/repositories/dev-other/index.json", token));
+
+            // Preserve the public URL and query for default documents on both mounts.
+            foreach (var (path, content) in new[] {
+                ("/gateway/repositories/static/folder", "static document"),
+                ("/gateway/repositories/dev/demo/0.9.0.dev/folder", "development document")
+            }) {
+                using var redirected = await client.GetAsync(path + "?view=1", token);
+                Assert.Equal(301, (int)redirected.StatusCode);
+                Assert.Equal(path + "/?view=1", redirected.Headers.Location?.PathAndQuery);
+                Assert.Equal(content, await client.GetStringAsync(path + "/?view=1", token));
+            }
+        }
+
+        [Fact]
+        public async Task StaticRootMount_ServesExistingFiles() {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/index.json", "authored catalog");
+            var response = await SendAsync(workspace.PathFor("resources"), "/index.json", requestBasePath: "/");
+            Assert.Equal(200, response.StatusCode);
+            Assert.Equal("authored catalog", response.Text);
+        }
+
+        [Fact]
+        public async Task TranslatedMiss_RestoresPathWhenDownstreamThrows() {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(workspace.PathFor("resources"),
+                "/_resources/demo/0.9.0.dev/missing.png", true, failDownstream: true));
+        }
+
         [Fact]
         public async Task ExistingStaticResource_IsServedWithoutCallingNext() {
             using var workspace = new TemporaryDirectory();
@@ -788,6 +854,8 @@ namespace DProjects.XShell.Test {
             } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
                 return;
             }
+            var staticResponse = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/nested/secret.txt");
+            Assert.Equal(404, staticResponse.StatusCode);
             foreach (var path in new[] { "/_resources/demo/nested/secret.txt", "/_resources/demo/0.9.0.dev/nested/secret.txt" }) {
                 var response = await SendAsync(workspace.PathFor("resources"), path, true);
                 Assert.Equal(404, response.StatusCode);
@@ -812,24 +880,41 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, bool isDevelopment = false, string? method = null, string requestBasePath = "/_resources") {
+        private static Extensions.MiddlewareConfig Declaration(string mount, string directory, bool? development = null) => new() {
+            Handler = typeof(ResourcesMiddleware).FullName!,
+            Path = mount,
+            Options = development is bool enabled ? JsonSerializer.SerializeToElement(new { directory, development = enabled }) :
+                JsonSerializer.SerializeToElement(new { directory })
+        };
+        private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, bool isDevelopment = false, string? method = null,
+            string requestBasePath = "/_resources", bool failDownstream = false) {
             var serviceCollection = new ServiceCollection().AddLogging();
-            serviceCollection.AddSingleton<IWebHostEnvironment>(new TestWebHostEnvironment(resourceRoot, isDevelopment));
+            var environment = new TestWebHostEnvironment(resourceRoot, isDevelopment);
+            serviceCollection.AddSingleton<IWebHostEnvironment>(environment).AddSingleton<IHostEnvironment>(environment);
             using var services = serviceCollection.BuildServiceProvider();
             var nextCalls = 0;
             RequestDelegate next = context => {
+                Assert.Equal(requestPath, context.Request.Path.Value);
+                if (failDownstream) throw new InvalidOperationException("Downstream failure.");
                 nextCalls++;
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return Task.CompletedTask;
             };
-            var middleware = new ResourcesMiddleware(next, services, resourceRoot, requestBasePath, isDevelopment);
+            var app = new ApplicationBuilder(services);
+            MiddlewareRegistration.Prepare([Declaration(requestBasePath, resourceRoot, isDevelopment)]).Registrations[0].Register(app, 0);
+            app.Run(next);
             var context = new DefaultHttpContext();
             context.Request.Method = method ?? HttpMethods.Get;
-            context.Request.Path = requestPath;
+            context.Request.Path = new PathString(requestPath);
             await using var body = new MemoryStream();
             context.Response.Body = body;
 
-            await middleware.InvokeAsync(context);
+            try {
+                await app.Build()(context);
+            } finally {
+                Assert.Equal(requestPath, context.Request.Path.Value);
+                Assert.Equal(PathString.Empty, context.Request.PathBase);
+            }
 
             return new MiddlewareResponse(context.Response.StatusCode, body.ToArray(), context.Response.ContentType,
                 context.Response.Headers, nextCalls);

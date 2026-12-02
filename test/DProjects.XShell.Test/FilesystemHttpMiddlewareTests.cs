@@ -73,7 +73,7 @@ namespace DProjects.XShell.Test {
                 await next();
             });
             app.UseXShell(new Extensions.Configuration {
-                App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
+                App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0", Sources = ["/repository/index.json"] },
                 Middlewares = [new Extensions.MiddlewareConfig {
                     Handler = Handler,
                     Path = "/filesystems/documents",

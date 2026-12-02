@@ -1,6 +1,6 @@
 # ASP.NET Hosting
 
-`app.UseXShell(configuration)` installs configured middleware, development resources, generated startup files, and the SPA fallback.
+`app.UseXShell(configuration)` installs configured middleware, generated startup files, and the SPA fallback.
 
 ```csharp
 using DProjects.XShell;
@@ -17,6 +17,10 @@ app.UseXShell(new Extensions.Configuration {
         Handler = "DProjects.XShell.Middlewares.TempMiddleware",
         Path = "/prefix/temp",
         Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./temp" })
+    }, new Extensions.MiddlewareConfig {
+        Handler = "DProjects.XShell.Middlewares.ResourcesMiddleware",
+        Path = "/prefix/_resources/DProjects.XShell",
+        Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources", development = true })
     }],
     Overrides = new Dictionary<string, string> {
         ["services.navigation.options.mode"] = "hash"
@@ -26,8 +30,8 @@ app.Run();
 ```
 
 `App.BasePath` is empty for root hosting or a rooted request path without a trailing slash. `App.Module` is the root module reference.
-`App.Sources` is an ordered list of repository index URLs, exposed through repeatable `xshell:app.source` elements. A local development repository
-index is served at `<App.BasePath>/_resources/DProjects.XShell/index.json`; module indexes are below it at `<module-id>/index.json`.
+`App.Sources` is a required, ordered list of repository index URLs, exposed through repeatable `xshell:app.source` elements. Point each source at a
+configured repository mount or an independently hosted repository. The demo mounts its repository at `/_resources/DProjects.XShell`.
 
 ## Generated startup files
 
@@ -106,10 +110,28 @@ separate endpoints for backend-dependent features such as Temp uploads and hoste
 
 ## Development repository endpoints
 
-In Development, `ResourcesMiddleware` generates:
+Declare `DProjects.XShell.Middlewares.ResourcesMiddleware` to expose a repository. Each registration has its own HTTP mount and physical directory.
 
-- the repository catalog at `/_resources/DProjects.XShell/index.json`;
-- each module's version index at `/_resources/DProjects.XShell/<module-id>/index.json`;
+```jsonc
+{
+    "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+    "path": "/_resources/DProjects.XShell",
+    "options": {
+        "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
+        "development": true
+    }
+}
+```
+
+`directory` must be an existing, readable physical directory. Relative paths resolve beside the server configuration file or, for programmatic
+hosting, from the host content root. Keep the private server configuration outside every resource directory. Both modes reject resource paths
+that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
+and directories. Add each repository index you want the application to use to `app.sources`.
+
+With `development: true`, the middleware generates:
+
+- the repository catalog at `index.json` relative to the mount;
+- each module's version index at `<module-id>/index.json`;
 - strict-JSON `manifest.json` or `manifest.jsonc` responses enriched with generated file inventories; and
 - versioned resource URLs under `<module-id>/<version>.dev/...`, translated to the current physical module directory.
 
@@ -118,7 +140,7 @@ The repository index contains relative module-index URLs. A version index contai
 ending in `/manifest.json`; middleware may generate that response from an authored JSONC file.
 
 Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
-resource root. Production resource middleware does not generate indexes or translate `.dev` generation paths.
+resource root. The default `development: false` serves existing files and prebuilt indexes from the configured directory.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
 scripts together with the current manifests.
@@ -130,7 +152,8 @@ nonempty `App.BasePath` redirects to the trailing-slash form. Unmatched GET and 
 endpoint handles them or the remaining path starts with a configured `Server.UnhandledPrefixes` entry.
 
 `Server.Environment` overrides the ASP.NET environment when nonempty. It becomes `xshell:app.environment` and later
-`config.app.environment`. Development resources come from the project directory; other environments use resources beside the assembly.
+`config.app.environment`. Bundled bootstrap files come from the project directory in Development and from beside the assembly in other environments.
+The `development` option on each resource middleware declaration controls that mount independently.
 `Server.ContentSecurityPolicy` becomes the HTML CSP meta value.
 
 ## Server command
@@ -141,7 +164,8 @@ xshell server --config server.jsonc
 
 The command requires one explicit file. Edit the file to change server settings. For migration from a previous command, move the module, base path,
 parameters and sources into `app`, the environment into `server`, and the dotted client overrides into `overrides`.
-The checked-in demo profile uses `config/server.demo.jsonc`. The host validates the file at startup.
+The checked-in demo profile uses `config/server.demo.jsonc`. To migrate a host that relied on automatic resource registration, declare
+`ResourcesMiddleware` at the former mount with its physical resource directory and list the repository index explicitly in `app.sources`.
 
 ```jsonc
 {
@@ -149,17 +173,21 @@ The checked-in demo profile uses `config/server.demo.jsonc`. The host validates 
         "module": "module:x-demo:0.9.0",
         "basePath": "/prefix",
         "params": { "tenant": "acme" },
-        "sources": [],
+        "sources": ["/_resources/DProjects.XShell/index.json"],
     },
     "server": { "environment": "Development" },
-    "middlewares": [],
+    "middlewares": [{
+        "handler": "DProjects.XShell.Middlewares.ResourcesMiddleware",
+        "path": "/_resources/DProjects.XShell",
+        "options": { "directory": "./resources", "development": true }
+    }],
     "overrides": { "services.navigation.options.mode": "hash" },
 }
 ```
 
 | Section | Fields and defaults |
 | --- | --- |
-| `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. An empty or omitted `sources` list uses `<app.basePath>/_resources/DProjects.XShell/index.json`, the repository catalog generated in Development. Specify the production catalog when deploying with packaged resources. |
+| `app` | `module` is required. `basePath` and `description` default to empty strings and `params` to an empty string map. `sources` must list at least one repository index URL. Entries can be relative or HTTP(S) URLs and are used in declaration order. |
 | `server` | `environment` defaults to the ASP.NET Core environment. `contentSecurityPolicy` defaults to the policy shown above. `unhandledPrefixes` defaults to `["/_", "/api", "/temp", "/filesystems"]`. |
 | `middlewares` | Ordered middleware declarations. The array defaults to empty. |
 | `overrides` | An optional string map of client configuration overrides. |
@@ -176,7 +204,7 @@ Store the configuration outside directories exposed by resources, hosted filesys
 ## Declarative middleware
 
 The host resolves and binds all declarations before starting the HTTP pipeline. It registers them in array order, ahead of the existing XShell
-resource routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
+bootstrap routes and SPA fallback. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
 
 Set the optional `path` to an HTTP mount such as `/uploads` or `/filesystems/documents`. Omit it or use `""` for global middleware.
@@ -203,7 +231,7 @@ follow declaration order.
 ```
 
 Use the full type name for a middleware type in the XShell assembly, or a .NET assembly-qualified type name for trusted assemblies available
-to the host. Resolution uses assembly names through the runtime loader. The resource middleware continues to use its existing internal registration.
+to the host. Resolution uses assembly names through the runtime loader.
 
 Each declaration uses `handler` for the middleware type, `path` for its HTTP mount, and `options` for its configuration. Rename the former
 `implementation` property to `handler` in server configuration files. The loader rejects the old property.

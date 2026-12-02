@@ -5,9 +5,9 @@ or uploads the resulting repository. Host-owned application startup is a separat
 
 ## Implemented development representation
 
-In Development, `ResourcesMiddleware` provides the representation consumed by the active bootstrap:
+A [hosted resource repository](40-hosting.md#development-repository-endpoints) with `development: true` provides the representation consumed by the active bootstrap:
 
-- a repository index at `/_resources/DProjects.XShell/index.json`;
+- a repository index at `index.json` relative to the configured mount;
 - one module version index at `/<module-id>/index.json`;
 - generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and
 - strict-JSON descriptors with generated physical file inventories.

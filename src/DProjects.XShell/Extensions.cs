@@ -60,12 +60,7 @@ namespace DProjects.XShell {
             // config webapplication
             var environment = (string.IsNullOrEmpty(config.Server.Environment) ? app.Environment.EnvironmentName : config.Server.Environment);
             var isDevelopment = environment.Equals("Development", StringComparison.OrdinalIgnoreCase);
-            string resourceBasePath = config.App.BasePath + "/_resources/" + ResourceName;
-            string resourcePath = GetResourcePath(isDevelopment);
-            if (!Directory.Exists(resourcePath)) throw new DirectoryNotFoundException($"XShell resources directory not found: {resourcePath}");
-
-            // /_resources
-            app.UseMiddleware<Middlewares.ResourcesMiddleware>(resourcePath, resourceBasePath, isDevelopment);
+            var bootstrapPath = Path.Combine(GetResourcePath(isDevelopment), "bootstrap");
 
             // redirect canonical base URL
             app.Use(async (context, next) => {
@@ -87,7 +82,6 @@ namespace DProjects.XShell {
             app.UseRouting();
 
             // bootstrap files /
-            var bootstrapPath = System.IO.Path.Combine(resourcePath, "bootstrap");
             var bootstrapFiles = (new Services.BootstrapFilesBuilder()).Build(config, environment, bootstrapPath, configured.ClientConfiguration);
 
             // SPA fallback
@@ -191,6 +185,18 @@ namespace DProjects.XShell {
 
             // validate independent host request paths without changing their values
             if (!IsRequestBasePath(config.App.BasePath, true)) throw new ArgumentException("XShell App.BasePath must be empty or a rooted request path starting with '/'.", nameof(config));
+
+            // Require explicit repository sources for the application bootstrap.
+            if (config.App.Sources == null || config.App.Sources.Length == 0 || config.App.Sources.All(string.IsNullOrWhiteSpace)) {
+                throw new ArgumentException("app.sources must list at least one repository index URL, for example /repository/index.json.");
+            }
+            for (var index = 0; index < config.App.Sources.Length; index++) {
+                var source = config.App.Sources[index];
+                if (string.IsNullOrWhiteSpace(source) || !source.EndsWith("index.json", StringComparison.Ordinal) ||
+                    !Uri.TryCreate(new Uri("http://localhost/"), source, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
+                    throw new ArgumentException($"app.sources[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
+                }
+            }
 
             // validate values consumed by generated HTML and SPA fallback
             if (config.Server.UnhandledPrefixes == null) throw new ArgumentNullException(nameof(config.Server.UnhandledPrefixes), "XShell Server.UnhandledPrefixes must not be null.");

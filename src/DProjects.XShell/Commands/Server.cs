@@ -10,8 +10,8 @@ using Microsoft.Extensions.Hosting;
 namespace DProjects.XShell.Commands {
 
     [Description("Launch a web server from a JSONC configuration file")]
-    [Synopsis("server --config <file>", "A single JSONC configuration file is required")]
-    [Example("xshell server --config server.jsonc", "Launch the configured application")]
+    [Synopsis("xshell server --config <file>", "A single JSONC configuration file is required")]
+    [Example("xshell server --config ../configs/server.demo.json", "Launch the configured application")]
     public class Server(IEnvironment environment) : ICommand {
 
         // props
@@ -42,7 +42,7 @@ namespace DProjects.XShell.Commands {
                 return 0;
             } catch (ServerConfigurationException exception) {
                 // error
-                await environment.Err.WriteLineAsync($"server: {exception.Message}");
+                await environment.Err.WriteLineAsync(exception.Message);
                 // return
                 return Errors.ERROR_INVALID_ARGUMENTS;
             }

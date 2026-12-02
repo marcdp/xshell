@@ -9,17 +9,17 @@ namespace DProjects.XShell.Services {
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
-        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default) {
+        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null) {
             ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
 
             // discover modules with valid authored descriptors for the Development catalog
             var modules = new List<string>();
             foreach (var directory in Directory.EnumerateDirectories(repositoryPath)) {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!ModuleIds.IsValid(Path.GetFileName(directory))) continue;
+                if (!ModuleIds.IsValid(Path.GetFileName(directory)) || isContained?.Invoke(directory) == false) continue;
 
                 var manifest = ModuleIndexBuilder.FindManifest(directory);
-                if (manifest == null) continue;
+                if (manifest == null || isContained?.Invoke(manifest) == false) continue;
                 var info = await ModuleIndexBuilder.ReadManifestAsync(manifest, cancellationToken);
                 modules.Add(info.Module);
             }

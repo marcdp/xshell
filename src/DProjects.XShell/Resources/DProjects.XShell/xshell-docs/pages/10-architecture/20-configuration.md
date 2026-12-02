@@ -100,6 +100,9 @@ Identity and descriptive fields come from the effective root module. `basePath`,
 inputs. `sources` preserves configured order and includes normalized URLs that were unavailable during bootstrap. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
+ASP.NET hosting requires at least one explicit repository source. List local or independently hosted repository indexes in
+`app.sources` in the [server configuration](40-hosting.md#server-command).
+
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,
 `sources`, or `environment` in the `app.required` array.
 

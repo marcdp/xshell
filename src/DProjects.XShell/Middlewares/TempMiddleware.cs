@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Net.Http.Headers;
 using Microsoft.Extensions.Hosting;
-using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Middlewares {
 
@@ -32,7 +31,7 @@ namespace DProjects.XShell.Middlewares {
             mOptions = options;
             if (options.ExpirationTime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options.ExpirationTime));
             if (options.FileSizeLimit <= 0) throw new ArgumentOutOfRangeException(nameof(options.FileSizeLimit));
-            mStorageDirectory = ResolveStorageDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
+            mStorageDirectory = ServerConfigurationContext.ResolvePhysicalDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
 
             // Keep the private configuration outside the storage tree and check directory writability.
             var directory = Directory.CreateDirectory(mStorageDirectory);
@@ -63,19 +62,6 @@ namespace DProjects.XShell.Middlewares {
                     }
                 }
             } catch { }
-        }
-
-        private static string ResolveStorageDirectory(string directory, string baseDirectory) {
-            // Resolve physical paths only and keep provider URLs out of this option.
-            ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-            var drivePath = OperatingSystem.IsWindows() && directory.Length > 2 && directory[1] == ':' && (directory[2] == '/' || directory[2] == '\\');
-            if (directory.Contains("://", StringComparison.Ordinal) || (!drivePath && Regex.IsMatch(directory, @"\A[a-zA-Z][a-zA-Z0-9+.-]*:"))) {
-                throw new ArgumentException("Expected a physical storage directory.", nameof(directory));
-            }
-            var absolute = Path.GetFullPath(directory, baseDirectory);
-            if (absolute[Path.GetPathRoot(absolute)!.Length..].Split(Path.DirectorySeparatorChar)
-                .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException("Invalid storage directory.", nameof(directory));
-            return absolute;
         }
 
 

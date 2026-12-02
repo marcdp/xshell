@@ -60,7 +60,8 @@ namespace DProjects.XShell.Services {
                 }
 
                 var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
-                return (Normalize(config), new ServerConfigurationContext(path, resolvedPath));
+                Validate(config);
+                return (config, new ServerConfigurationContext(path, resolvedPath));
             }
         }
 
@@ -91,8 +92,8 @@ namespace DProjects.XShell.Services {
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
 
-        private static Extensions.Configuration Normalize(Extensions.Configuration config) {
-            // Match the root reference and source URL conventions used by browser bootstrap.
+        private static void Validate(Extensions.Configuration config) {
+            // Match the root reference conventions used by browser bootstrap.
             var app = config.App;
             if (!ModuleReference().IsMatch(app.Module)) {
                 throw new ServerConfigurationException("app.module is required and must be a module reference, for example module:x-demo:0.9.0.");
@@ -101,35 +102,19 @@ namespace DProjects.XShell.Services {
                 throw new ServerConfigurationException("app.basePath must be empty or a rooted HTTP path without a trailing slash.");
             }
             if (app.Params.ContainsValue(null!)) throw new ServerConfigurationException("app.params values must be strings.");
-            if (app.Sources.Any(source => source == null)) throw new ServerConfigurationException("app.sources entries must be repository index URLs.");
-            var sources = app.Sources.All(string.IsNullOrWhiteSpace) ? [app.BasePath + "/_resources/" + Extensions.ResourceName + "/index.json"] : app.Sources;
-            for (var index = 0; index < sources.Length; index++) {
-                var source = sources[index];
-                if (!source.EndsWith("index.json", StringComparison.Ordinal) || !Uri.TryCreate(new Uri("http://localhost/"), source, out var url) ||
-                    url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
-                    throw new ServerConfigurationException($"app.sources[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
-                }
-            }
-
-            var result = new Extensions.Configuration {
-                App = new Extensions.AppConfig { Module = app.Module, BasePath = app.BasePath, Description = app.Description, Params = app.Params, Sources = sources },
-                Server = config.Server, Middlewares = config.Middlewares, Overrides = config.Overrides
-            };
-
             // Check host and client projection properties before registering middleware.
-            ValidateMiddlewares(result.Middlewares);
-            foreach (var (key, value) in result.Overrides) {
+            ValidateMiddlewares(config.Middlewares);
+            foreach (var (key, value) in config.Overrides) {
                 if (value == null || !IsClientOverridePath(key)) {
                     throw new ServerConfigurationException("overrides requires dotted paths relative to config.xshell with string values. Host app.* metadata is reserved.");
                 }
             }
             try {
-                Extensions.ValidateConfiguration(result);
+                Extensions.ValidateConfiguration(config);
             } catch (ArgumentException exception) {
                 // The shared host validation uses fixed messages after the override paths have been checked.
                 throw new ServerConfigurationException(exception.Message);
             }
-            return result;
         }
         internal static bool IsClientOverridePath(string path) =>
             !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&

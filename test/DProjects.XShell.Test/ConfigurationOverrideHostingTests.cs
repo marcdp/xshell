@@ -4,6 +4,14 @@ namespace DProjects.XShell.Test {
 
     public sealed class ConfigurationOverrideHostingTests {
 
+        [Fact]
+        public async Task UseXShell_RequiresAnExplicitRepositorySource() {
+            await using var app = WebApplication.CreateBuilder().Build();
+            var config = new Extensions.Configuration { App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" } };
+            var exception = Assert.Throws<ArgumentException>(() => app.UseXShell(config));
+            Assert.Contains("app.sources", exception.Message);
+        }
+
         [Theory]
         [InlineData("app.environment")]
         [InlineData("app.params.mode")]
@@ -32,7 +40,7 @@ namespace DProjects.XShell.Test {
 
         private static Extensions.Configuration CreateValidConfiguration(Dictionary<string, string> overrides) {
             return new Extensions.Configuration {
-                App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
+                App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0", Sources = ["/repository/index.json"] },
                 Overrides = overrides
             };
         }
