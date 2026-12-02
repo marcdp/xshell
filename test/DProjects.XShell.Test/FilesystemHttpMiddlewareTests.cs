@@ -45,7 +45,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"urlPath":""}""", "urlPath")]
         public void Prepare_RejectsInvalidFilesystemOptions(string options, string property) {
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
-                new Extensions.MiddlewareConfig {
+                new ServerConfiguration.Middleware {
                     Handler = Handler,
                     Path = "/filesystems",
                     Options = JsonSerializer.Deserialize<JsonElement>(options)
@@ -63,8 +63,8 @@ namespace DProjects.XShell.Test {
             builder.WebHost.UseTestServer();
             builder.Services.AddAuthorization(options => options.AddPolicy("Documents", policy => policy.RequireClaim("scope", "read")));
             builder.Services.AddFactoryByUrl<IFilesystem>(options => options.AddFactory<FilesystemMemFactory>());
-            builder.AddXShell(new Extensions.Configuration {
-                Middlewares = [new Extensions.MiddlewareConfig {
+            builder.AddXShell(new ServerConfiguration {
+                Middlewares = [new ServerConfiguration.Middleware {
                     Handler = Handler,
                     Path = "/filesystems/documents",
                     Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode = "readWrite", authorizationPolicy = "Documents" })

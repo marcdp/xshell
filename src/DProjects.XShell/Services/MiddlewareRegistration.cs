@@ -18,7 +18,7 @@ namespace DProjects.XShell.Services {
         private static readonly JsonSerializerOptions ClientJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         // methods
-        internal static Prepared Prepare(Extensions.MiddlewareConfig[] declarations) {
+        internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {
             // Resolve and bind every declaration before any middleware can be initialized.
             ValidateMiddlewares(declarations);
             var registrations = new MiddlewareRegistration[declarations.Length];
@@ -59,7 +59,7 @@ namespace DProjects.XShell.Services {
         }
 
         // methods (private)
-        private static void ValidateMiddlewares(Extensions.MiddlewareConfig[] middlewares) {
+        private static void ValidateMiddlewares(ServerConfiguration.Middleware[] middlewares) {
             // Validate every declaration before running any contribution method.
             if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
             for (var index = 0; index < middlewares.Length; index++) {
@@ -105,7 +105,7 @@ namespace DProjects.XShell.Services {
 
             // Snapshot only explicitly returned data and compose it before considering application overrides.
             foreach (var (path, value) in values) {
-                if (!ServerConfigurationLoader.IsClientOverridePath(path)) {
+                if (!IsValidClientConfigurationPath(path)) {
                     throw new ServerConfigurationException($"{field}: Expected a safe dotted path relative to config.xshell. Host metadata is reserved.");
                 }
                 JsonElement snapshot;
@@ -114,7 +114,7 @@ namespace DProjects.XShell.Services {
                 } catch (Exception exception) when (exception is not OperationCanceledException) {
                     throw new ServerConfigurationException($"{field}: Value at '{path}' could not be serialized as JSON.");
                 }
-                if (HasUnsafeProperties(snapshot)) {
+                if (!IsValidClientConfigurationValue(snapshot)) {
                     throw new ServerConfigurationException($"{field}: Value at '{path}' contains a forbidden object property.");
                 }
                 if (contributions.TryGetValue(path, out var existing)) {
@@ -130,15 +130,23 @@ namespace DProjects.XShell.Services {
             }
         }
 
+        internal static bool IsValidClientConfigurationPath(string path) =>
+            path is not ("app" or "xshell") &&
+            !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
+            !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
+
         internal static bool ClientPathsOverlap(string first, string second) =>
             first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
 
-        internal static bool HasUnsafeProperties(JsonElement value) => value.ValueKind switch {
-            JsonValueKind.Object => value.EnumerateObject().Any(property =>
-                ServerConfigurationLoader.IsUnsafeClientKey(property.Name) || HasUnsafeProperties(property.Value)),
-            JsonValueKind.Array => value.EnumerateArray().Any(HasUnsafeProperties),
-            _ => false
+        internal static bool IsValidClientConfigurationValue(JsonElement value) => value.ValueKind switch {
+            JsonValueKind.Object => value.EnumerateObject().All(property =>
+                !IsUnsafeClientKey(property.Name) && IsValidClientConfigurationValue(property.Value)),
+            JsonValueKind.Array => value.EnumerateArray().All(IsValidClientConfigurationValue),
+            JsonValueKind.Undefined => false,
+            _ => true
         };
+
+        private static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
 
         private RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
             // Keep native activation and report only sanitized startup errors.

@@ -21,7 +21,7 @@ namespace DProjects.XShell.Middlewares {
             public Dictionary<string, string> Params { get; init; } = new();
             public Dictionary<string, JsonElement> Client { get; init; } = new();
             public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
-            public string[] UnhandledPrefixes { get; init; } = ["/_", "/api", "/temp", "/filesystems"];
+            public string[] UnhandledPrefixes { get; init; } = ["/_", "/api"];
         }
 
         // vars
@@ -107,8 +107,7 @@ namespace DProjects.XShell.Middlewares {
             // Exact app settings override contributions. Parent and child paths would depend on application order.
             var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
             foreach (var (path, value) in client) {
-                if (!ServerConfigurationLoader.IsClientOverridePath(path) ||
-                    value.ValueKind == JsonValueKind.Undefined || MiddlewareRegistration.HasUnsafeProperties(value)) {
+                if (!MiddlewareRegistration.IsValidClientConfigurationPath(path) || !MiddlewareRegistration.IsValidClientConfigurationValue(value)) {
                     throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
                 }
                 if (result.Keys.Any(other => MiddlewareRegistration.ClientPathsOverlap(path, other))) {

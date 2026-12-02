@@ -11,6 +11,24 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
+        public void Build_ReplacesTemplateTokensInOnePass() {
+            // Authored markup and token-like text must survive as encoded data.
+            var index = BuildIndex(new XShellWebMiddleware.Options {
+                Description = "{module} \"<demo>\" &", Module = "module:x-demo:0.9.0",
+                Sources = ["/first/index.json", "/second/index.json"],
+                Client = new() { ["example.value"] = JsonSerializer.SerializeToElement("{environment}") }
+            }, "/app");
+
+            Assert.Contains("name=\"description\" content=\"{module} &quot;&lt;demo&gt;&quot; &amp;\"", index);
+            Assert.Equal(["\"{environment}\""], GetOverrideValues(index, "example.value"));
+            Assert.All(new[] { "{description}", "{basePath}", "{params}", "{sources}", "{contentSecurityPolicy}", "{client}", "{config." },
+                token => Assert.DoesNotContain(token, index));
+            Assert.Equal(["{module}", "{environment}"], Regex.Matches(index, @"\{[a-zA-Z]+\}").Select(match => match.Value));
+            Assert.Equal(["/first/index.json", "/second/index.json"], Regex.Matches(index, "name=\"xshell:app.source\" content=\"([^\"]+)\"")
+                .Select(match => match.Groups[1].Value));
+        }
+
+        [Fact]
         public void Build_AppParams_RoundTripsSpecialCharactersWithoutInjectingMarkup() {
             var parameters = new Dictionary<string, string> {
                 ["a"] = "123",

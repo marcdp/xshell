@@ -96,13 +96,30 @@ test("server requires one explicit configuration path and retains command help",
     }
 });
 
-test("the checked-in demo starts with its explicit repository source", async () => {
+test("the checked-in demo starts with its repository source and API mounts", async () => {
     const config = fileURLToPath(new URL("../../config/server.demo.jsonc", import.meta.url));
     const { child, url } = await startServer(config);
     try {
         const catalog = await (await fetch(url + "/_resources/DProjects.XShell/index.json")).json();
         assert.ok(catalog.modules["x-demo"]);
-        assert.match(await (await fetch(url + "/")).text(), /name="xshell:app.source" content="\/_resources\/DProjects.XShell\/index.json"/);
+        const html = await (await fetch(url + "/")).text();
+        assert.match(html, /name="xshell:app.source" content="\/_resources\/DProjects.XShell\/index.json"/);
+        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
+        assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
+        const filesystemUrl = url + "/api/filesystems/documents";
+        const folderUrl = filesystemUrl + "/reports";
+        const put = await fetch(folderUrl, { method: "PUT", headers: { "content-type": "application/vnd.dprojects.fs.entry.directory+json" } });
+        assert.equal(put.status, 201, await put.text());
+        const response = await fetch(filesystemUrl + "/", { headers: { accept: "application/vnd.dprojects.fs.entries+json" } });
+        assert.equal(response.status, 200);
+        assert.equal(JSON.parse((await response.text()).trim()).path, "/reports");
+        const fileUrl = folderUrl + "/demo.txt";
+        const upload = await fetch(fileUrl, { method: "PUT", body: "demo document" });
+        assert.equal(upload.status, 201, await upload.text());
+        assert.equal(await (await fetch(fileUrl)).text(), "demo document");
+        assert.equal((await fetch(fileUrl, { method: "DELETE" })).status, 200);
+        assert.equal((await fetch(folderUrl, { method: "DELETE" })).status, 200);
+        assert.equal((await fetch(filesystemUrl + "/missing.txt")).status, 404);
     } finally {
         await stopServer(child);
     }
@@ -134,11 +151,11 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             options: { directory: "./published-repository" }
         }, {
             handler: "DProjects.XShell.Middlewares.TempMiddleware",
-            path: "/demo/temp",
+            path: "/demo/api/temp",
             options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
         }, {
             handler: filesystemHandler,
-            path: "/demo/filesystems/documents",
+            path: "/demo/api/filesystems/documents",
             options: { filesystemUrl: "${env:XSHELL_TEST_FILESYSTEM_DIR}", filesystemPath: "/public", mode: "ReadOnly", allowAnonymous: true, allowDefaultDocument: true }
         }, {
             handler: filesystemHandler,
@@ -149,7 +166,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             options: {
                 module: "module:x-demo:0.9.0", sources: ["/demo/_resources/DProjects.XShell/index.json"],
                 description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
-                unhandledPrefixes: ["/private-api", "/_"], client: { "services.navigation.options.mode": "hash" }
+                unhandledPrefixes: ["/private-api", "/_", "/api"], client: { "services.navigation.options.mode": "hash" }
             }
         }]
     });
@@ -170,7 +187,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
         assert.match(html, /name="xshell:app.source" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
-        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/temp&quot;"/);
+        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
@@ -189,25 +206,26 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
 
         const payload = new FormData();
         payload.set("file", new Blob(["temporary content"]), "test.txt");
-        const uploaded = await fetch(base + "/temp", { method: "POST", body: payload });
+        const uploaded = await fetch(base + "/api/temp", { method: "POST", body: payload });
         assert.equal(uploaded.status, 201);
         const temp = new URL(await uploaded.text());
         assert.match(temp.pathname, /^\/[a-f0-9]{32}\/test\.txt$/);
-        assert.equal(await (await fetch(base + "/temp" + temp.pathname)).text(), "temporary content");
+        assert.equal(await (await fetch(base + "/api/temp" + temp.pathname)).text(), "temporary content");
         assert.equal(readFileSync(join(directory, "private-storage-location", temp.pathname.slice(1)), "utf8"), "temporary content");
         const large = new FormData();
         large.set("file", new Blob([new Uint8Array(101)]), "large.bin");
-        assert.equal((await fetch(base + "/temp", { method: "POST", body: large })).status, 413);
-        const filesystemUrl = base + "/filesystems/documents";
+        assert.equal((await fetch(base + "/api/temp", { method: "POST", body: large })).status, 413);
+        assert.equal((await fetch(base + "/api/temp/missing.txt")).status, 404);
+        const filesystemUrl = base + "/api/filesystems/documents";
         const fileResponse = await fetch(filesystemUrl + "/nested/sample.txt");
         assert.equal(fileResponse.status, 200);
         assert.equal(await fileResponse.text(), "filesystem content");
-        assert.equal(fileResponse.headers.get("x-dprojects-fs-path-prefix"), "/demo/filesystems/documents");
+        assert.equal(fileResponse.headers.get("x-dprojects-fs-path-prefix"), "/demo/api/filesystems/documents");
         assert.equal((await fetch(filesystemUrl + "/nested/sample.txt", { headers: { "if-modified-since": fileResponse.headers.get("last-modified") } })).status, 304);
         for (const relative of ["", "/nested"]) {
             const response = await fetch(filesystemUrl + relative + "?view=a%2Fb", { redirect: "manual" });
             assert.equal(response.status, 302);
-            assert.equal(response.headers.get("location"), "/demo/filesystems/documents" + relative + "/?view=a%2Fb");
+            assert.equal(response.headers.get("location"), "/demo/api/filesystems/documents" + relative + "/?view=a%2Fb");
         }
         assert.equal(await (await fetch(filesystemUrl + "/")).text(), "filesystem home");
         assert.equal(await (await fetch(filesystemUrl + "/nested/")).text(), "default document");
@@ -215,7 +233,9 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal((await fetch(filesystemUrl + "/private-host.jsonc")).status, 404);
         assert.equal((await fetch(filesystemUrl + "/%252e%252e/private.txt")).status, 400);
         assert.equal((await fetch(filesystemUrl + "/written.txt", { method: "PUT", body: "denied" })).status, 405);
-        assert.equal(await (await fetch(filesystemUrl + "-other/nested/sample.txt")).text(), html);
+        const unmatchedApi = await fetch(filesystemUrl + "-other/nested/sample.txt");
+        assert.equal(unmatchedApi.status, 404);
+        assert.doesNotMatch(await unmatchedApi.text(), /xshell:app.basePath/);
 
         const uploads = url + "/filesystems";
         const listing = await fetch(uploads + "/folder", { headers: { accept: "application/vnd.dprojects.fs.entries+json" } });
@@ -275,8 +295,8 @@ test("server preserves explicit sources and starts without a local repository in
         assert.match(html, /name="xshell:app.source" content="\/repository\/index.json"/);
         assert.match(html, /name="xshell:app.source" content="https:\/\/example.test\/other\/index.json"/);
         assert.doesNotMatch(html, /xshell:services.temp.options.url/);
-        assert.equal((await fetch(url + "/temp", { method: "POST" })).status, 404);
-        assert.equal((await fetch(url + "/filesystems/missing.txt")).status, 404);
+        assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
+        assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
         assert.equal((await fetch(url + "/_resources/DProjects.XShell/xshell/xshell.js")).status, 404);
     } finally {
         await stopServer(child);

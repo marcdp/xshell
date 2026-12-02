@@ -11,14 +11,14 @@
             }
         },
         {
-            "path": "/temp",
+            "path": "/api/temp",
             "handler": "DProjects.XShell.Middlewares.TempMiddleware",
             "options": {
                 "directory": "../obj/demo-temp"
             }
         },
         {
-            "path": "/filesystems/documents",
+            "path": "/api/filesystems/documents",
             "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
             "options": {
                 "filesystemUrl": "mem:",

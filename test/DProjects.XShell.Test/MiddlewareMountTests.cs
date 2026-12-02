@@ -82,7 +82,7 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static RequestDelegate BuildPipeline(IServiceProvider services, params Extensions.MiddlewareConfig[] declarations) {
+        private static RequestDelegate BuildPipeline(IServiceProvider services, params ServerConfiguration.Middleware[] declarations) {
             // Exercise the same native middleware registration used by UseXShell.
             var builder = new ApplicationBuilder(services);
             var middleware = MiddlewareRegistration.Prepare(declarations).Registrations;
@@ -93,7 +93,7 @@ namespace DProjects.XShell.Test {
             });
             return builder.Build();
         }
-        private static Extensions.MiddlewareConfig Declaration(string path, string name, bool stop = false, bool fail = false) => new() {
+        private static ServerConfiguration.Middleware Declaration(string path, string name, bool stop = false, bool fail = false) => new() {
             Handler = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
             Path = path,
             Options = JsonSerializer.SerializeToElement(new { name, stop, fail })

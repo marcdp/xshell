@@ -22,7 +22,7 @@ namespace DProjects.XShell.Services {
         };
 
         // methods
-        internal static async Task<(Extensions.Configuration Configuration, ServerConfigurationContext Context)> LoadAsync(string path, CancellationToken cancellationToken = default) {
+        internal static async Task<(ServerConfiguration Configuration, ServerConfigurationContext Context)> LoadAsync(string path, CancellationToken cancellationToken = default) {
             if (string.IsNullOrWhiteSpace(path) || path.StartsWith('-')) {
                 throw new ServerConfigurationException("--config requires a filesystem path.");
             }
@@ -56,7 +56,7 @@ namespace DProjects.XShell.Services {
             using (document) {
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException("The configuration must be a JSON object.");
-                var config = (Extensions.Configuration)Deserialize(root, typeof(Extensions.Configuration));
+                var config = (ServerConfiguration)Deserialize(root, typeof(ServerConfiguration));
                 return (config, new ServerConfigurationContext(path, resolvedPath));
             }
         }
@@ -87,13 +87,6 @@ namespace DProjects.XShell.Services {
             var path = exception.Path;
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
-
-        internal static bool IsClientOverridePath(string path) =>
-            path is not ("app" or "xshell") &&
-            !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
-            !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
-
-        internal static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
 
         [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
         private static partial Regex Scheme();

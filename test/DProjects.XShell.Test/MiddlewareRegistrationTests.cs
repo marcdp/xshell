@@ -15,7 +15,7 @@ namespace DProjects.XShell.Test {
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
         public void Prepare_ResolvesUnqualifiedNamesOnlyWithinXShell(string reference, string message) {
             var exception = Assert.Throws<ServerConfigurationException>(() =>
-                MiddlewareRegistration.Prepare([new Extensions.MiddlewareConfig { Handler = reference }]));
+                MiddlewareRegistration.Prepare([new ServerConfiguration.Middleware { Handler = reference }]));
 
             Assert.StartsWith("middlewares[0].handler:", exception.Message);
             Assert.Contains(message, exception.Message);
@@ -148,13 +148,13 @@ namespace DProjects.XShell.Test {
             builder.WebHost.UseTestServer();
             return builder;
         }
-        private static Extensions.Configuration Configuration(Extensions.MiddlewareConfig[] declarations) => new() {
+        private static ServerConfiguration Configuration(ServerConfiguration.Middleware[] declarations) => new() {
             Middlewares = declarations
         };
-        private static Extensions.MiddlewareConfig Declaration(Type type, string? options = null, string path = "") {
+        private static ServerConfiguration.Middleware Declaration(Type type, string? options = null, string path = "") {
             var reference = type.AssemblyQualifiedName!;
-            if (options == null) return new Extensions.MiddlewareConfig { Handler = reference, Path = path };
-            return new Extensions.MiddlewareConfig { Handler = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
+            if (options == null) return new ServerConfiguration.Middleware { Handler = reference, Path = path };
+            return new ServerConfiguration.Middleware { Handler = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
         }
 
         // Test middleware follows the same conventions as an external assembly.

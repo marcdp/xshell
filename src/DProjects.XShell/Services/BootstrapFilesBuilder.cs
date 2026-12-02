@@ -23,22 +23,22 @@ namespace DProjects.XShell.Services {
             IReadOnlyDictionary<string, JsonElement> client) {
             // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
             return Placeholder().Replace(template, match => match.Value switch {
-                "{config.App.Description}" => WebUtility.HtmlEncode(options.Description),
-                "{config.Server.ContentSecurityPolicy}" => WebUtility.HtmlEncode(options.ContentSecurityPolicy),
-                "{config.App.BasePath}" => WebUtility.HtmlEncode(publicBasePath),
-                "{config.App.Module}" => WebUtility.HtmlEncode(options.Module),
-                "{config.App.Params}" => WebUtility.HtmlEncode(string.Join("&", options.Params.Select(item =>
+                "{description}" => WebUtility.HtmlEncode(options.Description),
+                "{contentSecurityPolicy}" => WebUtility.HtmlEncode(options.ContentSecurityPolicy),
+                "{basePath}" => WebUtility.HtmlEncode(publicBasePath),
+                "{module}" => WebUtility.HtmlEncode(options.Module),
+                "{params}" => WebUtility.HtmlEncode(string.Join("&", options.Params.Select(item =>
                     Uri.EscapeDataString(item.Key) + "=" + Uri.EscapeDataString(item.Value)))),
                 "{environment}" => WebUtility.HtmlEncode(environment),
-                "{config.App.Sources}" => string.Join("\n", options.Sources.Select(source =>
+                "{sources}" => string.Join("\n", options.Sources.Select(source =>
                     $"<meta name=\"xshell:app.source\" content=\"{WebUtility.HtmlEncode(source)}\">")),
-                "{config.Overrides}" => string.Join("\n", client.Select(item =>
+                "{client}" => string.Join("\n", client.Select(item =>
                     $"<meta name=\"xshell:{WebUtility.HtmlEncode(item.Key)}\" content=\"{WebUtility.HtmlEncode(item.Value.GetRawText())}\">")),
                 _ => match.Value
             });
         }
 
-        [GeneratedRegex(@"\{(?:config\.[\w.]+|environment)\}")]
+        [GeneratedRegex(@"\{(?:description|basePath|module|params|sources|contentSecurityPolicy|client|environment)\}")]
         private static partial Regex Placeholder();
     }
 }

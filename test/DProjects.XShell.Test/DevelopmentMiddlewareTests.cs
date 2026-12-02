@@ -949,7 +949,7 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static Extensions.MiddlewareConfig Declaration(Type handler, string mount, string directory) => new() {
+        private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory) => new() {
             Handler = handler.FullName!,
             Path = mount,
             Options = JsonSerializer.SerializeToElement(new { directory })

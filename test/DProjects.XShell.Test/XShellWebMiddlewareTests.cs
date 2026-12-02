@@ -15,13 +15,13 @@ namespace DProjects.XShell.Test {
         [InlineData("unknown")]
         public void AddXShell_RejectsUnknownApplicationOptions(string property) {
             var builder = WebApplication.CreateBuilder();
-            var declaration = new Extensions.MiddlewareConfig {
+            var declaration = new ServerConfiguration.Middleware {
                 Handler = typeof(XShellWebMiddleware).FullName!,
                 Options = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [property] = "sensitive" })
             };
 
             var exception = Assert.Throws<ServerConfigurationException>(() =>
-                builder.AddXShell(new Extensions.Configuration { Middlewares = [declaration] }));
+                builder.AddXShell(new ServerConfiguration { Middlewares = [declaration] }));
 
             Assert.Contains($"middlewares[0].options.{property}", exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
@@ -41,10 +41,10 @@ namespace DProjects.XShell.Test {
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
-            builder.AddXShell(new Extensions.Configuration {
+            builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
                     Declaration("/valid", "module:x-demo:0.9.0", "/repository/index.json", []),
-                    new Extensions.MiddlewareConfig { Handler = typeof(XShellWebMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }
+                    new ServerConfiguration.Middleware { Handler = typeof(XShellWebMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }
                 ]
             });
             await using var app = builder.Build();
@@ -63,7 +63,7 @@ namespace DProjects.XShell.Test {
         public async Task UseXShell_PublishesOrdinaryClientOptions(string path, string value) {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
-            builder.AddXShell(new Extensions.Configuration {
+            builder.AddXShell(new ServerConfiguration {
                 Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json",
                     new Dictionary<string, JsonElement> { [path] = JsonSerializer.Deserialize<JsonElement>(value) })]
             });
@@ -87,9 +87,9 @@ namespace DProjects.XShell.Test {
                 ["example.path"] = JsonSerializer.SerializeToElement("unrelated")
             };
             if (registerUnrelatedFirst) builder.Services.AddSingleton(unrelated);
-            builder.AddXShell(new Extensions.Configuration {
+            builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
-                    new Extensions.MiddlewareConfig {
+                    new ServerConfiguration.Middleware {
                         Handler = typeof(MiddlewareClientConfigurationTests.LifecyclePublisher).AssemblyQualifiedName!,
                         Path = "/site",
                         Options = JsonSerializer.SerializeToElement(new { key = "example.path" })
@@ -115,7 +115,7 @@ namespace DProjects.XShell.Test {
         public async Task UseXShell_UsesPublicPathBaseAndKeepsApplicationsIndependent() {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
-            builder.AddXShell(new Extensions.Configuration {
+            builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
                     Declaration("/apps/admin", "module:x-admin:1.0.0", "/repositories/admin/index.json",
                         new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }),
@@ -153,7 +153,7 @@ namespace DProjects.XShell.Test {
             builder.WebHost.UseTestServer();
             var path = Path.Combine(XShellWebMiddleware.GetResourcePath(true), "bootstrap", "index.html");
             builder.Services.AddSingleton(new ServerConfigurationContext(path, path));
-            builder.AddXShell(new Extensions.Configuration {
+            builder.AddXShell(new ServerConfiguration {
                 Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json", [])]
             });
             await using var app = builder.Build();
@@ -165,7 +165,7 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain(path, error.Message);
         }
 
-        private static Extensions.MiddlewareConfig Declaration(string path, string module, string source, Dictionary<string, JsonElement> client) => new() {
+        private static ServerConfiguration.Middleware Declaration(string path, string module, string source, Dictionary<string, JsonElement> client) => new() {
             Handler = typeof(XShellWebMiddleware).FullName!,
             Path = path,
             Options = JsonSerializer.SerializeToElement(new { module, sources = new[] { source }, client })

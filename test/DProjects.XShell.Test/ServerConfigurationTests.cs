@@ -242,7 +242,7 @@ namespace DProjects.XShell.Test {
                 mPath = Path.Combine(Directory, "server.jsonc");
                 File.WriteAllText(mPath, content);
             }
-            public async Task<Extensions.Configuration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
+            public async Task<ServerConfiguration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
             public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
         }
     }

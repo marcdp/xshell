@@ -248,6 +248,7 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("/app/api/missing")]
+        [InlineData("/app/API-extra/missing")]
         [InlineData("/app/_internal/missing")]
         public async Task DefaultUnhandledPrefixes_BypassSpaFallback(string path) {
             await using var host = await HostingApplication.StartAsync();
@@ -262,9 +263,14 @@ namespace DProjects.XShell.Test {
             await using var host = await HostingApplication.StartAsync(unhandledPrefixes: ["/server"]);
 
             using var response = await host.Client.GetAsync("/app/server/missing", TestContext.Current.CancellationToken);
+            using var asset = await host.Client.GetAsync("/app/_assets/missing", TestContext.Current.CancellationToken);
+            using var api = await host.Client.GetAsync("/app/api/missing", TestContext.Current.CancellationToken);
 
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
             Assert.DoesNotContain("xshell:app.basePath", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(HttpStatusCode.NotFound, asset.StatusCode);
+            Assert.DoesNotContain("xshell:app.basePath", await asset.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            AssertBootstrap(api, await api.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         }
         [Fact]
         public async Task RequestOutsideAppBase_FallsThrough() {
@@ -281,6 +287,8 @@ namespace DProjects.XShell.Test {
 
             using var root = await host.Client.GetAsync("/", TestContext.Current.CancellationToken);
             using var route = await host.Client.GetAsync("/client-route", TestContext.Current.CancellationToken);
+            using var temp = await host.Client.GetAsync("/temp/missing", TestContext.Current.CancellationToken);
+            using var filesystem = await host.Client.GetAsync("/filesystems/missing.txt", TestContext.Current.CancellationToken);
             using var api = await host.Client.GetAsync("/api/missing", TestContext.Current.CancellationToken);
             var rootBody = await root.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
             var routeBody = await route.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -288,6 +296,8 @@ namespace DProjects.XShell.Test {
             AssertBootstrap(root, rootBody);
             AssertBootstrap(route, routeBody);
             Assert.Equal(rootBody, routeBody);
+            AssertBootstrap(temp, await temp.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            AssertBootstrap(filesystem, await filesystem.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
             Assert.Equal(HttpStatusCode.NotFound, api.StatusCode);
             Assert.DoesNotContain("xshell:app.basePath", await api.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         }
@@ -346,20 +356,20 @@ namespace DProjects.XShell.Test {
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
                 builder.WebHost.UseTestServer();
-                var middleware = new List<Extensions.MiddlewareConfig>();
+                var middleware = new List<ServerConfiguration.Middleware>();
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
-                    middleware.Add(new Extensions.MiddlewareConfig {
+                    middleware.Add(new ServerConfiguration.Middleware {
                         Handler = typeof(DevelopmentMiddleware).FullName!,
                         Path = appBasePath + "/_resources/DProjects.XShell",
                         Options = JsonSerializer.SerializeToElement(new { directory = XShellWebMiddleware.GetResourcePath(true) })
                     });
                 }
-                if (enableTemp) middleware.Add(new Extensions.MiddlewareConfig {
+                if (enableTemp) middleware.Add(new ServerConfiguration.Middleware {
                     Handler = typeof(TempMiddleware).FullName!,
                     Path = "/temp",
                     Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
                 });
-                middleware.Add(new Extensions.MiddlewareConfig {
+                middleware.Add(new ServerConfiguration.Middleware {
                     Handler = typeof(XShellWebMiddleware).FullName!,
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
@@ -368,7 +378,7 @@ namespace DProjects.XShell.Test {
                         unhandledPrefixes = unhandledPrefixes ?? new XShellWebMiddleware.Options().UnhandledPrefixes
                     })
                 });
-                builder.AddXShell(new Extensions.Configuration { Middlewares = [.. middleware] });
+                builder.AddXShell(new ServerConfiguration { Middlewares = [.. middleware] });
                 var app = builder.Build();
                 try {
                     configureEndpoints?.Invoke(app);

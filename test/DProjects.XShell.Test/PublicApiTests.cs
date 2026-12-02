@@ -16,10 +16,8 @@ namespace DProjects.XShell.Test {
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.DevelopmentMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Extensions.Configuration)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Extensions.ServerConfig)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Server)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Pack)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Assembly)), exportedNames);
@@ -27,6 +25,12 @@ namespace DProjects.XShell.Test {
             Assert.Contains(GetRequiredFullName(typeof(XTemplateRendererOptions)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(IXTemplateObjectAdapter)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(XTemplateReflectionObjectAdapter)), exportedNames);
+
+            // Keep the configuration model and both nested types public and sealed.
+            foreach (var type in new[] { typeof(ServerConfiguration), typeof(ServerConfiguration.ServerOptions), typeof(ServerConfiguration.Middleware) }) {
+                Assert.Contains(GetRequiredFullName(type), exportedNames);
+                Assert.True(type.IsSealed);
+            }
 
             // keep hosting and compiler implementation details out of the exported surface
             foreach (var name in new[] {

@@ -13,7 +13,7 @@ The host supplies these meta values:
 <meta name="xshell:app.params" content="">
 <meta name="xshell:app.environment" content="Development">
 <meta name="xshell:app.source" content="/_resources/DProjects.XShell/index.json">
-<meta name="xshell:services.temp.options.url" content="&quot;/temp&quot;">
+<meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
 ```
 
 `xshell:app.source` is repeatable. Source order is repository precedence. The bootstrap normalizes every configured source against

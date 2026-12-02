@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using DProjects.XShell.Services;
@@ -7,24 +6,8 @@ namespace DProjects.XShell {
 
     public static class Extensions {
 
-        // configuration
-        public class Configuration {
-            public ServerConfig Server { get; init; } = new();
-            public MiddlewareConfig[] Middlewares { get; init; } = [];
-        }
-        public class ServerConfig {
-            public string? Environment { get; init; }
-        }
-        public class MiddlewareConfig {
-            private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
-
-            public string Handler { get; init; } = "";
-            public string Path { get; init; } = "";
-            public JsonElement Options { get; init; } = EmptyOptions;
-        }
-
         // methods
-        public static void AddXShell(this WebApplicationBuilder builder, Configuration config) {
+        public static void AddXShell(this WebApplicationBuilder builder, ServerConfiguration config) {
             // Bind declarations once and make the immutable contributions available to handlers through DI.
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(config);

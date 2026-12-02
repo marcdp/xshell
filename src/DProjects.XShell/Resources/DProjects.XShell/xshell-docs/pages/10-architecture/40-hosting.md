@@ -6,15 +6,15 @@ repositories, files, or uploads on their own.
 ```csharp
 using DProjects.XShell;
 
-var configuration = new Extensions.Configuration {
-    Server = new Extensions.ServerConfig { Environment = "Development" },
+var configuration = new ServerConfiguration {
+    Server = new ServerConfiguration.ServerOptions { Environment = "Development" },
     Middlewares = [
-        new Extensions.MiddlewareConfig {
+        new ServerConfiguration.Middleware {
             Handler = "DProjects.XShell.Middlewares.DevelopmentMiddleware",
             Path = "/repository",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
         },
-        new Extensions.MiddlewareConfig {
+        new ServerConfiguration.Middleware {
             Handler = "DProjects.XShell.Middlewares.XShellWebMiddleware",
             Path = "/prefix",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new {
@@ -51,7 +51,7 @@ The generated HTML uses these current interfaces:
 <meta name="xshell:app.params" content="tenant=acme">
 <meta name="xshell:app.environment" content="Development">
 <meta name="xshell:app.source" content="/prefix/_resources/DProjects.XShell/index.json">
-<meta name="xshell:services.temp.options.url" content="&quot;/prefix/temp&quot;">
+<meta name="xshell:services.temp.options.url" content="&quot;/prefix/api/temp&quot;">
 <script type="module" src="/prefix/index.js"></script>
 ```
 
@@ -75,19 +75,19 @@ cp src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/{index.js,sw.js,fav
 ```
 
 Use `BootstrapFilesBuilder` from the existing host integration to supply the startup values. For a minimal static setup, edit the copied
-`index.html` template with the same values. Set App.Description to the application description, App.BasePath and App.Params to empty strings,
-App.Module to `module:x-demo:<version>` using the version in `www/repository/x-demo/index.json`, and environment to `Production`. Replace the
-source and override placeholders with these elements.
+`index.html` template with the same values. Replace `{description}` with the application description and `{basePath}` and `{params}` with empty strings.
+Use `module:x-demo:<version>` for `{module}` using the version in `www/repository/x-demo/index.json`, and use `Production` for `{environment}`.
+Replace `{sources}` with the repository metadata below and `{client}` with client settings such as the Temp URL if you host that endpoint.
 
 ```html
 <meta name="xshell:app.source" content="/repository/index.json">
-<meta name="xshell:services.temp.options.url" content="/temp">
+<meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
 ```
 
-Set the CSP placeholder to the existing host default.
+Set `{contentSecurityPolicy}` to the host default.
 
 ```text
-default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:
 ```
 
 Serve `www/` over HTTPS or loopback HTTP. For a local launch at the root, run `python -m http.server 8000 --bind 127.0.0.1 --directory www`
@@ -169,6 +169,11 @@ redirects to the trailing-slash URL with its query string intact. Requests outsi
 Within the mount, unhandled GET and HEAD requests fall back to `index.html`. Selected ASP.NET Core endpoints, the virtual `/_assets` namespace,
 and URLs matching `options.unhandledPrefixes` bypass the fallback.
 
+For a root application, use `/` for application hosting and navigation, `/_assets` for virtual module assets, `/_resources` for module repositories,
+and `/api` for backend HTTP capabilities. Middleware can mount at any valid path. For a backend outside `/api`, add its path relative to the application
+mount to `options.unhandledPrefixes` if requests that reach the application handler should bypass the fallback. An explicit list replaces the defaults.
+Exclusions match the beginning of the path case-insensitively. The reserved `/_assets` namespace is excluded even with a custom list.
+
 In CLI hosting, `server.environment` sets the ASP.NET Core host environment at construction, including environment-specific ASP.NET Core
 settings and defaults. When omitted, ASP.NET Core selects the environment as usual. The application handler uses this effective environment
 for bootstrap metadata and bundled files. Development reads bundles from the source tree and refreshes bootstrap scripts on request.
@@ -180,6 +185,9 @@ The CLI registers standalone filesystem providers. The `fs:` wrapper requires an
 ```bash
 xshell server --config config/server.demo.jsonc
 ```
+
+The demo serves the application at `/`, the source catalog at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
+filesystem at `/api/filesystems/documents`. Temp middleware publishes its configured URL to the browser.
 
 The server configuration has two optional sections. `server` contains the host `environment`. `middlewares` lists handlers in declaration
 order and defaults to empty. Include `XShellWebMiddleware` only when the server hosts an application.
@@ -216,8 +224,8 @@ order and defaults to empty. Include `XShellWebMiddleware` only when the server 
 | `description` | Optional HTML description, empty by default. |
 | `params` | String map of application parameters, empty by default. |
 | `client` | Typed JSON values keyed by paths relative to `config.xshell`, empty by default. |
-| `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources with inline styles and blob-backed images and fonts. |
-| `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api", "/temp", "/filesystems"]`. |
+| `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources, data and blob images, and same-origin and blob frames. |
+| `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api"]`. |
 
 For multiple applications, declare a handler per mount with its own options. Put resource, API, and upload middleware before a root application
 whose fallback could otherwise handle their URLs. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
@@ -293,7 +301,7 @@ full HTTP mount, including any XShell application prefix that should be part of 
 "middlewares": [
     {
         "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-        "path": "/filesystems/documents",
+        "path": "/api/filesystems/documents",
         "options": {
             "filesystemUrl": "file:///data/documents",
             "filesystemPath": "/public",
@@ -328,7 +336,7 @@ configure its full HTTP endpoint. Temp publishes that mount as `services.temp.op
 "middlewares": [
     {
         "handler": "DProjects.XShell.Middlewares.TempMiddleware",
-        "path": "/demo/temp",
+        "path": "/demo/api/temp",
         "options": { "directory": "./temp" }
     }
 ]

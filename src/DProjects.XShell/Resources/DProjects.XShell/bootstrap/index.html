@@ -5,20 +5,20 @@
     <!-- html -->
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="{config.App.Description}">
-    <meta http-equiv="Content-Security-Policy" content="{config.Server.ContentSecurityPolicy}">
-    <link rel="icon" href="{config.App.BasePath}/favicon.svg" type="image/svg+xml">
+    <meta name="description" content="{description}">
+    <meta http-equiv="Content-Security-Policy" content="{contentSecurityPolicy}">
+    <link rel="icon" href="{basePath}/favicon.svg" type="image/svg+xml">
 
     <!-- XShell -->
-    <meta name="xshell:app.basePath" content="{config.App.BasePath}">
-    <meta name="xshell:app.module" content="{config.App.Module}">
-    <meta name="xshell:app.params" content="{config.App.Params}">
+    <meta name="xshell:app.basePath" content="{basePath}">
+    <meta name="xshell:app.module" content="{module}">
+    <meta name="xshell:app.params" content="{params}">
     <meta name="xshell:app.environment" content="{environment}">
-    {config.App.Sources}
-    {config.Overrides}
+    {sources}
+    {client}
 
     <!-- index -->
-    <script type="module" src="{config.App.BasePath}/index.js"></script>
+    <script type="module" src="{basePath}/index.js"></script>
 
 </head>
 <body>

@@ -65,7 +65,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(CyclicPublisher), "could not be serialized as JSON")]
         public void Prepare_RejectsInvalidConventionsAndValuesWithoutExposingExceptionDetails(Type type, string error) {
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
-                new Extensions.MiddlewareConfig { Handler = type.AssemblyQualifiedName! }
+                new ServerConfiguration.Middleware { Handler = type.AssemblyQualifiedName! }
             ]));
 
             Assert.StartsWith("middlewares[0].GetClientConfiguration:", exception.Message);
@@ -140,6 +140,23 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
+        [InlineData("example..options", "true")]
+        [InlineData("app.module", "true")]
+        [InlineData("xshell", "true")]
+        [InlineData("example.constructor", "true")]
+        [InlineData("example.options", """{"nested":[{"__proto__":"private-marker"}]}""")]
+        [InlineData("example.options", null)]
+        public void MergeClient_RejectsInvalidPathsAndValues(string path, string? json) {
+            // Programmatic options can supply an undefined JsonElement.
+            Dictionary<string, JsonElement> client = new() { [path] = json == null ? default : JsonSerializer.Deserialize<JsonElement>(json) };
+            var contributions = MiddlewareRegistration.Prepare([]).ClientConfiguration;
+            var exception = Assert.Throws<ServerConfigurationException>(() => XShellWebMiddleware.MergeClient(client, contributions));
+
+            Assert.StartsWith("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values.", exception.Message);
+            Assert.DoesNotContain("private-marker", exception.Message);
+        }
+
+        [Theory]
         [InlineData("", "/")]
         [InlineData("/", "/")]
         [InlineData("/uploads", "/uploads")]
@@ -157,12 +174,12 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static Extensions.MiddlewareConfig Declaration<T>(string path = "", string options = "{}") => new() {
+        private static ServerConfiguration.Middleware Declaration<T>(string path = "", string options = "{}") => new() {
             Handler = typeof(T).AssemblyQualifiedName!,
             Path = path,
             Options = JsonSerializer.Deserialize<JsonElement>(options)
         };
-        private static Extensions.MiddlewareConfig Value(string key, string json) =>
+        private static ServerConfiguration.Middleware Value(string key, string json) =>
             Declaration<ValuePublisher>(options: JsonSerializer.Serialize(new { key, value = JsonSerializer.Deserialize<JsonElement>(json) }));
 
         // Minimal middleware fixtures exercise discovery without starting a server.
