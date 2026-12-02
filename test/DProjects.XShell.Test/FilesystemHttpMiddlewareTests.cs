@@ -1,10 +1,11 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using DProjects.Factories;
 using DProjects.Fs;
 using DProjects.Fs.Http;
-using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -13,30 +14,39 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
-    public sealed class FilesystemShareMiddlewareTests {
+    public sealed class FilesystemHttpMiddlewareTests {
+
+        private const string Implementation = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
 
         [Theory]
+        [InlineData(null, FilesystemHttpMiddleware.Modes.ReadOnly)]
         [InlineData("readOnly", FilesystemHttpMiddleware.Modes.ReadOnly)]
         [InlineData("readWrite", FilesystemHttpMiddleware.Modes.ReadWrite)]
         [InlineData("writeOnly", FilesystemHttpMiddleware.Modes.WriteOnly)]
-        public void Deserialize_BindsTheSupportedModeNames(string mode, FilesystemHttpMiddleware.Modes expected) {
-            var json = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode });
-            var options = (FilesystemShareMiddleware.Options)ServerConfigurationLoader.Deserialize(json, typeof(FilesystemShareMiddleware.Options));
+        [InlineData("ReadWrite", FilesystemHttpMiddleware.Modes.ReadWrite)]
+        [InlineData("WRITEONLY", FilesystemHttpMiddleware.Modes.WriteOnly)]
+        public void Deserialize_BindsTheSupportedModeNames(string? mode, FilesystemHttpMiddleware.Modes expected) {
+            // Bind the options class used by the dependency's native constructor.
+            var json = mode == null ? JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:" }) :
+                JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode });
+            var options = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(json, typeof(FilesystemHttpMiddleware.Options));
 
             Assert.Equal(expected, options.Mode);
             Assert.Equal("/", options.FilesystemPath);
-            Assert.Empty(options.UrlPath);
         }
 
         [Theory]
-        [InlineData("""{"mode":"ReadWrite"}""", "mode")]
-        [InlineData("""{"mode":"readWrite, readOnly"}""", "mode")]
+        [InlineData("""{"mode":"readOnly, writeOnly"}""", "mode")]
+        [InlineData("""{"mode":"readWrite, writeOnly"}""", "mode")]
+        [InlineData("""{"mode":"private-marker"}""", "mode")]
         [InlineData("""{"mode":1}""", "mode")]
+        [InlineData("""{"mode":"1"}""", "mode")]
         [InlineData("""{"other":"private-marker"}""", "other")]
+        [InlineData("""{"urlPath":""}""", "urlPath")]
         public void Prepare_RejectsInvalidFilesystemOptions(string options, string property) {
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 new Extensions.MiddlewareConfig {
-                    Implementation = typeof(FilesystemShareMiddleware).AssemblyQualifiedName!,
+                    Implementation = Implementation,
                     Path = "/shares",
                     Options = JsonSerializer.Deserialize<JsonElement>(options)
                 }
@@ -65,9 +75,9 @@ namespace DProjects.XShell.Test {
             app.UseXShell(new Extensions.Configuration {
                 App = new Extensions.AppConfig { Module = "module:x-demo:0.9.0" },
                 Middlewares = [new Extensions.MiddlewareConfig {
-                    Implementation = typeof(FilesystemShareMiddleware).FullName!,
+                    Implementation = Implementation,
                     Path = "/shares/documents",
-                    Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", authorizationPolicy = "Documents" })
+                    Options = JsonSerializer.SerializeToElement(new { filesystemUrl = "mem:", mode = "readWrite", authorizationPolicy = "Documents" })
                 }]
             });
             var token = TestContext.Current.CancellationToken;
@@ -82,6 +92,20 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.Equal(HttpStatusCode.OK, authorized.StatusCode);
             Assert.Equal("/gateway/shares/documents", Assert.Single(authorized.Headers.GetValues(FilesystemHttp.HEADER_FS_PATH_PREFIX)));
+
+            // Exercise metadata through the directly registered middleware and the DI-created provider.
+            const string directory = "/gateway/shares/documents/reports?identity=read";
+            using var contents = new StringContent("", Encoding.UTF8, FilesystemHttp.MIMETYPE_FS_ENTRY_DIRECTORY);
+            using var created = await client.PutAsync(directory, contents, token);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            using var patch = JsonContent.Create(new FilesystemHttp.PatchRequest { Metadata = new Dictionary<string, string> { ["scope"] = "documents" } });
+            using var updated = await client.PatchAsync(directory, patch, token);
+            Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+            using var metadata = new HttpRequestMessage(HttpMethod.Get, directory);
+            metadata.Headers.Accept.ParseAdd(FilesystemHttp.MIMETYPE_FS_METADATA);
+            using var response = await client.SendAsync(metadata, token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("documents", (await response.Content.ReadFromJsonAsync<Dictionary<string, string>>(token))!["scope"]);
         }
     }
 }

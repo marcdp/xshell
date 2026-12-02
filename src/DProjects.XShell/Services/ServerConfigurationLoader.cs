@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services {
@@ -15,7 +16,8 @@ namespace DProjects.XShell.Services {
             AllowTrailingCommas = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
             RespectNullableAnnotations = true,
-            Converters = { new EnvironmentStringConverter() }
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+            Converters = { new EnvironmentStringConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
         };
 
         // methods
@@ -65,6 +67,16 @@ namespace DProjects.XShell.Services {
         internal static object Deserialize(JsonElement json, Type type, string? field = null) {
             // Share binding rules and report property locations without including input values.
             try {
+                // Combined names can produce invalid values for single-choice enum options.
+                if (json.ValueKind == JsonValueKind.Object) {
+                    foreach (var property in SerializerOptions.GetTypeInfo(type).Properties) {
+                        var propertyType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                        if (propertyType.IsEnum && !propertyType.IsDefined(typeof(FlagsAttribute), inherit: false) &&
+                            json.TryGetProperty(property.Name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString()!.Contains(',')) {
+                            throw new ServerConfigurationException($"{field ?? "$"}.{property.Name}: Expected a single enum name.");
+                        }
+                    }
+                }
                 return json.Deserialize(type, SerializerOptions)!;
             } catch (EnvironmentReferenceException exception) {
                 throw new ServerConfigurationException($"{GetPropertyPath(exception, field)}: {exception.Detail}");

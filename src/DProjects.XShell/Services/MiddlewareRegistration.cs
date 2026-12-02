@@ -26,9 +26,9 @@ namespace DProjects.XShell.Services {
                 var type = ResolveType(declaration.Implementation, field);
                 var dependencies = GetInvocationDependencies(type, field);
                 var mountPath = new PathString(declaration.Path);
-                var arguments = BindArguments(type, declaration.Options, field, out var bindMountPath);
+                var arguments = BindArguments(type, declaration.Options, field);
                 CollectClientConfiguration(type, declaration.Path, arguments, index, contributions);
-                registrations[index] = new MiddlewareRegistration(type, mountPath, bindMountPath ? [.. arguments, mountPath] : arguments, dependencies);
+                registrations[index] = new MiddlewareRegistration(type, mountPath, arguments, dependencies);
             }
             return new Prepared(registrations, contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly());
         }
@@ -193,23 +193,16 @@ namespace DProjects.XShell.Services {
             throw new ServerConfigurationException($"{field}.implementation: Expected one public Invoke or InvokeAsync method returning Task and taking HttpContext first.");
         }
 
-        private static object[] BindArguments(Type type, JsonElement options, string field, out bool bindMountPath) {
+        private static object[] BindArguments(Type type, JsonElement options, string field) {
             // Keep explicit constructor arguments unambiguous when ASP.NET Core matches them by assignability.
             var constructors = type.GetConstructors();
             if (constructors.Length != 1) {
                 throw new ServerConfigurationException($"{field}.implementation: Expected a single public middleware constructor.");
             }
-            var constructorParameters = constructors[0].GetParameters();
-            var parameters = constructorParameters.Select(parameter => parameter.ParameterType).ToArray();
+            var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
             if (parameters.Count(parameter => parameter == typeof(RequestDelegate)) != 1 ||
                 parameters.Count(parameter => parameter.IsAssignableFrom(typeof(RequestDelegate))) != 1) {
                 throw new ServerConfigurationException($"{field}.implementation: The constructor must accept one unambiguous RequestDelegate parameter.");
-            }
-
-            // A PathString mountPath constructor parameter can opt into the declared HTTP mount.
-            bindMountPath = constructorParameters.Any(parameter => parameter.Name == "mountPath" && parameter.ParameterType == typeof(PathString));
-            if (bindMountPath && parameters.Count(parameter => parameter.IsAssignableFrom(typeof(PathString))) != 1) {
-                throw new ServerConfigurationException($"{field}.implementation: The mountPath constructor parameter must be unambiguous.");
             }
 
             // Bind the optional nested Options class independently for each declaration.

@@ -1,10 +1,19 @@
+using System.Text.Json;
 using DProjects.Fs.Http;
-using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
 
     public sealed class ServerConfigurationTests {
+
+        [Fact]
+        public void Deserialize_BindsCombinedFlagsFromCaseInsensitiveNames() {
+            // Exercise the same enum binding with an options type unrelated to filesystem permissions.
+            var json = JsonSerializer.SerializeToElement(new { features = "metadata, READ" });
+            var options = (EnumOptions)ServerConfigurationLoader.Deserialize(json, typeof(EnumOptions));
+
+            Assert.Equal(Features.Metadata | Features.Read, options.Features);
+        }
 
         [Fact]
         public async Task LoadAsync_ReadsJsoncAndPreservesHostAndClientSettings() {
@@ -18,7 +27,7 @@ namespace DProjects.XShell.Test {
                     },
                     "server": { "environment": "Custom", "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"] },
                     "middlewares": [{
-                        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware, DProjects.XShell",
+                        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
                         "path": "/demo/documents",
                         "options": {
                             "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "mode": "readWrite",
@@ -41,11 +50,10 @@ namespace DProjects.XShell.Test {
             Assert.Equal("default-src 'none'", config.Server.ContentSecurityPolicy);
             Assert.Equal(["/external/"], config.Server.UnhandledPrefixes);
             var declaration = Assert.Single(config.Middlewares);
-            var share = (FilesystemShareMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemShareMiddleware.Options));
+            var share = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
             Assert.Equal("file:///data/documents", share.FilesystemUrl);
             Assert.Equal("/public/", share.FilesystemPath);
             Assert.Equal("/demo/documents", declaration.Path);
-            Assert.Empty(share.UrlPath);
             Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, share.Mode);
             Assert.Equal("Docs", share.AuthorizationPolicy);
             Assert.True(share.AllowAnonymous);
@@ -84,7 +92,7 @@ namespace DProjects.XShell.Test {
                 using var file = new ConfigFile($$"""
                     {
                         "app": { "module": "module:x-demo:0.9.0" },
-                        "middlewares": [{ "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware", "path": "/shares",
+                        "middlewares": [{ "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http", "path": "/shares",
                             "options": { "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" } }]
                     }
                     """);
@@ -92,7 +100,7 @@ namespace DProjects.XShell.Test {
                 var config = await file.LoadAsync();
 
                 var declaration = Assert.Single(config.Middlewares);
-                var share = (FilesystemShareMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemShareMiddleware.Options));
+                var share = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
                 Assert.Equal("provider:" + value, share.FilesystemUrl);
                 Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, share.Mode);
                 Assert.False(share.AllowAnonymous);
@@ -230,6 +238,13 @@ namespace DProjects.XShell.Test {
                 ServerConfigurationLoader.LoadAsync(path, TestContext.Current.CancellationToken));
 
             Assert.Contains("outside the public", exception.Message);
+        }
+
+        [Flags]
+        private enum Features { Read = 1, Metadata = 2 }
+
+        private sealed class EnumOptions {
+            public Features Features { get; init; }
         }
 
         private sealed class ConfigFile : IDisposable {

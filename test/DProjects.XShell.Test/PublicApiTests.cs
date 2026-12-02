@@ -17,7 +17,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(GetRequiredFullName(typeof(Extensions.Configuration)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.AppConfig)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.FilesystemShareMiddleware)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Extensions.ServerConfig)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Server)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Pack)), exportedNames);

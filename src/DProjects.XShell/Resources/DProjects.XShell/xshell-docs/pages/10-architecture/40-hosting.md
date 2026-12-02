@@ -192,7 +192,7 @@ follow declaration order.
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware",
+        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
         "path": "/memory",
         "options": {
             "filesystemUrl": "mem:",
@@ -209,25 +209,26 @@ A configurable implementation is a public, concrete class with a single public c
 nested `Options` class parameter when that convention is used. It exposes one public `Invoke` or `InvokeAsync` method returning `Task` and taking
 `HttpContext` first. Native ASP.NET Core DI supplies other constructor and invocation dependencies from the host's registrations.
 `IMiddleware` factory activation requires a different convention and is unsupported.
-An optional `PathString mountPath` constructor parameter receives the configured mount when a middleware needs it for HTTP integration.
 
 The optional `options` object defaults to `{}`. The host binds it using camelCase property names and the option class's defaults. Unknown
-properties and invalid types fail startup. String properties support `${env:NAME}` references. Implementations validate their own option
-values and resolve physical paths according to their own rules. Middleware without a nested `Options` class accepts only empty options.
+properties and invalid types fail startup. String properties support `${env:NAME}` references. Enum options use .NET string enum binding with
+camelCase names. Names are case-insensitive, and unknown names and numbers are rejected. A top-level enum option takes one name unless its type
+has `[Flags]`, which allows comma-separated names. Implementations validate their own option values and resolve physical paths according to their
+own rules. Middleware without a nested `Options` class accepts only empty options.
 
 Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
 the failing declaration by array index and report the property when available. Bound options remain private to the host.
 
 ## Filesystem shares
 
-Shares are optional. Replace the former root-level `shares` section with one `DProjects.XShell.Middlewares.FilesystemShareMiddleware`
-declaration per share. Move each former `urlPath` to the declaration's `path`. Use the full HTTP mount, including any XShell application prefix
-that should be part of the share URL. The old `shares.basePath` setting can be dropped.
+Shares are optional. Declare `DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http` once per share. Existing share declarations can
+switch their implementation to that assembly-qualified name. Set `path` to the full HTTP mount, including any XShell application prefix
+that should be part of the share URL.
 
 ```jsonc
 "middlewares": [
     {
-        "implementation": "DProjects.XShell.Middlewares.FilesystemShareMiddleware, DProjects.XShell",
+        "implementation": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
         "path": "/shares/documents",
         "options": {
             "filesystemUrl": "file:///data/documents",
@@ -239,10 +240,9 @@ that should be part of the share URL. The old `shares.basePath` setting can be d
 ]
 ```
 
-The XShell adapter delegates filesystem operations, permissions and authorization to `DProjects.Fs.Http.FilesystemHttpMiddleware`.
-The dependency uses its own `UrlPath` for redirect locations, path-prefix response headers and copy, move and sync source paths.
-The adapter supplies that prefix from the declared mount. Leave `options.urlPath` omitted or empty. When a programmatic host uses an upstream
-ASP.NET `PathBase`, redirects and prefix headers include it. Copy, move and sync source paths are relative to that upstream base.
+The middleware uses `Request.Path` to address entries within the share. The prefix header and default-document redirects use the public mount
+from `Request.PathBase`, including any upstream ASP.NET Core path base. Redirects preserve the query string. Copy, move and sync source paths
+use the complete public HTTP path within the same mount.
 
 Each mount binds its own options. `filesystemUrl` is a required provider reference such as `mem:` or `file:///data/documents`.
 `filesystemPath` is a rooted path within the provider and defaults to `/`. The mode names are `readOnly` (the default), `readWrite`, and
