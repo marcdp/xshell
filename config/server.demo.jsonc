@@ -10,6 +10,7 @@
                 "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
                 "id": "xshell-dev",
                 "label": "XShell Development",
+                "tags": ["development"],
                 "description": "Local development modules for the XShell demo.",
                 "author": "Marc Delos Poch",
                 "website": "https://github.com/marcdp/xshell",

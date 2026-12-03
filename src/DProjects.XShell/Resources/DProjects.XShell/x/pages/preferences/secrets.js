@@ -5,7 +5,7 @@ export default {
 
     meta: {
         title:"Secrets",
-        description:"Manage your encrypted secrets vault.",
+        description:"Manage your encrypted secrets, keys, certificates and passkeys vault.",
         icon:"x-key"
     },
 
