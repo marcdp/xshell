@@ -45,18 +45,19 @@ host index.html
     -> load available repository indexes
     -> read the application-scoped browser selection and resolve the root and explicit references
     -> load module indexes and schedule recursive dependencies
-    -> validate that each module id selects one generation
+    -> register one generation per module ID during resolution
     -> download selected manifests
+    -> order the dependency graph and identify the root's required modules
     -> generate asset paths and normalize manifest values
     -> merge XShell, root dependencies, user selections and their dependencies, then the root
     -> construct config.app and fill framework/resolver defaults
     -> apply host configuration overrides
     -> register generated Service Worker mappings
     -> import the selected XShell runtime entry
-    -> deep-freeze config and await xshell.init(config)
+    -> deep-freeze config and await xshell.init(config, timings, { moduleSelection })
 ```
 
-The implementation records a performance checkpoint after each major phase and prints a timing table in `finally`. It shows a delayed spinner while
+The implementation records a performance checkpoint after each major phase. It shows a delayed spinner while
 startup is running. A failure is logged, removes the spinner, and replaces the document body with an application-startup error. Individual
 repository and module index failures are warnings when another repository can satisfy the request. A manifest failure after selection is fatal.
 
@@ -113,9 +114,13 @@ The module index is the module-specific `index.json` and lists available version
 }
 ```
 
-Repository index and module index requests are deduplicated by URL. Module-resolution requests are deduplicated by the complete reference string,
-and selected generations are cached by `<name>@<version>`. After recursion finishes, bootstrap rejects two selected versions or manifest URLs for
-the same module id. Dependency graph traversal rejects cycles and missing dependency ids.
+Repository index and module index requests are deduplicated by URL within each lookup. Module-resolution requests are deduplicated by the complete
+reference string. The selected-module map uses the module ID as its key. Each resolution checks the selected version and manifest URL against
+that map before reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
+
+The same repository loader serves Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
+reports unavailable or malformed catalogs separately. It reads no module-specific indexes. Installation preview resolves the requested module
+against the configured repositories and identifies the repository supplying its selected stable version.
 
 The dependency information used for discovery comes from the selected version entry in the module index. Downloaded manifests contribute configuration, but the
 browser does not discover additional packages by following `modules.<id>.configUrl` values inside them.
@@ -147,12 +152,14 @@ Merge behavior is deterministic:
 | Input | Effective result |
 | --- | --- |
 | Object + object | Recursive property merge. |
-| Array + array | Concatenation in merge order. |
+| Array + array | Objects with the same nonempty string ID merge at the original position. Other entries append in merge order. |
 | Scalar or other value | The later value replaces the earlier value. |
 
-The selected framework merges first, followed by the root's transitive dependencies, then the explicit user selections and their dependencies,
-and finally the root. Bootstrap visits independent user entries in saved selection order. Each dependency precedes its dependents and each
-selected generation contributes once. An installed module cannot depend on the application root, since the root must contribute last. The framework's own
+The dependency graph produces the ordered manifest list and the root's transitive dependency IDs. Configuration merging consumes that order.
+The framework comes first, followed by the root's dependencies, the user selections and their dependencies, then the root. Bootstrap visits
+independent user entries in saved selection order. Each dependency precedes its dependents and each selected generation contributes once.
+The framework-first order requires a framework generation without indexed module dependencies. An installed module cannot depend on the
+application root, since the root must contribute last. The framework's own
 `xshell.resolver.esm.xshell` entry is restored after merging so another manifest cannot replace the selected runtime entry.
 
 ## Effective application and runtime handoff
@@ -175,7 +182,7 @@ Finally, bootstrap resolves the runtime URL from the selected framework's `resol
 effective configuration, and calls:
 
 ```js
-await xshell.init(config);
+await xshell.init(config, timings, { moduleSelection });
 ```
 
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
@@ -188,12 +195,14 @@ only after `xshell.init(config)` resolves. A reload to obtain a controlling Serv
 discarded before one reload of the last successful selection. A startup notice reports the rollback, and a failure of the restored startup
 uses the bootstrap error page.
 
-Bootstrap passes its selection operations to the Modules Service through the runtime startup context, so Preferences and startup share the
-same storage and repository rules.
+The runtime registers the host's optional `moduleSelection` capability as a named constructor dependency of the Modules Service.
+Preferences and startup share the host's storage and repository rules.
 
-The bootstrap error page links to `?xshell.safe=true` on the same application URL. Safe mode composes the framework, root and root dependencies
-using normal host overrides and leaves browser selections untouched during startup. The status notice provides an exit link. The Modules
-Preferences Page can stage the removal of saved selections while in safe mode and the next normal startup applies those changes.
+The bootstrap error page offers safe mode on the current route and at the application base URL with navigation state cleared. Safe mode composes
+the framework, root and root dependencies using normal host overrides and preserves browser selections during startup. Navigation keeps resolvable
+destinations, trims invalid stack entries, and falls back to the effective default Area home when the root destination is unavailable. The
+status notice provides an exit link. Preferences can stage the removal of saved selections, including a version that conflicts with an active
+required module, and the next normal startup applies those changes.
 
 See [Configuration](20-configuration.md), [Modules](30-modules.md), [Hosting](40-hosting.md), [Service Worker](110-service-worker.md), and
 [Browser-local module selections](../60-adr/0008-user-installed-modules.md).

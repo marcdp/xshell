@@ -100,12 +100,14 @@ Bootstrap also exposes the selected framework's repository ID at `config.xshell.
 
 The Modules Preferences Page lets the user select ordinary modules from configured repositories. Each explicit selection is an exact stable
 `module:<id>:<major>.<minor>.<patch>` reference. Selections belong to the browser's storage for the current origin, application base path and root
-ID. They supply additional entry points for the same repository resolution and manifest composition as authored dependencies.
+ID. They supply additional entry points for the same repository resolution and manifest composition as authored dependencies. Resolution
+selects one generation per module ID and rejects a different version or manifest URL for an already selected ID.
 
 Bootstrap generates `config.app.installedModules` from explicit selections used in the composition. Authored module definitions continue to
 declare their own dependency requirements in `dependencies`. Resolved definitions live in `config.modules`, and the Modules Service constructs
-runtime instances from those definitions after startup. Removing an explicit reference leaves the module available if a remaining dependency
-still requires it. Selected modules execute as trusted application code.
+runtime instances from those definitions during startup. Preferences displays required and explicit statuses independently. Removing a redundant
+explicit reference keeps the required generation in the application. In safe mode a saved version can differ from the active required
+version and the explicit reference can be removed to recover normal startup. Selected modules execute as trusted application code.
 
 See [application metadata](application.md#effective-configapp), [Modules Service selection API](../10-architecture/100-services.md#module-selections),
 and [ADR-0008](../60-adr/0008-user-installed-modules.md).

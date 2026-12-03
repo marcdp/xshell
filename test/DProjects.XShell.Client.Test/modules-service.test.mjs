@@ -30,7 +30,8 @@ test("Modules prepares and persists the highest stable version in configured pre
     const saved = useSelection(t);
     const first = "https://first.test/index.json", second = "https://second.test/index.json";
     const nodes = {
-        [first]: { modules: { addon: { url: "addon/index.json" }, fallback: { url: "fallback/index.json" } } },
+        [first]: { modules: { addon: { url: "addon/index.json" }, fallback: { url: "fallback/index.json" },
+            orders: { url: "orders/index.json" }, xshell: { url: "xshell/index.json" } } },
         [second]: { modules: { addon: { url: "addon/index.json" }, fallback: { url: "fallback/index.json" } } },
         "https://first.test/addon/index.json": { module: "addon", versions: Object.fromEntries(
             ["1.9.0", "1.10.0", "2.0.0-rc.1"].map(version => [version, { url: version + "/manifest.json" }])
@@ -40,17 +41,28 @@ test("Modules prepares and persists the highest stable version in configured pre
         "https://second.test/fallback/index.json": { module: "fallback", versions: { "1.0.0": { url: "1.0.0/manifest.json" } } }
     };
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(nodes[url]), { status: Object.hasOwn(nodes, url) ? 200 : 404 }));
-    const config = Object.freeze({ app: { id: "orders", basePath: "/app", baseUrl, repositories: [{ url: first }, { url: second }] },
+    const config = Object.freeze({ app: { id: "orders", basePath: "/app", baseUrl, repositories: [{ id: "first", url: first }, { id: "second", url: second }] },
         modules: Object.freeze({ orders: { version: "1.0.0" } }) });
-    const { services } = createServices(undefined, { moduleSelection: createModuleSelection(config) });
+    const { services } = createServices(undefined, createModuleSelection(config));
     await services.init();
-    const modules = services.resolve("modules");
+    const modules = services.beginScope({ context: { moduleSelection: {} } }).resolve("modules");
     assert.deepEqual(await modules.getInstalledModules(), []);
+    const available = await modules.getAvailableModules();
+    assert.deepEqual(available, { modules: [
+        { id: "addon", repository: "first", url: "https://first.test/addon/index.json" },
+        { id: "fallback", repository: "first", url: "https://first.test/fallback/index.json" }
+    ], loadedRepositories: 2, failedRepositories: 0 });
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first, second]);
     assert.equal(await modules.resolveInstallation("addon"), "module:addon:1.10.0");
-    assert.equal(await modules.resolveInstallation("fallback"), "module:fallback:1.0.0");
+    assert.deepEqual(await modules.resolveInstallation("fallback", { includeRepository: true }), {
+        reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second }
+    });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
-        first, second, "https://first.test/addon/index.json", "https://first.test/fallback/index.json", "https://second.test/fallback/index.json"
+        first, second, first, second, "https://first.test/addon/index.json",
+        first, second, "https://first.test/fallback/index.json", "https://second.test/fallback/index.json"
     ]);
+    nodes["https://first.test/addon/index.json"].versions["1.11.0"] = { url: "1.11.0/manifest.json" };
+    assert.equal(await modules.resolveInstallation("addon"), "module:addon:1.11.0");
 
     await assert.rejects(modules.install("module:addon:latest"), /exact stable module version/);
     await assert.rejects(modules.install("module:xshell:1.0.0"), /Cannot select/);
@@ -60,7 +72,7 @@ test("Modules prepares and persists the highest stable version in configured pre
     assert.deepEqual(attempts.map(result => result.status), ["fulfilled", "rejected"]);
     assert.match(attempts[1].reason.message, /awaiting initialization|selection changed/);
     assert.deepEqual(saved(), { modules: [], pending: ["module:addon:1.10.0"] });
-    assert.equal(fetch.mock.callCount(), 5);
+    assert.ok(fetch.mock.calls.every(call => !call.arguments[0].endsWith("/manifest.json")));
     assert.equal(modules.getModuleById("addon"), null);
     assert.deepEqual(Object.keys(config.modules), ["orders"]);
 });
@@ -69,21 +81,52 @@ test("Modules removes only explicit references and permits removing pending sele
     const first = "module:addon:1.0.0", second = "module:other:1.0.0";
     const saved = useSelection(t, { modules: [first, second] });
     const config = { app: { id: "orders", basePath: "/app", baseUrl, requiredModules: ["addon", "required"] } };
-    const modules = new Modules({ config, scopeContext: { moduleSelection: createModuleSelection(config) } });
+    const modules = new Modules({ config, moduleSelection: createModuleSelection(config) });
     assert.ok(Object.isFrozen(await modules.getInstalledModules()));
     await assert.rejects(modules.uninstall("required"), /not explicitly selected/);
+    await assert.rejects(modules.uninstall("orders"), /Cannot select/);
+    await assert.rejects(modules.uninstall("xshell"), /Cannot select/);
     await modules.uninstall("addon");
     assert.deepEqual(saved(), { modules: [first, second], pending: [second] });
     await assert.rejects(modules.uninstall("other"), /awaiting initialization/);
     const recoveryConfig = { app: { ...config.app, safeMode: true } };
-    const recovery = new Modules({ config: recoveryConfig, scopeContext: { moduleSelection: createModuleSelection(recoveryConfig) } });
+    const recovery = new Modules({ config: recoveryConfig, moduleSelection: createModuleSelection(recoveryConfig) });
     assert.deepEqual(await recovery.getInstalledModules(), [second]);
     await assert.rejects(recovery.resolveInstallation("other"), /Exit safe mode/);
     await recovery.uninstall("other");
     assert.deepEqual(saved(), { modules: [first, second], pending: [] });
 });
 
-function createServices(options, context) {
+test("Modules inspects only the requested repository descriptor and its indexed dependencies", async t => {
+    const repository = { id: "packages", url: "https://packages.test/index.json" };
+    const indexUrl = "https://packages.test/addon/index.json";
+    const manifestUrl = "https://packages.test/addon/1.0.0/manifest.json";
+    const dependencies = { x: "module:x:latest" };
+    const definition = { label: "Add-on", version: "1.0.0", assets: { url: "url:./module.zip" }, files: [{ path: "/index.js", size: 12 }] };
+    const responses = new Map([
+        [repository.url, { modules: { addon: { url: "addon/index.json" } } }],
+        [indexUrl, { module: "addon", versions: { "1.0.0": { url: "1.0.0/manifest.json", dependencies }, "2.0.0": { url: "2.0.0/manifest.json" } } }],
+        [manifestUrl, { modules: { addon: definition } }]
+    ]);
+    const fetch = t.mock.method(globalThis, "fetch", async url => {
+        assert.ok(responses.has(url), `Unexpected request: ${url}`);
+        return Response.json(responses.get(url));
+    });
+    const config = { app: { id: "orders", basePath: "/app", baseUrl, safeMode: true, repositories: [repository] }, modules: {} };
+    const { services } = createServices(undefined, createModuleSelection(config));
+    await services.init();
+    const modules = services.resolve("modules");
+    const request = new AbortController();
+    assert.deepEqual(await modules.getRepositoryModule("addon", { version: "1.0.0", signal: request.signal }), {
+        definition, dependencies, repository, assetsUrl: "https://packages.test/addon/1.0.0/module.zip", configUrl: manifestUrl
+    });
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [repository.url, indexUrl, manifestUrl]);
+    assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
+    await assert.rejects(modules.getRepositoryModule("https://external.test/manifest.json"), /Invalid module ID/);
+    await assert.rejects(modules.getRepositoryModule("addon", { version: "latest" }), /exact stable version/);
+});
+
+function createServices(options, moduleSelection = null) {
     // Create the declarative registration with effective module definitions kept at the configuration root.
     const bus = { emit() {} };
     const resolver = { resolve() { return { definition: { moduleId: "xshell" } }; } };
@@ -100,7 +143,7 @@ function createServices(options, context) {
         id: "modules",
         contract: { properties: { registry: { type: "array" } }, methods: { resolveModuleId: {}, getModuleById: {} } }
     };
-    const services = new Services({ config, loader, contracts: { getContractItemById() { return contractItem; } }, resolver, bus, context });
+    const services = new Services({ config, loader, contracts: { getContractItemById() { return contractItem; } }, resolver, bus });
 
     // Register the constructor dependencies supplied by the normal service injection proxy.
     services.register("logger", new Logger({}));
@@ -110,6 +153,7 @@ function createServices(options, context) {
     services.register("loader", loader);
     services.register("resolver", resolver);
     services.register("services", services);
+    if (moduleSelection) services.register("moduleSelection", moduleSelection);
     return { bus, config, loader, resolver, services };
 }
 
@@ -131,6 +175,8 @@ test("Services resolves Modules lazily as one injected singleton", async () => {
     assert.ok(modules instanceof Modules);
     assert.strictEqual(dependencies.services.resolve("modules"), modules);
     assert.deepEqual(modules.registry, []);
+    await assert.rejects(modules.getAvailableModules(), /The host did not provide module selection/);
+    await assert.rejects(modules.install("module:addon:1.0.0"), /The host did not provide module selection/);
     assert.ok(["_bus", "_config", "_loader", "_resolver", "_services", "_document", "_modules", "_controllerScopes"].every(name => !(name in modules)));
 });
 

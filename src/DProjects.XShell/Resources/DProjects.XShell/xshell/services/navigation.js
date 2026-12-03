@@ -87,6 +87,7 @@ export default class Navigation {
     
     // init
     async init() {
+        let destination;
         if (this.#mode == "hash") {
             // hash mode
             this.#browserHash = document.location.hash;
@@ -97,30 +98,17 @@ export default class Navigation {
                 this.#browserHash = hash;
                 return this.#restoreBrowserStack(hash || this.#areas.getDefaultArea()?.home);
             });
-            // init
-            if (this.#browserHash) {
-                this.#stack = this.#browserUrlToStack(this.#browserHash);
-                await this.#stackToDom();
-            } else {
-                let defaultArea = this.#areas.getDefaultArea();
-                if (!defaultArea?.home) throw new Error("Default area has no navigation item marked default");
-                await this.#stackToBrowser([this.parseUrl(defaultArea.home)], { replace: false });
-            }
+            destination = this.#browserHash;
         } else if (this.#mode == "path") {
             // path mode
             window.addEventListener("popstate", () => this.#restoreBrowserStack(this.#getBrowserPath() + document.location.hash));
-            // init
-            let url = this.#getBrowserPath();
-            if (url != "" && url != "/") {
-                this.#stack = this.#browserUrlToStack(url + document.location.hash);
-                await this.#stackToDom();
-            } else {
-                let defaultArea = this.#areas.getDefaultArea();
-                if (!defaultArea?.home) throw new Error("Default area has no navigation item marked default");
-                url = this.parseUrl(defaultArea.home);
-                await this.#stackToBrowser([url], { replace: false });
-            }
-        }
+            const url = this.#getBrowserPath();
+            if (url && url !== "/") destination = url + document.location.hash;
+        } else return;
+
+        // Preserve the default home behavior when the browser has no destination.
+        if (destination) await this.#applyBrowserStack(destination);
+        else await this.#stackToBrowser([this.#defaultHome()], { replace: false });
     }
 
     // methods
@@ -172,9 +160,8 @@ export default class Navigation {
             href = this.#appBasePath + "/" + HASH_PREFIX + href;
         } else {
             href = this.#appBasePath + href;
-            if (this.#config.app.safeMode) href = this.#withSafeMode(href);
         }
-        return href;
+        return this.#config.app.safeMode ? this.#withSafeMode(href) : href;
     }
     buildUrl({
             href,           // url relative to app base
@@ -194,6 +181,7 @@ export default class Navigation {
         if (!href.startsWith("/")) href = combineUrls(page ? page.src : "/", href);
         // params
         for (const [k, v] of Object.entries(params)) {
+            if (k === safeModeParameter) continue;
             href = this.#appendQueryParameter(href, encodeURIComponent(k), encodeURIComponent(v));
         }    
         // nav
@@ -231,6 +219,7 @@ export default class Navigation {
         if (!queryPart) return result;
         const searchParams = new URLSearchParams(queryPart);
         for (const [key, value] of searchParams.entries()) {
+            if (key === safeModeParameter) continue;
             if (key === "nav") {
                 try {
                     const json = base64UrlDecode(value);
@@ -441,8 +430,9 @@ export default class Navigation {
         return path + url.search;
     }
     #withSafeMode(href) {
-        // Keep recovery active across path-mode history and native navigation links.
+        // Keep recovery active across history and native navigation links.
         const url = new URL(href, this.#config.app.baseUrl);
+        if (this.#mode === "hash") url.search = document.location.search;
         url.searchParams.set(safeModeParameter, "true");
         return url.pathname + url.search + url.hash;
     }
@@ -450,21 +440,54 @@ export default class Navigation {
         // History traversal uses the same reconciliation as explicit navigation.
         const startedAt = performance.now();
         try {
-            this.#stack = this.#browserUrlToStack(url);
-            await this.#stackToDom();
+            await this.#applyBrowserStack(url);
             this.#logger.debug("Navigation: browser history restored", {mode: this.#mode, stackDepth: this.#stack.length, duration: performance.now() - startedAt});
         } catch {
             this.#logger.error("Navigation: browser history restoration failed", {mode: this.#mode});
         }
     }
+    #defaultHome() {
+        // Use the effective Area home and preserve the ordinary startup error when it is missing.
+        const home = this.#areas.getDefaultArea()?.home;
+        if (!home) throw new Error("Default area has no navigation item marked default");
+        return this.parseUrl(home);
+    }
+    async #applyBrowserStack(url) {
+        const stack = this.#browserUrlToStack(url);
+        if (this.#config.app.safeMode) {
+            // Validate destinations before mounting Pages. Keep the usable part of a restored stack.
+            const invalid = stack.findIndex(item => !this.#canRestorePage(item));
+            if (invalid === 0) {
+                const home = this.#defaultHome();
+                if (!this.#canRestorePage(home)) throw new Error(`Default Area home is not a resolvable Page: ${home.href}`);
+                home.params = { ...home.params, ...stack[0].params };
+                return this.#stackToBrowser([home], { replace: true });
+            }
+            if (invalid > 0) return this.#stackToBrowser(stack.slice(0, invalid), { replace: true });
+        }
+        this.#stack = stack;
+        return this.#stackToDom();
+    }
+    #canRestorePage(item) {
+        // Resolve friendly destinations and strip their context the same way the Page host does.
+        if (typeof item?.href !== "string" || !item.href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(item.href)) return false;
+        const { identity } = this.#splitHref(this.#buildUrlFinal(item));
+        const globalPrefix = this.#areas.globalPrefix;
+        const isGlobal = matchesPathPrefix(identity, globalPrefix);
+        const area = this.#areas.getArea(this.#areas.resolveAreaId(identity));
+        const resource = this.#removePathPrefix(identity, isGlobal ? globalPrefix : area?.prefix);
+        if (isGlobal && (resource === this.#assetsBasePath || !this.#isAssetPath(resource))) return false;
+        return this.#resolver.has("page:" + resource);
+    }
     #browserUrlToStack(url) {
         if (!url || typeof url !== "string") {
             throw new Error("_browserUrlToStack: url must be a non-empty string");
         }
+        const safeMode = this.#config.app.safeMode;
         // remove hash prefix if needed
         if (this.#mode === "hash") {
             if (url.startsWith(HASH_PREFIX)) {
-                url = url.substring(HASH_PREFIX.length);
+                url = url.substring(HASH_PREFIX.length) || (safeMode ? "/" : "");
             }
         } 
         // Restore child entries from the same fragment-aware parse as the root Page.
@@ -472,10 +495,19 @@ export default class Navigation {
         const { title, description, icon, breadcrumb, stack: children } = nav ?? {};
         const stack = [{ href, params, nav: { title, description, icon, breadcrumb } }];
         if (Array.isArray(children)) {
-            for (const { classes, ...item } of children) stack.push(withStackClasses(item, classes));
+            for (const child of children) {
+                // Let safe mode discard malformed children with the rest of the unusable stack.
+                if (safeMode && (!child || typeof child !== "object" || typeof child.href !== "string")) {
+                    stack.push(null);
+                    break;
+                }
+                const { classes, ...item } = child;
+                stack.push(withStackClasses(item, classes));
+            }
         }
 
         // Validate restored global destinations before replacing the stack or touching the DOM.
+        if (safeMode) return stack;
         for (const item of stack) {
             const { identity } = this.#splitHref(item.href);
             if (matchesPathPrefix(identity, this.#areas.globalPrefix)) this.#validateGlobalDestination(identity);
@@ -895,6 +927,10 @@ export default class Navigation {
         // Rendered native links may already contain App.BasePath.
         if (href.startsWith(HASH_PREFIX)) return href.substring(HASH_PREFIX.length);
         const hashBase = this.#appBasePath + "/" + HASH_PREFIX;
+        if (this.#mode === "hash" && this.#config.app.safeMode && href.startsWith(this.#appBasePath + "/?")) {
+            const url = new URL(href, this.#config.app.baseUrl);
+            if (url.pathname === this.#appBasePath + "/" && url.hash.startsWith(HASH_PREFIX)) return url.hash.substring(HASH_PREFIX.length);
+        }
         if (this.#mode === "hash" && href.startsWith(hashBase)) return href.substring(hashBase.length);
         const { identity, suffix } = this.#splitHref(href);
         if (!matchesPathPrefix(identity, this.#appBasePath)) return href;

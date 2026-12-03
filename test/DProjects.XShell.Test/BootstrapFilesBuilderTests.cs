@@ -294,7 +294,7 @@ namespace DProjects.XShell.Test {
                     const bootstrap = load("bootstrap.js");
                     const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
                     if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
-                    const source = bootstrap.slice(0, end) + "return [...resolvedModules.values()]; } catch (error) { throw error; } } main();";
+                    const source = bootstrap.slice(0, end) + "return [...selectedModules.values()]; } catch (error) { throw error; } } main();";
                     const modules = await runInNewContext(source, {
                         URL, performance, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
@@ -383,7 +383,7 @@ namespace DProjects.XShell.Test {
                     const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
                     if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
                     const source = bootstrap.slice(0, end) +
-                        'return [...resolvedModules.values()]; } catch (error) { throw error; } } main();';
+                        'return [...selectedModules.values()]; } catch (error) { throw error; } } main();';
                     try {
                         const modules = await runInNewContext(source, {
                             URL, performance, location: { href: origin }, console: { log() {}, warn() {} },

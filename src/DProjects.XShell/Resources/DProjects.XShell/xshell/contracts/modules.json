@@ -64,10 +64,26 @@
       "description": "Reads the frozen explicit module selection from browser storage, including a pending selection when present.",
       "returns": {"type": "any", "description": "Promise resolving to an array of exact module references."}
     },
+    "getAvailableModules": {
+      "description": "Discovers available modules from configured repository catalogs in precedence order.",
+      "parameters": [{"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}],
+      "returns": {"type": "any", "description": "Promise resolving to an object containing modules sorted by ID (each with id, repository and url), and the loadedRepositories and failedRepositories counts."}
+    },
+    "getRepositoryModule": {
+      "description": "Reads the selected descriptor for a module from the configured repositories.",
+      "parameters": [
+        {"name": "id", "type": "string", "required": true, "description": "Module ID."},
+        {"name": "options", "type": "object", "description": "Optional exact stable version and AbortSignal in signal. The default version requirement is latest."}
+      ],
+      "returns": {"type": "any", "description": "Promise resolving to an object with definition, dependencies, repository, assetsUrl and configUrl."}
+    },
     "resolveInstallation": {
       "description": "Selects the highest stable version from the first configured repository that can supply the module.",
-      "parameters": [{"name": "id", "type": "string", "required": true, "description": "Module ID."}],
-      "returns": {"type": "any", "description": "Promise resolving to an exact module reference."}
+      "parameters": [
+        {"name": "id", "type": "string", "required": true, "description": "Module ID."},
+        {"name": "options", "type": "object", "description": "Optional includeRepository flag and AbortSignal in signal."}
+      ],
+      "returns": {"type": "any", "description": "Promise resolving to an exact reference, or to {reference, version, repository} when includeRepository is true."}
     },
     "install": {
       "description": "Validates an exact reference and stages the explicit module selection for the next application startup.",

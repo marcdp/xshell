@@ -91,8 +91,8 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `basePath` | Host application request-path prefix with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
-| `installedModules` | Exact references explicitly selected by the user for this composition, in saved order. Empty in safe mode. |
-| `requiredModules` | IDs of the root module's transitive dependencies, excluding XShell and the root. Preferences displays these modules as required. |
+| `installedModules` | Exact references explicitly selected by the user for this composition, in saved order. Empty in safe mode, where Preferences reads saved references through the Modules Service. |
+| `requiredModules` | IDs of the root module's transitive dependencies, excluding XShell and the root. A required ID can also occur in an explicit reference. |
 | `safeMode` | Whether `?xshell.safe=true` excluded explicit user selections for this startup. |
 | `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, an ordered `tags` array, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |

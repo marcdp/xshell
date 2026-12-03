@@ -7,6 +7,7 @@ import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import { base64UrlEncode } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/base64.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
 test("Areas rejects malformed global prefixes and segment collisions with Areas or assets", () => {
@@ -101,14 +102,15 @@ function createAreas({ globalPrefix, root = false, bus = {
 }
 
 function createNavigation({ areas = createAreas(), mode = "path", basePath = "", baseUrl = "https://example.test/",
-    resolver = null, assetsBasePath = "/_assets", bus = { emit() {} }, container = { querySelectorAll() { return []; } }, logger = new Logger({}) } = {}) {
+    resolver = null, assetsBasePath = "/_assets", bus = { emit() {} }, container = { querySelectorAll() { return []; } }, logger = new Logger({}),
+    safeMode = false } = {}) {
     return new Navigation({
         logger,
         areas,
         menus: menusByAreaService.get(areas),
         bus,
         config: {
-            app: { basePath, baseUrl },
+            app: { basePath, baseUrl, safeMode },
             xshell: { assets: { basePath: assetsBasePath } }
         },
         resolver
@@ -292,6 +294,84 @@ test("Navigation diagnoses auto and embed decisions without forwarding addresses
 });
 
 for (const mode of ["hash", "path"]) {
+    test(`Safe mode recovers excluded or malformed destinations in ${mode} navigation`, async t => {
+        const previousGlobals = { location: globalThis.location, history: globalThis.history, window: globalThis.window, document: globalThis.document };
+        t.after(() => {
+            for (const [name, value] of Object.entries(previousGlobals)) {
+                if (value === undefined) delete globalThis[name];
+                else globalThis[name] = value;
+            }
+        });
+        const origin = "https://example.test", baseUrl = origin + "/app/";
+        const areas = createAreas();
+        const resolver = { has: resource => /^page:\/_assets\/(?:customer|x-demo)\/pages\/.+\.js$/.test(resource) };
+        let browserUrl;
+        const writes = [];
+        const location = {
+            get href() { return browserUrl.href; },
+            get pathname() { return browserUrl.pathname; },
+            get search() { return browserUrl.search; },
+            get hash() { return browserUrl.hash; },
+            set hash(value) { browserUrl.hash = value; writes.push("push"); },
+            replace(href) { browserUrl = new URL(href, browserUrl); writes.push("replace"); }
+        };
+        Object.assign(globalThis, {
+            location,
+            window: { addEventListener() {} },
+            history: { replaceState(_, title, url) { location.replace(url); } },
+            document: { location, createElement() {
+                return { setAttribute(key, value) { this[key] = value; }, addEventListener() {} };
+            } }
+        });
+        const open = async (target, options = {}) => {
+            browserUrl = new URL(mode === "hash" ? `/app/?tenant=acme#!${target}` : `/app${target}`, origin);
+            browserUrl.searchParams.set("xshell.safe", "true");
+            writes.length = 0;
+            const mounted = [];
+            const container = { querySelectorAll: () => mounted, appendChild: page => mounted.push(page) };
+            const navigation = createNavigation({ areas, mode, basePath: "/app", baseUrl, resolver, container, safeMode: true, ...options });
+            await navigation.init();
+            return { navigation, mounted };
+        };
+
+        const valid = "/demo/repository/12?view=grid#summary";
+        const { navigation, mounted } = await open(valid);
+        assert.deepEqual(writes, []);
+        assert.equal(navigation.stack[0].href, "/demo/repository/12#summary");
+        assert.deepEqual(navigation.stack[0].params, { view: "grid" });
+        assert.match(mounted[0].src, /view=grid#summary$/);
+        assert.doesNotMatch(mounted[0].src, /xshell\.safe/);
+        const linked = new URL(navigation.buildUrlAbsolute({ href: "/demo/repository/12" }), origin);
+        assert.equal(linked.searchParams.get("xshell.safe"), "true");
+        if (mode === "hash") assert.equal(linked.searchParams.get("tenant"), "acme");
+
+        for (const invalid of ["/removed/home", "/removed/_assets/optional/pages/index.js", "/global/_assets/optional/pages/index.js", "/global/invalid"]) {
+            const result = await open(invalid + "?view=grid#removed");
+            assert.deepEqual(writes, ["replace"]);
+            assert.equal(result.navigation.stack[0].href, areas.getDefaultArea().home);
+            assert.match(result.mounted[0].src, /view=grid/);
+            assert.doesNotMatch(browserUrl.href, /removed|optional|global\/invalid/);
+            assert.equal(browserUrl.searchParams.get("xshell.safe"), "true");
+            if (mode === "hash") assert.equal(browserUrl.searchParams.get("tenant"), "acme");
+        }
+
+        const children = [
+            { href: "/global/_assets/x-demo/pages/index.js#top", params: { "xshell.safe": "true", view: "stack" }, classes: ["size-narrow"] },
+            { href: "/global/_assets/optional/pages/index.js" }, null
+        ];
+        const { navigation: recovered, mounted: remaining } = await open(`/demo/repository/12?view=grid&nav=${base64UrlEncode(JSON.stringify({ stack: children }))}#summary`);
+        assert.deepEqual(writes, ["replace"]);
+        assert.deepEqual(recovered.stack.map(item => item.href), ["/demo/repository/12#summary", children[0].href]);
+        assert.deepEqual(recovered.stack[1].classes, ["size-narrow"]);
+        assert.ok(remaining.every(page => !page.src.includes("xshell.safe")));
+        const rewritten = mode === "hash" ? browserUrl.hash.slice(2) : browserUrl.pathname.slice(4) + browserUrl.search + browserUrl.hash;
+        await open(rewritten);
+        assert.deepEqual(writes, []);
+
+        await assert.rejects(open("/global/_assets/optional/pages/index.js", { resolver: { has: () => false } }),
+            /Default Area home is not a resolvable Page/);
+    });
+
     test(`Navigation restores independent stack classes through ${mode} history and reload`, async t => {
         // Exercise the history listeners and DOM reconciliation against a browser-shaped location.
         const previousGlobals = { document: globalThis.document, window: globalThis.window, location: globalThis.location, history: globalThis.history };

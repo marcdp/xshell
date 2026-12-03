@@ -25,7 +25,7 @@ export default class XShell {
     constructor() {}
 
     //methods
-    async init(config, timings, startupContext) {
+    async init(config, timings, startupOptions) {
         this._servicesInitialized = false;
         // config
         this._config = config;        
@@ -67,8 +67,7 @@ export default class XShell {
             config, 
             loader: this._loader, 
             contracts: this._contracts,
-            resolver: this._resolver,
-            context: startupContext
+            resolver: this._resolver
         } );
         // compose contracts list in memory from modules             
         await this._contracts.init();
@@ -80,6 +79,9 @@ export default class XShell {
         this._services.register("resolver", this._resolver, { contractItem: this._contracts.getContractItemById("resolver")});
         this._services.register("contracts", this._contracts, { contractItem: this._contracts.getContractItemById("contracts")});
         this._services.register("services", this._services, { contractItem: this._contracts.getContractItemById("services")});
+        // Inject the optional host capability for Modules through the root registry.
+        const moduleSelection = startupOptions?.moduleSelection;
+        if (moduleSelection) this._services.register("moduleSelection", moduleSelection);
         this._services.register("runtime", this._runtime, { contractItem: this._contracts.getContractItemById("runtime")});
         await this._services.init();
         // Initialize logging before module controllers can consume it.

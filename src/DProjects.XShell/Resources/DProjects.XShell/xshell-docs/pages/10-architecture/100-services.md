@@ -303,14 +303,18 @@ See [Modules](30-modules.md), [Module Specification](../50-specifications/module
 
 ## Module selections
 
-The Modules Service exposes these asynchronous methods alongside its runtime registry and lookup methods.
+The Modules Service exposes these asynchronous methods alongside its runtime registry and lookup methods. `XShell.init()` registers
+the host's optional `moduleSelection` capability for constructor injection. A runtime without that capability can still initialize the Modules
+registry. Calls to the selection methods reject with a host-capability error.
 
 | Method | Result |
 | --- | --- |
 | `getInstalledModules()` | Frozen exact references from browser storage. Returns the pending selection when present. |
-| `resolveInstallation(id)` | An exact reference for the highest stable version in the first configured repository that supplies one. Reads indexes only. |
+| `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each available entry has `id`, `repository`, and `url` from its first catalog. Uses catalog indexes only and accepts `options.signal`. |
+| `getRepositoryModule(id, options?)` | Reads a selected module descriptor and returns its definition, indexed dependencies, repository, assets URL and manifest URL. Accepts an exact `options.version` and `options.signal`. |
+| `resolveInstallation(id, options?)` | An exact reference for the highest stable version in the first configured repository that supplies one. With `includeRepository: true`, returns `{ reference, version, repository }` for that lookup. Accepts `options.signal`. |
 | `install(reference)` | Validates an exact reference against the configured repositories and stages its addition. |
-| `uninstall(id)` | Stages removal of an explicit reference by module ID. Safe mode can edit an existing pending selection. |
+| `uninstall(id)` | Stages removal of an explicit reference by ID, including a reference to a required module. Safe mode can edit an existing pending selection. |
 
 The two changes stage browser storage for the next normal startup. The caller reloads to apply a normal change or exits safe mode after making
 recovery edits. The effective configuration, runtime Module registry, service registrations and active Service Worker mappings are unaffected

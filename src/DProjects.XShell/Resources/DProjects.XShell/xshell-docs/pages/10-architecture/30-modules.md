@@ -143,9 +143,11 @@ is distinct from repository module dependencies and from a Component or Page imp
 See [Module Specification](../50-specifications/module.md), [Configuration](20-configuration.md), [Areas](../30-subsystems/10-areas.md), and
 [Service Worker](110-service-worker.md).
 
-The [Modules Service selection API](100-services.md#module-selections) stages changes for bootstrap. Each normal startup creates runtime instances
-from the newly resolved definitions. The Modules Preferences Page uses `config.app.requiredModules` and `config.app.installedModules` to distinguish
-root dependencies, explicit selections and dependencies introduced by user selections.
+The [Modules Service selection API](100-services.md#module-selections) delegates catalog discovery and stages changes for bootstrap. Each normal
+startup creates runtime instances from the newly resolved definitions. Preferences derives independent classifications from the framework
+and root IDs, `config.app.requiredModules`, explicit references, and the runtime registry. A required module may also be user selected.
+Removing its explicit selection lets the root dependency continue to select the active generation. In safe mode Preferences combines the
+active registry with saved references and shows both versions when they differ.
 
 ## Packaging boundary
 

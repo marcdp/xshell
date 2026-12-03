@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { fillResolverRules, moduleSelectionKey } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules, moduleSelectionKey, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
@@ -238,6 +238,32 @@ const selectionKey = moduleSelectionKey("/app", "app");
 const selectionAt = storage => JSON.parse(storage.get(selectionKey));
 const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]]);
 
+test("the selected module graph reuses identical generations and rejects a different manifest for the same version", async () => {
+    const rootReference = "module:app:1.0.0", frameworkReference = "module:xshell:latest";
+    const exact = "module:shared:1.0.0", latest = "module:shared:latest", addon = "module:addon:latest";
+    const make = (name, dependencies = {}) => ({ name, version: "1.0.0", manifestUrl: `https://packages.test/${name}/manifest.json`, dependencies });
+    const root = make("app", { xshell: frameworkReference, shared: exact });
+    const docs = new Map([[rootReference, root], [frameworkReference, make("xshell")],
+        [exact, make("shared")], [latest, make("shared")], [addon, make("addon", { shared: latest })]]);
+    for (const slowReference of [exact, latest]) {
+        const calls = [];
+        const graph = await resolveModuleGraph(rootReference, [addon, latest], async reference => {
+            calls.push(reference);
+            if (reference === slowReference) await new Promise(resolve => setImmediate(resolve));
+            return docs.get(reference);
+        });
+        assert.equal(graph.selectedModules.size, 4);
+        assert.equal(graph.installed[1], graph.selectedModules.get("shared"));
+        assert.equal(calls.filter(reference => reference === latest).length, 1);
+        const { order, requiredModules } = orderModuleGraph(graph);
+        assert.deepEqual(order.map(module => module.name), ["xshell", "shared", "addon", "app"]);
+        assert.deepEqual(requiredModules, ["shared"]);
+    }
+
+    docs.set(latest, { ...make("shared"), manifestUrl: "https://mirror.test/shared/manifest.json" });
+    await assert.rejects(resolveModuleGraph(rootReference, [addon], async reference => docs.get(reference)), /Conflicting module generations: shared/);
+});
+
 test("user selections are scoped to the application mount and root ID", async () => {
     const docs = application({}, {
         extra: { "1.0.0": entry("extra"), "2.0.0": entry("extra", "2.0.0") },
@@ -392,11 +418,13 @@ test("a pending selection survives first-load Service Worker reload and repeated
 test("an unavailable committed module offers safe mode, where editing the saved selection can recover startup", async () => {
     const docs = application();
     const modules = ["module:gone:1.0.0"];
-    const storage = storeSelection({ modules }), href = origin + "/app/route?mode=demo#anchor";
+    const storage = storeSelection({ modules }), href = origin + "/app/route?mode=demo&nav=stack#anchor";
     const failed = await start(docs, { storage, href });
     assert.equal(failed.worker.reloads, 0);
-    assert.equal(failed.errorPage.children.at(-1).href, origin + "/app/route?mode=demo&xshell.safe=true#anchor");
-    const safeHref = failed.errorPage.children.at(-1).href;
+    const safeHref = failed.errorPage.children.find(child => child.textContent === "Start in safe mode").href;
+    assert.equal(safeHref, origin + "/app/route?mode=demo&nav=stack&xshell.safe=true#anchor");
+    const home = failed.errorPage.children.find(child => child.textContent === "Start safe mode at application home");
+    assert.equal(home.href, origin + "/app/?mode=demo&xshell.safe=true");
     for (const value of [{ modules }, { modules, pending: [] }]) {
         const raw = JSON.stringify(value);
         storage.set(selectionKey, raw);
@@ -413,6 +441,25 @@ test("an unavailable committed module offers safe mode, where editing the saved 
     assert.deepEqual(selectionAt(storage), { modules: [] });
 });
 
+test("safe mode removes a conflicting explicit version and keeps the root's required generation", async () => {
+    const reference = "module:common:1.0.0";
+    const storage = storeSelection({ modules: [reference] });
+    const docs = application({ dependencies: { common: "module:common:2.0.0" } }, {
+        common: { "1.0.0": entry("common"), "2.0.0": entry("common", "2.0.0") }
+    });
+    const failed = await start(docs, { storage });
+    assert.match(failed.errors[0].message, /Conflicting module generations: common/);
+    const safe = await start(docs, { storage, href: origin + "/app/?xshell.safe=true",
+        async initialize(_, { moduleSelection }) { await moduleSelection.uninstall("common"); } });
+    assert.equal(safe.config.modules.common.version, "2.0.0");
+    assert.deepEqual(selectionAt(storage), { modules: [reference], pending: [] });
+    const recovered = await start(docs, { storage });
+    assert.deepEqual(recovered.errors, []);
+    assert.equal(recovered.config.modules.common.version, "2.0.0");
+    assert.deepEqual(plain(recovered.config.app.requiredModules), ["common"]);
+    assert.deepEqual(selectionAt(storage), { modules: [] });
+});
+
 test("if a restored selection fails, bootstrap shows recovery and does not reload again", async () => {
     const storage = storeSelection({ modules: ["module:gone:1.0.0"], pending: ["module:bad:1.0.0"] });
     const failed = await start(application(), { storage });
@@ -421,6 +468,17 @@ test("if a restored selection fails, bootstrap shows recovery and does not reloa
     assert.equal(restored.worker.reloads, 0);
     assert.match(restored.errorPage.children.at(-2).textContent, /previous selection could not start/);
     assert.match(restored.errorPage.children.at(-1).href, /xshell\.safe=true/);
+});
+
+test("safe mode presents required runtime initialization failures and preserves saved selections", async () => {
+    const storage = storeSelection({ modules: ["module:gone:1.0.0"], pending: [] });
+    const href = origin + "/app/?xshell.safe=true";
+    const saved = storage.get(selectionKey);
+    const failed = await start(application(), { storage, href,
+        initialize() { throw new Error("Required controller failed"); } });
+    assert.equal(failed.worker.reloads, 0);
+    assert.equal(failed.errorPage.children[1].textContent, "Required controller failed");
+    assert.equal(storage.get(selectionKey), saved);
 });
 
 test("malformed or inaccessible storage cannot prevent root startup", async () => {

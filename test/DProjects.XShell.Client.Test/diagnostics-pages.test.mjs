@@ -189,7 +189,7 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     const assetsPath = "/_assets/xshell/0.9.0.release";
     const framework = Object.freeze({
         label: "XShell", description: "Core application framework and runtime.", tags: Object.freeze(["framework", "runtime", "infrastructure"]),
-        icon: "x-xshell", version: "0.9.0", builtAt: "2026-11-20T10:00:00Z",
+        icon: "x-xshell", version: "0.9.0", builtAt: "2026-11-20T10:00:00Z", repositoryId: "core",
         assets: Object.freeze({ basePath: "/_assets", path: assetsPath, url: "https://repo.example/xshell/0.9.0.release/xshell.zip" }),
         configUrl: "https://repo.example/xshell/0.9.0.release/manifest.json",
         files: Object.freeze(["pages/index.js", "components/x-page.js", "services/modules.js", "contracts/modules.json", "xshell.js"]
@@ -202,7 +202,11 @@ test("Modules diagnostics displays and filters the framework alongside the modul
         files: [{ path: "/_assets/orders/pages/index.js", size: 12 }]
     };
     const modules = Object.freeze({ registry: Object.freeze([Object.freeze(archive), Object.freeze(orders)]) });
-    const config = Object.freeze({ xshell: framework });
+    const config = Object.freeze({
+        xshell: framework,
+        app: { id: "orders", requiredModules: ["z-archive"], installedModules: ["module:z-archive:1.0.0"] },
+        modules: { orders: { repositoryId: "business" } }
+    });
     const state = Object.assign(new EventTarget(), ModulesPage.state);
     const controller = ModulesPage.controller({ state, modules, config, events: createEvents(() => controller) });
 
@@ -211,15 +215,21 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     assert.deepEqual(state.modules.map(module => module.id), ["orders", "xshell", "z-archive"]);
     assert.deepEqual(state.modules[1], {
         id: "xshell", label: framework.label, description: framework.description, tags: framework.tags, icon: framework.icon,
+        repositoryId: "core", statuses: ["XShell framework"],
         version: framework.version, builtAt: framework.builtAt, assets: { path: assetsPath, url: framework.assets.url },
         configUrl: framework.configUrl, configUrlName: "manifest.json", status: "loaded",
         files: { all: 5, pages: 1, components: 1, services: 1, contracts: 1, others: 1 }, size: 100
     });
     assert.deepEqual(state.modules[0], {
         id: orders.id, label: orders.label, description: orders.description, tags: orders.tags, icon: orders.icon,
+        repositoryId: "business", statuses: ["Application root"],
         version: orders.version, builtAt: "", assets: orders.assets, configUrl: orders.configUrl, configUrlName: "manifest.json", status: "loaded",
         files: { all: 1, pages: 1, components: 0, services: 0, contracts: 0, others: 0 }, size: 12
     });
+    assert.deepEqual(state.modules[2].statuses, ["Required by application", "User selected"]);
+    assert.equal(state.modules[2].repositoryId, "");
+    assert.match(ModulesPage.template, /label="Repository ID"[\s\S]*{{ module\.repositoryId }}/);
+    assert.match(ModulesPage.template, /label="Source"[\s\S]*<x-chip x-for="status in module\.statuses" x-attr:label="status">/);
     assert.match(ModulesPage.template, /x-attr:href="module\.configUrl" target="_blank"/);
 
     // Each existing filter can include the framework, exclude it, and restore the full inventory.
@@ -235,6 +245,32 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     }
     assert.deepEqual(modules.registry.map(module => module.id), ["z-archive", "orders"]);
     assert.equal(Object.hasOwn(framework, "id"), false);
+});
+
+test("Modules diagnostics opens the shared stacked details by keyboard and double-click", async t => {
+    const page = { src: "/_assets/xshell-diagnostics/pages/application/modules.js" };
+    const navigation = { navigate: t.mock.fn() };
+    const controller = ModulesPage.controller({ page, navigation });
+    const row = Object.assign(new EventTarget(), { value: "orders", selected: true, closest() { return this; } });
+    const listView = ListView.controller({ host: { querySelectorAll: () => [row] } });
+    row.addEventListener("activate", event => controller.openDetails({ event }));
+    assert.match(ModulesPage.template, /x-on:activate="openDetails"/);
+    assert.match(ModulesPage.template, /x-prop:value="module\.id"/);
+
+    await listView.dblClick({ event: { target: row } });
+    row.value = "xshell";
+    await listView.keydown({ event: Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter" }) });
+    controller.openDetails({ event: { detail: {} } });
+    assert.deepEqual(navigation.navigate.mock.calls.map(call => call.arguments[0]), ["orders", "xshell"].map(id => ({
+        href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params: { id }
+    })));
+
+    // Keep keyboard and pointer events on the existing external manifest link.
+    assert.match(ModulesPage.template, /x-attr:href="module\.configUrl" target="_blank"[^>]+x-on:keydown.enter="keepManifestActivation" x-on:dblclick="keepManifestActivation"/);
+    const event = new Event("keydown", { bubbles: true, cancelable: true });
+    controller.keepManifestActivation({ event });
+    assert.equal(event.cancelBubble, true);
+    assert.equal(event.defaultPrevented, false);
 });
 
 test("Modules diagnostics preserves module filters and handles legacy framework metadata", () => {
@@ -253,6 +289,7 @@ test("Modules diagnostics preserves module filters and handles legacy framework 
     assert.equal(state.modules.length, 1);
     assert.equal(state.modules[0].assets.path, "/_assets/orders");
     assert.deepEqual(state.modules[0].tags, ["commerce", "orders"]);
+    assert.deepEqual(state.modules[0].statuses, ["Dependency of user modules"]);
     state.assetPath = "/_assets/other";
     controller.refresh();
     assert.deepEqual(state.modules, []);
@@ -263,9 +300,15 @@ test("Modules diagnostics preserves module filters and handles legacy framework 
     controller.refresh();
     assert.deepEqual(state.modules, [{
         id: "xshell", label: "XShell", description: "", tags: [], icon: "x-module", version: "0.9.0", builtAt: "",
+        repositoryId: "", statuses: ["XShell framework"],
         assets: config.xshell.assets, configUrl: config.xshell.configUrl, configUrlName: "manifest.json", status: "loaded",
         files: { all: 0, pages: 0, components: 0, services: 0, contracts: 0, others: 0 }, size: 0
     }]);
+
+    // Safe mode identifies the loaded rows as active.
+    config.app = { id: "orders", safeMode: true };
+    controller.refresh();
+    assert.deepEqual(state.modules[0].statuses, ["XShell framework", "Active"]);
 });
 
 test("Page and Component diagnostics use generated metadata before resources load", t => {

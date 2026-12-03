@@ -305,8 +305,8 @@ export default {
 
         /* other */
         :host(.no-padding) {--x-datafield-padding-left: var(--x-datafield-padding);}
-        :host(.no-border) {--x-datafield-padding:0;}
-        :host(.no-border) .input {border:none;}
+        :host(.no-border) {--x-datafield-padding:0; }
+        :host(.no-border) .input {border:none; background:none;}
         
         `,
     template: `

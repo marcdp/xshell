@@ -24,9 +24,9 @@ The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 - the Temp service URL.
 
 Repository indexes locate module indexes. Version entries locate immutable or development manifests and declare direct dependencies.
-Bootstrap recursively resolves those dependencies, selects the highest compatible stable generation from the first suitable repository,
-downloads selected manifests, rejects conflicting generations and cycles, and merges framework and module configuration dependency-first with the
-root last.
+Bootstrap recursively resolves those dependencies and selects the highest compatible stable generation from the first suitable repository.
+It registers one generation per module ID, rejecting a conflict in version or manifest URL as soon as the second reference resolves.
+Graph traversal rejects cycles and orders the selected manifests for the separate configuration merge with the root last.
 
 The selected root module is the host's entry point for dependency resolution. [ADR-0008](0008-user-installed-modules.md) adds explicit browser-local
 selections as entry points using the same ordered repositories and version resolver. Bootstrap preserves the selected root's identity and hosting

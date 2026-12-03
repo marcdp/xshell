@@ -28,8 +28,9 @@ export default class Modules {
     
     
     // ctor
-    constructor({ bus, config, loader, resolver, services, document, logger, scopeContext }, options = {}) {
+    constructor(dependencies, options = {}) {
         // initialize injected dependencies
+        const { bus, config, loader, resolver, services, document, logger } = dependencies;
         this.#bus = bus;
         this.#config = config;
         this.#loader = loader;
@@ -37,7 +38,8 @@ export default class Modules {
         this.#document = document;
         this.#services = services;
         this.#logger = logger;
-        this.#moduleSelection = scopeContext?.moduleSelection;
+        // Read the optional named dependency only when the host registered it.
+        if (services?.has?.("moduleSelection") !== false) this.#moduleSelection = dependencies.moduleSelection;
         this.#modules = [];
         this.#controllerScopes = new Map();
         this.#shadowStyleSheets = Object.freeze([]);
@@ -279,9 +281,19 @@ export default class Modules {
         return this.#getModuleSelection().getInstalledModules();
     }
 
-    async resolveInstallation(id) {
+    async getAvailableModules(options) {
+        // Discover the configured catalogs through the host.
+        return this.#getModuleSelection().getAvailableModules(options);
+    }
+
+    async getRepositoryModule(id, options) {
+        // Inspect one configured repository descriptor without staging an installation.
+        return this.#getModuleSelection().getRepositoryModule(id, options);
+    }
+
+    async resolveInstallation(id, options) {
         // Use the host's repository precedence and version rules.
-        return this.#getModuleSelection().resolveInstallation(id);
+        return this.#getModuleSelection().resolveInstallation(id, options);
     }
 
     async install(reference) {
