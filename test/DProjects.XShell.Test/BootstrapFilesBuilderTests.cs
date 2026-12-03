@@ -296,10 +296,10 @@ namespace DProjects.XShell.Test {
                     if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
                     const source = bootstrap.slice(0, end) + "return [...resolvedModules.values()]; } catch (error) { throw error; } } main();";
                     const modules = await runInNewContext(source, {
-                        URL, performance, console: { log() {}, warn() {} },
+                        URL, performance, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
                             baseURI: "https://example.test/",
-                            querySelector: () => ({ content: "module:app:latest" }),
+                            querySelector: selector => selector.includes("app.module") ? { content: "module:app:latest" } : null,
                             querySelectorAll: () => [{ content: "/repo/index.json" }],
                             addEventListener() {}
                         },
@@ -343,7 +343,7 @@ namespace DProjects.XShell.Test {
             Directory.CreateDirectory(directory);
             try {
                 // Use the active catalog, module index and manifest interfaces in the generated bootstrap.
-                File.WriteAllText(Path.Combine(directory, "bootstrap.js"), BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.js"]);
+                File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory, "bootstrap.js"));
                 var indexes = new Dictionary<string, JsonElement> {
                     ["/first/index.json"] = JsonSerializer.Deserialize<JsonElement>(
                         """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"},"x":{"url":"x/index.json"}}}"""),
@@ -386,10 +386,10 @@ namespace DProjects.XShell.Test {
                         'return [...resolvedModules.values()]; } catch (error) { throw error; } } main();';
                     try {
                         const modules = await runInNewContext(source, {
-                            URL, performance, console: { log() {}, warn() {} },
+                            URL, performance, location: { href: origin }, console: { log() {}, warn() {} },
                             document: {
                                 baseURI: origin,
-                                querySelector: () => ({ content: 'module:app:1.0.0' }),
+                                querySelector: selector => selector.includes("app.module") ? { content: "module:app:1.0.0" } : null,
                                 querySelectorAll: () => repositoryUrls.map(content => ({ content })),
                                 addEventListener() {}
                             },

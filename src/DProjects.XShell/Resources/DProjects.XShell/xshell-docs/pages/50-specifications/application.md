@@ -6,8 +6,8 @@ The host selects a **root module reference** through `xshell:app.module`:
 <meta name="xshell:app.module" content="module:shop:latest">
 ```
 
-The root module is the entry point for repository dependency resolution and the last module manifest merged into effective configuration. The
-application is the result composed from that root, its dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
+The root module is the host-selected entry point and the last module manifest merged into effective configuration. The application includes
+the root, explicitly user-selected modules, their dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
 or `moduleType` field marks a module.
 
 ## Root module manifest
@@ -65,6 +65,9 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "basePath": "/demo",
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
+    "installedModules": ["module:reports:1.0.0"],
+    "requiredModules": ["x"],
+    "safeMode": false,
     "repositories": [
       {
         "id": "xshell-dev",
@@ -88,6 +91,9 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `basePath` | Host application request-path prefix with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
+| `installedModules` | Exact references explicitly selected by the user for this composition, in saved order. Empty in safe mode. |
+| `requiredModules` | IDs of the root module's transitive dependencies, excluding XShell and the root. Preferences displays these modules as required. |
+| `safeMode` | Whether `?xshell.safe=true` excluded explicit user selections for this startup. |
 | `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, an ordered `tags` array, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |
 
@@ -98,8 +104,8 @@ resolution uses the configured repository URLs and their precedence order.
 When a repository index supplies a valid `tags` array, bootstrap copies the identifiers in their authored order. Repositories with missing or malformed
 tags and unavailable repositories get `[]`. The effective configuration schema validates supplied tags with the shared contract tag rules.
 
-The current `config.schema.json` declares every property above and describes the object as a generated runtime projection. Its current required list
-omits `id`, `repositories`, and `environment`, even though bootstrap always emits them.
+Bootstrap freezes this metadata with the rest of the effective configuration. The schema accepts older projections that omit the new module
+selection and safe mode fields.
 
 `config.app` does not contain module definitions or XShell subsystem configuration. Those remain in `config.modules` and `config.xshell`.
 

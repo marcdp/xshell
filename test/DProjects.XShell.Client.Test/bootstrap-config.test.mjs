@@ -5,11 +5,11 @@ import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { fillResolverRules } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules, moduleSelectionKey } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
-// Substitute only the browser's final network import so the bootstrap runs in Node without a real host.
+// Substitute the selected runtime's network import with the browser fixture.
 const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";
@@ -52,17 +52,23 @@ function application(root = {}, modules = {}) {
 }
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
-    controller = true, reply = { type: "registered" } } = {}) {
+    controller = true, reply = { type: "registered" }, storage = new Map(), history = { state: null }, unavailable = false,
+    href = origin + basePath + "/", initialize = async () => {} } = {}) {
     const calls = [], errors = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
         "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
         "xshell:services.temp.options.url": JSON.stringify(basePath + "/api/temp")
     };
-    let config, imported;
+    let config, imported, errorPage, notice;
+    const listeners = [];
+    function element(tag) {
+        return { tag, children: [], append(...children) { this.children.push(...children); },
+            setAttribute() {}, addEventListener() {}, remove() {} };
+    }
     const context = vm.createContext({
         URL, URLSearchParams, performance, structuredClone,
-        console: { log() {}, warn() {}, error(label, error) { errors.push(error); } },
+        console: { log() {}, warn() {}, error(label, error) { if (label === "bootstrap: error") errors.push(error); } },
         document: {
             baseURI: origin + basePath + "/", location: { origin }, readyState: "loading",
             querySelector(selector) {
@@ -74,7 +80,12 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
                 assert.equal(selector, 'meta[name^="xshell:"]');
                 return Object.entries(metadata).map(([name, content]) => ({ name, content }));
             },
-            addEventListener() {}
+            addEventListener(name, callback) {
+                if (name === "DOMContentLoaded" && callback.name === "render") listeners.push(callback);
+            },
+            createElement: element,
+            adoptedStyleSheets: [],
+            body: { append(value) { notice = value; }, replaceChildren(value) { errorPage = value; } }
         },
         async fetch(url) {
             calls.push(url);
@@ -91,7 +102,13 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
                 } } };
             }
         } },
-        location: { reload() { worker.reloads++; } },
+        location: { href, reload() { worker.reloads++; } },
+        history: { get state() { return history.state; }, replaceState(state) { history.state = state; } },
+        get localStorage() {
+            if (unavailable) throw new Error("Storage is disabled");
+            return { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+        },
+        CSSStyleSheet: class { replaceSync() {} },
         // Deliver replies asynchronously and expire a silent worker without a real five-second wait.
         MessageChannel: class {
             port1 = { close() {} };
@@ -101,11 +118,12 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         clearTimeout: clearImmediate,
         async importXShell(url) {
             imported = url;
-            return { default: class { async init(value) { config = value; } } };
+            return { default: class { async init(value, timings, startupContext) { await initialize(value, startupContext); config = value; } } };
         }
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
-    return { calls, errors, worker, config, imported };
+    for (const listener of listeners) listener();
+    return { calls, errors, worker, config, imported, errorPage, notice };
 }
 
 test("repository indexes select the root and dependencies before bootstrapping effective configuration", async () => {
@@ -132,7 +150,8 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
-        params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl, tags: [] }], environment: "Development"
+        params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl, tags: [] }],
+        installedModules: [], requiredModules: ["shared", "left", "right"], safeMode: false, environment: "Development"
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
@@ -213,6 +232,209 @@ test("malformed repository tags fall back to an empty array while modules still 
         assert.equal(config.app.label, "Available");
         assert.deepEqual(plain(config.app.repositories[0].tags), []);
     }
+});
+
+const selectionKey = moduleSelectionKey("/app", "app");
+const selectionAt = storage => JSON.parse(storage.get(selectionKey));
+const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]]);
+
+test("user selections are scoped to the application mount and root ID", async () => {
+    const docs = application({}, {
+        extra: { "1.0.0": entry("extra"), "2.0.0": entry("extra", "2.0.0") },
+        other: { "1.0.0": entry("other", "1.0.0", { dependencies: { xshell: "module:xshell:latest" } }) }
+    });
+    const storage = storeSelection({ modules: ["module:extra:1.0.0"] });
+    for (const options of [{}, { basePath: "/another" }, { root: "module:other:latest" }]) {
+        const { config, errors } = await start(docs, { storage, ...options });
+        assert.deepEqual(errors, []);
+        assert.deepEqual(plain(config.app.installedModules), Object.keys(options).length ? [] : ["module:extra:1.0.0"]);
+        assert.equal(config.modules.extra?.version, Object.keys(options).length ? undefined : "1.0.0");
+    }
+});
+
+test("bootstrap composes user entries in selection order with exact versions and a shared dependency closure", async () => {
+    const dependencies = { common: "module:common:latest" };
+    const docs = application({ label: "Host root", dependencies: { required: "module:required:latest" } }, {
+        required: { "1.0.0": entry("required", "1.0.0", { dependencies }) },
+        common: { "1.0.0": entry("common") },
+        indirect: { "1.0.0": entry("indirect", "1.0.0", { dependencies }) },
+        alpha: { "1.0.0": entry("alpha", "1.0.0", { dependencies: { indirect: "module:indirect:latest", ...dependencies } }) },
+        beta: { "1.0.0": entry("beta", "1.0.0", { dependencies }), "2.0.0": entry("beta", "2.0.0") }
+    });
+    // Merge real configuration contributions from every layer and a duplicate repository generation.
+    for (const id of ["xshell", "common", "required", "beta", "indirect", "alpha", "app"]) {
+        const version = id === "xshell" ? "0.9.0" : "1.0.0";
+        const manifest = docs.get(new URL(`${id}/${version}/manifest.json`, repositoryUrl).href);
+        manifest.xshell ??= {};
+        manifest.xshell.services ??= {};
+        manifest.xshell.services.temp ??= {};
+        manifest.xshell.services.temp.options = { url: id, order: [id], owner: id };
+    }
+    const fallbackUrl = "https://mirror.test/index.json";
+    for (const [url, document] of repository({ beta: { "1.0.0": entry("beta", "1.0.0", { label: "Mirror" }) } }, fallbackUrl)) docs.set(url, document);
+    const pending = ["module:beta:1.0.0", "module:alpha:1.0.0", "module:common:1.0.0"];
+    const storage = storeSelection({ modules: [], pending });
+    const { config, calls, errors, worker } = await start(docs, { storage, repositories: [repositoryUrl, fallbackUrl],
+        async initialize(_, { moduleSelection }) {
+            assert.deepEqual(selectionAt(storage), { modules: [], pending });
+            assert.deepEqual(plain(await moduleSelection.getInstalledModules()), pending);
+        } });
+    assert.deepEqual(errors, []);
+    assert.equal(config.app.id, "app");
+    assert.equal(config.app.label, "Host root");
+    assert.deepEqual(plain(config.app.installedModules), pending);
+    assert.deepEqual(plain(config.app.requiredModules), ["common", "required"]);
+    assert.equal(config.modules.beta.version, "1.0.0");
+    assert.equal(config.modules.beta.repositoryId, repositoryUrl);
+    assert.deepEqual(Object.keys(config.modules), ["common", "required", "beta", "indirect", "alpha", "app"]);
+    assert.deepEqual(plain(config.xshell.services.temp.options), {
+        url: "/app/api/temp", order: ["xshell", "common", "required", "beta", "indirect", "alpha", "app"], owner: "app"
+    });
+    assert.equal(calls.filter(url => url.includes("/common/") && url.endsWith("manifest.json")).length, 1);
+    assert.deepEqual(worker.message.payload.rules.map(rule => rule.name), ["xshell", ...Object.keys(config.modules)]);
+    assert.deepEqual(selectionAt(storage), { modules: pending });
+    assert.ok(Object.isFrozen(config.app.installedModules) && Object.isFrozen(config.app.requiredModules));
+});
+
+test("a successful uninstall removes only dependencies unused by the restored graph", async () => {
+    const docs = application({ dependencies: { common: "module:common:latest" } }, {
+        common: { "1.0.0": entry("common") },
+        shared: { "1.0.0": entry("shared") },
+        orphan: { "1.0.0": entry("orphan") },
+        alpha: { "1.0.0": entry("alpha", "1.0.0", { dependencies: {
+            common: "module:common:latest", orphan: "module:orphan:latest", shared: "module:shared:latest"
+        } }) },
+        beta: { "1.0.0": entry("beta", "1.0.0", { dependencies: { shared: "module:shared:latest" } }) }
+    });
+    const alpha = "module:alpha:1.0.0", beta = "module:beta:1.0.0", common = "module:common:1.0.0";
+    const storage = storeSelection({ modules: [alpha, beta, common], pending: [beta] });
+    const { config, calls, errors } = await start(docs, { storage });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(Object.keys(config.modules), ["common", "shared", "beta", "app"]);
+    assert.ok(calls.every(url => !/\/(alpha|orphan)\//.test(url)));
+    assert.deepEqual(selectionAt(storage), { modules: [beta] });
+});
+
+test("invalid installed graphs roll back once before initializing XShell", async t => {
+    const cases = [
+        ["incompatible generation", { common: "module:common:2.0.0" }, /Conflicting module generations: common/],
+        ["circular dependency", { cycle: "module:cycle:1.0.0" }, /Circular module dependency: addon -> cycle -> addon/],
+        ["depends on root directly", { app: "module:app:1.0.0" }, /cannot depend on the application root/],
+        ["depends on root transitively", { transit: "module:transit:1.0.0" }, /cannot depend on the application root/],
+        ["conflicting framework generation", { xshell: "module:xshell:1.0.0" }, /Conflicting module generations: xshell/],
+        ["unavailable dependency", { unavailable: "module:unavailable:1.0.0" }, /Cannot resolve module/],
+        ["tries to replace root metadata", {}, /cannot contribute the application root/],
+        ["tries to replace framework metadata", {}, /cannot contribute the application root or XShell generation metadata/],
+        ["unavailable manifest", {}, /Cannot load manifest/]
+    ];
+    for (const [name, dependencies, message] of cases) await t.test(name, async () => {
+        const addon = entry("addon", "1.0.0", { dependencies });
+        if (name.includes("root metadata")) addon.manifest.modules.app = { label: "Replacement" };
+        if (name.includes("framework metadata")) addon.manifest.xshell = { version: "2.0.0" };
+        const docs = application({ dependencies: { common: "module:common:1.0.0" } }, {
+            addon: { "1.0.0": addon },
+            common: { "1.0.0": entry("common"), "2.0.0": entry("common", "2.0.0") },
+            xshell: { "0.9.0": framework(), "1.0.0": framework() },
+            cycle: { "1.0.0": entry("cycle", "1.0.0", { dependencies: { addon: "module:addon:1.0.0" } }) },
+            transit: { "1.0.0": entry("transit", "1.0.0", { dependencies: { app: "module:app:1.0.0" } }) }
+        });
+        docs.get(new URL("app/index.json", repositoryUrl).href).versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
+        if (name === "unavailable manifest") docs.delete(new URL("addon/1.0.0/manifest.json", repositoryUrl).href);
+        const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
+        const failed = await start(docs, { storage });
+        assert.match(failed.errors[0].message, message);
+        assert.equal(failed.imported, undefined);
+        assert.equal(failed.worker.reloads, 1);
+        assert.deepEqual(selectionAt(storage), { modules: [], rolledBack: true });
+
+        const restored = await start(docs, { storage });
+        assert.deepEqual(restored.errors, []);
+        assert.equal(restored.worker.reloads, 0);
+        assert.match(restored.notice.children[0], /restored the previous selection/);
+        assert.deepEqual(selectionAt(storage), { modules: [] });
+    });
+});
+
+test("a failed initialization rolls back both installation and uninstallation", async () => {
+    const docs = application({}, { addon: { "1.0.0": entry("addon") } });
+    for (const modules of [[], ["module:addon:1.0.0"]]) {
+        const pending = modules.length ? [] : ["module:addon:1.0.0"];
+        const storage = storeSelection({ modules, pending });
+        const failed = await start(docs, { storage, initialize() { throw new Error("Controller failed"); } });
+        assert.match(failed.errors[0].message, /Controller failed/);
+        assert.equal(failed.worker.reloads, 1);
+        assert.deepEqual(selectionAt(storage), { modules, rolledBack: true });
+        const restored = await start(docs, { storage });
+        assert.deepEqual(plain(restored.config.app.installedModules), modules);
+        assert.deepEqual(selectionAt(storage), { modules });
+    }
+});
+
+test("a pending selection survives first-load Service Worker reload and repeated uncontrolled loads stop", async () => {
+    const docs = application({}, { addon: { "1.0.0": entry("addon") } });
+    const pending = ["module:addon:1.0.0"];
+    const storage = storeSelection({ modules: [], pending }), history = { state: { existing: true } };
+    const first = await start(docs, { storage, history, controller: false });
+    assert.equal(first.worker.reloads, 1);
+    assert.equal(first.imported, undefined);
+    assert.deepEqual(selectionAt(storage), { modules: [], pending });
+    const loaded = await start(docs, { storage, history });
+    assert.deepEqual(loaded.errors, []);
+    assert.deepEqual(selectionAt(storage), { modules: pending });
+    assert.deepEqual(plain(history.state), { existing: true });
+
+    await start(docs, { storage, history, controller: false });
+    const stuck = await start(docs, { storage, history, controller: false });
+    assert.equal(stuck.worker.reloads, 0);
+    assert.match(stuck.errors[0].message, /did not control the application after reload/);
+});
+
+test("an unavailable committed module offers safe mode, where editing the saved selection can recover startup", async () => {
+    const docs = application();
+    const modules = ["module:gone:1.0.0"];
+    const storage = storeSelection({ modules }), href = origin + "/app/route?mode=demo#anchor";
+    const failed = await start(docs, { storage, href });
+    assert.equal(failed.worker.reloads, 0);
+    assert.equal(failed.errorPage.children.at(-1).href, origin + "/app/route?mode=demo&xshell.safe=true#anchor");
+    const safeHref = failed.errorPage.children.at(-1).href;
+    for (const value of [{ modules }, { modules, pending: [] }]) {
+        const raw = JSON.stringify(value);
+        storage.set(selectionKey, raw);
+        const safe = await start(docs, { storage, href: safeHref });
+        assert.deepEqual(safe.errors, []);
+        assert.deepEqual(plain(safe.config.app.installedModules), []);
+        assert.equal(safe.config.app.safeMode, true);
+        assert.equal(safe.notice.children.at(-1).href, href);
+        assert.equal(storage.get(selectionKey), raw);
+        assert.ok(safe.calls.every(url => !url.includes("/gone/")));
+    }
+    const recovered = await start(docs, { storage, href });
+    assert.deepEqual(recovered.errors, []);
+    assert.deepEqual(selectionAt(storage), { modules: [] });
+});
+
+test("if a restored selection fails, bootstrap shows recovery and does not reload again", async () => {
+    const storage = storeSelection({ modules: ["module:gone:1.0.0"], pending: ["module:bad:1.0.0"] });
+    const failed = await start(application(), { storage });
+    assert.equal(failed.worker.reloads, 1);
+    const restored = await start(application(), { storage });
+    assert.equal(restored.worker.reloads, 0);
+    assert.match(restored.errorPage.children.at(-2).textContent, /previous selection could not start/);
+    assert.match(restored.errorPage.children.at(-1).href, /xshell\.safe=true/);
+});
+
+test("malformed or inaccessible storage cannot prevent root startup", async () => {
+    for (const raw of ["{", "null", '{"modules":"module:extra:1.0.0"}', '{"modules":["module:extra:latest"]}',
+        '{"modules":["module:extra:1.0.0","module:extra:2.0.0"]}', '{"modules":["module:xshell:0.9.0"]}', '{"modules":["module:app:1.0.0"]}']) {
+        const storage = new Map([[selectionKey, raw]]);
+        const { config, errors } = await start(application(), { storage });
+        assert.deepEqual(errors, []);
+        assert.deepEqual(plain(config.app.installedModules), []);
+        assert.equal(storage.get(selectionKey), raw);
+    }
+    const { config, errors } = await start(application(), { unavailable: true });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(plain(config.app.installedModules), []);
 });
 
 test("production uses indexed hashes and sends the generated application-relative mappings", async () => {

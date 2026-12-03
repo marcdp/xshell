@@ -28,9 +28,9 @@ Bootstrap recursively resolves those dependencies, selects the highest compatibl
 downloads selected manifests, rejects conflicting generations and cycles, and merges framework and module configuration dependency-first with the
 root last.
 
-The selected root module is the entry point for dependency resolution. The application is the composition of the root, dependencies, selected
-framework, and host values. Bootstrap creates `config.app` as effective application metadata and hosting context; it does not rename the root module
-or replace the complete effective configuration.
+The selected root module is the host's entry point for dependency resolution. [ADR-0008](0008-user-installed-modules.md) adds explicit browser-local
+selections as entry points using the same ordered repositories and version resolver. Bootstrap preserves the selected root's identity and hosting
+context in `config.app`.
 
 Downloaded manifests do not introduce packages through authored `configUrl` entries. `configUrl` remains valid generated metadata identifying each
 selected manifest. `assets.url` remains the physical resource-container URL, and generated `assets.path` remains the virtual generation namespace.

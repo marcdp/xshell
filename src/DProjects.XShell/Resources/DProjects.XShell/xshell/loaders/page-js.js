@@ -420,11 +420,11 @@ export async function createPageClassFromJsDefinition(src, context, definition) 
                             self._postRenderPending.push({ methodName, args: [...args] });
                         };
                     } else if (prop == "moduleInstance") {
-                        // get module instance
-                        return context.services.modules.getModuleById(moduleId);
+                        // Resolve the owning Module from the loader's services.
+                        return definitionContext.services.modules.getModuleById(moduleId);
                     } else if (prop == "moduleController") {
-                        // get module controller
-                        return context.services.modules.getModuleById(moduleId).controller;
+                        // Navigation context contains Page inputs.
+                        return definitionContext.services.modules.getModuleById(moduleId).controller;
                     } else if (prop == "services") {
                         // expose this Page's owning Services scope
                         return self._servicesScope;

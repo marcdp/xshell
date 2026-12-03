@@ -1,8 +1,8 @@
 # Modules
 
 A Module is a reusable configuration and resource unit. The host selects one module reference as the **root module**; repository version metadata
-then supplies its recursive dependency graph. The root is the dependency-resolution entry point and final configuration contributor. The
-**application** is the composition of the root, its dependencies, the selected XShell framework, and host configuration.
+then supplies its recursive dependency graph. Explicit browser-local selections add dependency-resolution entry points. The root is the final
+manifest contributor. The **application** includes the root, selected modules, their dependencies, the XShell framework, and host configuration.
 
 ## Four distinct concepts
 
@@ -10,6 +10,7 @@ then supplies its recursive dependency graph. The root is the dependency-resolut
 | --- | --- |
 | Module reference | `module:<id>:<requirement>` in host metadata or a dependency value in a module index. |
 | Authored module definition | The local `modules.<id>` object in that module's `manifest.jsonc`. |
+| Explicit user selection | An exact module reference saved in this browser for this application mount and root ID. |
 | Resolved module definition | Final normalized `config.modules.<id>` selected through repository metadata. |
 | Runtime module instance | The one instance created by the Modules subsystem for that effective id. |
 
@@ -78,8 +79,9 @@ generation-qualified application namespace. They are not interchangeable.
 Optional module `tags` are authored classification identifiers retained through normalization and merging at `config.modules[id].tags`. They are
 not dependencies or public contracts, and they are not inherited by the module's resources.
 
-Merge order is framework first, dependency-first among modules, and root last. Objects merge recursively, arrays concatenate, and later scalar
-values replace earlier values. Objects with the same non-empty string ID recursively merge at the original array position.
+Merge order is framework, root dependencies, user-selected modules and their dependencies, then the root. Host overrides apply afterward.
+Objects merge recursively and later scalar values replace earlier values. Array entries with the same non-empty string ID merge at the
+original position. Other entries are appended.
 See [Configuration precedence](20-configuration.md#merge-and-precedence).
 
 ## Root module and application metadata
@@ -140,6 +142,10 @@ is distinct from repository module dependencies and from a Component or Page imp
 
 See [Module Specification](../50-specifications/module.md), [Configuration](20-configuration.md), [Areas](../30-subsystems/10-areas.md), and
 [Service Worker](110-service-worker.md).
+
+The [Modules Service selection API](100-services.md#module-selections) stages changes for bootstrap. Each normal startup creates runtime instances
+from the newly resolved definitions. The Modules Preferences Page uses `config.app.requiredModules` and `config.app.installedModules` to distinguish
+root dependencies, explicit selections and dependencies introduced by user selections.
 
 ## Packaging boundary
 

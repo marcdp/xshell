@@ -2,6 +2,8 @@ import { combineUrls, HASH_PREFIX, matchesPathPrefix } from "../utils/urls.js";
 import { base64UrlEncode, base64UrlDecode } from "../utils/base64.js";
 import { compileRoute } from "../utils/route.js";
 
+const safeModeParameter = "xshell.safe";
+
 function withStackClasses(item, classes) {
     // Snapshot caller classes and keep entries without classes in the existing format.
     const names = Array.isArray(classes) ? classes.filter(name => typeof name === "string" && name.length) : [];
@@ -106,14 +108,9 @@ export default class Navigation {
             }
         } else if (this.#mode == "path") {
             // path mode
-            window.addEventListener("popstate", () => {
-                let url = document.location.pathname + document.location.search;
-                if (url.startsWith(this.#appBasePath)) url = url.substring(this.#appBasePath.length);
-                return this.#restoreBrowserStack(url + document.location.hash);
-            });
+            window.addEventListener("popstate", () => this.#restoreBrowserStack(this.#getBrowserPath() + document.location.hash));
             // init
-            let url = document.location.pathname + document.location.search;
-            if (url.startsWith(this.#appBasePath)) url = url.substring(this.#appBasePath.length);
+            let url = this.#getBrowserPath();
             if (url != "" && url != "/") {
                 this.#stack = this.#browserUrlToStack(url + document.location.hash);
                 await this.#stackToDom();
@@ -175,6 +172,7 @@ export default class Navigation {
             href = this.#appBasePath + "/" + HASH_PREFIX + href;
         } else {
             href = this.#appBasePath + href;
+            if (this.#config.app.safeMode) href = this.#withSafeMode(href);
         }
         return href;
     }
@@ -425,12 +423,28 @@ export default class Navigation {
             }
             this.#browserHash = location.hash;
         } else if (this.#mode === "path") {
+            const browserUrl = this.#config.app.safeMode ? this.#withSafeMode(this.#appBasePath + (url || "/")) : this.#appBasePath + url;
             if (replace) {
-                history.replaceState(null, "", this.#appBasePath + url);
+                history.replaceState(null, "", browserUrl);
             } else {
-                history.pushState(null, "", this.#appBasePath + url);
+                history.pushState(null, "", browserUrl);
             }
         }
+    }
+    #getBrowserPath() {
+        // Keep the bootstrap parameter out of Page arguments.
+        const { href, pathname, search } = document.location;
+        const path = pathname.startsWith(this.#appBasePath) ? pathname.substring(this.#appBasePath.length) : pathname;
+        if (!this.#config.app.safeMode) return path + search;
+        const url = new URL(href);
+        url.searchParams.delete(safeModeParameter);
+        return path + url.search;
+    }
+    #withSafeMode(href) {
+        // Keep recovery active across path-mode history and native navigation links.
+        const url = new URL(href, this.#config.app.baseUrl);
+        url.searchParams.set(safeModeParameter, "true");
+        return url.pathname + url.search + url.hash;
     }
     async #restoreBrowserStack(url) {
         // History traversal uses the same reconciliation as explicit navigation.

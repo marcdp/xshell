@@ -25,7 +25,7 @@ export default class XShell {
     constructor() {}
 
     //methods
-    async init(config, timings) {
+    async init(config, timings, startupContext) {
         this._servicesInitialized = false;
         // config
         this._config = config;        
@@ -67,7 +67,8 @@ export default class XShell {
             config, 
             loader: this._loader, 
             contracts: this._contracts,
-            resolver: this._resolver
+            resolver: this._resolver,
+            context: startupContext
         } );
         // compose contracts list in memory from modules             
         await this._contracts.init();

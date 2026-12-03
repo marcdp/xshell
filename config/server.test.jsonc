@@ -13,6 +13,13 @@
             }
         },
         {
+            "path": "/api/temp",
+            "handler": "DProjects.XShell.Middlewares.TempMiddleware",
+            "options": {
+                "directory": "../obj/test-temp"
+            }
+        },
+        {
             "path": "/",
             "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
             "options": {

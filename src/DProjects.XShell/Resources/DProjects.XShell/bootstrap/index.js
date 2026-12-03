@@ -1,4 +1,3 @@
-
 // App entry point
 const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
 const configuredRepositoryUrls = [...document.querySelectorAll('meta[name="xshell:app.repository"]')].map(element => element.content);
@@ -55,8 +54,9 @@ function showSpinner() {
 function hideSpinner() {
     document.querySelector(".spinner")?.remove();
 }
-function showBootstrapError(error) {
+function showBootstrapError(error, safeMode, rolledBack) {
     const render = () => {
+        // Offer recovery on the same application route, including its query and fragment.
         hideSpinner();
         console.error("XShell bootstrap failed:", error);
         const container = document.createElement("main");
@@ -65,6 +65,17 @@ function showBootstrapError(error) {
         title.textContent = "Application failed to start";
         message.textContent = error?.message || String(error);
         container.append(title, message);
+        if (rolledBack) {
+            const recovery = document.createElement("p");
+            recovery.textContent = "The module change was rolled back, but the previous selection could not start.";
+            container.append(recovery);
+        }
+        if (!safeMode) {
+            const link = document.createElement("a");
+            link.href = safeModeUrl(location.href, true);
+            link.textContent = "Start in safe mode";
+            container.append(link);
+        }
         document.body.replaceChildren(container);
     };
     if (document.readyState === "loading") {
@@ -72,6 +83,32 @@ function showBootstrapError(error) {
     } else {
         render();
     }
+}
+
+function showStartupNotice(safeMode, rolledBack) {
+    // Keep recovery visible even in applications without the Preferences Page open.
+    const notice = document.createElement("aside");
+    notice.className = "xshell-startup-notice";
+    notice.setAttribute("role", "status");
+    if (safeMode) {
+        const link = document.createElement("a");
+        link.href = safeModeUrl(location.href, false);
+        link.textContent = "Exit safe mode";
+        link.addEventListener("click", () => { link.href = safeModeUrl(location.href, false); });
+        notice.append("XShell is running in safe mode. ", link);
+    } else if (rolledBack) {
+        const dismiss = document.createElement("button");
+        dismiss.textContent = "Dismiss";
+        dismiss.addEventListener("click", () => notice.remove());
+        notice.append("The module change failed. XShell restored the previous selection. ", dismiss);
+    }
+    const stylesheet = new CSSStyleSheet();
+    stylesheet.replaceSync(`.xshell-startup-notice {
+        position:fixed; z-index:2147483647; inset:auto 1rem 1rem auto; max-width:calc(100% - 2rem);
+        padding:.5rem .75rem; border:1px solid; border-radius:.25rem; background:Canvas; color:CanvasText;
+    }`);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, stylesheet];
+    document.body.append(notice);
 }
 
 function parseXShellOverrideValue(content) {
@@ -118,9 +155,256 @@ function fillXShellOverrides(config) {
 }
 
 
+// repositories
+const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function parseModuleReference(reference) {
+    // Parse the reference shape shared by repository resolution and module selection.
+    const match = typeof reference === "string" && /^module:([^:]+):(.+)$/.exec(reference);
+    if (!match || !moduleIdPattern.test(match[1])) throw new Error(`Invalid module reference: ${reference}`);
+    return { id: match[1], version: match[2] };
+}
+
+
+function compareVersions(a, b) {
+    // Compare stable numeric parts without losing precision.
+    const x = a.split(".").map(BigInt), y = b.split(".").map(BigInt);
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
+    return 0;
+}
+
+function matches(version, requirement) {
+    // Apply the supported exact, latest, caret and tilde requirements.
+    if (!stableVersionPattern.test(version)) return false;
+    if (requirement === "latest") return true;
+    if (stableVersionPattern.test(requirement)) return version === requirement;
+    const operator = requirement[0], base = requirement.slice(1);
+    if (!["^", "~"].includes(operator) || !stableVersionPattern.test(base)) throw new Error(`Invalid version requirement: ${requirement}`);
+    const v = version.split(".").map(BigInt), b = base.split(".").map(BigInt);
+    if (compareVersions(version, base) < 0) return false;
+    if (operator === "~") return v[0] === b[0] && v[1] === b[1];
+    return b[0] > 0n ? v[0] === b[0] : b[1] > 0n ? v[0] === 0n && v[1] === b[1] : v[0] === 0n && v[1] === 0n && v[2] === b[2];
+}
+
+function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
+    // Resolve the host-configured catalog URL against the document base.
+    if (!repositoryUrl.endsWith("index.json")) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
+    return new URL(repositoryUrl, baseUrl).href;
+}
+
+async function loadRepositories(repositoryUrls, baseUrl) {
+    // Coalesce catalog and module index reads within this resolution.
+    const requests = new Map(), repositoriesByPosition = new Map();
+    function fetchIndex(url) {
+        if (!requests.has(url)) requests.set(url, (async () => {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+            return response.json();
+        })());
+        return requests.get(url);
+    }
+    const results = await Promise.allSettled(repositoryUrls.map(async repositoryUrl => {
+        const url = normalizeRepositoryUrl(repositoryUrl, baseUrl);
+        const repositoryIndex = await fetchIndex(url);
+        if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
+            throw new Error(`Invalid repository index: ${url}`);
+        }
+        return { url, repositoryIndex };
+    }));
+    results.forEach((result, position) => {
+        if (result.status === "fulfilled") repositoriesByPosition.set(position, result.value);
+        else console.warn(`Repository unavailable: ${repositoryUrls[position]}`, result.reason);
+    });
+    if (!repositoriesByPosition.size) throw new Error("No XShell repositories available.");
+
+    async function resolveVersion(reference) {
+        // Use the first repository with a compatible stable generation.
+        const { id: name, version: requirement } = parseModuleReference(reference);
+        for (const [repositoryPosition, repository] of repositoriesByPosition) {
+            const descriptors = repository.repositoryIndex.modules;
+            const descriptor = Object.hasOwn(descriptors, name) ? descriptors[name] : null;
+            if (!descriptor?.url) continue;
+            const moduleIndexUrl = new URL(descriptor.url, repository.url);
+            if (!["http:", "https:"].includes(moduleIndexUrl.protocol)) throw new Error(`Invalid module index URL: ${descriptor.url}`);
+            let moduleIndex;
+            try {
+                moduleIndex = await fetchIndex(moduleIndexUrl.href);
+            } catch (error) {
+                console.warn(`Module index unavailable: ${moduleIndexUrl}`, error);
+                continue;
+            }
+            if (moduleIndex?.module !== name) continue;
+            const version = Object.keys(moduleIndex.versions ?? {}).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+            if (!version) continue;
+
+            // Validate the selected manifest location without downloading the manifest.
+            const entry = moduleIndex.versions[version];
+            if (!entry || typeof entry.url !== "string") throw new Error(`Missing manifest URL: ${name}@${version}`);
+            const manifestUrl = new URL(entry.url, moduleIndexUrl);
+            if (!["http:", "https:"].includes(manifestUrl.protocol) || !manifestUrl.pathname.endsWith("/manifest.json") || manifestUrl.search || manifestUrl.hash) {
+                throw new Error(`Invalid manifest URL: ${entry.url}`);
+            }
+            return { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies ?? {},
+                manifestUrl: manifestUrl.href, baseUrl: new URL(".", manifestUrl).href };
+        }
+        throw new Error(`Cannot resolve module: ${reference}`);
+    }
+    return { repositoriesByPosition, resolveVersion };
+}
+
+// module selection
+function checkInstallableModuleId(id, rootId) {
+    // The host and the root dependency graph select the root and framework.
+    if (typeof id !== "string" || !moduleIdPattern.test(id)) throw new Error("Invalid module ID.");
+    if (id === rootId || id === "xshell") throw new Error(`Cannot select module '${id}' for installation.`);
+}
+
+function parseInstalledModule(reference, rootId) {
+    // Persist only exact references to modules the user can select.
+    const module = parseModuleReference(reference);
+    if (!stableVersionPattern.test(module.version)) throw new Error("Installation requires an exact stable module version.");
+    checkInstallableModuleId(module.id, rootId);
+    return module;
+}
+
+function validateSelection(references, rootId) {
+    // Accept only exact references with one entry per Module ID.
+    if (!Array.isArray(references)) throw new Error("Invalid installed module selection.");
+    const ids = new Set();
+    return references.map(reference => {
+        const { id } = parseInstalledModule(reference, rootId);
+        if (ids.has(id)) throw new Error(`Module '${id}' is already selected for installation.`);
+        ids.add(id);
+        return reference;
+    });
+}
+
+function moduleSelectionKey(basePath, rootId) {
+    // Encode both parts independently and normalize the host's mount path.
+    return `xshell:installed-modules:${encodeURIComponent(basePath.replace(/\/+$/, ""))}:${encodeURIComponent(rootId)}`;
+}
+
+function readModuleSelection(basePath, rootId) {
+    // Read through the global accessor, which can itself throw when storage is disabled.
+    const key = moduleSelectionKey(basePath, rootId);
+    const snapshot = { key, rootId, raw: null, modules: [] };
+    try {
+        snapshot.raw = globalThis.localStorage.getItem(key);
+    } catch (error) {
+        return { ...snapshot, unavailable: error };
+    }
+
+    // Ignore malformed stored data while retaining a valid committed selection when only pending data is invalid.
+    try {
+        const stored = JSON.parse(snapshot.raw);
+        if (!stored) return snapshot;
+        snapshot.modules = validateSelection(stored.modules, rootId);
+        if (stored.rolledBack === true) snapshot.rolledBack = true;
+        if (Object.hasOwn(stored, "pending")) snapshot.pending = validateSelection(stored.pending, rootId);
+    } catch {
+        // A later explicit change can replace the malformed record.
+    }
+    return snapshot;
+}
+
+function writeModuleSelection(snapshot, { modules = snapshot.modules, pending, rolledBack } = {}) {
+    // Reject stale writes from another document before changing the single stored record.
+    if (snapshot.unavailable) throw new Error("Installed module storage is unavailable.", { cause: snapshot.unavailable });
+    const value = { modules: validateSelection(modules, snapshot.rootId) };
+    if (pending !== undefined) value.pending = validateSelection(pending, snapshot.rootId);
+    if (rolledBack) value.rolledBack = true;
+    try {
+        const storage = globalThis.localStorage;
+        if (storage.getItem(snapshot.key) !== snapshot.raw) return false;
+        storage.setItem(snapshot.key, JSON.stringify(value));
+        return true;
+    } catch (error) {
+        throw new Error("Could not save the installed module selection.", { cause: error });
+    }
+}
+
+function safeModeUrl(href, enabled) {
+    // Preserve the application route, other parameters and the navigation fragment.
+    const url = new URL(href);
+    if (enabled) url.searchParams.set("xshell.safe", "true");
+    else url.searchParams.delete("xshell.safe");
+    return url.href;
+}
+
+function createModuleSelection({ app, modules }) {
+    // Supply the Modules Service with the host's storage and version selection operations.
+    const { id: rootId, basePath, baseUrl, safeMode, requiredModules, repositories } = app;
+    let repositoryLookup;
+
+    function readSelection() {
+        const snapshot = readModuleSelection(basePath, rootId);
+        if (snapshot.unavailable) throw new Error("Installed module storage is unavailable.", { cause: snapshot.unavailable });
+        return snapshot;
+    }
+
+    function stageSelection(snapshot, pending) {
+        if (!writeModuleSelection(snapshot, { pending })) throw new Error("The installed module selection changed. Try again.");
+    }
+
+    async function resolveInstallationVersion(reference) {
+        // Reuse index requests between the version preview and confirmation.
+        repositoryLookup ??= loadRepositories(repositories.map(repository => repository.url), baseUrl);
+        try {
+            const { resolveVersion } = await repositoryLookup;
+            return await resolveVersion(reference);
+        } catch (error) {
+            repositoryLookup = undefined;
+            throw error;
+        }
+    }
+
+    return Object.freeze({
+        async getInstalledModules() {
+            // Read pending selections so safe mode can inspect the next startup.
+            const snapshot = readSelection();
+            return Object.freeze(snapshot.pending ?? snapshot.modules);
+        },
+
+        async resolveInstallation(id) {
+            // Resolve just the requested module index before showing the installation confirmation.
+            if (safeMode) throw new Error("Exit safe mode to install a module.");
+            checkInstallableModuleId(id, rootId);
+            const { version } = await resolveInstallationVersion(`module:${id}:latest`);
+            return `module:${id}:${version}`;
+        },
+
+        async install(reference) {
+            // Check the exact generation against the configured repositories before staging it.
+            if (safeMode) throw new Error("Exit safe mode to install a module.");
+            const { id, version } = parseInstalledModule(reference, rootId);
+            if (requiredModules?.includes(id) && modules[id].version !== version) {
+                throw new Error(`Module '${id}' is required at version ${modules[id].version}.`);
+            }
+            await resolveInstallationVersion(reference);
+            const snapshot = readSelection();
+            if (snapshot.pending) throw new Error("A module change is awaiting initialization. Reload the application to apply it.");
+            stageSelection(snapshot, [...snapshot.modules, reference]);
+        },
+
+        async uninstall(id) {
+            // Remove an explicit entry and let the next bootstrap resolve the remaining dependencies.
+            const snapshot = readSelection();
+            if (snapshot.pending && !safeMode) throw new Error("A module change is awaiting initialization. Reload the application to apply it.");
+            const selected = snapshot.pending ?? snapshot.modules;
+            const pending = selected.filter(reference => parseInstalledModule(reference, rootId).id !== id);
+            if (pending.length === selected.length) throw new Error(`Module '${id}' is not explicitly selected for installation.`);
+            stageSelection(snapshot, pending);
+        }
+    });
+}
+
 // main
 async function main() {
-    
+    const appBasePath = (meta("xshell:app.basePath") ?? "").replace(/\/+$/, "");
+    const safeMode = new URL(location.href).searchParams.get("xshell.safe") === "true";
+    let selection;
+
     // action
     try {
 
@@ -132,125 +416,46 @@ async function main() {
         timings.record("spinner shown");
 
 
-        // Caches
-        const repositoriesByPosition = new Map();
-        const indexRequests = new Map();
-        const resolvedModules = new Map();
-        const moduleRequests = new Map();
+        // Read application-scoped selections before scheduling dependency discovery.
+        const rootReference = meta("xshell:app.module");
+        const { id: rootId } = parseModuleReference(rootReference);
+        const installedModules = safeMode ? [] : (selection = readModuleSelection(appBasePath, rootId)).pending ?? selection.modules;
 
-
-        // Repository indexes
-        function normalizeRepositoryUrl(repositoryUrl) {
-            const suffix = "index.json";
-            if (!repositoryUrl.endsWith(suffix)) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
-            return new URL(repositoryUrl.slice(0, -suffix.length) + "index.json", document.baseURI).href;
-        }
-        async function fetchIndex(url) {
-            if (!indexRequests.has(url)) indexRequests.set(url, (async () => {
-                const response = await fetch(url);
-                if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-                return response.json();
-            })());
-            return indexRequests.get(url);
-        }
-        async function loadRepositories() {
-            const results = await Promise.allSettled(configuredRepositoryUrls.map(async repositoryUrl => {
-                const url = normalizeRepositoryUrl(repositoryUrl);
-                const repositoryIndex = await fetchIndex(url);
-                if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
-                    throw new Error(`Invalid repository index: ${url}`);
-                }
-                return { url, repositoryIndex };
-            }));
-            results.forEach((result, position) => {
-                if (result.status === "fulfilled") repositoriesByPosition.set(position, result.value);
-                else console.warn(`Repository unavailable: ${configuredRepositoryUrls[position]}`, result.reason);
-            });
-            if (!repositoriesByPosition.size) throw new Error("No XShell repositories available.");
-        }
-
-
-        // Version selection
-        const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-        const parts = version => version.split(".").map(BigInt);
-        function compareVersions(a, b) {
-            const x = parts(a), y = parts(b);
-            for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
-            return 0;
-        }
-        function matches(version, requirement) {
-            if (!stableVersion.test(version)) return false;
-            if (requirement === "latest") return true;
-            if (stableVersion.test(requirement)) return version === requirement;
-            const operator = requirement[0], base = requirement.slice(1);
-            if (!["^", "~"].includes(operator) || !stableVersion.test(base)) throw new Error(`Invalid version requirement: ${requirement}`);
-            const v = parts(version), b = parts(base);
-            if (compareVersions(version, base) < 0) return false;
-            if (operator === "~") return v[0] === b[0] && v[1] === b[1];
-            return b[0] > 0n ? v[0] === b[0] : b[1] > 0n ? v[0] === 0n && v[1] === b[1] : v[0] === 0n && v[1] === 0n && v[2] === b[2];
-        }
-        function selectVersion(moduleIndex, requirement) {
-            return Object.keys(moduleIndex.versions ?? {}).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
-        }
-
-
-        // Recursive module discovery
+        // Resolve every entry point with the same repositories and discovery cache.
+        console.log("bootstrap: loading repository indexes ...");
+        const { repositoriesByPosition, resolveVersion } = await loadRepositories(configuredRepositoryUrls, document.baseURI);
+        timings.record("repositories loaded");
+        const resolvedModules = new Map(), moduleRequests = new Map();
         async function resolveModule(reference) {
-            const match = /^module:([a-z][a-z0-9]*(?:-[a-z0-9]+)*):(.+)$/.exec(reference ?? "");
-            if (!match) throw new Error(`Invalid module reference: ${reference}`);
-            const [, name, requirement] = match;
-            for (const [repositoryPosition, repository] of repositoriesByPosition) {
-                const descriptor = repository.repositoryIndex.modules[name];
-                if (!descriptor?.url) continue;
-                const moduleIndexUrl = new URL(descriptor.url, repository.url).href;
-                let moduleIndex;
-                try {
-                    moduleIndex = await fetchIndex(moduleIndexUrl);
-                } catch (error) {
-                    console.warn(`Module index unavailable: ${moduleIndexUrl}`, error);
-                    continue;
-                }
-                if (moduleIndex.module !== name) continue;
-                const version = selectVersion(moduleIndex, requirement);
-                if (!version) continue;
-
-                const key = `${name}@${version}`;
-                if (resolvedModules.has(key)) return resolvedModules.get(key);
-
-                const entry = moduleIndex.versions[version];
-                if (!entry || typeof entry.url !== "string") throw new Error(`Missing manifest URL: ${key}`);
-
-                const manifestUrl = new URL(entry.url, moduleIndexUrl);
-                if (!["http:", "https:"].includes(manifestUrl.protocol) || !manifestUrl.pathname.endsWith("/manifest.json") || manifestUrl.search || manifestUrl.hash) throw new Error(`Invalid manifest URL: ${entry.url}`);
-
-                const module = { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies ?? {},
-                    manifestUrl: manifestUrl.href, baseUrl: new URL(".", manifestUrl).href };
+            const module = await resolveVersion(reference);
+            const key = `${module.name}@${module.version}`;
+            if (!resolvedModules.has(key)) {
                 resolvedModules.set(key, module);
-
-                for (const dependency of Object.values(module.dependencies)) schedule(dependency);
-                return module;
+                for (const [id, dependency] of Object.entries(module.dependencies)) {
+                    if (parseModuleReference(dependency).id !== id) throw new Error(`Invalid dependency '${id}' of module '${module.name}'.`);
+                    schedule(dependency);
+                }
             }
-            throw new Error(`Cannot resolve module: ${reference}`);
+            return resolvedModules.get(key);
         }
         function schedule(reference) {
-            if (moduleRequests.has(reference)) return moduleRequests.get(reference);
-            const task = resolveModule(reference);
-            moduleRequests.set(reference, task);
-            return task;
+            if (!moduleRequests.has(reference)) {
+                const task = resolveModule(reference);
+                // Observe early rejections until the discovery loop collects the request.
+                task.catch(() => {});
+                moduleRequests.set(reference, task);
+            }
+            return moduleRequests.get(reference);
         }
-
-
-        // Load repositories and resolve modules
-        console.log("bootstrap: loading repository indexes ...");
-        await loadRepositories();
-        timings.record("repositories loaded");
-        const app = await schedule(meta("xshell:app.module"));
+        const app = await schedule(rootReference);
+        const installedEntries = installedModules.map(schedule);
         const completed = new Set();
         while (completed.size < moduleRequests.size) {
             const batch = [...moduleRequests].filter(([reference]) => !completed.has(reference));
             await Promise.all(batch.map(([, task]) => task));
             batch.forEach(([reference]) => completed.add(reference));
         }
+        const installed = await Promise.all(installedEntries);
         timings.record("modules versions loaded");
 
 
@@ -294,7 +499,6 @@ async function main() {
         timings.record("modules manifests downloaded");
 
         // Normalize manifest URLs before merging
-        const appBasePath = (meta("xshell:app.basePath") ?? "").replace(/\/+$/, "");
         const appBaseUrl = new URL(`${appBasePath}/`, document.location.origin).href;
         const assetsBasePath = "/_assets";
         const environment = meta("xshell:app.environment");
@@ -363,25 +567,48 @@ async function main() {
 
 
         // Merge resolved manifests into one effective configuration
-        function mergeManifests() {
+        let requiredModules;
+        function mergeManifests(installed = []) {
             const selected = new Map([...resolvedModules.values()].map(module => [module.name, module]));
             const framework = selected.get("xshell");
             if (!framework) throw new Error("XShell framework module not resolved.");
             const order = [framework], visited = new Set(["xshell"]), visiting = [];
-            const visit = module => {
+            let rootRequiresFramework = false;
+            const visit = (module, fromInstallation = false) => {
+                if (fromInstallation && module.name === app.name) {
+                    throw new Error(`User-installed modules cannot depend on the application root '${app.name}'.`);
+                }
+                if (!fromInstallation && module === framework) rootRequiresFramework = true;
                 if (visited.has(module.name)) return;
                 if (visiting.includes(module.name)) throw new Error(`Circular module dependency: ${[...visiting, module.name].join(" -> ")}`);
                 visiting.push(module.name);
                 for (const name of Object.keys(module.dependencies ?? {})) {
                     const dependency = selected.get(name);
                     if (!dependency) throw new Error(`Unresolved dependency '${name}' of module '${module.name}'.`);
-                    visit(dependency);
+                    visit(dependency, fromInstallation);
                 }
                 visiting.pop();
                 visited.add(module.name);
                 order.push(module);
             };
+            // Traverse the root first to capture its closure, then defer its contribution until the end.
             visit(app);
+            order.pop();
+            requiredModules = order.slice(1).map(module => module.name);
+            if (installed.length && !rootRequiresFramework) throw new Error("The application root must select the XShell framework through its dependencies.");
+            for (const module of installed) visit(module, true);
+            order.push(app);
+
+            // Protect the host-selected identities from additional manifest contributions.
+            const required = new Set(requiredModules);
+            for (const module of order.slice(1, -1)) {
+                if (required.has(module.name)) continue;
+                if (Object.hasOwn(module.manifest.modules ?? {}, app.name) ||
+                    Object.hasOwn(module.manifest.modules ?? {}, "xshell") ||
+                    ["version", "hash", "builtAt", "files"].some(key => Object.hasOwn(module.manifest.xshell ?? {}, key))) {
+                    throw new Error(`Module '${module.name}' cannot contribute the application root or XShell generation metadata.`);
+                }
+            }
             const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
             const mergeArray = (target, source) => {
                 // Index existing contributions at their first occurrence.
@@ -447,7 +674,7 @@ async function main() {
             return config;
         }
         console.log("bootstrap: merging module manifests ...");
-        let config = mergeManifests();
+        let config = mergeManifests(installed);
         const effectiveRoot = config.modules[app.name];
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
@@ -455,7 +682,7 @@ async function main() {
         // Use the advertised ID when present and fall back to the normalized index URL.
         const tagPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
         const repositories = configuredRepositoryUrls.map((repositoryUrl, position) => {
-            const url = normalizeRepositoryUrl(repositoryUrl);
+            const url = normalizeRepositoryUrl(repositoryUrl, document.baseURI);
             const repositoryIndex = repositoriesByPosition.get(position)?.repositoryIndex;
             const id = typeof repositoryIndex?.id === "string" && repositoryIndex.id.trim() ? repositoryIndex.id : url;
             const repository = { id, url };
@@ -479,6 +706,9 @@ async function main() {
             baseUrl: appBaseUrl,
             params: effectiveRoot.params,
             repositories,
+            installedModules,
+            requiredModules,
+            safeMode,
             environment: environment
         };
         timings.record("app config filled");
@@ -887,11 +1117,18 @@ async function main() {
             // wait for ready
             console.log("bootstrap: service worker: waiting for ready ...");
             await navigator.serviceWorker.ready;
+            const workerReloadKey = "xshellServiceWorkerReload";
             if (!navigator.serviceWorker.controller) {
-                // Let the new document start after the worker takes control.
+                // Allow one intermediate reload per mount while waiting for the worker to take control.
+                if (history.state?.[workerReloadKey] === appBasePath) throw new Error("The Service Worker did not control the application after reload.");
+                history.replaceState({ ...history.state, [workerReloadKey]: appBasePath }, "");
                 console.log("bootstrap: page is not controlled ... forcing reload");
                 location.reload();
                 return false;
+            }
+            if (history.state?.[workerReloadKey] === appBasePath) {
+                const { [workerReloadKey]: ignored, ...state } = history.state;
+                history.replaceState(state, "");
             }
             // register mappings with the service worker
             console.log("bootstrap: service worker: registering mappings ...");
@@ -942,14 +1179,34 @@ async function main() {
         const XShell = xshellModule.default;
         const xshell = new XShell();
         console.log("bootstrap: xshell: init", config);
-        await xshell.init(deepFreeze(config), timings);
+        await xshell.init(deepFreeze(config), timings, { moduleSelection: createModuleSelection(config) });
         timings.record("xshell initialized");
 
+        // Commit only after initialization, leaving a newer selection from another document alone.
+        if (selection?.pending || selection?.rolledBack) {
+            try {
+                writeModuleSelection(selection, { modules: installedModules });
+            } catch (error) {
+                console.warn("Could not finalize the installed module selection.", error);
+            }
+        }
+        if (safeMode || selection?.rolledBack) showStartupNotice(safeMode, selection?.rolledBack);
+
     } catch (error) {
-        // error
+        // Drop a failed candidate before reloading. A failed restored selection goes straight to the error page.
         timings.record("Failed phase");
         console.error("bootstrap: error", error);
-        showBootstrapError(error);
+        if (selection?.pending) {
+            try {
+                if (writeModuleSelection(selection, { rolledBack: true })) {
+                    location.reload();
+                    return;
+                }
+            } catch (storageError) {
+                error = new Error(`${error.message}\nThe previous module selection could not be restored. ${storageError.message}`, { cause: error });
+            }
+        }
+        showBootstrapError(error, safeMode, selection?.rolledBack);
     } finally {
         // hide spinner in finally block to ensure it is hidden even if an error occurs
         hideSpinner();

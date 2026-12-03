@@ -99,3 +99,62 @@ test("Modules Preferences cancels discovery when the Page is unloaded", async t 
     await completed;
     assert.deepEqual(state.availableModules, []);
 });
+
+test("Modules Preferences confirms installation once, stages the selected version and reloads", async t => {
+    const loaded = Promise.withResolvers();
+    const previousLocation = globalThis.location;
+    globalThis.location = { reload: t.mock.fn() };
+    t.after(() => { globalThis.location = previousLocation; });
+    const state = structuredClone(ModulesPage.state);
+    const exact = "module:addon:1.0.0";
+    const modules = { resolveInstallation: t.mock.fn(() => loaded.promise), install: t.mock.fn() };
+    const confirm = t.mock.fn(async () => "yes");
+    const controller = ModulesPage.controller({ state, config: {}, modules, dialog: { confirm } });
+    const event = { currentTarget: { dataset: { id: "addon" } } };
+    const installing = controller.install({ event });
+    await controller.install({ event });
+    assert.equal(state.busy, true);
+    assert.equal(modules.resolveInstallation.mock.callCount(), 1);
+    loaded.resolve(exact);
+    await installing;
+    assert.match(confirm.mock.calls[0].arguments[0].message, /addon 1\.0\.0.*execute.*reload/i);
+    assert.deepEqual(modules.install.mock.calls[0].arguments, [exact]);
+    assert.equal(globalThis.location.reload.mock.callCount(), 1);
+});
+
+test("Modules Preferences uses registry rows during normal startup", () => {
+    const state = structuredClone(ModulesPage.state);
+    const config = { app: { id: "app" }, xshell: {} };
+    const modules = { registry: [{ id: "app" }, { id: "addon", version: "1.0.0" }] };
+    const controller = ModulesPage.controller({ state, config, modules });
+    controller.showInstalledModules(["module:addon:1.0.0", "module:missing:1.0.0"]);
+    assert.deepEqual(state.modules.map(({ id, uninstallable }) => [id, uninstallable]), [
+        ["addon", true], ["app", false], ["xshell", false]
+    ]);
+});
+
+test("Modules Preferences distinguishes root dependencies, explicit selections and inactive safe mode selections", async t => {
+    const state = structuredClone(ModulesPage.state), references = ["module:required:1.0.0", "module:missing:1.0.0"];
+    const config = { app: { id: "app", requiredModules: ["required", "indirect"], safeMode: true }, xshell: {} };
+    const registry = ["app", "required", "indirect"].map(id => ({ id, version: "1.0.0" }));
+    const modules = {
+        registry, getInstalledModules: async () => references,
+        uninstall: t.mock.fn(async () => references.pop())
+    };
+    const confirm = t.mock.fn(async () => "yes");
+    const controller = ModulesPage.controller({ state, config, modules, dialog: { confirm } });
+    controller.load();
+    await controller.refreshSafeModeSelections();
+    assert.deepEqual(state.modules.map(({ id, source, uninstallable }) => [id, source, uninstallable]), [
+        ["app", "Application root", false], ["indirect", "Required by application", false], ["missing", "Saved · Inactive", true],
+        ["required", "Required by application", false], ["xshell", "XShell framework", false]
+    ]);
+    await controller.changeSelection("indirect", false);
+    await controller.changeSelection("required", false);
+    assert.equal(confirm.mock.callCount(), 0);
+    assert.equal(modules.uninstall.mock.callCount(), 0);
+    await controller.changeSelection("missing", false);
+    assert.match(confirm.mock.calls[0].arguments[0].message, /exit safe mode/i);
+    assert.match(state.operationMessage, /Removal saved/);
+    assert.equal(state.modules.some(module => module.id === "missing"), false);
+});

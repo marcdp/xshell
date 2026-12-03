@@ -301,6 +301,23 @@ constructing the service. These concepts remain distinct:
 
 See [Modules](30-modules.md), [Module Specification](../50-specifications/module.md), and [Loaders](90-loaders.md).
 
+## Module selections
+
+The Modules Service exposes these asynchronous methods alongside its runtime registry and lookup methods.
+
+| Method | Result |
+| --- | --- |
+| `getInstalledModules()` | Frozen exact references from browser storage. Returns the pending selection when present. |
+| `resolveInstallation(id)` | An exact reference for the highest stable version in the first configured repository that supplies one. Reads indexes only. |
+| `install(reference)` | Validates an exact reference against the configured repositories and stages its addition. |
+| `uninstall(id)` | Stages removal of an explicit reference by module ID. Safe mode can edit an existing pending selection. |
+
+The two changes stage browser storage for the next normal startup. The caller reloads to apply a normal change or exits safe mode after making
+recovery edits. The effective configuration, runtime Module registry, service registrations and active Service Worker mappings are unaffected
+by staging. Repository, validation and storage failures reject the relevant method's Promise.
+
+See the [Modules contract](../50-specifications/module.md#user-installation) and [bootstrap lifecycle](10-bootstrap.md#user-selection-and-recovery).
+
 ## Contract discovery and identity
 
 `/contracts/*.json` resources (including nested paths) enter the XShell framework or module inventory. Bootstrap converts their relative path

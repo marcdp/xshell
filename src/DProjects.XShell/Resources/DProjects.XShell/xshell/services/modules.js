@@ -7,13 +7,13 @@ function throwCleanupErrors(errors, message) {
 // class
 export default class Modules {
 
-    // options
+    // options schema
     static optionsSchema = {
         type: "object",
         additionalProperties: false
     };
 
-    // vars
+    // fields
     #bus = null;
     #config = null;
     #loader = null;
@@ -24,10 +24,11 @@ export default class Modules {
     #services = null;
     #controllerScopes = null;
     #logger;
+    #moduleSelection;
     
     
     // ctor
-    constructor({ bus, config, loader, resolver, services, document, logger }, options = {}) {
+    constructor({ bus, config, loader, resolver, services, document, logger, scopeContext }, options = {}) {
         // initialize injected dependencies
         this.#bus = bus;
         this.#config = config;
@@ -36,6 +37,7 @@ export default class Modules {
         this.#document = document;
         this.#services = services;
         this.#logger = logger;
+        this.#moduleSelection = scopeContext?.moduleSelection;
         this.#modules = [];
         this.#controllerScopes = new Map();
         this.#shadowStyleSheets = Object.freeze([]);
@@ -74,7 +76,7 @@ export default class Modules {
         return this.#shadowStyleSheets;
     }
 
-    // method
+    // methods
     async init() {
         // Measure the full initialization through startup and stylesheet adoption.
         const startedAt = performance.now();
@@ -206,7 +208,6 @@ export default class Modules {
         this.#logger.info("Modules: initialization completed", {count: this.#modules.length, duration: performance.now() - startedAt});
     }
 
-    // start/stop
     async start() {
         // Roll back only modules reached by the existing startup sequence.
         const started = [];
@@ -273,7 +274,26 @@ export default class Modules {
     }
 
 
-    // methods
+    async getInstalledModules() {
+        // Read the explicit browser selection through the host startup context.
+        return this.#getModuleSelection().getInstalledModules();
+    }
+
+    async resolveInstallation(id) {
+        // Use the host's repository precedence and version rules.
+        return this.#getModuleSelection().resolveInstallation(id);
+    }
+
+    async install(reference) {
+        // Stage an addition for the next bootstrap.
+        return this.#getModuleSelection().install(reference);
+    }
+
+    async uninstall(id) {
+        // Stage removal of an explicit entry for the next bootstrap.
+        return this.#getModuleSelection().uninstall(id);
+    }
+
     resolveModuleId(src) {
         //get module name by src
         if (!src) return null;
@@ -293,6 +313,14 @@ export default class Modules {
         }
         return null;
     }
+
+    // methods private
+    #getModuleSelection() {
+        // Report missing host support for callers that construct a standalone runtime.
+        if (!this.#moduleSelection) throw new Error("The host did not provide module selection.");
+        return this.#moduleSelection;
+    }
+
     async #disposeControllerScopes() {
         // detach ownership first so repeated cleanup cannot dispose the same Module scope twice
         for (const module of [...this.#modules].reverse()) {

@@ -5,10 +5,85 @@ import test from "node:test";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Modules from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/modules.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
+import { createModuleSelection, moduleSelectionKey } from "./helpers/manifest-composition.mjs";
 
 const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
+const baseUrl = "https://example.test/app/";
 
-function createServices(options) {
+function useSelection(t, value) {
+    // Expose the browser storage contract without a real application host.
+    const key = moduleSelectionKey("/app", "orders");
+    const entries = new Map(value ? [[key, JSON.stringify(value)]] : []);
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+        getItem(name) { return entries.get(name) ?? null; },
+        setItem(name, json) { entries.set(name, json); }
+    } });
+    t.after(() => {
+        if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
+        else delete globalThis.localStorage;
+    });
+    return () => JSON.parse(entries.get(key));
+}
+
+test("Modules prepares and persists the highest stable version in configured precedence without changing runtime", async t => {
+    const saved = useSelection(t);
+    const first = "https://first.test/index.json", second = "https://second.test/index.json";
+    const nodes = {
+        [first]: { modules: { addon: { url: "addon/index.json" }, fallback: { url: "fallback/index.json" } } },
+        [second]: { modules: { addon: { url: "addon/index.json" }, fallback: { url: "fallback/index.json" } } },
+        "https://first.test/addon/index.json": { module: "addon", versions: Object.fromEntries(
+            ["1.9.0", "1.10.0", "2.0.0-rc.1"].map(version => [version, { url: version + "/manifest.json" }])
+        ) },
+        "https://second.test/addon/index.json": { module: "addon", versions: { "3.0.0": { url: "3.0.0/manifest.json" } } },
+        "https://first.test/fallback/index.json": { module: "fallback", versions: { "1.0.0-rc.1": { url: "preview/manifest.json" } } },
+        "https://second.test/fallback/index.json": { module: "fallback", versions: { "1.0.0": { url: "1.0.0/manifest.json" } } }
+    };
+    const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(nodes[url]), { status: Object.hasOwn(nodes, url) ? 200 : 404 }));
+    const config = Object.freeze({ app: { id: "orders", basePath: "/app", baseUrl, repositories: [{ url: first }, { url: second }] },
+        modules: Object.freeze({ orders: { version: "1.0.0" } }) });
+    const { services } = createServices(undefined, { moduleSelection: createModuleSelection(config) });
+    await services.init();
+    const modules = services.resolve("modules");
+    assert.deepEqual(await modules.getInstalledModules(), []);
+    assert.equal(await modules.resolveInstallation("addon"), "module:addon:1.10.0");
+    assert.equal(await modules.resolveInstallation("fallback"), "module:fallback:1.0.0");
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+        first, second, "https://first.test/addon/index.json", "https://first.test/fallback/index.json", "https://second.test/fallback/index.json"
+    ]);
+
+    await assert.rejects(modules.install("module:addon:latest"), /exact stable module version/);
+    await assert.rejects(modules.install("module:xshell:1.0.0"), /Cannot select/);
+    await assert.rejects(modules.install("module:orders:1.0.0"), /Cannot select/);
+    await assert.rejects(modules.install("https://external.test/manifest.json"), /Invalid module reference/);
+    const attempts = await Promise.allSettled([modules.install("module:addon:1.10.0"), modules.install("module:addon:1.10.0")]);
+    assert.deepEqual(attempts.map(result => result.status), ["fulfilled", "rejected"]);
+    assert.match(attempts[1].reason.message, /awaiting initialization|selection changed/);
+    assert.deepEqual(saved(), { modules: [], pending: ["module:addon:1.10.0"] });
+    assert.equal(fetch.mock.callCount(), 5);
+    assert.equal(modules.getModuleById("addon"), null);
+    assert.deepEqual(Object.keys(config.modules), ["orders"]);
+});
+
+test("Modules removes only explicit references and permits removing pending selections in safe mode", async t => {
+    const first = "module:addon:1.0.0", second = "module:other:1.0.0";
+    const saved = useSelection(t, { modules: [first, second] });
+    const config = { app: { id: "orders", basePath: "/app", baseUrl, requiredModules: ["addon", "required"] } };
+    const modules = new Modules({ config, scopeContext: { moduleSelection: createModuleSelection(config) } });
+    assert.ok(Object.isFrozen(await modules.getInstalledModules()));
+    await assert.rejects(modules.uninstall("required"), /not explicitly selected/);
+    await modules.uninstall("addon");
+    assert.deepEqual(saved(), { modules: [first, second], pending: [second] });
+    await assert.rejects(modules.uninstall("other"), /awaiting initialization/);
+    const recoveryConfig = { app: { ...config.app, safeMode: true } };
+    const recovery = new Modules({ config: recoveryConfig, scopeContext: { moduleSelection: createModuleSelection(recoveryConfig) } });
+    assert.deepEqual(await recovery.getInstalledModules(), [second]);
+    await assert.rejects(recovery.resolveInstallation("other"), /Exit safe mode/);
+    await recovery.uninstall("other");
+    assert.deepEqual(saved(), { modules: [first, second], pending: [] });
+});
+
+function createServices(options, context) {
     // Create the declarative registration with effective module definitions kept at the configuration root.
     const bus = { emit() {} };
     const resolver = { resolve() { return { definition: { moduleId: "xshell" } }; } };
@@ -25,7 +100,7 @@ function createServices(options) {
         id: "modules",
         contract: { properties: { registry: { type: "array" } }, methods: { resolveModuleId: {}, getModuleById: {} } }
     };
-    const services = new Services({ config, loader, contracts: { getContractItemById() { return contractItem; } }, resolver, bus });
+    const services = new Services({ config, loader, contracts: { getContractItemById() { return contractItem; } }, resolver, bus, context });
 
     // Register the constructor dependencies supplied by the normal service injection proxy.
     services.register("logger", new Logger({}));

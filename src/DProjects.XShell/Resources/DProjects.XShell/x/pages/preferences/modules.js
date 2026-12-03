@@ -1,6 +1,6 @@
 export default {
     contract: {
-        description: "View configured repositories, the XShell framework, installed modules and available modules.",
+        description: "View repositories and manage installed modules.",
         events: {},
         properties: {},
         methods: {}
@@ -8,11 +8,19 @@ export default {
 
     meta: {
         title: "Modules",
-        description: "View configured repositories, the XShell framework, installed modules and available modules.",
+        description: "View repositories and manage installed modules.",
         icon: "x-module"
     },
 
+    style:`
+        .message {
+            color: var(--x-color-text-gray);
+        }
+    `,
     template: `
+        <p x-if="state.safeMode" role="status">Safe mode loads only the application and its required modules. You can remove saved selections here.</p>
+        <p x-if="state.operationMessage" role="status" x-text="state.operationMessage"></p>
+        <p x-if="state.operationError" role="alert" x-text="state.operationError"></p>
         <x-datafields>
             <x-datafield label="Repositories" class="no-padding">
                 <x-listview view="details">
@@ -24,7 +32,7 @@ export default {
                     <x-listview-body>
                         <x-listview-item
                             x-for="repository in state.repositories"
-                            x-attr:key="repository.id"
+                            x-attr:key="repository.position"
                             x-attr:label="repository.id"
                         >
                             <span>
@@ -46,41 +54,53 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Module" width="12em"></x-listview-column>
                         <x-listview-column label="Version" width="4em"></x-listview-column>
-                        <x-listview-column label="Label"></x-listview-column>
                         <x-listview-column label="Repository"></x-listview-column>
-                        <x-listview-column label="" width="2em"></x-listview-column>
+                        <x-listview-column label="Source" width="13em"></x-listview-column>
+                        <x-listview-column label="" width="5em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item
                             x-for="module in state.modules"
                             x-attr:key="module.id"
                             x-attr:label="module.id"
-                            x-attr:icon="module.icon">
+                            x-attr:tooltip="module.label"
+                            x-attr:icon="module.icon"
+                            >
+                            <span slot="right">X</span>
                             <span x-text="module.version"></span>
-                            <span x-text="module.label"></span>
                             <span x-text="module.repository"></span>
-                            <x-anchor class="plain" x-attr:href="module.configUrl" target="_blank" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
+                            <span><x-chip x-attr:label="module.source"></x-chip></span>
+                            <span style="text-align:right; gap:1em;">
+                                <x-button class="round light small" x-if="module.uninstallable" tooltip="Uninstall module" icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
+                                <x-anchor class="plain" x-if="module.configUrl" x-attr:href="module.configUrl" target="_blank" tooltip="Open module manifest in a new tab">
+                                    <x-icon icon="x-open-in-new"></x-icon>
+                                </x-anchor>
+                            </span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
             </x-datafield>
 
-            <x-datafield label="Available modules" class="no-padding" x-attr:message="state.availableModulesMessage">
+            <x-datafield label="Available modules" x-attr:class="(state.availableModules.length ? 'no-padding' : '')">
                 <x-listview x-if="state.availableModules.length > 0" view="details">
                     <x-listview-head>
                         <x-listview-column label="Module" width="12em"></x-listview-column>
                         <x-listview-column label="Repository"></x-listview-column>
-                        <x-listview-column label="Link" width="3em"></x-listview-column>
+                        <x-listview-column label="" width="10em" style="text-align:right"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.availableModules" x-attr:key="module.id" x-attr:label="module.id" icon="x-module">
                             <span x-text="module.repository"></span>
-                            <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open module index in a new tab" style="text-align:right">
-                                <x-icon icon="x-open-in-new"></x-icon>
-                            </x-anchor>
+                            <span style="text-align:right; gap:1em;">
+                                <x-button class="menuitem" label="install" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="install" x-if="!state.safeMode" icon="x-install" tooltip="Install module"></x-button>
+                                <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open module index in a new tab" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
+                            </span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
+                <span class="message">
+                    {{ state.availableModulesMessage }}
+                </span>
             </x-datafield>
         </x-datafields>
     `,
@@ -89,10 +109,14 @@ export default {
         repositories: [],
         modules: [],
         availableModules: [],
+        safeMode: false,
+        busy: false,
+        operationError: "",
+        operationMessage: "",
         availableModulesMessage: "Loading available modules…"
     },
 
-    controller({ state, config, modules }) {
+    controller({ state, config, modules, dialog }) {
         const discovery = new AbortController();
 
         return {
@@ -103,22 +127,100 @@ export default {
                     id, position, url, label: label || url, description: description ?? "", tags: tags ?? []
                 }));
 
-                // Include the framework alongside installed application modules.
-                const framework = { ...config.xshell, id: "xshell", label: config.xshell.label || "XShell" };
-
-                // Project installed metadata with the repository selected by bootstrap.
-                const installed = modules.registry;
-                state.modules = [framework, ...installed].map(module => ({
-                    id: module.id,
-                    version: module.version,
-                    label: module.label,
-                    repository: (module.id === "xshell" ? framework : config.modules?.[module.id])?.repositoryId ?? "",
-                    icon: module.icon || "x-module",
-                    configUrl: module.configUrl
-                })).sort((a, b) => a.id.localeCompare(b.id));
+                // Show the active composition immediately and read saved selections separately in safe mode.
+                state.safeMode = config.app.safeMode === true;
+                this.showInstalledModules(config.app.installedModules ?? []);
+                if (state.safeMode) void this.refreshSafeModeSelections();
 
                 // Render the configured and installed lists while repository discovery runs.
-                void this.discoverAvailableModules(repositories, new Set(["xshell", ...installed.map(module => module.id)]));
+                void this.discoverAvailableModules(repositories, new Set(state.modules.map(module => module.id)));
+            },
+
+            showInstalledModules(references) {
+                // Combine explicit selections with runtime records and the generated root dependency closure.
+                const selected = new Map(references.map(reference => reference.split(":").slice(1)));
+                const required = new Set(config.app.requiredModules);
+                const framework = { ...config.xshell, id: "xshell", label: config.xshell.label || "XShell" };
+                const records = new Map([framework, ...modules.registry].map(module => [module.id, module]));
+                if (state.safeMode) {
+                    // Include inactive selections so the user can remove them during recovery.
+                    for (const [id, version] of selected) {
+                        if (!records.has(id)) records.set(id, { id, version, label: id });
+                    }
+                }
+                state.modules = [...records.values()].map(({ id, version, label, icon, configUrl }) => {
+                    const explicit = selected.has(id);
+                    const requiredByApplication = required.has(id);
+                    let source = "Dependency of user modules";
+                    if (id === "xshell") source = "XShell framework";
+                    else if (id === config.app.id) source = "Application root";
+                    else if (requiredByApplication) source = "Required by application";
+                    else if (explicit) source = state.safeMode ? "Saved · Inactive" : "User installed";
+                    const uninstallable = explicit && !requiredByApplication;
+                    return { id, version, label, source, uninstallable, icon: icon || "x-module", configUrl,
+                        repository: (id === "xshell" ? framework : config.modules?.[id])?.repositoryId ?? "" };
+                }).sort((a, b) => a.id.localeCompare(b.id));
+            },
+
+            async refreshSafeModeSelections() {
+                // Safe mode configuration excludes saved modules, including those no longer in any repository.
+                try {
+                    const references = await modules.getInstalledModules();
+                    if (!discovery.signal.aborted) this.showInstalledModules(references);
+                } catch (error) {
+                    if (!discovery.signal.aborted) state.operationError = error.message;
+                }
+            },
+
+            async install({ event }) {
+                await this.changeSelection(event.currentTarget.dataset.id, true);
+            },
+
+            async uninstall({ event }) {
+                await this.changeSelection(event.currentTarget.dataset.id, false);
+            },
+
+            async changeSelection(id, installing) {
+                // Serialize lookups, confirmations and persistence for this Page.
+                if (state.busy || discovery.signal.aborted || (installing && state.safeMode)) return;
+                const row = state.modules.find(module => module.id === id);
+                if (!installing && !row?.uninstallable) return;
+                state.busy = true;
+                state.operationError = "";
+                state.operationMessage = installing ? `Looking up ${id}…` : "";
+                let reloading = false;
+                try {
+                    let reference, title, message;
+                    if (installing) {
+                        reference = await modules.resolveInstallation(id);
+                        const version = reference.split(":")[2];
+                        title = "Install module";
+                        message = `Install ${id} ${version}? Modules execute within this application. The application will reload to apply the change.`;
+                    } else {
+                        title = "Uninstall module";
+                        message = `Remove ${id} ${row.version} from your saved selection?`;
+                    }
+                    if (!installing) message += state.safeMode ? " The change will be applied when you exit safe mode." : " The application will reload to apply the change.";
+                    state.operationMessage = "";
+                    if (discovery.signal.aborted || await dialog.confirm({ title, message, variant: "yesno" }) !== "yes" || discovery.signal.aborted) return;
+
+                    // Staging affects the next bootstrap only.
+                    if (installing) await modules.install(reference);
+                    else await modules.uninstall(id);
+                    if (state.safeMode) {
+                        await this.refreshSafeModeSelections();
+                        state.operationMessage = "Removal saved. Exit safe mode to apply the change.";
+                    } else {
+                        state.operationMessage = "Reloading to apply the module change…";
+                        location.reload();
+                        reloading = true;
+                    }
+                } catch (error) {
+                    state.operationMessage = "";
+                    state.operationError = error.message;
+                } finally {
+                    if (!reloading) state.busy = false;
+                }
             },
 
             async discoverAvailableModules(repositories, seen) {
@@ -142,10 +244,10 @@ export default {
                 // Report incomplete results separately from an empty catalog.
                 state.availableModules = available.sort((a, b) => a.id.localeCompare(b.id));
                 const messages = [];
-                if (failed > 0 && failed === results.length) messages.push("No repository indexes could be loaded.");
+                if (failed > 0 && failed === results.length) messages.push("No repository indexes could be loaded");
                 else {
-                    if (!available.length) messages.push("No available modules found.");
-                    if (failed) messages.push("Some repository indexes could not be loaded.");
+                    if (!available.length) messages.push("No available modules found");
+                    if (failed) messages.push("Some repository indexes could not be loaded");
                 }
                 state.availableModulesMessage = messages.join(" ");
             },

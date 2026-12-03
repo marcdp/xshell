@@ -16,8 +16,8 @@ The sections have different responsibilities:
 - `config.modules` contains the selected, merged, and normalized module definitions; and
 - `config.xshell` contains the selected framework configuration and XShell subsystems.
 
-The selected root module is the entry point of dependency resolution. The application is the composition of that root, its dependencies, the
-framework, and host values. `config.app` is only the application's effective metadata view; it is not the whole configuration.
+The selected root module and browser-local user selections are entry points of dependency resolution. The application includes the root, the
+user-selected modules, their dependencies, the framework, and host values. `config.app` contains the application's effective metadata.
 
 ## Authored manifests and indexes
 
@@ -100,6 +100,7 @@ Bootstrap generates, rather than authors, `config.app`:
 
 Identity and descriptive fields come from the effective root module. `basePath`, `baseUrl`, `params`, and `environment` come from host inputs.
 Bootstrap combines the host's ordered repository URLs with available metadata in [`repositories`](../50-specifications/application.md#effective-configapp).
+It also emits the exact explicit references used for this startup, the root's transitive dependency IDs, and whether safe mode is active.
 It retains entries for unavailable repositories. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
@@ -188,12 +189,14 @@ The merge order is:
 
 ```text
 selected XShell framework
-    -> dependency modules
-    -> modules that depend on them
+    -> dependencies of the selected root module
+    -> user-selected modules and their dependencies
     -> selected root module
+    -> host configuration overrides
 ```
 
-Dependency traversal is deterministic and rejects cycles. The root contributes last. After merging, bootstrap restores the selected framework's
+Dependency traversal follows declaration and saved selection order, deduplicates shared dependencies, and rejects cycles. The root contributes
+the last manifest. After merging, bootstrap restores the selected framework's
 `xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected framework manifest supplies
 these fields during manifest composition. Its display text and tags retain their authored values during URL normalization.
 

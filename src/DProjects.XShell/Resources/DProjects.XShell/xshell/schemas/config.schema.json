@@ -30,6 +30,17 @@
         "basePath": {"type": "string", "description": "Application-root-relative Path prefix under which the application is hosted; no trailing slash is required."},
         "baseUrl": {"type": "string", "description": "Fully qualified absolute application base-directory URL; ends with / for normal URL resolution."},
         "params": {"type": "object", "additionalProperties": true, "description": "Application-specific parameters."},
+        "installedModules": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"},
+          "description": "Exact explicit module references used to compose this application, empty in safe mode."
+        },
+        "requiredModules": {
+          "type": "array", "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+          "description": "Transitive module IDs required by the root, excluding the framework and root."
+        },
+        "safeMode": {"type": "boolean", "description": "Starts with only the root and its dependencies when true."},
         "repositories": {
           "type": "array",
           "description": "Repositories in configured precedence order, with normalized index URLs and metadata when available.",

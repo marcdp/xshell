@@ -334,7 +334,7 @@ test("reserved app metadata is not applied as a config.xshell override", () => {
 
 test("bootstrap applies overrides before XShell initialization and configuration validation", () => {
     const applyIndex = bootstrapSource.indexOf("config = fillXShellOverrides(config)");
-    const initIndex = bootstrapSource.indexOf("await xshell.init(deepFreeze(config), timings)");
+    const initIndex = bootstrapSource.indexOf("await xshell.init(deepFreeze(config), timings,");
 
     assert.notEqual(applyIndex, -1);
     assert.notEqual(initIndex, -1);

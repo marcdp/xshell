@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
 import {setImmediate as waitTurn} from "node:timers/promises";
-import vm from "node:vm";
 import LoggerContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/logger.json" with {type: "json"};
 import LogReaderContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/contracts/log-reader.json" with {type: "json"};
 import MenusContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/menus.json" with {type: "json"};
@@ -18,9 +17,9 @@ import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import LoggerConsole from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-console.js";
 import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/services/log-reader.js";
+import { fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const bootstrap = readFileSync(new URL("bootstrap/index.js", resources), "utf8");
 const manifest = JSON.parse(readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
 const {logger: registration} = manifest.xshell.services;
 const levels = ["trace", "debug", "info", "warn", "error"];
@@ -29,17 +28,10 @@ const omitted = Symbol("omitted selection");
 
 function composeManifests(app, modules) {
     // Run the active bootstrap's normalization, dependency-ordered merge and resolver generation.
-    const source = [bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0],
-        bootstrap.match(/^        function mergeManifests\(\) \{[\s\S]*?^        \}/m)[0],
-        bootstrap.slice(bootstrap.indexOf("function fillXShellResolverRules(config)"), bootstrap.indexOf("config = fillXShell(config);"))].join("\n");
-    const resolvedModules = new Map([app, ...modules].map(item => [item.name, {...item}]));
-    return vm.runInNewContext(`${source}
-        for (const module of resolvedModules.values()) module.manifest = normalizeManifest(module.manifest, module);
-        const config = mergeManifests();
-        config.app = {baseUrl: appBaseUrl};
-        fillXShellResolverRules(config);
-        structuredClone(config);
-    `, {URL, appBaseUrl, app: resolvedModules.get(app.name), resolvedModules, structuredClone});
+    const resolvedModules = [app, ...modules].map(item => ({ ...item, manifest: normalizeManifest(item.manifest, item, appBaseUrl) }));
+    const config = mergeManifests(resolvedModules, resolvedModules[0]);
+    config.app = { baseUrl: appBaseUrl };
+    return structuredClone(fillResolverRules(config));
 }
 
 function composeLogger(selection = omitted, providers = {}, overrides = {}, otherProviders = {}, contributedSelection = omitted) {
@@ -317,21 +309,19 @@ test("x-logs providers are selected, configured or disabled by the application",
     const reference = "module:x-logs:latest";
     const loggerManifest = {...authored, modules: {"x-logs": {...module, files: []}}};
     // Resolve the dependency with the production bootstrap and the standard development index response shape.
-    const discovery = bootstrap.slice(bootstrap.indexOf("const stableVersion ="), bootstrap.indexOf("// Load repositories and resolve modules"));
-    const discovered = await vm.runInNewContext(discovery + "\n(async () => { const found = await schedule(reference); await Promise.all(moduleRequests.values()); return found; })()", {
-        URL, reference, resolvedModules: new Map(), moduleRequests: new Map(),
-        repositoryIndexes: new Map([[0, {url: appBaseUrl + "index.json", index: {modules: {
-            "x-logs": {url: "x-logs/index.json"}, x: {url: "x/index.json"}
-        }}}]]),
-        fetchIndex(url) {
-            if (url === appBaseUrl + "x/index.json") {
-                return {module: "x", versions: {"0.9.0": {url: "0.9.0.dev/manifest.json", dependencies: {}}}};
-            }
-            assert.equal(url, appBaseUrl + "x-logs/index.json");
-            return {module: "x-logs", versions: {[module.version]: {url: `${module.version}.dev/manifest.json`, dependencies: module.dependencies}}};
-        }
+    const catalogUrl = appBaseUrl + "index.json";
+    const fetch = t.mock.method(globalThis, "fetch", async url => {
+        if (url === catalogUrl) return Response.json({ modules: { "x-logs": { url: "x-logs/index.json" } } });
+        assert.equal(url, appBaseUrl + "x-logs/index.json");
+        return Response.json({ module: "x-logs", versions: { [module.version]: {
+            url: `${module.version}.dev/manifest.json`, dependencies: module.dependencies
+        } } });
     });
+    const { resolveVersion } = await loadRepositories([catalogUrl], appBaseUrl);
+    const discovered = await resolveVersion(reference);
+    fetch.mock.restore();
     assert.equal(discovered.version, module.version);
+    assert.deepEqual(discovered.dependencies, module.dependencies);
     const contributions = [
         {name: "x", assetsPath: "/_assets/x/1.dev", manifest: {modules: {x: {files: []}}}},
         {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {xshell: {resolver: manifest.xshell.resolver,

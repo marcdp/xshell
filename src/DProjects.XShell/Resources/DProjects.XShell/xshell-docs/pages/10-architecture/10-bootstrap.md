@@ -43,12 +43,12 @@ flowchart TD
 host index.html
     -> read host metadata and ordered repository URLs
     -> load available repository indexes
-    -> resolve the root module reference
+    -> read the application-scoped browser selection and resolve the root and explicit references
     -> load module indexes and schedule recursive dependencies
     -> validate that each module id selects one generation
     -> download selected manifests
     -> generate asset paths and normalize manifest values
-    -> merge XShell, dependencies, dependents, and root
+    -> merge XShell, root dependencies, user selections and their dependencies, then the root
     -> construct config.app and fill framework/resolver defaults
     -> apply host configuration overrides
     -> register generated Service Worker mappings
@@ -150,14 +150,16 @@ Merge behavior is deterministic:
 | Array + array | Concatenation in merge order. |
 | Scalar or other value | The later value replaces the earlier value. |
 
-The selected framework merges first, then dependencies before their dependents, with the root last. The framework's own
+The selected framework merges first, followed by the root's transitive dependencies, then the explicit user selections and their dependencies,
+and finally the root. Bootstrap visits independent user entries in saved selection order. Each dependency precedes its dependents and each
+selected generation contributes once. An installed module cannot depend on the application root, since the root must contribute last. The framework's own
 `xshell.resolver.esm.xshell` entry is restored after merging so another manifest cannot replace the selected runtime entry.
 
 ## Effective application and runtime handoff
 
 Bootstrap constructs `config.app` from the root module and host values. `config.app` is application metadata and hosting context, not the whole
 effective configuration and not a runtime module instance. It contains `id`, `label`, `version`, `copyright`, `icon`, `basePath`, `baseUrl`,
-`params`, `repositories`, and `environment`. Each repository entry contains an `id`, its normalized absolute index `url`, and any metadata
+`params`, `repositories`, `environment`, `installedModules`, `requiredModules`, and `safeMode`. Each repository entry contains an `id`, its normalized absolute index `url`, and any metadata
 available from that repository. When the index supplies no nonblank string ID, Bootstrap uses the URL as the ID. The entries retain the configured
 order, including unavailable repositories. Bootstrap reads ordered `tags` from the downloaded indexes and uses `[]` when an index is unavailable
 or its tags are missing or invalid. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
@@ -179,4 +181,19 @@ await xshell.init(config);
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
 
-See [Configuration](20-configuration.md), [Modules](30-modules.md), [Hosting](40-hosting.md), and [Service Worker](110-service-worker.md).
+## User selection and recovery
+
+The host reads the browser-local module selection before dependency discovery. Bootstrap uses the pending selection when present and commits it
+only after `xshell.init(config)` resolves. A reload to obtain a controlling Service Worker keeps the pending selection. A failed candidate is
+discarded before one reload of the last successful selection. A startup notice reports the rollback, and a failure of the restored startup
+uses the bootstrap error page.
+
+Bootstrap passes its selection operations to the Modules Service through the runtime startup context, so Preferences and startup share the
+same storage and repository rules.
+
+The bootstrap error page links to `?xshell.safe=true` on the same application URL. Safe mode composes the framework, root and root dependencies
+using normal host overrides and leaves browser selections untouched during startup. The status notice provides an exit link. The Modules
+Preferences Page can stage the removal of saved selections while in safe mode and the next normal startup applies those changes.
+
+See [Configuration](20-configuration.md), [Modules](30-modules.md), [Hosting](40-hosting.md), [Service Worker](110-service-worker.md), and
+[Browser-local module selections](../60-adr/0008-user-installed-modules.md).

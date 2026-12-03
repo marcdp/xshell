@@ -110,7 +110,7 @@ test("Page injects its owning Module instance and controller from loader context
             return {};
         }), {});
 
-    new PageClass({ src: "/page.js", context: { fromNavigation: true, services }, bus: services.bus, navigation: services.navigation });
+    new PageClass({ src: "/page.js", context: { fromNavigation: true }, bus: services.bus, navigation: services.navigation });
     assert.strictEqual(injected.moduleInstance, moduleInstance);
     assert.strictEqual(injected.moduleController, moduleController);
 });

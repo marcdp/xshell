@@ -60,6 +60,25 @@
   },
   "events": {},
   "methods": {
+    "getInstalledModules": {
+      "description": "Reads the frozen explicit module selection from browser storage, including a pending selection when present.",
+      "returns": {"type": "any", "description": "Promise resolving to an array of exact module references."}
+    },
+    "resolveInstallation": {
+      "description": "Selects the highest stable version from the first configured repository that can supply the module.",
+      "parameters": [{"name": "id", "type": "string", "required": true, "description": "Module ID."}],
+      "returns": {"type": "any", "description": "Promise resolving to an exact module reference."}
+    },
+    "install": {
+      "description": "Validates an exact reference and stages the explicit module selection for the next application startup.",
+      "parameters": [{"name": "reference", "type": "string", "required": true, "description": "Exact stable module reference."}],
+      "returns": {"type": "any", "description": "Promise completing when the pending selection is persisted."}
+    },
+    "uninstall": {
+      "description": "Stages removal of an explicit selection by module ID, including during safe mode.",
+      "parameters": [{"name": "id", "type": "string", "required": true, "description": "Explicitly selected module ID."}],
+      "returns": {"type": "any", "description": "Promise completing when the pending selection is persisted."}
+    },
     "resolveModuleId": {
       "description": "Finds the owning module ID for a source path using its module assets-path prefix, or returns null.",
       "parameters": [{"name": "src", "type": "string", "required": true, "description": "Resource source path."}],

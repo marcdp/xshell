@@ -35,11 +35,12 @@ export default class Services {
 
     // ctor
     constructor( {config, loader, contracts, resolver, context} = {}, parent = null ) {
+        // Keep explicitly supplied construction context with its owning scope.
+        this.#context = context ?? null;
         // associate child scopes with their direct parent and shared root container
         if (parent) {
             this.#parent = parent;
             this.#root = parent.#root;
-            this.#context = context ?? null;
             return;
         }
 
