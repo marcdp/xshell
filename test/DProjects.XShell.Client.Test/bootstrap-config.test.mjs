@@ -152,10 +152,15 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
 });
 
-test("repository priority wins when an earlier repository satisfies a requested version", async () => {
+test("repository priority wins when an earlier repository satisfies a requested version", async t => {
     const fallbackUrl = "https://fallback.test/index.json";
+    const externalIndexUrl = "https://packages.test/app/index.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
+    // Let the fallback repository advertise a module whose artifacts are hosted elsewhere.
+    docs.get(fallbackUrl).modules.app.url = externalIndexUrl;
+    docs.set(externalIndexUrl, docs.get("https://fallback.test/app/index.json"));
+    docs.set("https://packages.test/app/2.0.0/manifest.json", docs.get("https://fallback.test/app/2.0.0/manifest.json"));
     const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
         website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
@@ -165,6 +170,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const first = await start(docs, { repositories });
     assert.deepEqual(first.errors, []);
     assert.equal(first.config.app.label, "First");
+    assert.equal(first.config.modules.app.repositoryId, "primary");
     assert.deepEqual(plain(first.config.app.repositories), [
         { id: unavailable, url: unavailable, tags: [] },
         { url: repositoryUrl, ...metadata },
@@ -175,6 +181,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
         [unavailable, repositoryUrl, fallbackUrl]);
 
     // The Repositories section keeps unavailable and duplicate entries in their configured positions.
+    t.mock.method(globalThis, "fetch", async url => docs.has(url) ? Response.json(docs.get(url)) : new Response(null, {status: 404}));
     const state = {};
     modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
     assert.deepEqual(plain(state.repositories), [
@@ -187,7 +194,13 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
-    assert.equal(later.config.modules.app.configUrl, "https://fallback.test/app/2.0.0/manifest.json");
+    assert.equal(later.config.modules.app.configUrl, "https://packages.test/app/2.0.0/manifest.json");
+
+    // The Installed modules rows display the selected repositories for both the application and the framework.
+    const installedState = {};
+    const registry = [{ id: "app", version: later.config.modules.app.version }];
+    modulesPage.controller({ state: installedState, config: later.config, modules: { registry } }).load();
+    assert.deepEqual(installedState.modules.map(({id, repository}) => [id, repository]), [["app", fallbackUrl], ["xshell", "primary"]]);
 });
 
 test("malformed repository tags fall back to an empty array while modules still resolve", async () => {

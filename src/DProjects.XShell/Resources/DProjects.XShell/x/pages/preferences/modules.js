@@ -47,6 +47,7 @@ export default {
                         <x-listview-column label="Module" width="12em"></x-listview-column>
                         <x-listview-column label="Version" width="4em"></x-listview-column>
                         <x-listview-column label="Label"></x-listview-column>
+                        <x-listview-column label="Repository"></x-listview-column>
                         <x-listview-column label="" width="2em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
@@ -57,6 +58,7 @@ export default {
                             x-attr:icon="module.icon">
                             <span x-text="module.version"></span>
                             <span x-text="module.label"></span>
+                            <span x-text="module.repository"></span>
                             <x-anchor class="plain" x-attr:href="module.configUrl" target="_blank" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
                         </x-listview-item>
                     </x-listview-body>
@@ -67,13 +69,11 @@ export default {
                 <x-listview x-if="state.availableModules.length > 0" view="details">
                     <x-listview-head>
                         <x-listview-column label="Module" width="12em"></x-listview-column>
-                        <x-listview-column label="Version" width="4em"></x-listview-column>
                         <x-listview-column label="Repository"></x-listview-column>
                         <x-listview-column label="Link" width="3em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.availableModules" x-attr:key="module.id" x-attr:label="module.id" icon="x-module">
-                            <span x-text="module.version"></span>
                             <span x-text="module.repository"></span>
                             <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open module index in a new tab" style="text-align:right">
                                 <x-icon icon="x-open-in-new"></x-icon>
@@ -106,12 +106,13 @@ export default {
                 // Include the framework alongside installed application modules.
                 const framework = { ...config.xshell, id: "xshell", label: config.xshell.label || "XShell" };
 
-                // Project module metadata and sort by module name.
+                // Project installed metadata with the repository selected by bootstrap.
                 const installed = modules.registry;
                 state.modules = [framework, ...installed].map(module => ({
                     id: module.id,
                     version: module.version,
                     label: module.label,
+                    repository: (module.id === "xshell" ? framework : config.modules?.[module.id])?.repositoryId ?? "",
                     icon: module.icon || "x-module",
                     configUrl: module.configUrl
                 })).sort((a, b) => a.id.localeCompare(b.id));

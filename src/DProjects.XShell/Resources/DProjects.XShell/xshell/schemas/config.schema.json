@@ -92,6 +92,7 @@
         "icon": {"$ref": "./module.schema.json#/properties/icon", "description": "XShell framework icon resource."},
         "version": {"type": "string", "description": "XShell runtime version."},
         "configUrl": {"type": "string", "format": "uri", "description": "Fully qualified absolute URL of the normalized XShell configuration document."},
+        "repositoryId": {"$ref": "./module.schema.json#/properties/repositoryId", "description": "ID of the configured repository that supplied the selected XShell framework version."},
         "assets": {"$ref": "#/$defs/xshellAssets", "description": "Virtual namespace and physical addressing for XShell assets."},
         "serviceWorker": {"$ref": "#/$defs/xshellServiceWorker", "description": "Merged Service Worker configuration augmented by bootstrap with the mappings requested by this effective application generation; not the worker's complete persisted registry."},
         "hash": {"type": "string", "minLength": 1, "description": "Generated immutable package-generation hash when published."},

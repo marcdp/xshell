@@ -853,6 +853,12 @@ async function main() {
         config = fillXShell(config);
         config = fillXShellResolverRules(config);
         config = fillXShellOverrides(config);
+
+        // Keep the repository selected by resolution even when it points to an externally hosted manifest.
+        for (const module of resolvedModules.values()) {
+            const definition = module.name === "xshell" ? config.xshell : config.modules[module.name];
+            definition.repositoryId = repositories[module.repositoryPosition].id;
+        }
         timings.record("app config filled with missing values");
 
         // Install service worker
