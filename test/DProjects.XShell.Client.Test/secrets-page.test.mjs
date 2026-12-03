@@ -265,9 +265,19 @@ test("management displays Keys only while unlocked and refreshes after Key mutat
         id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString()
     }]);
     assert.equal(calls.listKeys, 1);
-    secrets.listKeys = async () => [{...key, label:"Updated label"}];
+    secrets.listKeys = async () => [
+        {...key, label:"Updated label"},
+        {id:"ecdsa384", name:"ECDSA 384", algorithm:"ECDSA", namedCurve:"P-384"},
+        {id:"ecdsa521", name:"ECDSA 521", algorithm:"ECDSA", namedCurve:"P-521"},
+        {id:"ed", name:"Ed", algorithm:"Ed25519"},
+        {id:"pss", name:"RSA PSS", algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"},
+        {id:"pkcs", name:"RSA PKCS", algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}
+    ];
     await change("key", "saved");
     assert.equal(state.keys[0].label, "Updated label");
+    assert.deepEqual(state.keys.map(item => item.algorithmDisplay), [
+        "ECDSA P-256", "ECDSA P-384", "ECDSA P-521", "Ed25519", "RSA-PSS · 3072 bits", "RSA PKCS#1 v1.5 · 4096 bits"
+    ]);
 
     await changeStatus("locked");
     assert.deepEqual(state.keys, []);

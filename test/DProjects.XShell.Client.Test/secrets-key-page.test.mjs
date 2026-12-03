@@ -9,14 +9,14 @@ const key = {
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
 
-function createPage({keyName = "", status = "unlocked"} = {}) {
+function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
     // Capture service and navigation calls and simulate vault status changes.
     const state = {...structuredClone(KeyPage.state), keyName};
     const calls = {get:[], create:[], update:[], rename:[], close:[]};
     const secrets = {
         status,
         async ready() { return this.status; },
-        async getKeyInfo(name) { calls.get.push(name); return name === key.name ? key : undefined; },
+        async getKeyInfo(name) { calls.get.push(name); return name === keyInfo.name ? keyInfo : undefined; },
         async createKey(...args) { calls.create.push(args); },
         async updateKey(...args) { calls.update.push(args); },
         async renameKey(...args) { calls.rename.push(args); }
@@ -46,8 +46,22 @@ test("Key editor generates a Key only on valid submission and closes without a r
     assert.equal(state.editing, false);
     assert.deepEqual(calls.get, []);
     assert.deepEqual(calls.create, []);
-    assert.match(KeyPage.template, /label="Algorithm" value="ECDSA" readonly/u);
-    assert.match(KeyPage.template, /label="Named curve" value="P-256" readonly/u);
+    assert.equal(state.algorithm, "ECDSA");
+    assert.equal(state.namedCurve, "P-256");
+    assert.deepEqual(state.algorithms.map(option => option.value), ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"]);
+    assert.deepEqual(state.curves.map(option => option.value), ["P-256", "P-384", "P-521"]);
+    assert.equal(state.modulusLength, "3072");
+    assert.equal(state.hash, "SHA-256");
+    assert.deepEqual(state.modulusLengths.map(option => option.value), ["2048", "3072", "4096"]);
+    assert.deepEqual(state.hashes.map(option => option.value), ["SHA-256", "SHA-384", "SHA-512"]);
+    assert.match(KeyPage.template, /x-if="!state.editing" type="select" label="Algorithm"/u);
+    for (const [field, condition] of [
+        ["Named curve", "state.algorithm == 'ECDSA'"],
+        ["Key size", "(state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')"],
+        ["Hash algorithm", "(state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')"]
+    ]) {
+        assert.ok(KeyPage.template.includes(`x-if="!state.editing && ${condition}" type="select" label="${field}"`));
+    }
 
     state.name = " ";
     await controller.save();
@@ -55,10 +69,71 @@ test("Key editor generates a Key only on valid submission and closes without a r
     assert.deepEqual(calls.create, []);
     Object.assign(state, {name:"New-Signing", label:"Signing label", description:"Description"});
     await controller.save();
-    assert.deepEqual(calls.create, [["New-Signing", {label:"Signing label", description:"Description"}]]);
+    assert.deepEqual(calls.create, [["New-Signing", {label:"Signing label", description:"Description", algorithm:"ECDSA", namedCurve:"P-256"}]]);
     assert.deepEqual(calls.close, [[]]);
     assert.equal(state.name, "");
     assert.equal(state.description, "");
+});
+
+test("Key editor submits only the selected algorithm and applicable parameters", async () => {
+    for (const [algorithm, parameters] of [
+        ["ECDSA", {namedCurve:"P-521"}],
+        ["Ed25519", {}],
+        ["RSA-PSS", {modulusLength:4096, hash:"SHA-384"}],
+        ["RSASSA-PKCS1-v1_5", {modulusLength:4096, hash:"SHA-384"}]
+    ]) {
+        const {state, calls, controller} = createPage();
+        await controller.load();
+        // Simulate switching algorithms after other parameter selectors were used.
+        Object.assign(state, {name:"signing", algorithm, namedCurve:"P-521", modulusLength:"4096", hash:"SHA-384"});
+        await controller.save();
+        assert.deepEqual(calls.create, [["signing", {label:"", description:"", algorithm, ...parameters}]]);
+    }
+});
+
+test("Key editor validates applicable selectors and preserves the form when a browser lacks support", async () => {
+    const {state, secrets, calls, controller} = createPage();
+    await controller.load();
+    Object.assign(state, {name:"signing", algorithm:"RSA-PSS", modulusLength:"", hash:""});
+    await controller.save();
+    assert.match(state.error, /key size/u);
+    state.modulusLength = "3072";
+    await controller.save();
+    assert.match(state.error, /hash algorithm/u);
+    assert.deepEqual(calls.create, []);
+
+    state.algorithm = "Ed25519";
+    secrets.createKey = async () => { throw new Error("This browser does not support generating Ed25519 keys."); };
+    await controller.save();
+    assert.match(state.error, /does not support generating Ed25519/u);
+    assert.equal(state.algorithm, "Ed25519");
+    assert.equal(state.ready, true);
+    assert.equal(state.busy, false);
+    assert.deepEqual(calls.close, []);
+});
+
+test("Key editor loads the stored algorithm and shows only its immutable parameters", async () => {
+    const {namedCurve, ...base} = key;
+    for (const [parameters, expected] of [
+        [{algorithm:"ECDSA", namedCurve:"P-384"}, ["P-384", null, ""]],
+        [{algorithm:"Ed25519"}, ["", null, ""]],
+        [{algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-512"}, ["", 3072, "SHA-512"]],
+        [{algorithm:"RSASSA-PKCS1-v1_5", modulusLength:2048, hash:"SHA-384"}, ["", 2048, "SHA-384"]]
+    ]) {
+        const {state, calls, controller} = createPage({keyName:key.name, keyInfo:{...base, ...parameters}});
+        await controller.load();
+        assert.equal(state.algorithm, parameters.algorithm);
+        assert.deepEqual([state.namedCurve, state.modulusLength, state.hash], expected);
+        state.description = "Edited";
+        await controller.save();
+        assert.deepEqual(calls.update, [[key.name, {description:"Edited"}]]);
+        assert.deepEqual(calls.create, []);
+    }
+    assert.match(KeyPage.template, /x-if="state.editing"[^>]+label="Algorithm"[^>]+x-prop:value="state.algorithm"[^>]+readonly/u);
+    assert.match(KeyPage.template, /x-if="state.editing && state.algorithm == 'ECDSA'"[^>]+x-prop:value="state.namedCurve" readonly/u);
+    for (const field of ["modulusLength", "hash"]) {
+        assert.match(KeyPage.template, new RegExp(`x-if="state.editing && \\(state.algorithm == 'RSA-PSS' \\|\\| state.algorithm == 'RSASSA-PKCS1-v1_5'\\)"[^>]+x-prop:value="state\\.${field}" readonly`, "u"));
+    }
 });
 
 test("Key editor shows public metadata and updates only the changed fields", async () => {
@@ -140,7 +215,8 @@ test("Key editor Cancel clears the form and keeps vault contents unchanged", asy
         assert.deepEqual(calls.update, []);
         assert.deepEqual(calls.rename, []);
         assert.deepEqual(calls.close, [[]]);
-        for (const field of ["keyName", "name", "label", "description", "fingerprint", "publicKey"]) assert.equal(state[field], "");
+        for (const field of ["keyName", "name", "label", "description", "fingerprint", "publicKey", "algorithm", "namedCurve", "hash"]) assert.equal(state[field], "");
+        assert.equal(state.modulusLength, null);
         assert.equal(state.ready, false);
     }
 });
@@ -179,6 +255,7 @@ test("Key editor discards late loads after lock, close, or unload", async () => 
         assert.equal(state.ready, false);
         assert.equal(state.publicKey, "");
         assert.equal(state.label, "");
+        assert.deepEqual([state.algorithm, state.namedCurve, state.modulusLength, state.hash], ["", "", null, ""]);
         if (invalidate === "lock") assert.match(state.error, /reopen the editor/u);
         await controller.save();
         assert.deepEqual(calls.update, []);
@@ -218,12 +295,18 @@ test("Key editor discards an in-flight create result after unload and permits re
     assert.equal(state.name, "New key");
 
     const pending = Promise.withResolvers();
-    secrets.createKey = () => pending.promise;
+    Object.assign(state, {algorithm:"RSA-PSS", modulusLength:"3072", hash:"SHA-256"});
+    secrets.createKey = (...args) => { calls.create.push(args); return pending.promise; };
     const save = controller.save();
+    assert.equal(state.busy, true);
+    Object.assign(state, {algorithm:"Ed25519", modulusLength:"4096", hash:"SHA-512"});
+    await controller.save();
+    assert.deepEqual(calls.create, [["New key", {label:"", description:"", algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}]]);
     controller.unload();
     pending.resolve(key);
     await save;
     assert.deepEqual(calls.close, []);
     assert.equal(state.ready, false);
     assert.equal(state.name, "");
+    assert.deepEqual([state.algorithm, state.namedCurve, state.modulusLength, state.hash], ["", "", null, ""]);
 });

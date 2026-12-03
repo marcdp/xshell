@@ -20,8 +20,8 @@ const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-const KEY_ALGORITHM = "ECDSA";
-const KEY_CURVE = "P-256";
+const RSA_KEY_ALGORITHMS = ["RSA-PSS", "RSASSA-PKCS1-v1_5"];
+const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
 const KEY_USAGES = ["sign", "verify"];
 
 function checkPassword(options) {
@@ -61,19 +61,15 @@ function checkDescription(description) {
     return description;
 }
 
-function namedMetadata(options, kind = "Secret", creatingKey = false) {
+function namedMetadata(options, kind = "Secret", parameterFields = []) {
     // Validate writable metadata without accepting service-managed fields.
     if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options) ||
         (kind === "Key" && ![null, Object.prototype].includes(Object.getPrototypeOf(options))))) {
         throw new TypeError(`${kind} metadata must be an object.`);
     }
-    const fields = creatingKey ? ["label", "description", "algorithm", "namedCurve"] : ["label", "description"];
+    const fields = ["label", "description", ...parameterFields];
     if (options && Object.keys(options).some(key => !fields.includes(key))) {
         throw new TypeError(`${kind} metadata contains an unknown property.`);
-    }
-    if (creatingKey && options) {
-        if (Object.hasOwn(options, "algorithm") && options.algorithm !== KEY_ALGORITHM) throw new TypeError("Key algorithm must be ECDSA.");
-        if (Object.hasOwn(options, "namedCurve") && options.namedCurve !== KEY_CURVE) throw new TypeError("Key named curve must be P-256.");
     }
     const descriptionProvided = options !== undefined && Object.hasOwn(options, "description");
     const labelProvided = options !== undefined && Object.hasOwn(options, "label");
@@ -81,6 +77,46 @@ function namedMetadata(options, kind = "Secret", creatingKey = false) {
     const label = labelProvided ? options.label : "";
     if (typeof label !== "string") throw new TypeError(`${kind} label must be a string.`);
     return { descriptionProvided, description, labelProvided, label };
+}
+
+function keyParameters(source, creating = false) {
+    // Apply defaults only to omitted fields on creation. Persisted parameters must be explicit.
+    const parameter = (name, fallback) => Object.hasOwn(source, name) ? source[name] : creating ? fallback : undefined;
+    const algorithm = parameter("algorithm", "ECDSA");
+    if (algorithm !== "ECDSA" && algorithm !== "Ed25519" && !RSA_KEY_ALGORITHMS.includes(algorithm)) {
+        throw new TypeError("Key algorithm must be ECDSA, Ed25519, RSA-PSS, or RSASSA-PKCS1-v1_5.");
+    }
+
+    // Reject fields that do not belong to this algorithm before constructing its effective parameters.
+    const rsa = RSA_KEY_ALGORITHMS.includes(algorithm);
+    for (const field of rsa ? ["namedCurve"] : algorithm === "ECDSA" ? ["modulusLength", "hash"] : ["namedCurve", "modulusLength", "hash"]) {
+        if (Object.hasOwn(source, field)) throw new TypeError(`Key parameter '${field}' does not apply to ${algorithm}.`);
+    }
+    if (algorithm === "ECDSA") {
+        const namedCurve = parameter("namedCurve", "P-256");
+        if (!["P-256", "P-384", "P-521"].includes(namedCurve)) throw new TypeError("Key named curve must be P-256, P-384, or P-521.");
+        return { algorithm, namedCurve };
+    }
+    if (rsa) {
+        const modulusLength = parameter("modulusLength", 3072);
+        const hash = parameter("hash", "SHA-256");
+        if (![2048, 3072, 4096].includes(modulusLength)) throw new TypeError("RSA key size must be 2048, 3072, or 4096 bits.");
+        if (!["SHA-256", "SHA-384", "SHA-512"].includes(hash)) throw new TypeError("RSA key hash must be SHA-256, SHA-384, or SHA-512.");
+        return { algorithm, modulusLength, hash };
+    }
+    return { algorithm };
+}
+
+async function generateSigningKey({algorithm, ...parameters}) {
+    // Use the effective parameters and keep the fixed RSA exponent internal.
+    const generation = { name:algorithm, ...parameters };
+    if (RSA_KEY_ALGORITHMS.includes(algorithm)) generation.publicExponent = new Uint8Array([1, 0, 1]);
+    try { return await crypto.subtle.generateKey(generation, true, KEY_USAGES); }
+    catch (error) {
+        const message = error?.name === "NotSupportedError" ? `This browser does not support generating ${algorithm} keys.`
+            : `Unable to generate a ${algorithm} key.`;
+        throw new Error(message, { cause:error });
+    }
 }
 
 function recordRevision(record, kind = "Secret") {
@@ -172,8 +208,9 @@ function base64urlEncode(value) {
 }
 
 function keyPurpose(record, field) {
-    // Bind each encrypted field to its purpose and immutable key identity.
-    return `key-${field}:${record.id}:${record.algorithm}:${record.namedCurve}:${record.publicKey}:${record.fingerprint}`;
+    // Keep the original ECDSA purpose and bind the effective parameters for each algorithm.
+    const parameters = record.algorithm === "ECDSA" ? [record.namedCurve] : record.algorithm === "Ed25519" ? [] : [record.modulusLength, record.hash];
+    return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
 }
 
 async function encryptKeyText(key, record, field, value) {
@@ -730,20 +767,22 @@ export default class Secrets {
         if (oldName !== newName) this.#notifyChanged("secret", "saved");
     }
 
-    async createKey(name, options) {
+    async createKey(name, options = {}) {
         // Check the requested identity and key parameters before generating anything.
         checkName(name, "Key");
-        const { label, description } = namedMetadata(options, "Key", true);
+        const { label, description } = namedMetadata(options, "Key", KEY_PARAMETER_FIELDS);
+        const parameters = keyParameters(options, true);
         const { key, epoch } = await this.#keySession();
         const existing = await this.#keyId(name);
         this.#assertCurrent(epoch);
         if (existing !== undefined) throw new Error(`A key named '${name}' already exists.`);
-        const record = { id:newRecordId(), name, version:FORMAT_VERSION, algorithm:KEY_ALGORITHM, namedCurve:KEY_CURVE };
+        const record = { id:newRecordId(), name, version:FORMAT_VERSION, ...parameters };
 
         // Export the public identity, then encrypt and clear the temporary PKCS#8 bytes.
-        let { publicKey, privateKey } = await crypto.subtle.generateKey({ name:KEY_ALGORITHM, namedCurve:KEY_CURVE }, true, KEY_USAGES);
+        let publicKey, privateKey;
         let privateBytes;
         try {
+            ({ publicKey, privateKey } = await generateSigningKey(parameters));
             this.#assertCurrent(epoch);
             const spki = await crypto.subtle.exportKey("spki", publicKey);
             this.#assertCurrent(epoch);
@@ -756,6 +795,9 @@ export default class Secrets {
             this.#assertCurrent(epoch);
             record.privateKey = await encrypt(key, privateBytes, keyPurpose(record, "private"));
             this.#assertCurrent(epoch);
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw error;
         } finally {
             privateKey = null;
             privateBytes?.fill(0);
@@ -770,7 +812,7 @@ export default class Secrets {
         await this.#saveKey(name, () => this.#request(KEY_STORE, "readwrite", store => store.add(record)));
         this.#notifyChanged("key", "saved");
         this.#assertCurrent(epoch);
-        return this.#keyInfo(record, label, description);
+        return this.#keyInfo(record, parameters, label, description);
     }
 
     async hasKey(name) {
@@ -813,15 +855,14 @@ export default class Secrets {
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${name}' was not found.`);
         if (!metadata.labelProvided && !metadata.descriptionProvided) return;
-        this.#validateNamedRecord(record, "Key");
+        const identity = await this.#authenticateKeyIdentity(record, key, epoch);
         const fields = await this.#encryptKeyMetadata(key, record, metadata);
         this.#assertCurrent(epoch);
 
         // Merge with the current revision so independent concurrent edits are preserved.
         await this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
             this.#assertCurrent(epoch);
-            if (current?.id !== record.id) throw new Error(`Key '${name}' changed during the operation.`);
-            const updated = this.#reviseKey(current, fields);
+            const updated = this.#reviseKey(current, name, identity, fields);
             if (updated.label === undefined) delete updated.label;
             return store.put(updated);
         });
@@ -830,17 +871,22 @@ export default class Secrets {
     }
 
     async renameKey(oldName, newName) {
-        // Change only the name and revision metadata in an indexed transaction.
+        // Authenticate the selected identity before changing its name.
         checkName(oldName, "Key");
         checkName(newName, "Key");
-        const { epoch } = await this.#keySession();
+        const { key, epoch } = await this.#keySession();
+        const record = await this.#findKey(oldName);
         this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${oldName}' was not found.`);
+        if (oldName === newName) return;
+        const identity = await this.#authenticateKeyIdentity(record, key, epoch);
+
+        // Preserve the key pair and reject a name collision in the write transaction.
         await this.#saveKey(newName, () => this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(oldName), (store, current) => {
             this.#assertCurrent(epoch);
-            if (!current) throw new Error(`Key '${oldName}' was not found.`);
-            if (oldName !== newName) return store.put(this.#reviseKey(current, { name:newName }));
+            return store.put(this.#reviseKey(current, oldName, identity, { name:newName }));
         }));
-        if (oldName !== newName) this.#notifyChanged("key", "saved");
+        this.#notifyChanged("key", "saved");
         this.#assertCurrent(epoch);
     }
 
@@ -1252,9 +1298,11 @@ export default class Secrets {
         }
     }
 
-    #reviseKey(record, fields) {
+    #reviseKey(record, name, identity, fields) {
         // Advance the persisted revision using the current record in the transaction.
-        this.#validateNamedRecord(record, "Key");
+        if (!record) throw new Error(`Key '${name}' changed during the operation.`);
+        this.#validateKeyRecord(record);
+        if (keyPurpose(record, "description") !== identity) throw new Error(`Key '${name}' changed during the operation.`);
         if (record.revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Key revision cannot exceed the maximum safe integer.");
         return { ...record, ...fields, modifiedAt:new Date().toISOString(), revision:record.revision + 1 };
     }
@@ -1271,29 +1319,50 @@ export default class Secrets {
         return fields;
     }
 
-    #keyInfo(record, label, description) {
+    #keyInfo(record, parameters, label, description) {
         // Project only contract fields and return a fresh usages array.
-        const { id, name, algorithm, namedCurve, publicKey, fingerprint, createdAt, modifiedAt, revision } = record;
-        return { id, name, label, description, algorithm, namedCurve, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, revision };
+        const { id, name, publicKey, fingerprint, createdAt, modifiedAt, revision } = record;
+        return { id, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, revision };
     }
 
-    async #readKeyInfo(record, key, epoch) {
-        // Authenticate the public identity while decrypting only descriptive metadata.
+    #validateKeyRecord(record) {
+        // Require an explicit supported identity before using any persisted value as AAD.
         this.#validateNamedRecord(record, "Key");
-        if (record.algorithm !== KEY_ALGORITHM || record.namedCurve !== KEY_CURVE ||
-            typeof record.publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(record.publicKey) ||
+        if (typeof record.publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(record.publicKey) ||
             typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
             throw new Error("Key public metadata is damaged.");
         }
-        let label, description;
+        try { return keyParameters(record); }
+        catch (error) { throw new Error("Key algorithm parameters are damaged.", { cause:error }); }
+    }
+
+    async #authenticateKeyIdentity(record, key, epoch) {
+        // Verify the identity against the mandatory description before encrypting any replacement fields.
+        this.#validateKeyRecord(record);
+        await this.#readKeyMetadata(record, key, epoch, ["description"]);
+        this.#assertCurrent(epoch);
+        return keyPurpose(record, "description");
+    }
+
+    async #readKeyMetadata(record, key, epoch, fields) {
+        // Authenticate and decrypt the requested descriptive fields in the current session.
+        let values;
         try {
-            [label, description] = await Promise.all([decryptKeyText(key, record, "label"), decryptKeyText(key, record, "description")]);
+            values = await Promise.all(fields.map(field => decryptKeyText(key, record, field)));
         } catch (error) {
             this.#assertCurrent(epoch);
             throw new Error("Key metadata cannot be decrypted or is damaged.", { cause:error });
         }
         this.#assertCurrent(epoch);
-        return this.#keyInfo(record, label, description);
+        return values;
+    }
+
+    async #readKeyInfo(record, key, epoch) {
+        // Return only public identity and descriptive metadata.
+        const parameters = this.#validateKeyRecord(record);
+        const [label, description] = await this.#readKeyMetadata(record, key, epoch, ["label", "description"]);
+        this.#assertCurrent(epoch);
+        return this.#keyInfo(record, parameters, label, description);
     }
 
     async #loadPasskeys() {

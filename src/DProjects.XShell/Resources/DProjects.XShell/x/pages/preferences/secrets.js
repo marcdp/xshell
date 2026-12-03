@@ -93,7 +93,7 @@ export default {
                 <x-listview x-if="!state.keysError" view="details" x-on:activate="editKey">
                     <x-listview-head>
                         <x-listview-column label="Key"></x-listview-column>
-                        <x-listview-column label="Algorithm" width="9em"></x-listview-column>
+                        <x-listview-column label="Algorithm" width="16em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
@@ -185,6 +185,14 @@ export default {
                 return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : "—";
             },
 
+            formatKeyAlgorithm({algorithm, namedCurve, modulusLength}) {
+                // Display the parameters that help identify the key in the list.
+                if (algorithm === "ECDSA") return `${algorithm} ${namedCurve}`;
+                if (algorithm === "Ed25519") return algorithm;
+                const label = algorithm === "RSASSA-PKCS1-v1_5" ? "RSA PKCS#1 v1.5" : algorithm;
+                return `${label} · ${modulusLength} bits`;
+            },
+
             async refresh() {
                 // Only the newest refresh may publish metadata from the current session.
                 if (!alive) return;
@@ -210,8 +218,9 @@ export default {
                         ...item, createdDisplay:this.formatDate(item.createdAt), modifiedDisplay:this.formatDate(item.modifiedAt)
                     }));
                     state.passkeys = passkeys.map(passkey => ({...passkey, createdDisplay:this.formatDate(passkey.createdAt)}));
-                    state.keys = keys.status === "fulfilled" ? keys.value.map(({id, name, label, algorithm, namedCurve, createdAt}) => ({
-                        id, name, label, algorithmDisplay:`${algorithm} ${namedCurve}`, createdDisplay:this.formatDate(createdAt)
+                    state.keys = keys.status === "fulfilled" ? keys.value.map(key => ({
+                        id:key.id, name:key.name, label:key.label, algorithmDisplay:this.formatKeyAlgorithm(key),
+                        createdDisplay:this.formatDate(key.createdAt)
                     })) : [];
                     state.keysError = keys.status === "rejected" ? keys.reason?.message || "Unable to load keys." : "";
                 } catch (error) {

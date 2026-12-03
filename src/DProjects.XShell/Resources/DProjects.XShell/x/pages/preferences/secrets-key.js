@@ -19,18 +19,28 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="Name" description="Unique, case-sensitive key name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="text" label="Label" description="Optional friendly display name" columns="2" x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="textarea" label="Description" columns="2" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="text" label="Algorithm" value="ECDSA" readonly></x-datafield>
-                <x-datafield type="text" label="Named curve" value="P-256" readonly></x-datafield>
+                <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Hash algorithm" x-prop:domain="state.hashes" x-model="state.hash" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="state.editing" type="text" label="Algorithm" x-prop:value="state.algorithm" columns="2" readonly></x-datafield>
+                <x-datafield x-if="state.editing && state.algorithm == 'ECDSA'" type="text" label="Named curve" x-prop:value="state.namedCurve" readonly></x-datafield>
+                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="number" label="Key size (bits)" x-prop:value="state.modulusLength" readonly></x-datafield>
+                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="text" label="Hash algorithm" x-prop:value="state.hash" readonly></x-datafield>
+                <x-datafield label="Fingerprint (SHA-256)" columns="2" class="no-padding no-border" x-if="state.editing" ><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
+                <x-datafield label="Public key (Base64 SPKI)" columns="2" class="no-padding no-border" x-if="state.editing" ><x-code x-prop:value="state.publicKey" wrap></x-code></x-datafield>
             </x-datafields>
-            <x-datafields x-if="state.editing" columns="2">
-                <x-datafield label="Fingerprint (SHA-256)" columns="2"><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
-                <x-datafield label="Public key (Base64 SPKI)" columns="2"><x-code x-prop:value="state.publicKey" wrap></x-code></x-datafield>
-                <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
-                <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
-                <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
-            </x-datafields>
+            <x-details label="Advanced">
+                <x-datafields columns="2" >
+                    <x-datafield type="text" label="Label" description="Optional friendly display name" columns="2" x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield type="textarea" label="Description" columns="2" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
+                </x-datafields>
+                <x-datafields columns="2" x-if="state.editing" >
+                    <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
+                    <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
+                </x-datafields>
+            </x-details>
             <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
@@ -45,6 +55,14 @@ export default {
         name: "",
         label: "",
         description: "",
+        algorithm: "ECDSA",
+        namedCurve: "P-256",
+        modulusLength: "3072",
+        hash: "SHA-256",
+        algorithms: ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"].map(value => ({value, label:value})),
+        curves: ["P-256", "P-384", "P-521"].map(value => ({value, label:value})),
+        modulusLengths: ["2048", "3072", "4096"].map(value => ({value, label:`${value} bits`})),
+        hashes: ["SHA-256", "SHA-384", "SHA-512"].map(value => ({value, label:value})),
         fingerprint: "",
         publicKey: "",
         createdDisplay: "",
@@ -76,6 +94,7 @@ export default {
                         if (!info) throw new Error("Key not found.");
                         original = {name:info.name, label:info.label, description:info.description};
                         Object.assign(state, original, {
+                            algorithm:info.algorithm, namedCurve:info.namedCurve ?? "", modulusLength:info.modulusLength ?? null, hash:info.hash ?? "",
                             fingerprint:info.fingerprint, publicKey:info.publicKey,
                             createdDisplay:new Date(info.createdAt).toLocaleString(),
                             modifiedDisplay:new Date(info.modifiedAt).toLocaleString(), revision:info.revision
@@ -96,6 +115,7 @@ export default {
                 original = null;
                 Object.assign(state, {
                     ready:false, busy:false, editing:false, error:"", keyName:"", name:"", label:"", description:"",
+                    algorithm:"", namedCurve:"", modulusLength:null, hash:"",
                     fingerprint:"", publicKey:"", createdDisplay:"", modifiedDisplay:"", revision:null
                 });
             },
@@ -114,6 +134,20 @@ export default {
                 state.error = "The vault is locked. Unlock it and reopen the editor.";
             },
 
+            creationParameters() {
+                // Snapshot the selected algorithm and only its applicable parameters.
+                const {algorithm, namedCurve, modulusLength, hash} = state;
+                if (!state.algorithms.some(option => option.value === algorithm)) throw new Error("Select a key algorithm.");
+                if (algorithm === "ECDSA") {
+                    if (!state.curves.some(option => option.value === namedCurve)) throw new Error("Select a named curve.");
+                    return {algorithm, namedCurve};
+                }
+                if (algorithm === "Ed25519") return {algorithm};
+                if (!state.modulusLengths.some(option => option.value === String(modulusLength))) throw new Error("Select a key size.");
+                if (!state.hashes.some(option => option.value === hash)) throw new Error("Select a hash algorithm.");
+                return {algorithm, modulusLength:Number(modulusLength), hash};
+            },
+
             async save() {
                 // Validate and snapshot the submitted fields before starting a write.
                 if (!this.canAccessVault() || !state.ready || state.busy) return;
@@ -125,7 +159,8 @@ export default {
                 let metadataSaved = false;
                 try {
                     if (!originalName) {
-                        await secrets.createKey(name, {label, description});
+                        const parameters = this.creationParameters();
+                        await secrets.createKey(name, {label, description, ...parameters});
                     } else {
                         // Save changed fields first and keep their new baseline if the rename fails.
                         const metadata = {};

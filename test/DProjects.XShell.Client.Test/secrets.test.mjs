@@ -1472,82 +1472,204 @@ function interceptCrypto(overrides) {
     setGlobal("crypto", {subtle, randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native)});
 }
 
-test("Keys use the vault DEK to store a valid native signing pair and authenticated metadata", async () => {
+function vaultCipher(field, purpose) {
+    // Construct the exact persisted AES-GCM context independently of the service.
+    return {name:"AES-GCM", iv:field.iv, additionalData:new TextEncoder().encode("xshell-secrets:v2:" + purpose)};
+}
+
+async function unwrapTestDek(database, password) {
+    // Use the fixture password and persisted wrapping to verify stored key material.
+    const [vault] = database.records("metadata");
+    const {kdf, wrappedDek} = vault.password;
+    const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    const kek = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:kdf.salt, iterations:kdf.iterations},
+        material, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+    const raw = new Uint8Array(await crypto.subtle.decrypt(vaultCipher(wrappedDek, "wrapped-dek:password:" + vault.vaultId), kek, wrappedDek.ciphertext));
+    try { return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
+    finally { raw.fill(0); }
+}
+
+test("Keys use the vault DEK to store valid native signing pairs and authenticated metadata", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
     const secrets = new Secrets({logger});
     const password = "master password";
     await secrets.initialize({password});
+    const dek = await unwrapTestDek(database, password);
+    const validator = new JsonValidator();
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const decryptField = (field, purpose) => crypto.subtle.decrypt(vaultCipher(field, purpose), dek, field.ciphertext);
     let privateBuffer;
     interceptCrypto({
         encrypt(encrypt, algorithm, key, data) {
-            if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-secrets:v2:key-private:")) privateBuffer = data;
+            if (decoder.decode(algorithm.additionalData).startsWith("xshell-secrets:v2:key-private:")) privateBuffer = data;
             return encrypt(algorithm, key, data);
         }
     });
+    const cases = [
+        ["default", {}, {algorithm:"ECDSA", namedCurve:"P-256"}],
+        ["ecdsa-384", {namedCurve:"P-384"}, {algorithm:"ECDSA", namedCurve:"P-384"}],
+        ["ecdsa-521", {algorithm:"ECDSA", namedCurve:"P-521"}, {algorithm:"ECDSA", namedCurve:"P-521"}],
+        ["ed25519", {algorithm:"Ed25519"}, {algorithm:"Ed25519"}],
+        ["pss-default", {algorithm:"RSA-PSS"}, {algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}],
+        ["pss-2048", {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"}, {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"}],
+        ["pkcs1-4096", {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}, {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}]
+    ];
+    const infos = [];
+    for (const [name, options, effective] of cases) {
+        // Check the effective public contract and require the temporary PKCS#8 buffer to be cleared.
+        privateBuffer = undefined;
+        const info = await secrets.createKey(name, {...options, label:"Signing label", description:"Signing description"});
+        const {algorithm, namedCurve, modulusLength, hash, ...metadata} = info;
+        assert.deepEqual(Object.keys(metadata).sort(), contract.types.keyInfo.schema.required.filter(field => field !== "algorithm").sort());
+        const record = database.records("keys").find(record => record.name === name);
+        for (const field of ["algorithm", "namedCurve", "modulusLength", "hash"]) {
+            for (const value of [info, record]) {
+                assert.equal(Object.hasOwn(value, field), Object.hasOwn(effective, field), name + " " + field);
+                assert.equal(value[field], effective[field], name + " " + field);
+            }
+        }
+        assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true, name);
+        assert.match(info.id, UUID_PATTERN);
+        assert.equal(record.id, info.id);
+        assert.deepEqual(info.usages, ["sign", "verify"]);
+        assert.equal(info.revision, 1);
+        assert.equal(info.createdAt, info.modifiedAt);
+        assert.ok(privateBuffer?.length > 32);
+        assert.ok(privateBuffer.every(byte => byte === 0));
 
-    const info = await secrets.createKey("signing", {label:"Signing label", description:"Signing description"});
-    const validator = new JsonValidator();
-    assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
-    assert.equal(validator.validate(await secrets.listKeys(), contract.methods.listKeys.returns.schema).valid, true);
-    assert.deepEqual(contract.methods.listKeys.returns.schema.items, contract.types.keyInfo.schema);
-    assert.deepEqual(Object.keys(info).sort(), contract.types.keyInfo.schema.required.slice().sort());
-    assert.match(info.id, UUID_PATTERN);
-    assert.equal(info.algorithm, "ECDSA");
-    assert.equal(info.namedCurve, "P-256");
-    assert.deepEqual(info.usages, ["sign", "verify"]);
-    assert.equal(info.revision, 1);
-    assert.equal(info.createdAt, info.modifiedAt);
-    assert.ok(privateBuffer?.length > 32);
-    assert.ok(privateBuffer.every(byte => byte === 0));
+        // Independently verify the exact public bytes and the authenticated storage fields.
+        const spki = Buffer.from(info.publicKey, "base64");
+        assert.equal(spki.toString("base64"), info.publicKey);
+        assert.equal(Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"), info.fingerprint);
+        for (const field of ["privateKey", "description", "label"]) {
+            assert.deepEqual(Object.keys(record[field]).sort(), ["ciphertext", "iv"]);
+            assert.equal(record[field].iv.byteLength, 12);
+            assert.ok(record[field].ciphertext instanceof ArrayBuffer);
+        }
+        assert.equal(new Set(["privateKey", "description", "label"].map(field => Buffer.from(record[field].iv).toString("hex"))).size, 3);
 
-    // Verify the exact bytes and AAD independently of the production read API.
-    const spki = Buffer.from(info.publicKey, "base64");
-    assert.equal(spki.toString("base64"), info.publicKey);
-    assert.equal(Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"), info.fingerprint);
+        const identity = [info.id, algorithm, namedCurve ?? modulusLength, hash, info.publicKey, info.fingerprint]
+            .filter(part => part !== undefined).join(":");
+        const pkcs8 = new Uint8Array(await decryptField(record.privateKey, "key-private:" + identity));
+        try {
+            // Import the persisted pair and verify a signature using the algorithm's native parameters.
+            const importAlgorithm = {name:algorithm};
+            if (namedCurve) importAlgorithm.namedCurve = namedCurve;
+            if (hash) importAlgorithm.hash = hash;
+            const signing = {name:algorithm};
+            if (algorithm === "ECDSA") signing.hash = "SHA-256";
+            if (algorithm === "RSA-PSS") signing.saltLength = Number(hash.slice(4)) / 8;
+            const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, importAlgorithm, false, ["sign"]);
+            const publicKey = await crypto.subtle.importKey("spki", spki, importAlgorithm, false, ["verify"]);
+            if (modulusLength) {
+                assert.equal(publicKey.algorithm.modulusLength, modulusLength);
+                assert.deepEqual(publicKey.algorithm.publicExponent, new Uint8Array([1, 0, 1]));
+                assert.equal(publicKey.algorithm.hash.name, hash);
+            }
+            const data = encoder.encode("test signing pair");
+            const signature = await crypto.subtle.sign(signing, privateKey, data);
+            assert.equal(await crypto.subtle.verify(signing, publicKey, signature, data), true, name);
+            assert.equal(record.privateKey.ciphertext.byteLength, pkcs8.byteLength + 16);
+            assert.equal(Buffer.from(record.privateKey.ciphertext).includes(Buffer.from(pkcs8)), false);
+        } finally { pkcs8.fill(0); }
+        assert.equal(decoder.decode(await decryptField(record.label, "key-label:" + identity)), info.label);
+        assert.equal(decoder.decode(await decryptField(record.description, "key-description:" + identity)), info.description);
+        for (const field of [info.label, info.description]) assert.equal(JSON.stringify(record).includes(field), false);
+        await assert.rejects(decryptField(record.privateKey, "key-description:" + identity));
+        await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(record.id, crypto.randomUUID())));
+        await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(info.publicKey, "other-public-key")));
+        infos.push(info);
+    }
+
+    // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
     assert.deepEqual(database.opens, [{name:"xshell-secrets", version:1}]);
-    const [record] = database.records("keys");
-    assert.equal(record.id, info.id);
-    for (const field of ["privateKey", "description", "label"]) {
-        assert.deepEqual(Object.keys(record[field]).sort(), ["ciphertext", "iv"]);
-        assert.equal(record[field].iv.byteLength, 12);
-        assert.ok(record[field].ciphertext instanceof ArrayBuffer);
-    }
-    assert.equal(new Set(["privateKey", "description", "label"].map(field => Buffer.from(record[field].iv).toString("hex"))).size, 3);
+    secrets.lock();
+    await secrets.unlock({password});
+    const listed = await secrets.listKeys();
+    assert.deepEqual(listed, infos.sort((left, right) => left.name.localeCompare(right.name)));
+    assert.equal(validator.validate(listed, contract.methods.listKeys.returns.schema).valid, true);
+    assert.deepEqual(contract.methods.listKeys.returns.schema.items, contract.types.keyInfo.schema);
+});
 
-    const [vault] = database.records("metadata");
-    const {kdf, wrappedDek} = vault.password;
-    const encoder = new TextEncoder();
-    const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
-    const kek = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:kdf.salt, iterations:kdf.iterations},
-        material, {name:"AES-GCM", length:256}, false, ["decrypt"]);
-    const decryptField = (key, field, purpose) => crypto.subtle.decrypt({
-        name:"AES-GCM", iv:field.iv, additionalData:encoder.encode("xshell-secrets:v2:" + purpose)
-    }, key, field.ciphertext);
-    const rawDek = new Uint8Array(await decryptField(kek, wrappedDek, "wrapped-dek:password:" + vault.vaultId));
-    const dek = await crypto.subtle.importKey("raw", rawDek, "AES-GCM", false, ["decrypt"]);
-    rawDek.fill(0);
-    const identity = [record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":");
-    const pkcs8 = new Uint8Array(await decryptField(dek, record.privateKey, "key-private:" + identity));
-    try {
-        const algorithm = {name:"ECDSA", namedCurve:"P-256"};
-        const signingKey = await crypto.subtle.importKey("pkcs8", pkcs8, algorithm, false, ["sign"]);
-        const verificationKey = await crypto.subtle.importKey("spki", spki, algorithm, false, ["verify"]);
-        const signingAlgorithm = {name:"ECDSA", hash:"SHA-256"};
-        const data = encoder.encode("test signing pair");
-        const signature = await crypto.subtle.sign(signingAlgorithm, signingKey, data);
-        assert.equal(await crypto.subtle.verify(signingAlgorithm, verificationKey, signature, data), true);
-        assert.equal(record.privateKey.ciphertext.byteLength, pkcs8.byteLength + 16);
-        assert.equal(Buffer.from(record.privateKey.ciphertext).includes(Buffer.from(pkcs8)), false);
-    } finally { pkcs8.fill(0); }
-    const decoder = new TextDecoder();
-    assert.equal(decoder.decode(await decryptField(dek, record.label, "key-label:" + identity)), info.label);
-    assert.equal(decoder.decode(await decryptField(dek, record.description, "key-description:" + identity)), info.description);
-    for (const field of [info.label, info.description]) assert.equal(JSON.stringify(record).includes(field), false);
-    await assert.rejects(decryptField(dek, record.privateKey, "key-description:" + identity));
-    await assert.rejects(decryptField(dek, record.privateKey, "key-private:" + identity.replace(record.id, crypto.randomUUID())));
-    await assert.rejects(decryptField(dek, record.privateKey, "key-private:" + identity.replace(record.publicKey, "different-public-key")));
+test("Existing ECDSA P-256 ciphertexts remain readable and editable with their original AAD", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const secrets = new Secrets({logger});
+    const password = "master password";
+    await secrets.initialize({password});
+    const dek = await unwrapTestDek(database, password);
+
+    // Construct a record as the earlier P-256 implementation did, independently of createKey().
+    const {publicKey, privateKey} = await crypto.subtle.generateKey({name:"ECDSA", namedCurve:"P-256"}, true, ["sign", "verify"]);
+    const spki = await crypto.subtle.exportKey("spki", publicKey);
+    const timestamp = new Date().toISOString();
+    const record = {
+        id:crypto.randomUUID(), name:"previous", version:2, algorithm:"ECDSA", namedCurve:"P-256",
+        publicKey:Buffer.from(spki).toString("base64"), fingerprint:Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"),
+        createdAt:timestamp, modifiedAt:timestamp, revision:1
+    };
+    const encryptLegacy = async (field, bytes) => {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const legacyPurpose = ["key-" + field, record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":");
+        return {iv, ciphertext:await crypto.subtle.encrypt(vaultCipher({iv}, legacyPurpose), dek, bytes)};
+    };
+    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
+    try { record.privateKey = await encryptLegacy("private", pkcs8); }
+    finally { pkcs8.fill(0); }
+    record.label = await encryptLegacy("label", new TextEncoder().encode("Old label"));
+    record.description = await encryptLegacy("description", new TextEncoder().encode("Old description"));
+    database.putRecord("keys", record);
+
+    const previous = await secrets.getKeyInfo("previous");
+    assert.equal(previous.label, "Old label");
+    assert.equal(previous.description, "Old description");
+    assert.equal(previous.namedCurve, "P-256");
+    await secrets.updateKey("previous", {description:"New description"});
+    await secrets.renameKey("previous", "renamed");
+    const renamed = await secrets.getKeyInfo("renamed");
+    assert.deepEqual(renamed, {...previous, name:"renamed", description:"New description", modifiedAt:renamed.modifiedAt, revision:3});
+    assert.deepEqual(database.records("keys")[0].privateKey, record.privateKey);
+    await secrets.deleteKey("renamed");
+    assert.equal(await secrets.hasKey("renamed"), false);
+});
+
+test("Changing a persisted algorithm identity cannot re-authenticate it through a metadata edit", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const events = [];
+    const secrets = new Secrets({logger, bus:{emit(event, detail) {
+        if (event === "secrets:changed") events.push(detail);
+    }}});
+    await secrets.initialize({password:"master password"});
+    await secrets.createKey("signing", {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"});
+    const [original] = database.records("keys");
+    for (const fields of [
+        {algorithm:"RSASSA-PKCS1-v1_5"}, {modulusLength:3072}, {hash:"SHA-512"},
+        {modulusLength:undefined}, {hash:"SHA-1"}, {namedCurve:undefined}
+    ]) {
+        const tampered = {...original, ...fields};
+        database.putRecord("keys", tampered);
+        await assert.rejects(secrets.getKeyInfo("signing"), /cannot be decrypted|are damaged/u);
+        await assert.rejects(secrets.updateKey("signing", {label:"Changed", description:"Replacement"}), /cannot be decrypted|are damaged/u);
+        await assert.rejects(secrets.renameKey("signing", "renamed"), /cannot be decrypted|are damaged/u);
+        assert.deepEqual(database.records("keys"), [tampered]);
+    }
+
+    // Detect a valid-looking replacement of the identity after the authentication read.
+    database.putRecord("keys", original);
+    const changed = {...original, hash:"SHA-512"};
+    interceptCrypto({
+        encrypt(encrypt, algorithm, key, data) {
+            if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-secrets:v2:key-label:")) database.putRecord("keys", changed);
+            return encrypt(algorithm, key, data);
+        }
+    });
+    await assert.rejects(secrets.updateKey("signing", {label:"New label"}), /changed during/u);
+    assert.deepEqual(database.records("keys"), [changed]);
+    assert.deepEqual(events, [{kind:"key", action:"saved"}]);
 });
 
 test("Keys have case-sensitive names and edit metadata without touching private key material", async () => {
@@ -1636,8 +1758,21 @@ test("Keys reject invalid options, immutable properties, and invalid names", asy
     installEnvironment(database);
     const secrets = new Secrets({logger});
     await secrets.initialize({password:"master password"});
-    for (const options of [null, [], 42, new Date(), {algorithm:"RSA-PSS"}, {algorithm:null}, {namedCurve:"P-384"},
-        {namedCurve:false}, {label:42}, {label:undefined}, {description:null}, {privateKey:"x"}, {revision:1}, {usages:["sign"]}]) {
+    const invalidJson = [
+        null, [], 42, {algorithm:null}, {algorithm:"RSA-OAEP"}, {namedCurve:"P-224"},
+        {namedCurve:false}, {label:42}, {description:null}, {privateKey:"x"}, {revision:1}, {usages:["sign"]},
+        {algorithm:"Ed25519", namedCurve:"P-256"}, {algorithm:"Ed25519", hash:"SHA-256"}, {algorithm:"Ed25519", modulusLength:3072},
+        {algorithm:"ECDSA", modulusLength:2048}, {algorithm:"ECDSA", hash:"SHA-256"}, {algorithm:"RSA-PSS", namedCurve:"P-384"},
+        {algorithm:"RSA-PSS", modulusLength:1024}, {algorithm:"RSA-PSS", modulusLength:"3072"},
+        {algorithm:"RSA-PSS", hash:"SHA-1"}, {algorithm:"RSA-PSS", publicExponent:[3]}
+    ];
+    const validator = new JsonValidator();
+    for (const options of invalidJson) {
+        await assert.rejects(secrets.createKey("valid", options), TypeError);
+        assert.equal(validator.validate(options, contract.types.keyCreation.schema).valid, false, JSON.stringify(options));
+    }
+    for (const options of [new Date(), {algorithm:undefined}, {namedCurve:undefined}, {label:undefined},
+        {algorithm:"RSA-PSS", modulusLength:undefined}, {algorithm:"RSA-PSS", hash:undefined}]) {
         await assert.rejects(secrets.createKey("valid", options), TypeError);
     }
     for (const name of ["", "  ", 42, null, undefined]) {
@@ -1647,12 +1782,63 @@ test("Keys reject invalid options, immutable properties, and invalid names", asy
     }
     assert.deepEqual(database.records("keys"), []);
     const original = await secrets.createKey("valid");
-    for (const options of [undefined, null, [], {label:null}, {description:42}, {algorithm:"ECDSA"}, {name:"other"}, {id:original.id}]) {
+    for (const options of [undefined, null, [], {label:null}, {description:42}, {algorithm:"ECDSA"}, {name:"other"}, {id:original.id},
+        {namedCurve:"P-384"}, {modulusLength:3072}, {hash:"SHA-256"}]) {
         await assert.rejects(secrets.updateKey("valid", options), TypeError);
     }
     await assert.rejects(secrets.updateKey("missing", {label:"x"}), /not found/u);
     await assert.rejects(secrets.renameKey("missing", "missing"), /not found/u);
     assert.deepEqual(await secrets.getKeyInfo("valid"), original);
+});
+
+test("Key contracts require effective parameters, and unsupported browser generation is isolated", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const events = [];
+    const secrets = new Secrets({logger, bus:{emit(event, detail) {
+        if (event === "secrets:changed") events.push(detail);
+    }}});
+    await secrets.initialize({password:"master password"});
+    const validator = new JsonValidator();
+    let generation;
+    interceptCrypto({
+        async generateKey(generate, algorithm, extractable, usages) {
+            if (algorithm.name === "ECDSA") return generate(algorithm, extractable, usages);
+            generation = {algorithm, extractable, usages};
+            throw new DOMException("Unsupported native algorithm.", "NotSupportedError");
+        }
+    });
+
+    // Validate every RSA combination and both sets of defaults without generating 18 expensive pairs.
+    for (const algorithm of ["RSA-PSS", "RSASSA-PKCS1-v1_5"]) {
+        const sizes = [2048, 3072, 4096];
+        const hashes = ["SHA-256", "SHA-384", "SHA-512"];
+        for (const options of [{algorithm}, ...sizes.flatMap(modulusLength => hashes.map(hash => ({algorithm, modulusLength, hash})))]) {
+            assert.equal(validator.validate(options, contract.types.keyCreation.schema).valid, true);
+            await assert.rejects(secrets.createKey("unsupported", options), error => error.message.includes(algorithm));
+            assert.deepEqual(generation, {
+                algorithm:{name:algorithm, modulusLength:options.modulusLength ?? 3072, hash:options.hash ?? "SHA-256", publicExponent:new Uint8Array([1, 0, 1])},
+                extractable:true, usages:["sign", "verify"]
+            });
+        }
+    }
+    await assert.rejects(secrets.createKey("unsupported", {algorithm:"Ed25519"}), /does not support generating Ed25519/u);
+    assert.deepEqual(generation, {algorithm:{name:"Ed25519"}, extractable:true, usages:["sign", "verify"]});
+    assert.deepEqual(database.records("keys"), []);
+    assert.deepEqual(events, []);
+
+    // An unsupported algorithm does not affect the rest of the vault.
+    const ecdsa = await secrets.createKey("ecdsa");
+    const {namedCurve, ...base} = ecdsa;
+    const ed25519 = {...base, algorithm:"Ed25519"};
+    const rsa = {...base, algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-384"};
+    for (const info of [ecdsa, ed25519, rsa]) assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
+    for (const info of [base, {...ecdsa, hash:"SHA-256"}, {...ed25519, namedCurve}, {...ed25519, hash:"SHA-256"},
+        {...base, algorithm:"RSA-PSS", hash:"SHA-384"}, {...base, algorithm:"RSASSA-PKCS1-v1_5", modulusLength:3072}, {...rsa, namedCurve}]) {
+        assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, false, JSON.stringify(info));
+        assert.equal(validator.validate([info], contract.methods.listKeys.returns.schema).valid, false);
+    }
+    assert.deepEqual(events, [{kind:"key", action:"saved"}]);
 });
 
 test("Concurrent Key creation and updates enforce uniqueness and preserve committed fields", async () => {
@@ -1756,6 +1942,27 @@ test("Key operations reject late generation and metadata from a locked or expire
     await assert.rejects(read, /locked/u);
     assert.equal(secrets.status, "locked");
     assert.equal(await secrets.hasKey("stored"), true);
+
+    // Expiration during a different algorithm's generation also prevents persistence.
+    await secrets.unlock({password:"master password", rememberMinutes:15});
+    const generatingEd = Promise.withResolvers();
+    const resumeEd = Promise.withResolvers();
+    interceptCrypto({
+        async generateKey(generate, algorithm, ...args) {
+            if (algorithm.name === "Ed25519") {
+                generatingEd.resolve();
+                await resumeEd.promise;
+            }
+            return generate(algorithm, ...args);
+        }
+    });
+    const edCreation = secrets.createKey("expired-ed", {algorithm:"Ed25519"});
+    await generatingEd.promise;
+    clock.advance(15 * 60_000, {runTimers:false});
+    resumeEd.resolve();
+    await assert.rejects(edCreation, /locked/u);
+    assert.equal(await secrets.hasKey("expired-ed"), false);
+    assert.equal(exported, 0);
 });
 
 test("Existing alpha databases continue to open at version 1 without a Keys migration", async () => {
