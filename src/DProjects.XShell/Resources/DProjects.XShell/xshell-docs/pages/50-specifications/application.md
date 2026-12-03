@@ -66,6 +66,9 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
     "sources": ["https://example.test/demo/_resources/DProjects.XShell/index.json"],
+    "sourceMetadata": [
+      { "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "label": "XShell Development" }
+    ],
     "environment": "Development"
   }
 }
@@ -82,13 +85,15 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
 | `sources` | All configured repository index URLs, normalized to absolute URLs in configured order. |
+| `sourceMetadata` | Repository metadata in the same order as `sources`. Each entry has the corresponding absolute `url` and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |
 
-`sources` includes configured repositories that failed to load during this startup. Availability affects resolution, not the recorded host
-configuration.
+`sources` includes configured repositories that failed to load during this startup. Bootstrap builds `sourceMetadata` from the same indexes
+used for resolution, including empty metadata strings in generated indexes. Unavailable repositories and indexes that omit all metadata fields have
+URL-only entries.
 
 The current `config.schema.json` declares every property above and describes the object as a generated runtime projection. Its current required list
-omits `id`, `sources`, and `environment`, even though the host implementation always emits them.
+omits `id`, `sources`, `sourceMetadata`, and `environment`, even though bootstrap always emits them.
 
 `config.app` does not contain module definitions or XShell subsystem configuration. Those remain in `config.modules` and `config.xshell`.
 

@@ -14,6 +14,17 @@ namespace DProjects.XShell.Commands {
         public string Source { get; init; } = "";
         [Argument(1, "Destination local package repository directory", "")]
         public string Output { get; init; } = "";
+        // An empty array represents an omitted flag, leaving an explicit empty string available to clear the value.
+        [Flag('l', "Repository label (pass an empty string to clear it)", new string[] { })]
+        public string[] Label { get; init; } = [];
+        [Flag('d', "Repository description (pass an empty string to clear it)", new string[] { })]
+        public string[] Description { get; init; } = [];
+        [Flag('a', "Repository author (pass an empty string to clear it)", new string[] { })]
+        public string[] Author { get; init; } = [];
+        [Flag('w', "Repository website (pass an empty string to clear it)", new string[] { })]
+        public string[] Website { get; init; } = [];
+        [Flag('i', "Repository icon (pass an empty string to clear it)", new string[] { })]
+        public string[] Icon { get; init; } = [];
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
@@ -43,7 +54,9 @@ namespace DProjects.XShell.Commands {
                 }
 
                 // publish the staged generations and report their manifest paths
-                await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken);
+                var metadata = new RepositoryMetadata(Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
+                    Website.LastOrDefault(), Icon.LastOrDefault());
+                await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken, metadata);
                 foreach (var package in packages) {
                     await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
                 }

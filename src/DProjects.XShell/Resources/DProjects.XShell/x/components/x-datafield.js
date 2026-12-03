@@ -110,6 +110,12 @@ export default {
                 template: `<x-datafield type="text" label="Name" x-model="state.name"></x-datafield>`
             },
             {
+                name: "slug",
+                description: "Edit a required slug using lowercase ASCII letters and digits separated by single hyphens.",
+                state: {name: "api-key-123"},
+                template: `<x-datafield type="slug" label="Name" required x-model="state.name"></x-datafield>`
+            },
+            {
                 name: "validation",
                 description: "Constrain a numeric input to a supported range.",
                 state: {quantity: 1},
@@ -126,6 +132,7 @@ export default {
     style: `
         :host {display:block; position:relative; -webkit-appearance: none!important;}
         :host input,select,textarea {display:block; width:100%; resize: none;}
+        :host input:disabled, select:disabled, textarea:disabled {border-color:transparent;}
         :host textarea {height:10em;}
         ::placeholder {color:var(--x-datafield-color-placeholder); font-style:italic;}        
 
@@ -570,6 +577,24 @@ export default {
             </x-template>
         </div>
         
+        <input x-elseif="state.type=='slug'"
+            type="text" class="input" spellcheck="false" autocapitalize="none"
+            x-prop:value="state.slugDraft ?? state.value ?? ''"
+            x-on:input="slugInput"
+            x-on:change.stop="commitSlug"
+            x-on:blur="commitSlug"
+            x-attr:id="state.inputId"
+            x-attr:lang="state.lang"
+            x-attr:placeholder="state.placeholder"
+            x-attr:disabled="state.disabled"
+            x-attr:readonly="state.readonly"
+            x-attr:minlength="state.minlength"
+            x-attr:maxlength="state.maxlength"
+            x-attr:pattern="state.pattern"
+            x-attr:required="state.required"
+            x-attr:autocomplete="state.autocomplete"
+        />
+
         <input 
             x-else
             class="input"
@@ -612,6 +637,7 @@ export default {
         files: [],
         filesTemp: [],
         valueOriginal: null,
+        slugDraft: null,
         inputId: null
     },
     controller({ state, events, timer, loader, i18n, host, temp, dialog }) {
@@ -708,9 +734,12 @@ export default {
 
                     } else if (prop == "type" || prop == "required" || prop == "min" || prop == "max" || prop == "minlength" || prop == "maxlength" || prop == "pattern") {
                         //value changed
+                        if (prop == "type") state.slugDraft = null;
                         this.validate();
 
                     } else if (prop == "value") {
+                        // Discard a pending separator when the bound value is replaced.
+                        if (state.slugDraft && state.slugDraft.slice(0, -1) !== newValue) state.slugDraft = null;
                         //value changed
                         if (applyingDefault) {
                             state.validated = false;
@@ -956,6 +985,37 @@ export default {
                 state.value = args.event.target.value;
             },
 
+            slugInput(args) {
+                // Filter non-ASCII characters, convert spaces and collapse separator runs.
+                const { target: input, inputType } = args.event;
+                const value = input.value;
+                const normalize = text => text.replace(/[^a-zA-Z0-9 -]/g, "").replace(/[ -]+/g, "-").replace(/^-/, "").toLowerCase();
+                const draft = normalize(value);
+                const committed = draft.replace(/-$/, "");
+                // Keep a typed final separator visible until the next word or until editing ends.
+                const pending = inputType === "insertText" && draft !== committed ? draft : null;
+                const normalized = pending ?? committed;
+
+                // Restore the selection at the same positions relative to retained characters.
+                if (normalized !== value) {
+                    const start = Math.min(normalize(value.slice(0, input.selectionStart)).length, normalized.length);
+                    const end = Math.min(normalize(value.slice(0, input.selectionEnd)).length, normalized.length);
+                    const direction = input.selectionDirection;
+                    input.value = normalized;
+                    input.setSelectionRange(start, end, direction);
+                }
+                state.slugDraft = pending;
+                state.value = committed;
+            },
+
+            commitSlug(args) {
+                // Drop the pending separator from the input when editing ends.
+                if (state.slugDraft) {
+                    args.event.target.value = state.value;
+                    state.slugDraft = null;
+                }
+            },
+
             async pick(args) {
                 // pick
                 alert("pick");
@@ -982,7 +1042,9 @@ export default {
                 //errors
                 if (state.required && !state.value) {
                     result.push({type:"error", label: host.label, message:"Required"});
-                } else if (state.type == "text" || state.type == "textarea") {
+                } else if (state.type == "slug" && state.value != null && (typeof state.value != "string" || /[^a-z0-9-]|^-|--|-$/.test(state.value))) {
+                    result.push({type:"error", label: host.label, message:"Invalid slug"});
+                } else if (state.type == "text" || state.type == "textarea" || state.type == "slug") {
                     if (state.value) {
                         if (state.minlength && state.value.length < state.minlength) {
                             result.push({type:"error", label: host.label, message:"Too short"});

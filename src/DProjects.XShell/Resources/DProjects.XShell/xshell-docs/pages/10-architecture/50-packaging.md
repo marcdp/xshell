@@ -30,8 +30,12 @@ Run Pack with a source directory and a destination local package repository. Ser
 
 ```bash
 xshell pack ./resources/x-demo ./repository
-xshell pack ./resources ./repository
+xshell pack ./resources ./repository --label "XShell Official" --description "Official XShell modules."
+xshell pack ./resources ./repository --author "XShell Team" --website "https://example.test" --icon "x-module"
 ```
+
+The optional `--label`, `--description`, `--author`, `--website`, and `--icon` flags set repository metadata independently. Omitting a flag
+preserves its field on incremental publication and defaults it to an empty string in a new repository. Use an empty value, such as `--icon=`, to clear it.
 
 When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
@@ -64,9 +68,17 @@ for the same authored source. The earlier generation stays in the repository.
 ## Production index documents
 
 The production catalog uses the same contract as Development. At the repository root, `index.json` maps module IDs to module index URLs.
+Generated repository indexes always include `label`, `description`, `author`, `website`, and `icon` strings, defaulting to empty strings.
+Bootstrap also accepts older indexes that omit these fields. Repository order and module and dependency resolution are determined
+independently of these strings.
 
 ```json
 {
+    "label": "XShell Official",
+    "description": "Official XShell modules.",
+    "author": "XShell Team",
+    "website": "https://example.test",
+    "icon": "x-module",
     "modules": {
         "x": { "url": "x/index.json" }
     }

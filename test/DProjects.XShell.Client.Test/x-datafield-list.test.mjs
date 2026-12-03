@@ -197,6 +197,116 @@ test("x-datafield does not reapply default after initialization", async () => {
     assert.deepEqual(field.dispatched.map(event => event.type), ["change", "datafield:change", "change", "datafield:change"]);
 });
 
+test("x-datafield normalizes typed and pasted slug input before emitting change events", async () => {
+    const { controller, dispatched, host, state } = createLifecycleController({ value: "" });
+    state.type = "slug";
+    await controller.load();
+    host.isConnected = true;
+
+    for (const [value, expected, inputType] of [
+        ["MySecret", "mysecret", "insertText"],
+        ["API-KEY-123", "api-key-123", "insertFromPaste"],
+        ["my_secret", "mysecret", "insertText"],
+        ["my secret", "my-secret", "insertFromPaste"],
+        ["café", "caf", "insertFromPaste"],
+        ["abc--123", "abc-123", "insertText"],
+        [" -Kİ😀-A- ", "a", "insertFromPaste"],
+        ["-API  KEY--123-", "api-key-123", "insertFromPaste"]
+    ]) {
+        const oldValue = state.value;
+        const input = {
+            value, selectionStart: value.length, selectionEnd: value.length, selectionDirection: "none",
+            setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+        };
+
+        controller.slugInput({ event: { target: input, inputType } });
+
+        assert.equal(input.value, expected);
+        assert.equal(input.selectionStart, expected.length);
+        assert.equal(state.value, expected);
+        assert.deepEqual(state.errors, []);
+        const changes = dispatched.splice(0);
+        assert.deepEqual(changes.map(event => event.type), oldValue === expected ? [] : ["change", "datafield:change"]);
+        for (const event of changes) assert.deepEqual(event.detail, { oldValue, newValue: expected });
+    }
+});
+
+test("x-datafield preserves the selection relative to retained slug characters", () => {
+    const state = { value: "ab-cd" };
+    const controller = datafieldDefinition.controller({ state });
+    const input = {
+        value: "-A_B --_cD-", selectionStart: 4, selectionEnd: 9, selectionDirection: "backward",
+        setSelectionRange(...range) { this.range = range; }
+    };
+
+    controller.slugInput({ event: { target: input } });
+
+    assert.equal(input.value, "ab-cd");
+    assert.deepEqual(input.range, [2, 4, "backward"]);
+});
+
+test("x-datafield holds a typed separator in the input until the next word or blur", async () => {
+    const { controller, dispatched, host, state } = createLifecycleController({ value: "my" });
+    state.type = "slug";
+    await controller.load();
+    host.isConnected = true;
+    const input = { value: "", setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; } };
+    const edit = text => {
+        input.value += text;
+        input.selectionStart = input.selectionEnd = input.value.length;
+        controller.slugInput({ event: { target: input, inputType: "insertText" } });
+    };
+
+    input.value = state.value;
+    edit(" ");
+    edit("-");
+    assert.equal(input.value, "my-");
+    assert.equal(input.selectionStart, 3);
+    assert.equal(state.value, "my");
+    assert.equal(dispatched.length, 0);
+
+    edit("Key");
+    assert.equal(state.value, "my-key");
+    assert.equal(state.slugDraft, null);
+    edit(" ");
+    controller.commitSlug({ event: { target: input } });
+    assert.equal(input.value, "my-key");
+    assert.equal(state.slugDraft, null);
+    assert.deepEqual(dispatched.map(event => event.detail.newValue), ["my-key", "my-key"]);
+
+    edit(" ");
+    state.value = "Assigned-";
+    assert.equal(state.slugDraft, null);
+    assert.equal(state.value, "Assigned-");
+});
+
+test("x-datafield validates assigned slug values and applies text constraints", async () => {
+    const { controller, host, state } = createLifecycleController();
+    state.type = "slug";
+    await controller.load();
+    host.isConnected = true;
+
+    for (const value of ["API-KEY", "my_secret", "café", "valid\n", 123, "-abc", "abc--123", "abc-", "-"]) {
+        state.value = value;
+        assert.equal(state.errors[0].message, "Invalid slug");
+        assert.equal(state.value, value);
+    }
+    state.value = "abc-123";
+    assert.deepEqual(controller.validate(), []);
+    state.value = "";
+    assert.deepEqual(controller.validate(), []);
+    state.required = true;
+    assert.equal(controller.validate()[0].message, "Required");
+
+    Object.assign(state, { minlength: 3, maxlength: 6, pattern: "^a" });
+    for (const [value, messages] of [
+        ["a", ["Too short"]], ["abcdefg", ["Too long"]], ["bcd", ["Invalid format"]], ["abc", []]
+    ]) {
+        state.value = value;
+        assert.deepEqual(controller.validate().map(error => error.message), messages);
+    }
+});
+
 test("x-datafield list Add appends an empty object when itemDefault is omitted", async () => {
     const list = createListController({ value: null });
 

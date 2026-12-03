@@ -101,7 +101,15 @@ test("the checked-in demo starts with its repository source and API mounts", asy
     const { child, url } = await startServer(config);
     try {
         const catalog = await (await fetch(url + "/_resources/DProjects.XShell/index.json")).json();
-        assert.ok(catalog.modules["x-demo"]);
+        const { modules, ...metadata } = catalog;
+        assert.ok(modules["x-demo"]);
+        assert.deepEqual(metadata, {
+            label: "XShell Development",
+            description: "Local development modules for the XShell demo.",
+            author: "Marc Delos Poch",
+            website: "https://github.com/marcdp/xshell",
+            icon: "x-xshell"
+        });
         const html = await (await fetch(url + "/")).text();
         assert.match(html, /name="xshell:app.source" content="\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
@@ -311,7 +319,7 @@ test("standalone servers serve only their configured capabilities", async () => 
         ["empty", [], "/", 404, ""],
         ["static", [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }], "/welcome.txt", 200, "static only"],
         ["repository", [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }],
-            "/repository/index.json", 200, { modules: {} }],
+            "/repository/index.json", 200, { label: "", description: "", author: "", website: "", icon: "", modules: {} }],
         ["filesystem", [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:", allowAnonymous: true } }],
             "/filesystems/documents/", 200, ""]
     ]) {

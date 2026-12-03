@@ -698,11 +698,38 @@ namespace DProjects.XShell.Test {
             AssertNoCache(get);
             AssertNoCache(head);
             using var index = JsonDocument.Parse(get.Text);
+            Assert.Equal("", index.RootElement.GetProperty("label").GetString());
+            Assert.Equal("", index.RootElement.GetProperty("description").GetString());
+            Assert.Equal("", index.RootElement.GetProperty("author").GetString());
+            Assert.Equal("", index.RootElement.GetProperty("website").GetString());
+            Assert.Equal("", index.RootElement.GetProperty("icon").GetString());
             Assert.Equal(["x-demo", "xshell"], index.RootElement.GetProperty("modules").EnumerateObject().Select(item => item.Name));
             Assert.Equal("x-demo/index.json", index.RootElement.GetProperty("modules").GetProperty("x-demo").GetProperty("url").GetString());
             Assert.Contains("x-filesystem", updated.Text);
             Assert.DoesNotContain("x-filesystem", removed.Text);
             Assert.Equal(0, get.NextCalls + head.NextCalls + updated.NextCalls + removed.NextCalls);
+        }
+        [Fact]
+        public async Task DevelopmentRepositoryIndex_UsesMetadataFromMiddlewareOptions() {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            var root = workspace.PathFor("resources");
+
+            // Bind metadata from the same JSON options used by configured middleware.
+            var options = JsonSerializer.SerializeToElement(new {
+                directory = root, label = "Development", description = "Local modules.",
+                author = "XShell Team", website = "https://example.test", icon = "x-module"
+            });
+            var response = await SendAsync(root, "/_resources/index.json", options: options);
+            using var index = JsonDocument.Parse(response.Text);
+
+            Assert.Equal(200, response.StatusCode);
+            Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
+            Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
+            Assert.Equal("XShell Team", index.RootElement.GetProperty("author").GetString());
+            Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
+            Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
+            Assert.Equal("demo/index.json", index.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("url").GetString());
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_HandlesBasePathsAndProductionFallsThrough() {
@@ -949,15 +976,15 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory) => new() {
+        private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory, JsonElement? options = null) => new() {
             Handler = handler.FullName!,
             Path = mount,
-            Options = JsonSerializer.SerializeToElement(new { directory })
+            Options = options ?? JsonSerializer.SerializeToElement(new { directory })
         };
         private static Task<MiddlewareResponse> SendStaticAsync(string resourceRoot, string requestPath, string requestBasePath = "/_resources") =>
             SendAsync(resourceRoot, requestPath, requestBasePath: requestBasePath, handler: typeof(StaticFilesMiddleware));
         private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, string? method = null,
-            string requestBasePath = "/_resources", bool failDownstream = false, Type? handler = null) {
+            string requestBasePath = "/_resources", bool failDownstream = false, Type? handler = null, JsonElement? options = null) {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = resourceRoot });
             builder.WebHost.UseTestServer();
             await using var host = builder.Build();
@@ -970,7 +997,7 @@ namespace DProjects.XShell.Test {
                 return Task.CompletedTask;
             };
             var app = new ApplicationBuilder(host.Services);
-            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(DevelopmentMiddleware), requestBasePath, resourceRoot)]).Registrations[0].Register(app, 0);
+            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(DevelopmentMiddleware), requestBasePath, resourceRoot, options)]).Registrations[0].Register(app, 0);
             app.Run(next);
             var context = new DefaultHttpContext();
             context.Request.Method = method ?? HttpMethods.Get;

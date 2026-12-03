@@ -6,6 +6,20 @@ XShell separates single-field validation, form-level assertions, and form coordi
 - `x-form-assert` validates relationships between values or other business rules that do not naturally belong to one field.
 - `x-form` aggregates errors from both components and controls submission.
 
+## Slug fields
+
+Use `type="slug"` for a text field that accepts lowercase ASCII letters, digits and hyphens. As users type or paste, the field lowercases
+ASCII uppercase letters, converts spaces to hyphens and removes unsupported characters. The field collapses repeated hyphens and trims them
+from both ends of the value. For example, `-API  KEY--123-` becomes `api-key-123`. A separator typed at the end stays visible while editing
+so the next word can follow it. Spell checking and automatic capitalization are disabled.
+
+```html
+<x-datafield type="slug" label="Name" required x-model="state.name"></x-datafield>
+```
+
+Empty values are valid unless `required` is set. `minlength`, `maxlength` and `pattern` can further constrain nonempty values.
+`validate()` reports invalid programmatically assigned values and leaves them as assigned.
+
 ## Form assertions
 
 `x-form-assert` receives a boolean result through its `test` property. Expression evaluation and reactive property binding belong to

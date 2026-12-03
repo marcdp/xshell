@@ -3,13 +3,16 @@ using System.Text.Json.Nodes;
 
 namespace DProjects.XShell.Services {
 
+    internal readonly record struct RepositoryMetadata(string? Label, string? Description, string? Author, string? Website, string? Icon);
+
     internal sealed class RepositoryIndexBuilder {
 
         // vars
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
-        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null) {
+        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null,
+            RepositoryMetadata metadata = default) {
             ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
 
             // discover modules with valid authored descriptors for the Development catalog
@@ -24,10 +27,10 @@ namespace DProjects.XShell.Services {
                 modules.Add(info.Module);
             }
 
-            return CreateJson(modules);
+            return CreateJson(modules, metadata);
         }
 
-        internal static string CreateJson(IEnumerable<string> moduleIds) {
+        internal static string CreateJson(IEnumerable<string> moduleIds, RepositoryMetadata metadata = default) {
             ArgumentNullException.ThrowIfNull(moduleIds);
 
             // derive the same catalog from module identities in either environment
@@ -36,7 +39,17 @@ namespace DProjects.XShell.Services {
                 if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid repository module id '{id}'.");
                 modules[id] = new JsonObject { ["url"] = $"{id}/index.json" };
             }
-            return new JsonObject { ["modules"] = modules }.ToJsonString(JsonOptions);
+
+            // Write every repository metadata field, defaulting unset values to empty strings.
+            var catalog = new JsonObject {
+                ["label"] = metadata.Label ?? "",
+                ["description"] = metadata.Description ?? "",
+                ["author"] = metadata.Author ?? "",
+                ["website"] = metadata.Website ?? "",
+                ["icon"] = metadata.Icon ?? "",
+                ["modules"] = modules
+            };
+            return catalog.ToJsonString(JsonOptions);
         }
     }
 }

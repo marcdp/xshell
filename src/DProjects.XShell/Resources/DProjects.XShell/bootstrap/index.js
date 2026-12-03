@@ -448,6 +448,17 @@ async function main() {
         const effectiveRoot = config.modules[app.name];
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
+
+        // Project metadata from the loaded indexes, keeping a URL entry for every configured source.
+        const sources = repositoryUrls.map(normalizeRepositoryUrl);
+        const sourceMetadata = sources.map((url, position) => {
+            const index = repositoryIndexes.get(position)?.index;
+            const metadata = { url };
+            for (const key of ["label", "description", "author", "website", "icon"]) {
+                if (typeof index?.[key] === "string") metadata[key] = index[key];
+            }
+            return metadata;
+        });
         config.app = {
             id: app.name,
             label: effectiveRoot.label ?? "",
@@ -457,7 +468,8 @@ async function main() {
             basePath: appBasePath,
             baseUrl: appBaseUrl,
             params: effectiveRoot.params,
-            sources: repositoryUrls.map(normalizeRepositoryUrl),
+            sources,
+            sourceMetadata,
             environment: environment
         };
         timings.record("app config filled");

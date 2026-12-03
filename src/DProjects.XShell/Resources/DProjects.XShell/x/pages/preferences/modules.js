@@ -17,13 +17,17 @@ export default {
             <x-datafield label="Sources" class="no-padding">
                 <x-listview x-if="state.sources.length > 0" view="details">
                     <x-listview-head>
+                        <x-listview-column label="Label"></x-listview-column>
+                        <x-listview-column label="Description"></x-listview-column>
                         <x-listview-column label="Repository URL"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item
                             x-for="source in state.sources"
                             x-attr:key="source.id"
-                            x-attr:label="source.url">
+                            x-attr:label="source.label">
+                            <span x-text="source.description"></span>
+                            <span x-text="source.url"></span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
@@ -60,10 +64,10 @@ export default {
         return {
             load() {
                 // Load configured repository sources in their precedence order.
-                state.sources = (config.app.sources || []).map((url, index) => ({
-                    id: index,
-                    url
-                }));
+                state.sources = (config.app.sources || []).map((url, index) => {
+                    const metadata = config.app.sourceMetadata?.[index];
+                    return { id: index, url, label: metadata?.label || url, description: metadata?.description ?? "" };
+                });
 
                 // Include the framework alongside installed application modules.
                 const framework = { ...config.xshell, id: "xshell", label: config.xshell.label || "XShell" };

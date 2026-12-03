@@ -31,6 +31,23 @@
         "baseUrl": {"type": "string", "description": "Fully qualified absolute application base-directory URL; ends with / for normal URL resolution."},
         "params": {"type": "object", "additionalProperties": true, "description": "Application-specific parameters."},
         "sources": {"type": "array","items": {"type": "string", "format": "uri"},"description": "List of source repositories for the application."},
+        "sourceMetadata": {
+          "type": "array",
+          "description": "Repository metadata in sources order, including URL-only entries for unavailable repositories.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {"type": "string", "format": "uri"},
+              "label": {"type": "string"},
+              "description": {"type": "string"},
+              "author": {"type": "string"},
+              "website": {"type": "string"},
+              "icon": {"type": "string"}
+            },
+            "required": ["url"],
+            "additionalProperties": false
+          }
+        },
         "environment": {"type": "string", "description": "Application environment."}
       },
       "required": ["label", "version", "copyright", "icon", "basePath", "baseUrl", "params"],

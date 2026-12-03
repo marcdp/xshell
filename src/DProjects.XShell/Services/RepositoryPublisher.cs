@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace DProjects.XShell.Services {
 
     internal sealed class RepositoryPublisher {
@@ -6,7 +8,8 @@ namespace DProjects.XShell.Services {
         private const string IndexName = "index.json";
 
         // methods
-        internal async Task PublishAsync(string repositoryPath, IEnumerable<BuiltPackage> packages, CancellationToken cancellationToken) {
+        internal async Task PublishAsync(string repositoryPath, IEnumerable<BuiltPackage> packages, CancellationToken cancellationToken,
+            RepositoryMetadata metadata = default) {
             // retain the same lock file across publications and hold its exclusive handle through the final catalog update
             cancellationToken.ThrowIfCancellationRequested();
             repositoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryPath));
@@ -77,11 +80,14 @@ namespace DProjects.XShell.Services {
                 }
             }
 
-            // regenerate the catalog from all selections and schedule it after the module indexes
+            // Retain omitted metadata from the old catalog and regenerate module entries from the selections.
             var catalogPath = Path.Combine(repositoryPath, IndexName);
             RequireFilePath(catalogPath);
-            var catalog = RepositoryIndexBuilder.CreateJson(moduleIds);
             var existingCatalog = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
+            var previousMetadata = ReadMetadata(existingCatalog);
+            var catalog = RepositoryIndexBuilder.CreateJson(moduleIds, new RepositoryMetadata(
+                metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
+                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon));
             if (catalog != existingCatalog) indexUpdates.Add((catalogPath, catalog));
 
             // each installed package and index is independently valid if a later operation fails
@@ -99,6 +105,20 @@ namespace DProjects.XShell.Services {
         }
 
         // private methods
+        private static RepositoryMetadata ReadMetadata(string? catalog) {
+            // An invalid root catalog can still be rebuilt from the authoritative module indexes.
+            if (catalog == null) return default;
+            try {
+                using var document = JsonDocument.Parse(catalog);
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return default;
+                string? ReadString(string name) =>
+                    root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                return new RepositoryMetadata(ReadString("label"), ReadString("description"), ReadString("author"), ReadString("website"), ReadString("icon"));
+            } catch (JsonException) {
+                return default;
+            }
+        }
         private static FileStream AcquireLock(string lockPath) {
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

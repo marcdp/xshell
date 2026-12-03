@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import { fillResolverRules } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
@@ -131,7 +132,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
-        params: { mode: "host", theme: "dark" }, sources: [repositoryUrl], environment: "Development"
+        params: { mode: "host", theme: "dark" }, sources: [repositoryUrl], sourceMetadata: [{ url: repositoryUrl }], environment: "Development"
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
@@ -155,12 +156,33 @@ test("repository priority wins when an earlier source satisfies a requested vers
     const fallbackUrl = "https://fallback.test/index.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
-    const unavailable = "https://unavailable.test/index.json";
-    const sources = [unavailable, repositoryUrl, fallbackUrl];
+    const metadata = { label: "Primary modules", description: "Preferred source.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
+    Object.assign(docs.get(repositoryUrl), metadata);
+    Object.assign(docs.get(fallbackUrl), { label: 123, description: "Alternate source." });
+    const unavailable = origin + "/unavailable/index.json";
+    const sources = ["/unavailable/index.json", repositoryUrl, fallbackUrl, repositoryUrl];
     const first = await start(docs, { sources });
     assert.deepEqual(first.errors, []);
     assert.equal(first.config.app.label, "First");
-    assert.deepEqual([...first.config.app.sources], sources);
+    assert.deepEqual([...first.config.app.sources], [unavailable, repositoryUrl, fallbackUrl, repositoryUrl]);
+    assert.deepEqual(plain(first.config.app.sourceMetadata), [
+        { url: unavailable },
+        { url: repositoryUrl, ...metadata },
+        { url: fallbackUrl, description: "Alternate source." },
+        { url: repositoryUrl, ...metadata }
+    ]);
+    assert.deepEqual(first.calls.filter(url => first.config.app.sources.includes(url)), [unavailable, repositoryUrl, fallbackUrl]);
+
+    // The Sources section keeps unavailable and duplicate entries in their configured positions.
+    const state = {};
+    modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
+    assert.deepEqual(plain(state.sources), [
+        { id: 0, url: unavailable, label: unavailable, description: "" },
+        { id: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred source." },
+        { id: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate source." },
+        { id: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred source." }
+    ]);
+
     const later = await start(docs, { sources, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
