@@ -46,23 +46,15 @@ export default {
             <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-listview view="details" x-on:activate="edit">
                     <x-listview-head>
-                        <x-listview-column label="Label" width="10em"></x-listview-column>
-                        <x-listview-column label="Name" width="10em"></x-listview-column>
-                        <x-listview-column label="Description"></x-listview-column>
-                        <x-listview-column label="Revision" width="5em"></x-listview-column>
+                        <x-listview-column label="Secret"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Modified" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.label" icon="x-password">
-                            <span x-text="item.name"></span>
-                            <span x-text="item.description || '—'"></span>
-                            <span x-text="item.revision"></span>
+                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password">
                             <span x-text="item.createdDisplay"></span>
-                            <span x-text="item.modifiedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
@@ -77,8 +69,7 @@ export default {
                 <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
                 <x-listview view="details" x-on:activate="editPasskey">
                     <x-listview-head>
-                        <x-listview-column label="Passkey" width="10em"></x-listview-column>
-                        <x-listview-column label="Description"></x-listview-column>
+                        <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
@@ -86,7 +77,6 @@ export default {
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.label" icon="x-key">
-                            <span x-text="passkey.description || '—'"></span>
                             <span x-text="passkey.createdDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>

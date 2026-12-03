@@ -21,7 +21,7 @@
     },
     "methods": {
         "authenticate": {
-            "description": "Validates the realm and prepares a native Request for explicit Fetch.",
+            "description": "Validates the realm and prepares a native Request for explicit Fetch. Identities returned by Principal reject once their persisted registration revision becomes obsolete.",
             "parameters": [{"name": "request", "type": "object", "required": true}],
             "returns": {"type": "object", "description": "Promise resolving to the authenticated native Request."}
         }

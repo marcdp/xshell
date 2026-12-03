@@ -144,9 +144,60 @@ test("claims updates preserve credentials and reject stale edits and recreated r
     await assert.rejects(principal.updateIdentity(realm, {revision: current.revision, claims: []}), /changed since/);
 });
 
+test("revision-protected removal rejects changed, removed, and recreated registrations without touching credentials", async () => {
+    const {principal, create, records, tokens, state} = fixture();
+    const other = create();
+    const name = "x-identity:" + realm;
+    const definition = {realm, authenticationType: "httpBearer"};
+    await principal.addIdentity(definition, {token: "original"});
+    const [{revision}] = await principal.listDefinitions();
+    assert.deepEqual(revision, (await principal.getDefinition(realm)).revision);
+    await other.updateIdentity(realm, {revision, claims: [{type: "role", value: "read"}]});
+    const current = (await principal.listDefinitions())[0].revision;
+
+    async function rejectsWithoutMutation(expected) {
+        const before = structuredClone(records.get(name)), calls = [...state.vaultCalls], events = [...state.events];
+        await assert.rejects(principal.removeIdentity(realm, {revision: expected}), {
+            code: "IDENTITY_REMOVAL_CONFLICT", message: "Identity changed since it was opened. Refresh the list before removing it."
+        });
+        assert.deepEqual(records.get(name), before);
+        assert.deepEqual(state.vaultCalls, calls);
+        assert.deepEqual(state.events, events);
+    }
+
+    await rejectsWithoutMutation(revision);
+    assert.equal(await other.removeIdentity(realm.slice(0, -1), {revision: current}), true);
+    await rejectsWithoutMutation(current);
+    await other.addIdentity(definition, {token: "replacement"});
+    assert.equal(records.get(name).revision, revision.revision);
+    await rejectsWithoutMutation(revision);
+    assert.equal(tokens.get(records.get(name).value.config.secret), "replacement");
+    assert.equal(await principal.removeIdentity(realm), true);
+    assert.equal(await principal.removeIdentity(realm), false);
+});
+
+test("revision-protected removal can retry an interrupted cleanup using the marked revision", async () => {
+    const {principal, create, preferences, tokens, secrets, state} = fixture();
+    await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "owned"});
+    const [{revision}] = await principal.listDefinitions();
+    const {config} = await preferences.get("x-identity:" + realm);
+    const remove = secrets.delete;
+    secrets.delete = async () => { throw new Error("locked"); };
+    await assert.rejects(principal.removeIdentity(realm, {revision}), /cleanup could not be completed/);
+    const [marked] = await create().listDefinitions();
+    assert.equal(marked.status, "removing");
+    assert.ok(tokens.has(config.secret));
+    secrets.delete = remove;
+    await assert.rejects(principal.removeIdentity(realm, {revision}), {code: "IDENTITY_REMOVAL_CONFLICT"});
+    assert.ok(tokens.has(config.secret));
+    assert.equal(await create().removeIdentity(realm, {revision: marked.revision}), true);
+    assert.equal(tokens.has(config.secret), false);
+    assert.deepEqual(state.events.map(({detail}) => detail.action), ["added", "removing", "removed"]);
+});
+
 test("credential updates protect owned references and keep the committed definition on write or cleanup failure", async () => {
     const {principal, preferences, tokens, secrets, state} = fixture();
-    await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "initial"});
+    const original = await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "initial"});
     const prior = (await preferences.get("x-identity:" + realm)).config;
     const other = {realm: "https://another.test/", authenticationType: "httpBearer", options: {secret: prior.secret}};
     await assert.rejects(principal.addIdentity(other), /independently managed/);
@@ -156,6 +207,7 @@ test("credential updates protect owned references and keep the committed definit
     await assert.rejects(principal.updateIdentity(realm, {revision: definition.revision}, {token: "discard"}), /write failed/);
     assert.equal(tokens.size, 2);
     assert.equal((await principal.authenticate(new Request(realm))).headers.get("authorization"), "Bearer initial");
+    assert.equal((await original.authenticate(new Request(realm))).headers.get("authorization"), "Bearer initial");
     assert.equal(state.events.length, 1);
 
     preferences.set = set;
@@ -168,12 +220,15 @@ test("credential updates protect owned references and keep the committed definit
     assert.doesNotMatch(JSON.stringify(pending), /x-identity:credentials/);
     assert.equal((await principal.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
     assert.equal(tokens.get(prior.secret), "initial");
+    await assert.rejects(original.authenticate(new Request(realm)), /registration has changed or been removed/);
+    const beforeRecovery = principal.getIdentity(realm);
     secrets.delete = remove;
     await principal.ready();
     const cleaned = await principal.getDefinition(realm);
     assert.equal(cleaned.cleanupPending, false);
     assert.equal(tokens.has(prior.secret), false);
     assert.equal(tokens.get("api"), "first-token");
+    await assert.rejects(beforeRecovery.authenticate(new Request(realm)), /registration has changed or been removed/);
     assert.deepEqual(state.events.at(-1), {event: "identity:definitions-changed", detail: {realm, action: "cleaned"}});
     await principal.updateIdentity(realm, {revision: cleaned.revision}, {token: "replacement"});
     await principal.removeIdentity(realm);
@@ -381,29 +436,115 @@ test("credential validation and failed registration never publish or delete shar
     assert.deepEqual(principal.identities, []);
 });
 
-test("Principal awaits restoration before lookup, authentication and modification", async () => {
+test("Principal awaits registry selection and rejects authentication invalidated by a concurrent removal", async () => {
     const {create, principal, preferences} = fixture();
     await principal.addIdentity(bearer);
     const reloaded = create();
     assert.throws(() => reloaded.identities, /await principal.ready/i);
     assert.throws(() => reloaded.getIdentity(realm), /await principal.ready/i);
-    const listed = Promise.withResolvers(), resume = Promise.withResolvers();
+    const listed = Promise.withResolvers(), resume = Promise.withResolvers(), removed = Promise.withResolvers();
     const list = preferences.list;
     preferences.list = async prefix => {
-        listed.resolve();
-        await resume.promise;
+        if (prefix === "x-identity:" + realm) await removed.promise;
+        else {
+            listed.resolve();
+            await resume.promise;
+        }
         return list(prefix);
     };
-    const authenticating = reloaded.authenticate(new Request(realm), {required: true});
+    const authenticating = assert.rejects(reloaded.authenticate(new Request(realm), {required: true}), /registration has changed or been removed/);
     await listed.promise;
     let finished = false;
-    const removing = reloaded.removeIdentity(realm).then(result => { finished = true; return result; });
+    const removing = reloaded.removeIdentity(realm).then(result => {
+        finished = true;
+        removed.resolve();
+        return result;
+    }, error => {
+        removed.reject(error);
+        throw error;
+    });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(finished, false);
     resume.resolve();
-    assert.equal((await authenticating).headers.get("authorization"), "Bearer first-token");
+    await authenticating;
     assert.equal(await removing, true);
     assert.deepEqual(reloaded.identities, []);
+});
+
+test("all exposed Identity handles reject shared credential changes, removal, and recreation across Principals", async () => {
+    const {create, principal, tokens} = fixture();
+    const added = await principal.addIdentity(bearer);
+    const crossTab = create();
+    await crossTab.ready();
+    const obsolete = [added, principal.getIdentity(realm), principal.identities[0], crossTab.getIdentity(realm), crossTab.identities[0]];
+    for (const handle of obsolete) {
+        assert.ok(Object.isFrozen(handle));
+        assert.equal((await handle.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
+    }
+    tokens.set("api-b", "second-token");
+    const {revision} = await crossTab.getDefinition(realm);
+    await crossTab.updateIdentity(realm, {revision, options: {secret: "api-b"}});
+    for (const handle of obsolete) await assert.rejects(handle.authenticate(new Request(realm)), /registration has changed or been removed/);
+    assert.equal(tokens.get("api"), "first-token");
+    await principal.ready();
+    const current = principal.getIdentity(realm);
+    assert.equal((await current.authenticate(new Request(realm))).headers.get("authorization"), "Bearer second-token");
+
+    await crossTab.removeIdentity(realm);
+    assert.equal(tokens.get("api-b"), "second-token");
+    await assert.rejects(current.authenticate(new Request(realm)), /registration has changed or been removed/);
+    const recreated = await crossTab.addIdentity(bearer);
+    await assert.rejects(current.authenticate(new Request(realm)), /registration has changed or been removed/);
+    assert.equal((await recreated.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
+    await crossTab.updateIdentity(realm, {revision: (await crossTab.getDefinition(realm)).revision, claims: [{type: "role", value: "read"}]});
+    await assert.rejects(recreated.authenticate(new Request(realm)), /registration has changed or been removed/);
+    assert.deepEqual(crossTab.getIdentity(realm).claims, [{type: "role", value: "read"}]);
+});
+
+test("concurrent credential preparation discards obsolete Requests through both authentication paths", async () => {
+    for (const throughPrincipal of [false, true]) {
+        const {principal, create, secrets, tokens} = fixture();
+        const other = create();
+        const handle = await principal.addIdentity(bearer);
+        tokens.set("sibling", "other-token");
+        tokens.set("api-b", "second-token");
+        const sibling = await principal.addIdentity({...bearer, realm: "https://other.example.test/", secret: "sibling"});
+        const started = Promise.withResolvers(), resume = Promise.withResolvers();
+        const get = secrets.get;
+        secrets.get = async name => {
+            const value = await get(name);
+            if (name === "api") {
+                started.resolve();
+                await resume.promise;
+            }
+            return value;
+        };
+        const request = new Request(realm);
+        const pending = assert.rejects(throughPrincipal ? principal.authenticate(request) : handle.authenticate(request),
+            /registration has changed or been removed/);
+        await started.promise;
+        try {
+            assert.equal((await sibling.authenticate(new Request(sibling.realm))).headers.get("authorization"), "Bearer other-token");
+            if (throughPrincipal) await other.removeIdentity(realm);
+            else await other.updateIdentity(realm, {revision: (await other.getDefinition(realm)).revision, options: {secret: "api-b"}});
+        } finally { resume.resolve(); }
+        await pending;
+    }
+});
+
+test("a failed post-commit read keeps the registration but cannot return an unbound Identity", async () => {
+    const {principal, preferences, tokens, state} = fixture();
+    const list = preferences.list;
+    preferences.list = async prefix => {
+        if (prefix === "x-identity:" + realm) throw new Error("unreadable");
+        return list(prefix);
+    };
+    await assert.rejects(principal.addIdentity(bearer), /was saved, but its registration could not be read/);
+    assert.equal(state.events.at(-1).detail.action, "added");
+    assert.equal(tokens.get("api"), "first-token");
+    preferences.list = list;
+    await principal.ready();
+    assert.equal((await principal.getIdentity(realm).authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
 });
 
 test("Principal normalizes realms, isolates origins and selects the longest complete path match", async () => {
@@ -555,6 +696,7 @@ test("missing credentials reserve the closest realm while independent identities
     assert.equal((await unavailable.authenticate(new Request(realm))).headers.get("authorization"), "Bearer replacement");
     tokens.delete("nested");
     assert.equal(await create().removeIdentity(realm), true);
+    await assert.rejects(unavailable.authenticate(new Request(realm)), /registration has changed or been removed/);
     assert.equal((await reloaded.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
 });
 
@@ -651,6 +793,8 @@ test("a provider can replace its immutable claims snapshot independently of pers
     const initialClaims = [{type: "role", value: "initial"}];
     const identity = await principal.addIdentity({realm, authenticationType: "fixture", claims: initialClaims});
     const prior = identity.claims;
+    assert.strictEqual(await identity.currentIdentity(), identity);
+    assert.strictEqual(identity.prepare, identity.authenticate);
     assert.notStrictEqual(prior, state.initialClaims);
     assert.deepEqual(prior, initialClaims);
     assert.throws(() => { identity.claims = []; }, TypeError);
@@ -664,6 +808,8 @@ test("a provider can replace its immutable claims snapshot independently of pers
     const reloaded = create();
     await reloaded.ready();
     assert.deepEqual(reloaded.getIdentity(realm).claims, initialClaims);
+    await reloaded.updateIdentity(realm, {revision: (await reloaded.getDefinition(realm)).revision, claims: []});
+    await assert.rejects(identity.prepare(new Request(realm)), /registration has changed or been removed/);
 });
 
 test("Principal rejects invalid claims and mismatched common metadata during provider creation and restoration", async () => {

@@ -94,19 +94,21 @@ export default {
                 // Confirm against the exact realm and explain the local scope of key removal.
                 const item = state.items.find(value => value.realm === event.currentTarget.dataset.realm);
                 if (!alive || state.busy || !item) return;
+                const {realm, authenticationType, revision} = item;
+                const expected = {id: revision.id, revision: revision.revision};
                 state.busy = true;
                 state.error = "";
                 try {
-                    let message = `Remove the identity for '${item.realm}'?`;
-                    if (item.authenticationType === "httpSignature") {
+                    let message = `Remove the identity for '${realm}'?`;
+                    if (authenticationType === "httpSignature") {
                         message += " This deletes the local private key. Revoke the enrolled public key separately on each remote server.";
                     }
                     if (await dialog.confirm({title: "Remove identity", message}) !== "yes" || !alive) return;
-                    if (!await principal.removeIdentity(item.realm)) await this.refresh();
-                } catch {
+                    if (!await principal.removeIdentity(realm, {revision: expected})) await this.refresh();
+                } catch (error) {
                     if (alive) {
                         await this.refresh();
-                        if (alive) state.error = "Identity removal could not be completed.";
+                        if (alive) state.error = error?.code === "IDENTITY_REMOVAL_CONFLICT" ? error.message : "Identity removal could not be completed.";
                     }
                 } finally {
                     if (alive) state.busy = false;

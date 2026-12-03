@@ -5,6 +5,7 @@ import {validateRequest} from "../utils/request.js";
 const PREFIX = "x-identity:";
 const LEGACY_TYPES = new Map([["basic", "httpBasic"], ["bearer", "httpBearer"], ["publicKey", "httpSignature"]]);
 const isConfig = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const sameRevision = (entry, expected) => Boolean(entry && expected && entry.id === expected.id && entry.revision === expected.revision);
 
 function unavailable(realm) {
     return new Error(`Identity for realm '${realm}' is unavailable.`);
@@ -180,15 +181,18 @@ export default class Principal {
             }
             // Associate the created instance with its committed record so managed claims survive subsequent reads.
             try {
-                const [record] = await this.#preferences.list(name);
-                if (record?.name !== name) throw unavailable(metadata.realm);
-                this.#entries.set(metadata.realm, {...this.#readEntry(record), identity});
+                const entry = await this.#readExactEntry(name);
+                if (!entry?.valid || entry.removing || entry.metadata.authenticationType !== authenticationType) throw unavailable(metadata.realm);
+                entry.identity = identity;
+                this.#entries.set(metadata.realm, entry);
+                return this.#expose(entry);
             } catch {
-                // The commit already succeeded. Refresh the snapshot on the next registry operation.
+                // Keep the committed registration and fail closed if its Identity cannot be bound to the persisted revision.
                 this.#entries = undefined;
+                throw new Error("Identity was saved, but its registration could not be read. Resolve the Identity again.");
+            } finally {
+                this.#notify(metadata.realm, "added");
             }
-            this.#notify(metadata.realm, "added");
-            return identity;
         });
     }
 
@@ -202,7 +206,7 @@ export default class Principal {
             await this.#readRegistry();
             const entry = this.#entries.get(normalized);
             if (!entry?.valid || entry.removing) throw unavailable(normalized);
-            if (!revision || revision.id !== entry.id || revision.revision !== entry.revision) {
+            if (!sameRevision(entry, revision)) {
                 throw new Error("Identity changed since it was opened. Reopen it before saving.");
             }
             const type = entry.metadata.authenticationType;
@@ -249,10 +253,16 @@ export default class Principal {
         });
     }
 
-    async removeIdentity(realm) {
+    async removeIdentity(realm, {revision} = {}) {
         // Use the stored definition for exact cleanup. Credential restoration is unnecessary for removal.
         const normalized = normalizeRealm(realm, this.#providerContext.allowInsecureLocalhost);
+        const expected = revision === undefined ? undefined : {id: revision?.id, revision: revision?.revision};
         return this.#lock(async () => {
+            // Compare the persisted token before a registry read can perform any migrations.
+            if (expected && !sameRevision(await this.#readExactEntry(PREFIX + normalized), expected)) {
+                throw Object.assign(new Error("Identity changed since it was opened. Refresh the list before removing it."),
+                    {code: "IDENTITY_REMOVAL_CONFLICT"});
+            }
             await this.#readRegistry();
             let entry = this.#entries.get(normalized);
             if (!entry) return false;
@@ -274,9 +284,10 @@ export default class Principal {
         // Project only public management fields. Internal references remain in the provider's configuration.
         const {realm, metadata, value} = entry;
         const definition = {realm, authenticationType: metadata?.authenticationType ?? null, claims: metadata?.claims ?? [],
+            revision: {id: entry.id, revision: entry.revision},
             status: entry.removing ? "removing" : entry.migrationFailed ? "unavailable" : entry.valid ? "registered" : "invalid",
             cleanupPending: Boolean(value?.retiredConfigs?.length)};
-        if (detail) Object.assign(definition, {revision: {id: entry.id, revision: entry.revision}, options: null, editable: entry.valid && !entry.removing});
+        if (detail) Object.assign(definition, {options: null, editable: entry.valid && !entry.removing});
         if (definition.status === "registered") {
             try {
                 const provider = await this.#provider(metadata.authenticationType);
@@ -438,7 +449,8 @@ export default class Principal {
                 // Keep the realm reserved without exposing invalid metadata.
             }
         }
-        const valid = Boolean(metadata && value.realm === realm && isConfig(value.config) &&
+        const valid = Boolean(typeof id === "string" && id && Number.isSafeInteger(revision) && revision > 0 &&
+            metadata && value.realm === realm && isConfig(value.config) &&
             (value.retiredConfigs === undefined || Array.isArray(value.retiredConfigs) && value.retiredConfigs.every(isConfig)) &&
             (value.removing === undefined || value.removing === true));
         return {id, revision, name, value, realm, metadata, valid, removing: value?.removing === true};
@@ -468,8 +480,8 @@ export default class Principal {
                 const entry = this.#readEntry(record);
                 if (entries.has(entry.realm)) throw new Error("Principal registry contains a duplicate realm.");
                 const cached = this.#entries?.get(entry.realm);
-                const unchanged = entry.id !== undefined && cached?.id === entry.id && cached.revision === entry.revision &&
-                    cached.valid === entry.valid && cached.removing === entry.removing;
+                const unchanged = entry.id !== undefined && sameRevision(cached, entry) && cached.valid === entry.valid &&
+                    cached.removing === entry.removing && cached.metadata?.authenticationType === entry.metadata?.authenticationType;
                 entries.set(entry.realm, unchanged ? cached : entry);
             }
         } catch (error) {
@@ -487,25 +499,72 @@ export default class Principal {
     }
 
     #expose(entry) {
-        // Provide the common API for a registered realm whose provider has yet to restore successfully.
+        // Keep the common API available before restoration and preserve provider capabilities once restored.
         if (!entry.metadata) throw unavailable(entry.realm);
-        return entry.identity ?? (entry.placeholder ??= Object.freeze({
+        const identity = entry.identity;
+        if (entry.exposed && entry.exposedIdentity === identity) return entry.exposed;
+        const exposed = {
             ...entry.metadata,
             get claims() { return entry.identity?.claims ?? entry.metadata.claims; },
-            authenticate: async request => {
-                validateRequest(request, entry.realm, this.#providerContext.allowInsecureLocalhost);
-                await this.#lock(() => this.#readRegistry());
-                if (this.#entries?.get(entry.realm) !== entry) throw unavailable(entry.realm);
-                return this.#authenticateEntry(entry, request);
+            authenticate: request => this.#authenticateEntry(entry, request)
+        };
+        // Project public members from the provider's frozen object or class without changing their receivers.
+        const methods = new Map();
+        for (let source = identity; source && source !== Object.prototype; source = Object.getPrototypeOf(source)) {
+            for (const key of Reflect.ownKeys(source)) {
+                if (key === "constructor" || Object.hasOwn(exposed, key)) continue;
+                const {enumerable} = Object.getOwnPropertyDescriptor(source, key);
+                Object.defineProperty(exposed, key, {enumerable, get: () => {
+                    const member = Reflect.get(identity, key);
+                    if (member === identity) return exposed;
+                    if (member === identity.authenticate) return exposed.authenticate;
+                    if (typeof member !== "function") return member;
+                    // Keep fluent methods and authentication aliases on the guarded facade.
+                    if (!methods.has(member)) methods.set(member, (...args) => {
+                        const result = Reflect.apply(member, identity, args);
+                        if (result instanceof Promise) return result.then(value => value === identity ? exposed : value);
+                        return result === identity ? exposed : result;
+                    });
+                    return methods.get(member);
+                }});
             }
-        }));
+        }
+        entry.exposedIdentity = identity;
+        return entry.exposed = Object.freeze(exposed);
+    }
+
+    async #readExactEntry(name) {
+        // Preferences lists by prefix, so require the exact persisted name.
+        let records;
+        try { records = await this.#preferences.list(name); }
+        catch { throw new Error("Principal registry could not be read."); }
+        const record = records.find(item => item.name === name);
+        return record ? this.#readEntry(record) : null;
+    }
+
+    async #assertCurrent(entry) {
+        // Read a fresh Preferences snapshot without blocking other realms during credential preparation.
+        const current = await this.#readExactEntry(entry.name);
+        if (!sameRevision(current, entry) || !current.valid || current.removing ||
+            current.metadata.authenticationType !== entry.metadata.authenticationType) {
+            throw new Error("Identity registration has changed or been removed. Resolve the Identity again.");
+        }
     }
 
     async #authenticateEntry(entry, request) {
         // A selected registration owns the outcome even if its provider or credentials cannot be loaded.
-        const identity = await this.#restoreIdentity(entry);
-        if (!identity) throw unavailable(entry.realm);
-        return identity.authenticate(request);
+        if (!entry.valid || entry.removing) throw unavailable(entry.realm);
+        validateRequest(request, entry.realm, this.#providerContext.allowInsecureLocalhost);
+        await this.#assertCurrent(entry);
+        let identity = entry.identity;
+        if (!identity) {
+            identity = await this.#restoreIdentity(entry);
+            await this.#assertCurrent(entry);
+            if (!identity) throw unavailable(entry.realm);
+        }
+        // Discard requests prepared while another registry operation invalidated this version.
+        try { return await identity.authenticate(request); }
+        finally { await this.#assertCurrent(entry); }
     }
 
     async #restoreIdentity(entry) {

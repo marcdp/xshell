@@ -22,8 +22,13 @@ class FixtureIdentity {
 
     // props
     get claims() { return this.#claims; }
+    get prepare() { return this.authenticate; }
 
     // methods
+    async currentIdentity() {
+        return this;
+    }
+
     async authenticate(request) {
         // Exercise an opt-in credential policy and allow an independently supplied Content-Digest.
         const prepared = prepareRequest(request, this.realm, this.#allowInsecureLocalhost, {

@@ -21,7 +21,7 @@ async function verifyIdentityStorage() {
     const secrets = new Secrets({config, logger}, {});
     const services = {resolve(name) { return {config, resolver, secrets}[name]; }};
     const jsonValidator = new JsonValidator();
-    const create = (allowInsecureLocalhost = false) => new Principal({config, preferences, services, jsonValidator}, {allowInsecureLocalhost, providers: {
+    const create = (allowInsecureLocalhost = false, store = preferences) => new Principal({config, preferences: store, services, jsonValidator}, {allowInsecureLocalhost, providers: {
         httpBasic: {implementation: "/resources/x-identity/providers/identity-http-basic.js"},
         httpBearer: {implementation: "/resources/x-identity/providers/identity-http-bearer.js"},
         httpSignature: {implementation: "/resources/x-identity/providers/identity-http-signature.js"}
@@ -114,14 +114,17 @@ async function verifyIdentityStorage() {
             await secrets.initialize({password});
             await secrets.set("shared", "shared-token");
             await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", options: {secret: "shared"}});
-            await principal.addIdentity(basic, {username: "old-basic-user", password: ""});
-            await principal.addIdentity(ownedBearer, {token: "old-bearer-token"});
+            const oldBasicIdentity = await principal.addIdentity(basic, {username: "old-basic-user", password: ""});
+            const oldBearerIdentity = await principal.addIdentity(ownedBearer, {token: "old-bearer-token"});
             const basicDefinition = await principal.getDefinition(basicRealm);
             const bearerDefinition = await principal.getDefinition(ownedBearerRealm);
             const oldBasic = (await preferences.get("x-identity:" + basicRealm)).config.secret;
             const oldBearer = (await preferences.get("x-identity:" + ownedBearerRealm)).config.secret;
-            await principal.updateIdentity(basicRealm, {revision: basicDefinition.revision}, {username: "Zoe\u0308", password: "pass:乡"});
-            await principal.updateIdentity(ownedBearerRealm, {revision: bearerDefinition.revision}, {token: "owned-browser-token"});
+            const other = create(false, new Preferences({config, logger}));
+            await other.updateIdentity(basicRealm, {revision: basicDefinition.revision}, {username: "Zoe\u0308", password: "pass:乡"});
+            await other.updateIdentity(ownedBearerRealm, {revision: bearerDefinition.revision}, {token: "owned-browser-token"});
+            await rejects(() => oldBasicIdentity.authenticate(new Request(basicRealm)), /registration has changed or been removed/);
+            await rejects(() => oldBearerIdentity.authenticate(new Request(ownedBearerRealm)), /registration has changed or been removed/);
             check(!await secrets.has(oldBasic) && !await secrets.has(oldBearer), "Replaced credentials were not retired");
             const definitions = JSON.stringify(await preferences.list("x-identity:"));
             check(!/Zoe|pass:|owned-browser-token|shared-token/.test(definitions), "Preferences contained credential material");
@@ -219,7 +222,7 @@ async function verifyIdentityStorage() {
         const identity = principal.getIdentity(realm);
         check(identity.fingerprint === beforeReload && identity.claims[0].value === "edited", "Key or claims changed after reload");
         const definition = await preferences.get("x-identity:" + realm);
-        check(identity.constructor.name === "HttpSignatureIdentity" && definition.authenticationType === "httpSignature",
+        check(identity.authenticationType === "httpSignature" && definition.authenticationType === "httpSignature",
             "The HTTP Message Signature provider did not restore");
         check(JSON.stringify(definition.config) === sessionStorage.getItem("identity-signature-config"), "Reload changed the key reference");
         check(principal.identities.length === 3 && prepared.redirect === "error" && prepared.credentials === "omit", "Restoration or request policy failed");
@@ -260,14 +263,23 @@ async function verifyIdentityStorage() {
         check((await principal.authenticate(new Request(bearerRealm))).headers.get("authorization") === "Bearer new-token", "Token rotation did not apply");
         await principal.removeIdentity(bearerRealm);
         check(await secrets.get("api") === "new-token", "Shared token was deleted");
-        await principal.removeIdentity(secondRealm);
+        const second = principal.getIdentity(secondRealm);
+        const {revision} = await principal.getDefinition(secondRealm);
+        const other = create(false, new Preferences({config, logger}));
+        await other.removeIdentity(secondRealm, {revision});
         check((await keys()).length === 1, "Owned key pair was not deleted");
+        const replacement = await other.addIdentity({...publicOptions, realm: secondRealm});
+        await rejects(() => principal.removeIdentity(secondRealm, {revision}), /changed since it was opened/);
+        await rejects(() => second.authenticate(new Request(secondRealm)), /registration has changed or been removed/);
+        const replacementDefinition = await principal.getDefinition(secondRealm);
+        check((await keys()).length === 2 && replacementDefinition.publicKey.fingerprint === replacement.fingerprint &&
+            replacement.fingerprint !== second.fingerprint, "Stale removal changed the replacement key pair");
+        check((await replacement.authenticate(new Request(secondRealm))).headers.has("signature"), "Replacement key cannot sign");
 
         // Missing keys reserve their exact realms while both a broader and an unrelated bearer Identity keep working.
         const broad = new URL(realm).origin + "/";
         await principal.addIdentity({realm: broad, authenticationType: "httpBearer", secret: "api"});
         await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", secret: "api"});
-        await principal.addIdentity({...publicOptions, realm: secondRealm});
         await keyStore("readwrite", store => store.clear());
         await rejects(() => identity.authenticate(new Request(realm)), /missing or damaged/);
         const recovery = create();
@@ -307,7 +319,7 @@ async function verifyIdentityStorage() {
     preferences.delete = async () => { throw new Error("definition delete failure"); };
     await rejects(() => principal.removeIdentity(realm), /cleanup could not be completed/);
     check((await keys()).length === 0, "Credential cleanup did not commit");
-    await rejects(() => identity.authenticate(new Request(realm)), /missing or damaged/);
+    await rejects(() => identity.authenticate(new Request(realm)), /registration has changed or been removed/);
     await rejects(() => create().authenticate(new Request(realm)), /unavailable/);
     const marked = await preferences.get("x-identity:" + realm);
     check(marked.authenticationType === "httpSignature" && marked.removing, "The pending removal lost its provider ID");
@@ -315,6 +327,93 @@ async function verifyIdentityStorage() {
     const recovered = create();
     await recovered.ready();
     check(recovered.identities.length === 0 && (await preferences.list("x-identity:")).length === 0, "Interrupted removal was not recovered");
+}
+
+async function verifyIdentityEditor() {
+    // Load the real Page, schema editor, and credential fields over the native Bus.
+    const [
+        {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default: renderer}, {default: stateEngine},
+        {default: Events}, {default: Bus}, {default: Secrets}, {default: Preferences}, {default: JsonValidator}, {default: Principal}, {default: definition}
+    ] = await Promise.all([
+        "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js",
+        "xshell/services/events.js", "xshell/services/bus.js", "xshell/services/secrets.js", "xshell/services/preferences.js", "xshell/services/json-validator.js",
+        "x-identity/services/principal.js", "x-identity/pages/preferences/identities-detail.js"
+    ].map(path => import("/resources/" + path)));
+    const defaults = {renderEngine: "x-client", stateEngine: "proxy"};
+    const config = {app: {basePath: "", baseUrl: location.origin + "/"}, xshell: {}, modules: Object.fromEntries(
+        ["x", "x-identity"].map(id => [id, {defaults: {component: defaults, page: defaults}}]))};
+    const logger = {trace() {}, debug() {}, info() {}, warn() {}, error() {}};
+    const bus = new Bus({});
+    const secrets = new Secrets({config, logger, bus}, {});
+    await secrets.initialize({password: "browser integration vault"});
+    const jsonValidator = new JsonValidator();
+    const preferences = new Preferences({config, logger});
+    const principal = new Principal({config, jsonValidator, preferences, services: {resolve: () => secrets}}, {providers: {
+        httpBasic: {implementation: "/resources/x-identity/providers/identity-http-basic.js"}
+    }});
+    const loader = {async load(resource) {
+        if (resource === "state-engine:proxy") return stateEngine;
+        if (resource === "render-engine:x-client") return renderer;
+        if (resource.renderEngineXClient) return {renderEngineXClient: renderer};
+        return {};
+    }};
+    const services = {logger, config, bus, principal, loader, jsonValidator, timer: globalThis, navigation: {}, modules: {}};
+    services.services = {beginScope({context}) {
+        const events = new Events({scopeContext: context});
+        return {resolve: name => name === "events" ? events : services[name], async dispose() { events.dispose(); }};
+    }};
+    const context = (moduleId, path) => ({resourceName: path, resourcePath: path, resourceDefinition: {moduleId}, appBasePath: "", services});
+    for (const id of ["x-template", "x-schema", "x-datafield"]) {
+        const path = "/components/" + id + ".js";
+        const {default: component} = await import("/resources/x" + path);
+        await createComponentClassFromJsDefinition(path, context("x", path), {...component, meta: {...component.meta, id}});
+    }
+
+    const src = "/pages/preferences/identities-detail.js";
+    const Page = await createPageClassFromJsDefinition(src, context("x-identity", src), definition);
+    const page = new Page({src, context: {}, bus});
+    const host = document.createElement("div");
+    host.setAttribute("src", src);
+    host.close = async () => {};
+    document.body.append(host);
+    await page.load();
+    await page.mount({host});
+    const editor = () => host.querySelector('x-schema[ref="credentialsEditor"]');
+    const field = (schema, label) => schema?.shadowRoot?.querySelector("x-template")?.shadowRoot
+        ?.querySelector(`x-datafield[label="${label}"]`)?.shadowRoot?.querySelector("input");
+    const password = schema => field(schema, "Password");
+    async function until(read, message) {
+        for (let attempt = 0; attempt < 150; attempt++) {
+            const value = read();
+            if (value) return value;
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error(message);
+    }
+    function type(input, value) {
+        input.value = value;
+        input.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    const original = await until(editor, "Credentials editor did not mount");
+    const realm = "https://editor.example.test/";
+    type(await until(() => host.querySelector('x-datafield[label="Realm URL"]')?.shadowRoot?.querySelector("input"), "Realm input did not render"), realm);
+    type(await until(() => password(original), "Password input did not render"), "browser-pending-password");
+    await until(() => original.value.password === "browser-pending-password", "Password input did not reach the schema value");
+    secrets.lock();
+    const replacement = await until(() => editor() !== original && password(editor()) && editor(), "Vault lock did not replace the credential editor");
+    if (original.value.password || password(replacement).value) throw new Error("Vault lock retained the password");
+    original.dispatchEvent(new CustomEvent("change", {detail: {newValue: {password: "stale-password"}}, bubbles: true}));
+    await secrets.unlock({password: "browser integration vault"});
+    type(await until(() => field(replacement, "Username"), "Username input did not render"), "new-user");
+    type(password(replacement), "replacement-password");
+    await until(() => replacement.value.username === "new-user" && replacement.value.password === "replacement-password",
+        "Fresh input was rejected after unlock");
+    await page.onCommand("save");
+    const request = await principal.getIdentity(realm).authenticate(new Request(realm));
+    if (request.headers.get("authorization") !== "Basic " + btoa("new-user:replacement-password")) {
+        throw new Error("Identity did not save the fresh credentials after unlock");
+    }
+    await page.unload();
 }
 
 test("x-identity persists native browser credentials across reload and recovers failed persistence", chromiumOnly,
@@ -325,6 +424,9 @@ test("Basic and owned bearer credentials survive browser reload and recover inte
 
 test("Identity Preferences Page templates compile in Chromium", chromiumOnly,
     () => runInChromium(verifyIdentityStorage, ["scenario=templates"], {realTime: true}));
+
+test("locking the Secrets vault clears the rendered Identity credential editor", chromiumOnly,
+    () => runInChromium(verifyIdentityEditor, [""], {realTime: true}));
 
 test("native Fetch sends HTTP Basic and signed requests without ambient credentials or redirects", chromiumOnly, async () => {
     let publicKey, verified = 0, basicRequests = 0, redirected = 0, followed = 0;

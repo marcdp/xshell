@@ -5,6 +5,8 @@ import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import IdentityDetailPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-identity/pages/preferences/identities-detail.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type: "json"};
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with {type: "json"};
+import Bus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/bus.js";
+import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 
 const realm = "https://example.test/files/";
@@ -21,27 +23,60 @@ const existing = {realm, authenticationType: "httpBearer", revision: {id: "regis
 const signature = {...existing, authenticationType: "httpSignature", options: {}, credentialSource: "generated",
     publicKey: {fingerprint: "public-fingerprint", pem: "public-pem", jwk: {kty: "EC"}}};
 
-function controller(pageDefinition, input, overrides) {
+function controller(pageDefinition, input, overrides, confirm = async () => "yes") {
     // Capture service boundaries and run the actual Page controllers with detached state.
     const state = {...structuredClone(pageDefinition.state), ...input};
     const calls = {navigate: [], confirm: [], remove: [], add: [], update: [], close: 0, subscriptions: []};
-    const bus = {};
-    const page = {host: {querySelector: () => ({validate: () => []})}, async close() { calls.close++; }};
+    const bus = new Bus({});
+    bus._channel.port1.unref();
+    bus._channel.port2.unref();
+    const events = new Events(command => instance[command]());
+    const subscribe = events.on.bind(events);
+    events.on = (target, type, method) => {
+        assert.equal(target, bus);
+        calls.subscriptions.push({type, method});
+        subscribe(target, type, method);
+    };
+    let editor;
+    const page = {host: {querySelector: selector => selector.includes("credentialsEditor")
+        ? selector.includes(`data-revision="${editor?.revision}"`) ? editor : null
+        : {validate: () => []}}, async close() { calls.close++; }};
     const principal = {
         async listProviders() { return structuredClone(providers); },
         async listDefinitions() { return [structuredClone(signature)]; },
         async getDefinition() { return structuredClone(existing); },
-        async removeIdentity(value) { calls.remove.push(value); return true; },
+        async removeIdentity(...args) { calls.remove.push(args); return true; },
         async addIdentity(...args) { calls.add.push(structuredClone(args)); },
         async updateIdentity(...args) { calls.update.push(structuredClone(args)); },
         ...overrides
     };
     const instance = pageDefinition.controller({state, principal, page, bus,
         navigation: {async navigate(value) { calls.navigate.push(value); }},
-        dialog: {async confirm(value) { calls.confirm.push(value); return "yes"; }},
-        events: {on(target, type, method) { assert.equal(target, bus); calls.subscriptions.push({type, method}); }}
+        dialog: {async confirm(value) { calls.confirm.push(value); return confirm(value); }},
+        events
     });
-    return {state, calls, page, instance};
+    function changeCredentials(value, source) {
+        editor ??= {revision: state.credentialEditors[0].revision, validate: () => []};
+        const target = source ?? editor;
+        target.value = value;
+        instance.credentialsChanged({event: {currentTarget: target, detail: {newValue: value}}});
+        return target;
+    }
+    function vaultStatus(status) {
+        // Synchronize with actual MessageChannel delivery, including Page unload before delivery.
+        bus._channel.port1.ref();
+        return new Promise(resolve => {
+            const type = "secrets:status-changed";
+            const done = event => {
+                bus.removeEventListener(type, done);
+                bus._channel.port1.unref();
+                resolve(event);
+            };
+            bus.addEventListener(type, done);
+            bus.emit(type, {status, sessionExpiresAt: null});
+        });
+    }
+    return {state, calls, page, instance, changeCredentials, vaultStatus, remount() { editor = undefined; }};
 }
 
 test("Identity management Pages satisfy the runtime definition schema and detail uses the realm query property", () => {
@@ -69,9 +104,38 @@ test("Identity list uses provider labels, refreshes after domain events, and ope
     await instance.remove(explicit);
     assert.match(calls.confirm[0].message, /remote server/);
     assert.ok(calls.confirm[0].message.includes(realm));
-    assert.deepEqual(calls.remove, [realm]);
+    assert.deepEqual(calls.remove, [[realm, {revision: signature.revision}]]);
     await instance.onDefinitionsChanged();
     assert.ok(state.ready);
+});
+
+test("Identity list confirms the captured revision and requires another confirmation after a conflict", async () => {
+    const confirmation = Promise.withResolvers();
+    const conflict = "Identity changed since it was opened. Refresh the list before removing it.";
+    const replacement = {...signature, revision: {id: "replacement", revision: 1}};
+    let item = signature;
+    const removals = [];
+    const {state, calls, instance} = controller(IdentitiesPage, {}, {
+        async listDefinitions() { return [structuredClone(item)]; },
+        async removeIdentity(value, {revision}) {
+            removals.push({value, revision});
+            if (revision.id !== item.revision.id) throw Object.assign(new Error(conflict), {code: "IDENTITY_REMOVAL_CONFLICT"});
+            return true;
+        }
+    }, () => confirmation.promise);
+    await instance.load();
+    const action = {event: {currentTarget: {dataset: {realm}}}};
+    const removing = instance.remove(action);
+    item = replacement;
+    await instance.onDefinitionsChanged();
+    confirmation.resolve("yes");
+    await removing;
+    assert.deepEqual(removals, [{value: realm, revision: signature.revision}]);
+    assert.equal(state.error, conflict);
+    assert.deepEqual(state.items[0].revision, replacement.revision);
+    await instance.remove(action);
+    assert.deepEqual(removals[1], {value: realm, revision: replacement.revision});
+    assert.equal(calls.confirm.length, 2);
 });
 
 test("Identity list handles empty and error states and ignores stale refreshes after unload", async () => {
@@ -92,7 +156,7 @@ test("Identity list handles empty and error states and ignores stale refreshes a
 });
 
 test("Identity editor discovers additional providers and sends schema-driven creation input with an explicit credential source", async () => {
-    const {state, calls, instance} = controller(IdentityDetailPage);
+    const {state, calls, instance, changeCredentials} = controller(IdentityDetailPage);
     await instance.load();
     assert.equal(state.provider, "custom");
     assert.deepEqual(state.options, {label: "default"});
@@ -103,7 +167,7 @@ test("Identity editor discovers additional providers and sends schema-driven cre
     instance.modeChanged();
     assert.equal(state.optionsSchema, null);
     assert.deepEqual(state.credentialsSchema, credentialsSchema);
-    instance.credentialsChanged({event: {detail: {newValue: {token: "private-token"}}}});
+    changeCredentials({token: "private-token"});
     state.realm = realm;
     instance.claimsChanged({event: {detail: {newValue: {claims}}}});
     await instance.save();
@@ -132,19 +196,40 @@ test("Identity editor preserves omitted credentials and settings and treats chan
     assert.equal(edited.calls.update[0][1].options, undefined);
 });
 
-test("Identity editor validates privately and clears credentials on vault lock, cancellation, provider changes and unload", async () => {
-    const {state, calls, instance, page} = controller(IdentityDetailPage, {identityRealm: realm});
+test("Identity editor clears rendered credentials on Bus lock or reset and ignores stale editors", async () => {
+    const opened = controller(IdentityDetailPage, {identityRealm: realm});
+    const {state, calls, instance, changeCredentials, remount, vaultStatus} = opened;
     await instance.load();
     state.mode = "replace";
     instance.modeChanged();
-    instance.credentialsChanged({event: {detail: {newValue: {token: "private-token"}}}});
-    page.host.querySelector = selector => ({validate: () => selector.includes("credentialsEditor") ? [{message: "private-token"}] : []});
+    const pending = {token: "private-token", password: "private-password"};
+    const editor = changeCredentials(pending);
+    editor.validate = () => [{message: "private-token"}];
     await instance.save();
     assert.deepEqual(calls.update, []);
     assert.equal(state.error, "Check the supplied credentials.");
-    instance.onVaultStatusChanged({detail: {status: "locked"}});
+    assert.deepEqual(state.credentials, pending);
+    const event = await vaultStatus("locked");
+    assert.equal(event.type, "secrets:status-changed");
+    assert.equal(event.detail.status, "locked");
+    assert.deepEqual(editor.value, {});
     assert.deepEqual(state.credentials, {});
-    state.credentials = {token: "private-token"};
+    changeCredentials(pending, editor);
+    instance.credentialsChanged({event: {currentTarget: null, detail: {newValue: pending}}});
+    assert.deepEqual(state.credentials, {});
+    assert.deepEqual(state.claims, {claims});
+    assert.equal(state.referenceName, "shared");
+    assert.equal(state.realm, realm);
+    assert.equal(state.mode, "replace");
+    await vaultStatus("unlocked");
+    remount();
+    changeCredentials({token: "fresh-token"});
+    changeCredentials(pending, editor);
+    assert.deepEqual(state.credentials, {token: "fresh-token"});
+    await vaultStatus("uninitialized");
+    assert.deepEqual(state.credentials, {});
+    remount();
+    changeCredentials({token: "another-token"});
     await instance.cancel();
     assert.deepEqual(state.credentials, {});
 
@@ -155,9 +240,37 @@ test("Identity editor validates privately and clears credentials on vault lock, 
     fresh.instance.providerChanged();
     assert.equal(fresh.state.generatesPublicKey, true);
     assert.deepEqual(fresh.state.credentials, {});
-    fresh.state.credentials = {token: "private-token"};
+    const queued = fresh.vaultStatus("locked");
     fresh.instance.unload();
+    const revision = fresh.state.credentialEditors[0].revision;
+    await queued;
+    assert.equal(fresh.state.credentialEditors[0].revision, revision);
     assert.deepEqual(fresh.state.credentials, {});
+});
+
+test("Identity editor does not restore credentials when a write finishes after the vault locks", async () => {
+    const pending = Promise.withResolvers();
+    const {state, instance, changeCredentials, vaultStatus, remount} = controller(IdentityDetailPage, {identityRealm: realm}, {
+        async updateIdentity() { await pending.promise; }
+    });
+    await instance.load();
+    state.mode = "replace";
+    instance.modeChanged();
+    const editor = changeCredentials({token: "submitted-token"});
+    const saving = instance.save();
+    assert.equal(state.busy, true);
+    await vaultStatus("locked");
+    assert.deepEqual(editor.value, {});
+    assert.deepEqual(state.credentials, {});
+    pending.reject(new Error("vault closed"));
+    await saving;
+    assert.deepEqual(state.credentials, {});
+    remount();
+    changeCredentials({token: "retry-token"});
+    assert.deepEqual(state.credentials, {token: "retry-token"});
+    state.mode = "keep";
+    instance.modeChanged();
+    assert.deepEqual(state.credentials, {});
 });
 
 test("Identity editor prevents duplicate saves and supports copying only public key formats", async () => {

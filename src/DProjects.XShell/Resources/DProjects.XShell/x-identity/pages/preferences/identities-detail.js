@@ -50,9 +50,11 @@ export default {
             </x-datafields>
             <x-schema x-if="state.optionsSchema" ref="optionsEditor" x-prop:schema="state.optionsSchema"
                 x-prop:value="state.options" x-on:change="optionsChanged" x-attr:disabled="state.busy"></x-schema>
-            <x-schema x-if="state.mode == 'replace' && state.credentialsSchema" ref="credentialsEditor"
-                x-prop:schema="state.credentialsSchema" x-prop:value="state.credentials" x-on:change="credentialsChanged"
-                x-attr:disabled="state.busy"></x-schema>
+            <div x-if="state.mode == 'replace' && state.credentialsSchema">
+                <x-schema x-for="editor in state.credentialEditors" x-key="revision" ref="credentialsEditor"
+                    x-attr:data-revision="editor.revision" x-prop:schema="state.credentialsSchema" x-prop:value="state.credentials"
+                    x-on:change="credentialsChanged" x-attr:disabled="state.busy"></x-schema>
+            </div>
 
             <p x-if="!state.editing && state.generatesPublicKey">A key pair is generated when the identity is created.</p>
             <x-datafields x-if="state.publicKey" columns="1">
@@ -74,16 +76,16 @@ export default {
         identityRealm: "", realm: "", ready: false, busy: false, saved: false, editing: false, canSave: false,
         error: "", notice: "", warning: "", providers: [], providerDomain: [], provider: "", providerLabel: "", providerDescription: "",
         claimsSchema, claims: {claims: []}, optionsSchema: null, options: {}, credentialsSchema: null, credentials: {},
-        referenceName: "", mode: "", modeDomain: [], publicKey: null, generatesPublicKey: false
+        credentialEditors: [{revision: 0}], referenceName: "", mode: "", modeDomain: [], publicKey: null, generatesPublicKey: false
     },
 
     controller({state, principal, page, bus, events}) {
-        let alive = true, loadRevision = 0, definition = null, provider = null, options = {};
+        let alive = true, loadRevision = 0, credentialRevision = 0, definition = null, provider = null, options = {};
 
         return {
             async load() {
                 // Discard sensitive input when the existing vault signals a lock.
-                events.on(bus, "secrets:status-changed", "onVaultStatusChanged");
+                events.on(bus, "secrets:status-changed", event => this.onVaultStatusChanged(event));
                 const revision = ++loadRevision;
                 const realm = state.identityRealm;
                 try {
@@ -191,13 +193,26 @@ export default {
             },
 
             credentialsChanged({event}) {
-                if (alive && !state.busy && state.mode === "replace") state.credentials = JSON.parse(JSON.stringify(event.detail.newValue));
+                // Accept changes only from the editor mounted for the current credential input.
+                if (!alive || state.busy || state.saved || state.mode !== "replace" ||
+                    !event.currentTarget || event.currentTarget !== this.credentialEditor()) return;
+                state.credentials = JSON.parse(JSON.stringify(event.detail.newValue));
             },
 
-            clearCredentials() { state.credentials = {}; },
+            credentialEditor() {
+                return page.host?.querySelector(`x-schema[ref="credentialsEditor"][data-revision="${credentialRevision}"]`) ?? null;
+            },
+
+            clearCredentials() {
+                // Invalidate queued changes, clear the rendered value immediately, and remount a blank editor.
+                const editor = this.credentialEditor();
+                state.credentialEditors = [{revision: ++credentialRevision}];
+                state.credentials = {};
+                if (editor) editor.value = {};
+            },
 
             onVaultStatusChanged({detail}) {
-                if (detail?.status === "locked") this.clearCredentials();
+                if (alive && (detail?.status === "locked" || detail?.status === "uninitialized")) this.clearCredentials();
             },
 
             schemaValid(ref) {
@@ -213,7 +228,7 @@ export default {
                 if (!this.schemaValid("claimsEditor")) return void (state.error = "Check the configured claims.");
                 if (state.optionsSchema && !this.schemaValid("optionsEditor")) return void (state.error = "Check the provider options.");
                 const replacing = state.mode === "replace" && Boolean(state.credentialsSchema);
-                if (replacing && !this.schemaValid("credentialsEditor")) return void (state.error = "Check the supplied credentials.");
+                if (replacing && this.credentialEditor()?.validate(true).length !== 0) return void (state.error = "Check the supplied credentials.");
 
                 // Omit unchanged settings on edit and suppress a configured reference when supplying a credential.
                 const input = {realm, authenticationType: state.provider, claims: JSON.parse(JSON.stringify(state.claims.claims))};
@@ -232,16 +247,18 @@ export default {
                 try {
                     if (state.editing) await principal.updateIdentity(definition.realm, {...input, revision: definition.revision}, credentials);
                     else await principal.addIdentity(input, credentials);
-                    this.clearCredentials();
                     if (alive) {
+                        this.clearCredentials();
                         state.saved = true;
                         await page.close();
                     }
                 } catch (error) {
-                    this.clearCredentials();
-                    if (alive) state.error = state.saved ? "Identity saved. Close the editor to continue." :
-                        error?.message === "Identity changed since it was opened. Reopen it before saving." ? error.message :
-                        "Unable to save the identity. Check the realm, provider settings, and vault access.";
+                    if (alive) {
+                        this.clearCredentials();
+                        state.error = state.saved ? "Identity saved. Close the editor to continue." :
+                            error?.message === "Identity changed since it was opened. Reopen it before saving." ? error.message :
+                            "Unable to save the identity. Check the realm, provider settings, and vault access.";
+                    }
                 } finally {
                     if (alive) state.busy = false;
                 }

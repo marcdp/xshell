@@ -21,11 +21,12 @@ keeps its original realm and provider. Create a separate Identity when either ch
 The editor uses the provider schemas for configuration and credentials. It edits configured claims, including repeated claim types. For Basic
 or Bearer credentials, choose a replacement explicitly. For Bearer, you can also switch to an independently managed Secrets entry. A shared
 Secrets entry survives replacement and removal of the Identity. Opening the editor works with the vault locked and leaves stored credential
-values in the vault.
+values in the vault. When Secrets locks or resets while the editor is open, it clears pending credential input and keeps provider settings and claims.
 
 For HTTP Message Signature, copy the public key as PEM or JWK and use the fingerprint to identify it at the destination. Ordinary edits preserve
 the key pair. Removing the Identity deletes its local private key, and revoking the enrolled public key remains a separate server action.
-The local availability status describes browser storage. The remote server makes its own authentication and authorization decisions.
+The removal confirmation applies to the revision displayed when it opens. If the registration changes, refresh the list and confirm the current
+registration. The local availability status describes browser storage. The remote server makes its own authentication and authorization decisions.
 
 ## Principal
 
@@ -35,11 +36,11 @@ The local availability status describes browser storage. The remote server makes
 | `principal.identities` | Returns a frozen snapshot of registrations with valid common metadata, including unavailable Identities. |
 | `principal.getIdentity(url)` | Returns the Identity for the most specific registered realm. Returns `null` when no realm matches. |
 | `await principal.listProviders()` | Lists provider identifiers, labels, descriptions, schemas, and configured defaults in provider ID order. |
-| `await principal.listDefinitions()` | Lists safe registration summaries, including unavailable, invalid, and pending-removal states. |
+| `await principal.listDefinitions()` | Lists safe registration summaries with revision tokens, including unavailable, invalid, and pending-removal states. |
 | `await principal.getDefinition(realm)` | Reads the exact registration and returns editable options, configured claims, a revision, and public-key information when available. |
 | `await principal.addIdentity(definition, credentials?)` | Creates one Identity from non-secret options and an optional separate credential payload. Duplicate normalized realms throw. |
 | `await principal.updateIdentity(realm, definition, credentials?)` | Updates the exact registration using the revision from `getDefinition()`. Omitted fields retain their committed values. |
-| `await principal.removeIdentity(realm)` | Removes the exact normalized realm and returns whether it existed. |
+| `await principal.removeIdentity(realm, {revision}?)` | Removes the exact normalized realm and returns whether it existed. A supplied revision must match the registration ID and revision. |
 | `await principal.authenticate(request, options)` | Refreshes registered realms, resolves only the selected Identity, and delegates request preparation. |
 
 Call `ready()` before synchronous reads to attempt restoration across the registry. A registration whose provider has yet to restore exposes its
@@ -48,8 +49,8 @@ after recovering a provider or a credential.
 
 An unavailable Identity still reserves its realm. A request matching it fails even when authentication is optional. A broader realm or an
 anonymous Request can only be selected when it is the actual result of registry matching. Records with a known realm and invalid common metadata
-are omitted from enumeration and cause lookup and authentication to throw when selected. An unreadable registry or conflicting realm boundaries
-invalidate the snapshot and block authentication until the registry can be loaded safely.
+are omitted from enumeration and cause lookup and authentication to throw when selected. A registry refresh invalidates the snapshot when
+storage is unreadable or realm boundaries conflict. Authentication fails if its registration check cannot read storage.
 
 ```js
 const principal = services.resolve("principal");
@@ -64,6 +65,36 @@ const result = await principal.updateIdentity(realm, {
 Reopen the editor if another Page or tab modifies or recreates the registration. `result.cleanupPending` indicates that the update committed and
 cleanup of replaced credentials is still pending. Principal emits `identity:definitions-changed` after a persistent mutation, with the realm and
 action. The Preferences list uses this event to refresh.
+
+To protect a removal confirmation, capture the `revision` token (an object containing `id` and `revision`) from `listDefinitions()` or
+`getDefinition()` before opening the dialog. Passing that token to `removeIdentity(realm, {revision})` rejects if the registration changed,
+was removed, or was recreated. Calling `removeIdentity(realm)` without a token applies to the current registration for the exact realm.
+
+### Registration-bound authentication
+
+Every Identity obtained from Principal represents one version of a persisted registration. Its normalized realm, registration ID, revision,
+and authentication type must still match when authentication starts and when request preparation finishes. These checks read Preferences
+across tabs. Credential acquisition and request preparation run outside the registry lock. A stale selection rejects without returning a
+prepared Request or trying another Identity. The same rules apply to `principal.authenticate(request)`.
+
+Any persisted revision change invalidates earlier handles, including claims-only edits and cleanup recovery. Resolve the Identity again after
+a change. Call `ready()` to refresh synchronous lookup and enumeration after changes made in another tab.
+
+```js
+await principal.ready();
+let identity = principal.getIdentity(url);
+
+const definition = await principal.getDefinition(identity.realm);
+await principal.updateIdentity(identity.realm, {revision: definition.revision, claims: []});
+
+identity = principal.getIdentity(url);
+const response = await fetch(await identity.authenticate(new Request(url)));
+```
+
+Unavailable Identities can still recover for the same registration revision once their provider or credential becomes available. Claims snapshots
+and public-key information remain readable. Local invalidation applies to future authentication through an obsolete handle. Remote credentials
+require separate revocation. Requests already prepared and returned or already transmitted remain outside its reach. Same-origin JavaScript
+with direct storage access can bypass these checks.
 
 ## Realm URLs
 
@@ -160,6 +191,8 @@ keeps native CryptoKeys in the `keypairs` store of the application-scoped `x-ide
 and usable only for signing. Web Locks serialize registry operations across tabs. The module requires a secure context and browser storage.
 
 Adding an Identity commits its credential before publishing its definition. A failed definition write triggers cleanup of newly owned credentials.
+If the write succeeds and the registration cannot be read back, Principal reports that it was saved. Call `ready()` to resolve its handle once
+storage is available.
 Preferences and credential stores commit separately. An abrupt shutdown between writes or a failed rollback can leave an unused vault entry or
 key pair. An update stages replacement credentials before committing the definition and records retired credentials for cleanup after the commit.
 `ready()` retries pending credential cleanup. An update can succeed before cleanup completes. Interrupted removals preserve configuration and reserve the
@@ -205,6 +238,8 @@ a ready Identity. `remove(metadata, config)` performs idempotent cleanup and can
 `realm` and `authenticationType` as fixed data properties. Claims may be exposed through a getter. Use `createClaimsSnapshot()` from
 `x-identity/utils/identity.js` to validate and freeze each new snapshot. Principal validates claims during creation and restoration, and providers
 keep each later snapshot conformant. See the [request preparation rules](60-authentication.md#preparing-and-sending-a-request).
+Principal forwards public capabilities such as key export to the provider Identity. Keep credential references and private material internal,
+and use the public `authenticate(request)` entry point for credential-backed request preparation.
 
 Optional provider method `describe(config, detail)` returns a safe projection with `options`, `credentialSource`, and local `available` status.
 When `detail` is true the projection can include public-key formats. It may inspect metadata and availability without decrypting credentials.
