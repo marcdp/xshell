@@ -46,7 +46,7 @@ export default {
         }
 
         x-icon {
-            font-size:var(--x-empty-icon-size, 3em);
+            font-size:var(--x-empty-icon-size);
             color:var(--x-empty-icon-color);
             margin-bottom:.5em;
         }
