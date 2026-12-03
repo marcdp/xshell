@@ -3,7 +3,7 @@
     // module
     "modules": {
         "codemirror": {
-            "label": "Code mirror Editor module",
+            "label": "Code mirror Editor",
             "version": "0.9.0",
             "copyright": "",
             "icon": "",

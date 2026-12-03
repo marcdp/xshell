@@ -469,15 +469,33 @@ export default class Navigation {
         return this.#stackToDom();
     }
     #canRestorePage(item) {
+        // Reject malformed saved arguments before their URL is built.
+        if (typeof item?.href !== "string" || !item.href.trim() || !item.href.isWellFormed() ||
+            /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(item.href)) return false;
+        const { params } = item;
+        if (params !== undefined && (!params || typeof params !== "object" || Array.isArray(params) ||
+            Object.entries(params).some(([key, value]) => !key.isWellFormed() ||
+                (value !== null && !["string", "number", "boolean"].includes(typeof value)) ||
+                (typeof value === "string" && !value.isWellFormed())))) return false;
+
         // Resolve friendly destinations and strip their context the same way the Page host does.
-        if (typeof item?.href !== "string" || !item.href || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(item.href)) return false;
         const { identity } = this.#splitHref(this.#buildUrlFinal(item));
         const globalPrefix = this.#areas.globalPrefix;
         const isGlobal = matchesPathPrefix(identity, globalPrefix);
         const area = this.#areas.getArea(this.#areas.resolveAreaId(identity));
         const resource = this.#removePathPrefix(identity, isGlobal ? globalPrefix : area?.prefix);
         if (isGlobal && (resource === this.#assetsBasePath || !this.#isAssetPath(resource))) return false;
-        return this.#resolver.has("page:" + resource);
+        const address = "page:" + resource;
+        if (!this.#resolver.has(address)) return false;
+        const resolved = this.#resolver.resolve(address);
+        if (!resolved) return false;
+
+        // Use the resolved file path so that HTML routes can be backed by JavaScript.
+        const path = resolved.path?.split(/[?#]/, 1)[0];
+        if (!path) return true;
+        const owner = [this.#config.xshell, ...Object.values(this.#config.modules ?? {})]
+            .find(definition => matchesPathPrefix(path, definition.assets?.path));
+        return !Array.isArray(owner?.files) || owner.files.some(file => file.path === path);
     }
     #browserUrlToStack(url) {
         if (!url || typeof url !== "string") {

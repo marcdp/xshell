@@ -53,22 +53,41 @@ test("Modules prepares and persists the highest stable version in configured pre
         { id: "fallback", repository: "first", url: "https://first.test/fallback/index.json" }
     ], loadedRepositories: 2, failedRepositories: 0 });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first, second]);
-    assert.equal(await modules.resolveInstallation("addon"), "module:addon:1.10.0");
-    assert.deepEqual(await modules.resolveInstallation("fallback", { includeRepository: true }), {
-        reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second }
+    const confirmed = await modules.resolveInstallation("addon");
+    assert.deepEqual(confirmed, {
+        id: "addon", reference: "module:addon:1.10.0", version: "1.10.0", repository: { id: "first", url: first },
+        configUrl: "https://first.test/addon/1.10.0/manifest.json"
+    });
+    const request = new AbortController();
+    assert.deepEqual(await modules.resolveInstallation("fallback", { signal: request.signal }), {
+        id: "fallback", reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second },
+        configUrl: "https://second.test/fallback/1.0.0/manifest.json"
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
         first, second, first, second, "https://first.test/addon/index.json",
         first, second, "https://first.test/fallback/index.json", "https://second.test/fallback/index.json"
     ]);
-    nodes["https://first.test/addon/index.json"].versions["1.11.0"] = { url: "1.11.0/manifest.json" };
-    assert.equal(await modules.resolveInstallation("addon"), "module:addon:1.11.0");
+    assert.ok(fetch.mock.calls.slice(-4).every(call => call.arguments[1].signal === request.signal));
+    const versions = nodes["https://first.test/addon/index.json"].versions;
+    versions["1.11.0"] = { url: "1.11.0/manifest.json" };
+    assert.equal((await modules.resolveInstallation("addon")).reference, "module:addon:1.11.0");
 
     await assert.rejects(modules.install("module:addon:latest"), /exact stable module version/);
     await assert.rejects(modules.install("module:xshell:1.0.0"), /Cannot select/);
     await assert.rejects(modules.install("module:orders:1.0.0"), /Cannot select/);
     await assert.rejects(modules.install("https://external.test/manifest.json"), /Invalid module reference/);
-    const attempts = await Promise.allSettled([modules.install("module:addon:1.10.0"), modules.install("module:addon:1.10.0")]);
+    // A changed manifest or repository requires fresh confirmation even for the same exact version.
+    const initial = versions["1.10.0"];
+    versions["1.10.0"] = { url: "replaced/manifest.json" };
+    await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
+    delete versions["1.10.0"];
+    nodes["https://second.test/addon/index.json"].versions["1.10.0"] = { url: confirmed.configUrl };
+    await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
+    delete nodes["https://second.test/addon/index.json"].versions["1.10.0"];
+    await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
+    assert.throws(saved, SyntaxError);
+    versions["1.10.0"] = initial;
+    const attempts = await Promise.allSettled([modules.install(confirmed.reference, confirmed), modules.install(confirmed.reference)]);
     assert.deepEqual(attempts.map(result => result.status), ["fulfilled", "rejected"]);
     assert.match(attempts[1].reason.message, /awaiting initialization|selection changed/);
     assert.deepEqual(saved(), { modules: [], pending: ["module:addon:1.10.0"] });

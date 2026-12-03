@@ -191,7 +191,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json","dependencies":{"x":"module:x:latest"}},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json"},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
                 """{"9.0.0":{"url":"later/manifest.json"}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var started = result.RootElement.GetProperty("started");
@@ -199,7 +199,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("0.9.10", xshell.GetProperty("version").GetString());
             Assert.False(xshell.TryGetProperty("hash", out _));
             Assert.Equal(0, xshell.GetProperty("repositoryPosition").GetInt32());
-            Assert.Equal("module:x:latest", xshell.GetProperty("dependencies").GetProperty("x").GetString());
+            Assert.Empty(xshell.GetProperty("dependencies").EnumerateObject());
             var app = started.GetProperty("app");
             Assert.Equal(0, app.GetProperty("repositoryPosition").GetInt32());
             Assert.Equal("1.0.0", app.GetProperty("version").GetString());
@@ -294,7 +294,7 @@ namespace DProjects.XShell.Test {
                     const bootstrap = load("bootstrap.js");
                     const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
                     if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
-                    const source = bootstrap.slice(0, end) + "return [...selectedModules.values()]; } catch (error) { throw error; } } main();";
+                    const source = bootstrap.slice(0, end) + "return order; } catch (error) { throw error; } } main();";
                     const modules = await runInNewContext(source, {
                         URL, performance, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
@@ -346,14 +346,13 @@ namespace DProjects.XShell.Test {
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory, "bootstrap.js"));
                 var indexes = new Dictionary<string, JsonElement> {
                     ["/first/index.json"] = JsonSerializer.Deserialize<JsonElement>(
-                        """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"},"x":{"url":"x/index.json"}}}"""),
+                        """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"}}}"""),
                     ["/first/app/index.json"] = JsonSerializer.SerializeToElement(new {
                         module = "app", versions = new Dictionary<string, object> {
                             ["1.0.0"] = new { url = "app-package/manifest.json", dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
                         }
                     }),
-                    ["/first/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{firstVersions}}}"""),
-                    ["/first/x/index.json"] = JsonSerializer.Deserialize<JsonElement>("""{"module":"x","versions":{"1.0.0":{"url":"1.0.0/manifest.json"}}}""")
+                    ["/first/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{firstVersions}}}""")
                 };
                 if (secondVersions != null) {
                     indexes["/second/index.json"] = JsonSerializer.Deserialize<JsonElement>("""{"modules":{"xshell":{"url":"xshell/index.json"}}}""");
@@ -383,7 +382,7 @@ namespace DProjects.XShell.Test {
                     const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
                     if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
                     const source = bootstrap.slice(0, end) +
-                        'return [...selectedModules.values()]; } catch (error) { throw error; } } main();';
+                        'return order; } catch (error) { throw error; } } main();';
                     try {
                         const modules = await runInNewContext(source, {
                             URL, performance, location: { href: origin }, console: { log() {}, warn() {} },

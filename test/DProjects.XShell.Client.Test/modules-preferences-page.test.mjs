@@ -46,6 +46,7 @@ test("module details show effective metadata, inventoried files and the ZIP down
     assert.equal(state.details.repositoryUrl, first.url);
     assert.equal(state.details.description, "Ordering");
     assert.deepEqual(state.details.tags, ["business"]);
+    assert.equal(state.details.dependencyLabel, "Effective definition dependencies");
     assert.deepEqual(state.details.dependencies, [{ id: "x", reference: "module:x:latest" }]);
     assert.deepEqual(state.details.files, [{ path: "pages/index.js", size: 400 }, { path: "empty.txt", size: 0 }]);
     assert.equal(state.details.fileSize, 400);
@@ -67,6 +68,7 @@ test("module details load an inactive exact version from its repository without 
     assert.deepEqual(modules.getRepositoryModule.mock.calls[0].arguments.slice(0, 1), ["orders"]);
     assert.equal(modules.getRepositoryModule.mock.calls[0].arguments[1].version, "1.0.0");
     assert.equal(state.details.label, "Saved orders");
+    assert.equal(state.details.dependencyLabel, "Repository index dependencies");
     assert.equal(state.details.fileSize, 0);
     assert.equal(fetch.mock.callCount(), 0);
 });
@@ -182,11 +184,13 @@ test("Modules Preferences confirms installation once, stages the selected versio
     await controller.install({ event });
     assert.equal(state.busy, true);
     assert.equal(modules.resolveInstallation.mock.callCount(), 1);
-    loaded.resolve({ reference: exact, version: "1.0.0", repository: second });
+    const candidate = { id: "addon", reference: exact, version: "1.0.0", repository: second,
+        configUrl: new URL("addon/1.0.0/manifest.json", second.url).href };
+    loaded.resolve(candidate);
     await installing;
     assert.match(confirm.mock.calls[0].arguments[0].message, /addon 1\.0\.0 from second.*second\/index\.json.*execute.*reload/i);
-    assert.equal(modules.resolveInstallation.mock.calls[0].arguments[1].includeRepository, true);
-    assert.deepEqual(modules.install.mock.calls[0].arguments, [exact]);
+    assert.ok(modules.resolveInstallation.mock.calls[0].arguments[1].signal instanceof AbortSignal);
+    assert.deepEqual(modules.install.mock.calls[0].arguments, [exact, candidate]);
     assert.equal(globalThis.location.reload.mock.callCount(), 1);
 });
 

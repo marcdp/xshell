@@ -103,7 +103,7 @@ function createAreas({ globalPrefix, root = false, bus = {
 
 function createNavigation({ areas = createAreas(), mode = "path", basePath = "", baseUrl = "https://example.test/",
     resolver = null, assetsBasePath = "/_assets", bus = { emit() {} }, container = { querySelectorAll() { return []; } }, logger = new Logger({}),
-    safeMode = false } = {}) {
+    safeMode = false, modules = {}, framework = {} } = {}) {
     return new Navigation({
         logger,
         areas,
@@ -111,7 +111,8 @@ function createNavigation({ areas = createAreas(), mode = "path", basePath = "",
         bus,
         config: {
             app: { basePath, baseUrl, safeMode },
-            xshell: { assets: { basePath: assetsBasePath } }
+            modules,
+            xshell: { ...framework, assets: { ...framework.assets, basePath: assetsBasePath } }
         },
         resolver
     }, { mode }, { container });
@@ -304,7 +305,18 @@ for (const mode of ["hash", "path"]) {
         });
         const origin = "https://example.test", baseUrl = origin + "/app/";
         const areas = createAreas();
-        const resolver = { has: resource => /^page:\/_assets\/(?:customer|x-demo)\/pages\/.+\.js$/.test(resource) };
+        const demoPath = "/_assets/x-demo", frameworkPath = "/_assets/xshell";
+        const resolver = new Resolver({ config: { app: { baseUrl }, xshell: { resolver: { page: {
+            "/_assets/customer/pages/{path}.js": { src: "/_assets/customer/pages/{path}.js", loader: "page-js" },
+            [demoPath + "/pages/{path}.js"]: { src: demoPath + "/pages/{path}.js", loader: "page-js" },
+            [demoPath + "/pages/{path}.html"]: { src: demoPath + "/pages/{path}.js", loader: "page-js" },
+            [frameworkPath + "/pages/{path}.js"]: { src: frameworkPath + "/pages/{path}.js", loader: "page-js" },
+            "/custom": { src: "https://pages.example.test/custom.js", loader: "page-js" }
+        } } } } });
+        const modules = { "x-demo": { assets: { path: demoPath }, files: [
+            { path: demoPath + "/pages/index.js" }, { path: demoPath + "/pages/repository.js" }
+        ] } };
+        const framework = { assets: { path: frameworkPath }, files: [{ path: frameworkPath + "/pages/index.js" }] };
         let browserUrl;
         const writes = [];
         const location = {
@@ -329,7 +341,7 @@ for (const mode of ["hash", "path"]) {
             writes.length = 0;
             const mounted = [];
             const container = { querySelectorAll: () => mounted, appendChild: page => mounted.push(page) };
-            const navigation = createNavigation({ areas, mode, basePath: "/app", baseUrl, resolver, container, safeMode: true, ...options });
+            const navigation = createNavigation({ areas, mode, basePath: "/app", baseUrl, resolver, container, safeMode: true, modules, framework, ...options });
             await navigation.init();
             return { navigation, mounted };
         };
@@ -345,7 +357,9 @@ for (const mode of ["hash", "path"]) {
         assert.equal(linked.searchParams.get("xshell.safe"), "true");
         if (mode === "hash") assert.equal(linked.searchParams.get("tenant"), "acme");
 
-        for (const invalid of ["/removed/home", "/removed/_assets/optional/pages/index.js", "/global/_assets/optional/pages/index.js", "/global/invalid"]) {
+        assert.ok(resolver.has("page:" + demoPath + "/pages/removed.js"));
+        for (const invalid of ["/removed/home", "/removed/_assets/optional/pages/index.js", "/global/_assets/optional/pages/index.js",
+            "/global/invalid", "/global" + demoPath + "/pages/removed.js", "/global" + frameworkPath + "/pages/removed.js"]) {
             const result = await open(invalid + "?view=grid#removed");
             assert.deepEqual(writes, ["replace"]);
             assert.equal(result.navigation.stack[0].href, areas.getDefaultArea().home);
@@ -355,9 +369,16 @@ for (const mode of ["hash", "path"]) {
             if (mode === "hash") assert.equal(browserUrl.searchParams.get("tenant"), "acme");
         }
 
+        for (const href of ["/global" + demoPath + "/pages/index.html", "/global" + frameworkPath + "/pages/index.js", "/custom"]) {
+            const result = await open(href);
+            assert.deepEqual(writes, []);
+            assert.equal(result.navigation.stack[0].href, href);
+            assert.equal(result.mounted[0].src, href);
+        }
+
         const children = [
-            { href: "/global/_assets/x-demo/pages/index.js#top", params: { "xshell.safe": "true", view: "stack" }, classes: ["size-narrow"] },
-            { href: "/global/_assets/optional/pages/index.js" }, null
+            { href: "/global/_assets/x-demo/pages/index.html#top", params: { "xshell.safe": "true", view: "stack" }, classes: ["size-narrow"] },
+            { href: "/global/_assets/x-demo/pages/removed.html" }
         ];
         const { navigation: recovered, mounted: remaining } = await open(`/demo/repository/12?view=grid&nav=${base64UrlEncode(JSON.stringify({ stack: children }))}#summary`);
         assert.deepEqual(writes, ["replace"]);
@@ -367,6 +388,14 @@ for (const mode of ["hash", "path"]) {
         const rewritten = mode === "hash" ? browserUrl.hash.slice(2) : browserUrl.pathname.slice(4) + browserUrl.search + browserUrl.hash;
         await open(rewritten);
         assert.deepEqual(writes, []);
+
+        for (const malformed of [null, { href: 42 }, { href: children[0].href, params: null }, { href: children[0].href, params: [] },
+            { href: children[0].href, params: { view: { toString: null } } }, { href: children[0].href, params: { view: "\uD800" } }]) {
+            const nav = base64UrlEncode(JSON.stringify({ stack: [children[0], malformed, children[0]] }));
+            const result = await open(`/demo/repository/12?nav=${nav}`);
+            assert.deepEqual(writes, ["replace"]);
+            assert.deepEqual(result.navigation.stack.map(item => item.href), ["/demo/repository/12", children[0].href]);
+        }
 
         await assert.rejects(open("/global/_assets/optional/pages/index.js", { resolver: { has: () => false } }),
             /Default Area home is not a resolvable Page/);

@@ -81,13 +81,16 @@
       "description": "Selects the highest stable version from the first configured repository that can supply the module.",
       "parameters": [
         {"name": "id", "type": "string", "required": true, "description": "Module ID."},
-        {"name": "options", "type": "object", "description": "Optional includeRepository flag and AbortSignal in signal."}
+        {"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}
       ],
-      "returns": {"type": "any", "description": "Promise resolving to an exact reference, or to {reference, version, repository} when includeRepository is true."}
+      "returns": {"type": "any", "description": "Promise resolving to a candidate with id, reference, version, repository and configUrl."}
     },
     "install": {
       "description": "Validates an exact reference and stages the explicit module selection for the next application startup.",
-      "parameters": [{"name": "reference", "type": "string", "required": true, "description": "Exact stable module reference."}],
+      "parameters": [
+        {"name": "reference", "type": "string", "required": true, "description": "Exact stable module reference."},
+        {"name": "candidate", "type": "object", "description": "Optional confirmed candidate from resolveInstallation. Staging requires the same repository and manifest URL."}
+      ],
       "returns": {"type": "any", "description": "Promise completing when the pending selection is persisted."}
     },
     "uninstall": {

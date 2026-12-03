@@ -13,9 +13,7 @@ export default {
     },
 
     style:`
-        .message {
-            color: var(--x-color-text-gray);
-        }
+        .message {color: var(--x-color-text-gray); }
     `,
     template: `
         <p x-if="state.safeMode" role="status">Safe mode loads only the application and its required modules. You can remove saved selections here.</p>
@@ -27,8 +25,8 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Repository" width="12em"></x-listview-column>
                         <x-listview-column label="Details" ></x-listview-column>
-                        <x-listview-column label="Tags" width="8em"></x-listview-column>
-                        <x-listview-column label="" width="2em"></x-listview-column>
+                        <x-listview-column label="Tags" width="10em"></x-listview-column>
+                        <x-listview-column label="" width="5em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item
@@ -58,7 +56,7 @@ export default {
                         <x-listview-column label="Version" width="4em"></x-listview-column>
                         <x-listview-column label="Repository" width="7em"></x-listview-column>
                         <x-listview-column label="Label" ></x-listview-column>
-                        <x-listview-column label="Source" width="8em"></x-listview-column>
+                        <x-listview-column label="Source" width="10em"></x-listview-column>
                         <x-listview-column label="" width="5em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
@@ -220,15 +218,14 @@ export default {
                 state.operationMessage = "";
                 let reloading = false;
                 try {
-                    let reference, title, message;
+                    let candidate, title, message;
                     if (installing) {
-                        const candidate = await modules.resolveInstallation(id, { includeRepository: true, signal: discovery.signal });
-                        reference = candidate.reference;
-                        const { version, repository } = candidate;
+                        candidate = await modules.resolveInstallation(id, { signal: discovery.signal });
+                        const { id: moduleId, version, repository } = candidate;
                         const name = repository.label || repository.id;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
-                        message = `Install ${id} ${version} from ${source}? Modules execute within this application. The application will reload to apply the change.`;
+                        message = `Install ${moduleId} ${version} from ${source}? Modules execute within this application. The application will reload to apply the change.`;
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";
                         message = `Remove ${id} ${row.selectedVersion} from your saved selection?`;
@@ -239,7 +236,7 @@ export default {
                     if (discovery.signal.aborted || await dialog.confirm({ title, message, variant: "yesno" }) !== "yes" || discovery.signal.aborted) return;
 
                     // Staging affects the next bootstrap only.
-                    if (installing) await modules.install(reference);
+                    if (installing) await modules.install(candidate.reference, candidate);
                     else await modules.uninstall(id);
                     if (state.safeMode) {
                         await this.refreshSafeModeSelections();

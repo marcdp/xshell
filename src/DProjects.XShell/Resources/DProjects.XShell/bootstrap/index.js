@@ -220,14 +220,18 @@ async function loadRepositories(repositoryUrls, baseUrl, { signal } = {}) {
         if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
             throw new Error(`Invalid repository index: ${url}`);
         }
-        // Validate and resolve all advertised index links without downloading them.
+        // Keep usable index links even when another advertised module is malformed.
         const moduleUrls = new Map();
         for (const [id, descriptor] of Object.entries(repositoryIndex.modules)) {
-            if (!moduleIdPattern.test(id)) throw new Error(`Invalid module ID '${id}': ${url}`);
-            if (typeof descriptor?.url !== "string" || !descriptor.url.trim()) throw new Error(`Missing module index URL for '${id}': ${url}`);
-            const moduleUrl = new URL(descriptor.url, url);
-            if (!["http:", "https:"].includes(moduleUrl.protocol)) throw new Error(`Invalid module index URL: ${descriptor.url}`);
-            moduleUrls.set(id, moduleUrl.href);
+            try {
+                if (!moduleIdPattern.test(id)) throw new Error(`Invalid module ID '${id}'`);
+                if (typeof descriptor?.url !== "string" || !descriptor.url.trim()) throw new Error("Missing module index URL");
+                const moduleUrl = new URL(descriptor.url, url);
+                if (!["http:", "https:"].includes(moduleUrl.protocol)) throw new Error(`Invalid module index URL: ${descriptor.url}`);
+                moduleUrls.set(id, moduleUrl.href);
+            } catch (error) {
+                console.warn(`Skipping module '${id}' in repository: ${url}`, error);
+            }
         }
         return { url, repositoryIndex, moduleUrls };
     }));
@@ -404,23 +408,32 @@ function createModuleSelection({ app, modules }) {
                 assetsUrl: module.assetsUrl, configUrl: module.manifestUrl };
         },
 
-        async resolveInstallation(id, { includeRepository = false, signal } = {}) {
+        async resolveInstallation(id, { signal } = {}) {
             // Resolve just the requested module index before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
-            const { version, repositoryPosition } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
-            const reference = `module:${id}:${version}`;
-            return includeRepository ? { reference, version, repository: repositories[repositoryPosition] } : reference;
+            const { version, repositoryPosition, manifestUrl } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
+            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl };
         },
 
-        async install(reference) {
+        async install(reference, candidate) {
             // Check the exact generation against the configured repositories before staging it.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             const { id, version } = parseInstalledModule(reference, rootId);
             if (requiredModules?.includes(id) && modules[id].version !== version) {
                 throw new Error(`Module '${id}' is required at version ${modules[id].version}.`);
             }
-            await resolveRepositoryVersion(reference);
+            // Recheck the confirmed source using the same precedence as the next bootstrap.
+            const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
+            const { repositoryPosition, manifestUrl } = await resolveRepositoryVersion(reference).catch(error => {
+                if (candidate) throw new Error(changed, { cause: error });
+                throw error;
+            });
+            const repository = repositories[repositoryPosition];
+            if (candidate && (candidate.reference !== reference || candidate.configUrl !== manifestUrl ||
+                candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
+
+            // Read the latest selection after the asynchronous lookup.
             const snapshot = readSelection();
             if (snapshot.pending) throw new Error("A module change is awaiting initialization. Reload the application to apply it.");
             stageSelection(snapshot, [...snapshot.modules, reference]);
@@ -646,16 +659,16 @@ async function main() {
         timings.record("repositories loaded");
         if (!repositoriesByPosition.size) throw new Error("No XShell repositories available.");
         const graph = await resolveModuleGraph(rootReference, installedModules, resolveVersion);
-        const { root: app, selectedModules } = graph;
+        const { root: app } = graph;
         timings.record("modules versions loaded");
+        const { order, requiredModules } = orderModuleGraph(graph);
 
-        // Download manifests and resolve physical asset URLs
+        // Download manifests and resolve physical asset URLs after validating the dependency graph.
         console.log("bootstrap: loading module manifests ...");
-        await Promise.all([...selectedModules.values()].map(module => loadModuleManifest(module)));
+        await Promise.all(order.map(module => loadModuleManifest(module)));
         timings.record("modules manifests downloaded");
 
         // Normalize manifest URLs before merging
-        const { order, requiredModules } = orderModuleGraph(graph);
         const appBaseUrl = new URL(`${appBasePath}/`, document.location.origin).href;
         const assetsBasePath = "/_assets";
         const environment = meta("xshell:app.environment");

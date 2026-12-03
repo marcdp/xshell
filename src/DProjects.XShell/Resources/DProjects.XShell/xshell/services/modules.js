@@ -296,9 +296,9 @@ export default class Modules {
         return this.#getModuleSelection().resolveInstallation(id, options);
     }
 
-    async install(reference) {
+    async install(reference, candidate) {
         // Stage an addition for the next bootstrap.
-        return this.#getModuleSelection().install(reference);
+        return this.#getModuleSelection().install(reference, candidate);
     }
 
     async uninstall(id) {

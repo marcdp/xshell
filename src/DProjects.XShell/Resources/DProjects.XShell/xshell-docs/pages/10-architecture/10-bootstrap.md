@@ -46,8 +46,8 @@ host index.html
     -> read the application-scoped browser selection and resolve the root and explicit references
     -> load module indexes and schedule recursive dependencies
     -> register one generation per module ID during resolution
+    -> validate and order the dependency graph and identify the root's required modules
     -> download selected manifests
-    -> order the dependency graph and identify the root's required modules
     -> generate asset paths and normalize manifest values
     -> merge XShell, root dependencies, user selections and their dependencies, then the root
     -> construct config.app and fill framework/resolver defaults
@@ -79,6 +79,8 @@ The browser supports:
 It does not implement `*`, shortened ranges such as `^1.2`, prerelease selection, build-metadata selection, or general npm SemVer expressions.
 For each reference, bootstrap examines repositories in configured order and selects the highest compatible stable version from the first repository
 with a valid module index and compatible entry.
+Bootstrap skips malformed module links with a warning and continues using valid links from the same catalog. An invalid catalog document
+excludes that repository from resolution.
 
 The repository index is the root `index.json` and contains repository metadata and available modules:
 
@@ -199,8 +201,9 @@ The runtime registers the host's optional `moduleSelection` capability as a name
 Preferences and startup share the host's storage and repository rules.
 
 The bootstrap error page offers safe mode on the current route and at the application base URL with navigation state cleared. Safe mode composes
-the framework, root and root dependencies using normal host overrides and preserves browser selections during startup. Navigation keeps resolvable
-destinations, trims invalid stack entries, and falls back to the effective default Area home when the root destination is unavailable. The
+the framework, root and root dependencies using normal host overrides and preserves browser selections during startup. Navigation checks the
+resolved Page path against its owning file inventory when available, including HTML routes backed by JavaScript files. It trims invalid stack
+entries and falls back to the effective default Area home when the root destination is unavailable. The
 status notice provides an exit link. Preferences can stage the removal of saved selections, including a version that conflicts with an active
 required module, and the next normal startup applies those changes.
 

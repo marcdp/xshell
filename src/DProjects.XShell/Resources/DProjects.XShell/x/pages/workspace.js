@@ -40,7 +40,7 @@ export default {
     meta: {
         title:"Workspace", 
         description: "Workspace menu and pages.",
-        classes: ["ssize-medium", "layout-fill"]
+        classes: ["stack-size-medium", "layout-fill"]
     },
 
     style: `

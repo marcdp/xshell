@@ -59,7 +59,7 @@ export default {
                     <x-chip x-for="service in state.details.requires" x-attr:label="service"></x-chip>
                 </x-datafield>
             </x-datafields>
-            <x-datafield label="Dependencies" x-attr:class="state.details.dependencies.length ? 'no-padding' : ''">
+            <x-datafield x-attr:label="state.details.dependencyLabel" x-attr:class="state.details.dependencies.length ? 'no-padding' : ''">
                 <x-listview x-if="state.details.dependencies.length" view="details">
                     <x-listview-head>
                         <x-listview-column label="Module"></x-listview-column>
@@ -99,7 +99,8 @@ export default {
                     if (!id) throw new Error("Missing module ID.");
                     const effectiveModules = config.modules ?? {};
                     const active = id === "xshell" ? config.xshell : Object.hasOwn(effectiveModules, id) ? effectiveModules[id] : null;
-                    const detail = active && !state.catalog && !state.version ? this.activeDetails(active)
+                    const useEffectiveDefinition = active && !state.catalog && !state.version;
+                    const detail = useEffectiveDefinition ? this.activeDetails(active)
                         : await modules.getRepositoryModule(id, { version: state.version || undefined, signal: request.signal });
                     if (request.signal.aborted) return;
                     const { definition, repository, assetsUrl, configUrl, dependencies } = detail;
@@ -122,6 +123,7 @@ export default {
                         builtAt: definition.builtAt, hash: definition.hash, packageType: archiveUrl ? "ZIP archive" : assetsUrl ? "Directory" : "Unavailable",
                         requires: definition.requires ?? [], repositoryLabel, repositoryUrl: repository?.url, configUrl, archiveUrl,
                         files, fileCount: inventory === null ? "Unavailable" : String(files.length), fileSize,
+                        dependencyLabel: useEffectiveDefinition ? "Effective definition dependencies" : "Repository index dependencies",
                         dependencies: Object.entries(dependencies ?? {}).map(([id, reference]) => ({ id, reference }))
                     };
                     page.label = state.details.label;

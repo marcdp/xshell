@@ -103,11 +103,17 @@ The Modules Preferences Page lets the user select ordinary modules from configur
 ID. They supply additional entry points for the same repository resolution and manifest composition as authored dependencies. Resolution
 selects one generation per module ID and rejects a different version or manifest URL for an already selected ID.
 
+Preferences checks that the confirmed exact reference still resolves to the same repository and manifest URL before staging it. A changed
+source requires fresh confirmation. The saved selection contains exact references, which subsequent bootstraps resolve through the configured
+repositories.
+
 Bootstrap generates `config.app.installedModules` from explicit selections used in the composition. Authored module definitions continue to
 declare their own dependency requirements in `dependencies`. Resolved definitions live in `config.modules`, and the Modules Service constructs
 runtime instances from those definitions during startup. Preferences displays required and explicit statuses independently. Removing a redundant
 explicit reference keeps the required generation in the application. In safe mode a saved version can differ from the active required
 version and the explicit reference can be removed to recover normal startup. Selected modules execute as trusted application code.
+Module Details labels the dependency source for each view. Active modules show effective definition dependencies. Catalog and saved-version
+lookups show repository index dependencies, which bootstrap uses for dependency discovery.
 
 See [application metadata](application.md#effective-configapp), [Modules Service selection API](../10-architecture/100-services.md#module-selections),
 and [ADR-0008](../60-adr/0008-user-installed-modules.md).

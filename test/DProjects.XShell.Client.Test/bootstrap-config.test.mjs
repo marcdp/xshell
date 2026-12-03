@@ -54,7 +54,7 @@ function application(root = {}, modules = {}) {
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered" }, storage = new Map(), history = { state: null }, unavailable = false,
     href = origin + basePath + "/", initialize = async () => {} } = {}) {
-    const calls = [], errors = [], worker = { reloads: 0 };
+    const calls = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
         "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
@@ -68,7 +68,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     }
     const context = vm.createContext({
         URL, URLSearchParams, performance, structuredClone,
-        console: { log() {}, warn() {}, error(label, error) { if (label === "bootstrap: error") errors.push(error); } },
+        console: { log() {}, warn(label) { warnings.push(label); }, error(label, error) { if (label === "bootstrap: error") errors.push(error); } },
         document: {
             baseURI: origin + basePath + "/", location: { origin }, readyState: "loading",
             querySelector(selector) {
@@ -123,7 +123,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
     for (const listener of listeners) listener();
-    return { calls, errors, worker, config, imported, errorPage, notice };
+    return { calls, errors, warnings, worker, config, imported, errorPage, notice };
 }
 
 test("repository indexes select the root and dependencies before bootstrapping effective configuration", async () => {
@@ -237,6 +237,26 @@ test("malformed repository tags fall back to an empty array while modules still 
 const selectionKey = moduleSelectionKey("/app", "app");
 const selectionAt = storage => JSON.parse(storage.get(selectionKey));
 const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]]);
+
+test("malformed catalog entries do not hide valid modules in the same repository", async () => {
+    const docs = application();
+    Object.assign(docs.get(repositoryUrl).modules, {
+        "invalid_id": { url: "invalid/index.json" }, broken: { url: "https://[" },
+        unsupported: { url: "file:///index.json" }, missing: {}
+    });
+    const invalidRepository = "https://invalid.test/index.json";
+    docs.set(invalidRepository, { modules: [] });
+    const repositories = [invalidRepository, repositoryUrl];
+    const { config, errors, warnings } = await start(docs, { repositories });
+    assert.deepEqual(errors, []);
+    assert.equal(config.app.id, "app");
+    for (const id of ["invalid_id", "broken", "unsupported", "missing"]) {
+        assert.ok(warnings.some(warning => warning.includes(`Skipping module '${id}'`)));
+    }
+    assert.ok(warnings.includes(`Repository unavailable: ${invalidRepository}`));
+    const unresolved = await start(docs, { repositories, root: "module:broken:latest" });
+    assert.match(unresolved.errors[0].message, /Cannot resolve module: module:broken:latest/);
+});
 
 test("the selected module graph reuses identical generations and rejects a different manifest for the same version", async () => {
     const rootReference = "module:app:1.0.0", frameworkReference = "module:xshell:latest";
@@ -369,6 +389,7 @@ test("invalid installed graphs roll back once before initializing XShell", async
         const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
         const failed = await start(docs, { storage });
         assert.match(failed.errors[0].message, message);
+        if (Object.keys(dependencies).length) assert.ok(failed.calls.every(url => !url.endsWith("/manifest.json")));
         assert.equal(failed.imported, undefined);
         assert.equal(failed.worker.reloads, 1);
         assert.deepEqual(selectionAt(storage), { modules: [], rolledBack: true });
