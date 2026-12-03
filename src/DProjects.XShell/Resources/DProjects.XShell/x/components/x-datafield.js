@@ -182,8 +182,7 @@ export default {
             padding-left: var(--x-datafield-padding);
         }
 
-        label.collapsed {}
-        label.collapsed ~ .input {display:none;}
+        .label-container:has(label.collapsed) ~ .input {display:none;}
         label.collapsible span.caption {cursor:pointer}
         label.collapsible .icon-collapsible {display:inline-block;}
         label.collapsible:not(.collapsed) .icon-collapsible {transform: rotate(90deg);}
@@ -276,11 +275,16 @@ export default {
         :host .search input {padding-left:2em; }
         
         /* menuitem */
-        :host(.menuitem) {display:flex; gap:0em; --x-datafield-label-display:block; padding-right:0}
-        :host(.menuitem) > label {width:6em; flex-shrink:0; padding:0; padding-top:.4em; margin:0; margin-left:.6em; box-sizing:border-box;}
-        :host(.menuitem) > label span {font-weight:normal; }
-        :host(.menuitem) > label span:after {content:":"; }
-        :host(.menuitem) > .container {flex:1;}
+        :host(.menuitem) {display:flex; flex-wrap:wrap; align-items:flex-start; gap:0em; --x-datafield-label-display:block; padding-right:0}
+        :host(.menuitem) > .label-container {flex-direction:column;}
+        :host(.menuitem) > .label-container:has(label:not([label-mode='hidden'])) {width:6em; flex-shrink:0; margin-left:.6em;}
+        :host(.menuitem) > .label-container label {padding:.4em 0 0; margin:0; box-sizing:border-box;}
+        :host(.menuitem) > .label-container label span {font-weight:normal;}
+        :host(.menuitem) > .label-container label span.label::after {content:":";}
+        :host(.menuitem) > .input {flex:1; min-width:0;}
+        :host(.menuitem) .error:is(.error-label, .error-inline) {flex-wrap:wrap; overflow-wrap:anywhere;}
+        :host(.menuitem) .error-label {width:100%;}
+        :host(.menuitem) > .error-inline {flex-basis:100%;}
         :host(.menuitem) SELECT {padding-left:0.25em;}
 
         /* segmented */
@@ -310,6 +314,9 @@ export default {
             div.error.error-label {display: block; font-size:var(--x-font-size-small); color:var(--x-datafield-error-color); display:flex; padding-bottom:.25em; align-self:end;}
             div.error.error-label x-icon {vertical-align:text-bottom}       
             div.error.error-inline {display: none;}
+        }
+        @container datafield style(--x-datafield-error-display: none) {
+            div.error.error-inline, div.error.error-label {display:none;}
         }
     `,
     template: `
