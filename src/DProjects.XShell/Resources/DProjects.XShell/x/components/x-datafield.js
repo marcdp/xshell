@@ -136,6 +136,14 @@ export default {
         :host textarea {height:10em;}
         ::placeholder {color:var(--x-datafield-color-placeholder); font-style:italic;}        
 
+        .label-container {display:flex;}
+        .label-container > div:first-child {flex:1;}
+        .label-container.error {}
+        .label-container.error ~ .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
+        .label-container.error ~ .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
+        .label-container.error ~ .container div label {color:var(--x-datafield-error-color)}
+        .label-container.error ~ select.input {color:var(--x-color-text);}
+
         :host label {display:var(--x-datafield-label-display, none); padding-bottom:.5em; width:100%; font-weight:bold;}
         :host label span.label {font-weight:600; }
         :host label span.required {}
@@ -173,12 +181,6 @@ export default {
         select.input[multiple] {
             padding-left: var(--x-datafield-padding);
         }
-        
-        label.error {}
-        label.error ~ .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
-        label.error ~ .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
-        label.error ~ .container div label {color:var(--x-datafield-error-color)}
-        label.error ~ select.input {color:var(--x-color-text);}
 
         label.collapsed {}
         label.collapsed ~ .input {display:none;}
@@ -273,17 +275,6 @@ export default {
         :host .search:focus-within x-icon {color:var(--x-color-text);}
         :host .search input {padding-left:2em; }
         
-        :host > div.error {
-            font-size:var(--x-font-size-small); 
-            color:var(--x-datafield-error-color); 
-            display:flex; 
-            padding-top:.25em; 
-            align-items: 
-            flex-end; 
-            display:var(--x-datafield-error-display, none);
-        }
-        :host > div.error x-icon {vertical-align:text-bottom}       
-
         /* menuitem */
         :host(.menuitem) {display:flex; gap:0em; --x-datafield-label-display:block; padding-right:0}
         :host(.menuitem) > label {width:6em; flex-shrink:0; padding:0; padding-top:.4em; margin:0; margin-left:.6em; box-sizing:border-box;}
@@ -307,35 +298,57 @@ export default {
         :host(.no-padding) {--x-datafield-padding-left: var(--x-datafield-padding);}
         :host(.no-border) {--x-datafield-padding:0; }
         :host(.no-border) .input {border:none; background:none;}
-        
-        `,
-    template: `
-        <label x-if="state.label" x-attr:for="state.inputId" x-attr:label-mode="state.labelMode" x-class:error="state.errors.length" x-class:collapsed="state.collapsed" x-class:collapsible="state.collapsible">
-            <span class="caption" x-on:click="toggleCollapse">
-                <span class="label" x-if="state.label" x-text="state.label"></span>
-                <span class="required" x-if="state.required">*</span>
-                <x-icon class="icon-collapsible" icon="x-keyboard-arrow-right"></x-icon>
-            </span>
-            <span class="langs" x-if="state.isI18n" >
-                <div x-if="state.type!='text_i18n' && state.type!='textarea_i18n'">
-                    <x-button 
-                            slot="toolbar" 
-                            x-for="(lang,index) in state.langs"
-                            x-attr:label="lang"
-                            x-on:click="langChanged"
-                            x-attr:title="state.langLabels[lang]"
-                            x-attr:data-lang="lang"
-                            x-class:plain="true"
-                            x-class:selected="state.langIndex == index"
-                            x-class:empty="state.emptyTranslations[lang]"
-                            >
-                    </x-button>
-                </div>
-                <x-button class="add plain" x-on:click="langAdd" icon="x-add" title="Add translation"></x-button>
-            </span>
-        </label>
 
-        <p x-if="state.description" class="description" x-text="state.description"></p>
+        /* error */
+        :host {
+            container-name: datafield;
+        }
+        div.error.error-inline {display: block; font-size:var(--x-font-size-small); color:var(--x-datafield-error-color); display:flex; padding-top:.25em;}
+        div.error.error-inline x-icon {vertical-align:text-bottom;}
+        div.error.error-label {display:none;}
+        @container datafield style(--x-datafield-error-display: label) {
+            div.error.error-label {display: block; font-size:var(--x-font-size-small); color:var(--x-datafield-error-color); display:flex; padding-bottom:.25em; align-self:end;}
+            div.error.error-label x-icon {vertical-align:text-bottom}       
+            div.error.error-inline {display: none;}
+        }
+    `,
+    template: `
+        <div class="label-container" x-class:error="state.errors.length" >
+            <div>
+                <label x-if="state.label" x-attr:for="state.inputId" x-attr:label-mode="state.labelMode" x-class:collapsed="state.collapsed" x-class:collapsible="state.collapsible">
+                    <span class="caption" x-on:click="toggleCollapse">
+                        <span class="label" x-if="state.label" x-text="state.label"></span>
+                        <span class="required" x-if="state.required">*</span>
+                        <x-icon class="icon-collapsible" icon="x-keyboard-arrow-right"></x-icon>
+                    </span>
+                    
+                    <span class="langs" x-if="state.isI18n" >
+                        <div x-if="state.type!='text_i18n' && state.type!='textarea_i18n'">
+                            <x-button 
+                                    slot="toolbar" 
+                                    x-for="(lang,index) in state.langs"
+                                    x-attr:label="lang"
+                                    x-on:click="langChanged"
+                                    x-attr:title="state.langLabels[lang]"
+                                    x-attr:data-lang="lang"
+                                    x-class:plain="true"
+                                    x-class:selected="state.langIndex == index"
+                                    x-class:empty="state.emptyTranslations[lang]"
+                                    >
+                            </x-button>
+                        </div>
+                        <x-button class="add plain" x-on:click="langAdd" icon="x-add" title="Add translation"></x-button>
+                    </span>
+                </label>
+                <p x-if="state.description" class="description" x-text="state.description"></p>
+            </div>
+            <div x-if="state.errors.length" class="error error-label">
+                <span x-for="error in state.errors">
+                    <x-icon icon="x-error"></x-icon>
+                    <span x-text="error.message"></span>
+                </span>
+            </div>
+        </div>
 
         <div x-if="state.type==''" class="input slot">
             <slot>&nbsp;</slot>
@@ -622,7 +635,7 @@ export default {
 
         <p class="message" x-if="state.message" x-text="state.message"></p>
 
-        <div x-if="state.errors.length" class="error">
+        <div x-if="state.errors.length" class="error error-inline">
             <span x-for="error in state.errors">
                 <x-icon icon="x-error"></x-icon>
                 <span x-text="error.message"></span>

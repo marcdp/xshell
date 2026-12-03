@@ -245,6 +245,7 @@ x-page[layout='stack'] + x-page[layout='stack'] + x-page[layout='stack'] + x-pag
     --x-datafield-padding-left:1em;
     --x-datafield-line-height:1.425em;
     --x-datafield-label-display: block;
+    --x-datafield-error-display: label;  /* Options: inline, label */
 
     /* x-divider */
     --x-divider-border: 1px light-dark(#C8C6C4, #484848) solid;
