@@ -18,7 +18,7 @@ export default {
 
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="1">
-                <x-datafield type="slug" label="Name" required x-model="state.name" description="Unique identifier for the secret" autofocus x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="slug" label="ID" required x-model="state.name" description="Unique identifier for the secret" autofocus x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield type="select" label="Type" x-prop:domain="state.valueTypes" x-model="state.valueType" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="state.valueType == 'text'" type="password" label="Secret" autocomplete="off" x-model="state.editorValue" x-attr:required="!state.editing" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="state.valueType == 'json'" type="textarea" label="JSON value" spellcheck="false" x-model="state.editorValue" required x-attr:disabled="state.busy"></x-datafield>

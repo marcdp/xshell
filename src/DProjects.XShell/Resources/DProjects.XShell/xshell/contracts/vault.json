@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets and Keys, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
@@ -419,6 +419,163 @@
         }
       }
     },
+    "certificateInfo": {
+      "type": "object",
+      "description": "Immutable file identity and editable descriptive metadata.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "revision"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
+          "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
+          "description": { "type": "string" },
+          "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
+          "format": { "type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format." },
+          "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
+          "size": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Original file size in bytes." },
+          "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the complete original bytes in lowercase hexadecimal." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "modifiedAt": { "type": "string", "format": "date-time" },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        },
+        "if": { "required": ["type"], "properties": { "type": { "const": "personal" } } },
+        "then": { "properties": { "format": { "const": "pkcs12" } } },
+        "else": { "properties": { "format": { "enum": ["pem", "der"] } } }
+      }
+    },
+    "certificateImport": {
+      "type": "object",
+      "description": "User-selected classification, format, safe original filename, and optional descriptive metadata.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "format", "fileName"],
+        "properties": {
+          "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
+          "format": { "type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format." },
+          "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
+          "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
+          "description": { "type": "string" }
+        },
+        "if": { "required": ["type"], "properties": { "type": { "const": "personal" } } },
+        "then": { "properties": { "format": { "const": "pkcs12" } } },
+        "else": { "properties": { "format": { "enum": ["pem", "der"] } } }
+      }
+    },
+    "certificateMetadata": {
+      "type": "object",
+      "description": "Editable certificate metadata. Omitted fields are preserved.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "label": { "type": "string", "description": "Custom display label, or an empty string when unset." }, "description": { "type": "string" } }
+      }
+    },
+    "certificateExport": {
+      "type": "object",
+      "description": "Original filename and fresh ArrayBuffer containing the original bytes, which may include private-key material.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fileName", "data"],
+        "properties": {
+          "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
+          "data": { "description": "Fresh JavaScript ArrayBuffer containing the original file bytes." }
+        }
+      }
+    },
+    "certificatesApi": {
+      "type": "object",
+      "description": "Encrypted certificate file storage and management.",
+      "methods": {
+        "import": {
+          "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or typed-array view of the original file bytes." },
+            { "name": "options", "ref": "certificateImport", "required": true }
+          ],
+          "returns": { "ref": "certificateInfo" }
+        },
+        "has": {
+          "description": "Checks exact name existence, including while locked.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "type": "boolean" }
+        },
+        "getInfo": {
+          "description": "Reads certificate metadata without opening the file. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "ref": "certificateInfo", "description": "Certificate metadata or undefined if absent." }
+        },
+        "list": {
+          "description": "Lists certificate metadata in name order. Requires an unlocked vault.",
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "revision"],
+                "properties": {
+                  "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
+                  "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
+                  "description": { "type": "string" },
+                  "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
+                  "format": { "type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format." },
+                  "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
+                  "size": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Original file size in bytes." },
+                  "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the complete original bytes in lowercase hexadecimal." },
+                  "createdAt": { "type": "string", "format": "date-time" },
+                  "modifiedAt": { "type": "string", "format": "date-time" },
+                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                },
+                "if": { "required": ["type"], "properties": { "type": { "const": "personal" } } },
+                "then": { "properties": { "format": { "const": "pkcs12" } } },
+                "else": { "properties": { "format": { "enum": ["pem", "der"] } } }
+              }
+            }
+          }
+        },
+        "update": {
+          "description": "Updates label or description. Empty updates are no-ops. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "certificateMetadata", "required": true }
+          ],
+          "returns": { "type": "void" }
+        },
+        "rename": {
+          "description": "Changes the name while preserving the original file and UUID. Rejects collisions. Renaming to the current name is a no-op. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "type": "void" }
+        },
+        "remove": {
+          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "type": "void" }
+        },
+        "export": {
+          "description": "Returns the authenticated original bytes. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "ref": "certificateExport", "description": "Original file or undefined if absent." }
+        }
+      }
+    },
     "passkeysApi": {
       "type": "object",
       "description": "Local passkey registration management operations.",
@@ -489,6 +646,10 @@
       "ref": "keysApi",
       "readonly": true
     },
+    "certificates": {
+      "ref": "certificatesApi",
+      "readonly": true
+    },
     "passkeys": {
       "ref": "passkeysApi",
       "readonly": true
@@ -527,7 +688,7 @@
     "vault:changed": {
       "description": "Emitted after a Secret, passkey, or Key is successfully saved or removed.",
       "detail": {
-        "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key"] } },
+        "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
       }
     },

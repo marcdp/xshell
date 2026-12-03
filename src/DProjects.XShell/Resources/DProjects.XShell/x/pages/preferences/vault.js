@@ -1,11 +1,11 @@
 export default {
     contract: {
-        description: "Manage the vault, secrets, passkeys, and keys."
+        description: "Manage the vault, secrets, passkeys, keys, and certificates."
     },
 
     meta: {
         title:"Vault",
-        description:"Manage your encrypted vault, secrets, passkeys, and keys.",
+        description:"Manage your encrypted vault, secrets, passkeys, keys, and certificates.",
         icon:"x-key"
     },
 
@@ -25,14 +25,14 @@ export default {
 
             <x-datafield label="Vault" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
-                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, and keys.">
+                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, keys, and certificates.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
                     </x-empty>                    
                 </p>
                 <p x-if="state.status == 'locked'">
                     <x-icon icon="x-lock"></x-icon> 
                     Locked 
-                    <span class="description">(unlock the vault to manage secrets, passkeys, and keys.)</span>
+                    <span class="description">(unlock the vault to manage secrets, passkeys, keys, and certificates.)</span>
                 </p>
                 <p x-if="state.status == 'unlocked'">
                     <x-icon icon="x-unlock"></x-icon> 
@@ -112,6 +112,36 @@ export default {
                 </x-listview>
                 <x-empty x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
             </x-datafield>
+
+            <x-datafield label="Certificates" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
+                <x-listview x-if="!state.certificatesError" view="details" x-on:activate="editCertificate">
+                    <x-listview-head>
+                        <x-listview-column label="Certificate"></x-listview-column>
+                        <x-listview-column label="Type" width="6em"></x-listview-column>
+                        <x-listview-column label="Format" width="6em"></x-listview-column>
+                        <x-listview-column label="Size" width="8em"></x-listview-column>
+                        <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Actions" width="7em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="certificate in state.certificates" x-key="id" x-prop:value="certificate.name" x-attr:path="certificate.id" x-attr:label="certificate.name" x-attr:description="certificate.label" icon="x-file">
+                            <span x-text="certificate.typeDisplay"></span>
+                            <span x-text="certificate.formatDisplay"></span>
+                            <span x-text="certificate.sizeDisplay"></span>
+                            <span x-text="certificate.createdDisplay"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-download" tooltip="Export" x-attr:data-id="certificate.id" x-on:click="exportCertificate" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
+            </x-datafield>
         </x-datafields>
     `,
 
@@ -125,6 +155,8 @@ export default {
         passkeys: [],
         keys: [],
         keysError: "",
+        certificates: [],
+        certificatesError: "",
         passkeySupported: false
     },
 
@@ -154,6 +186,8 @@ export default {
                 state.passkeys = [];
                 state.keys = [];
                 state.keysError = "";
+                state.certificates = [];
+                state.certificatesError = "";
             },
 
             syncStatus() {
@@ -205,9 +239,11 @@ export default {
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
-                    // Report Key loading errors without discarding the other vault lists.
-                    const [items, passkeys, [keys]] = await Promise.all([
-                        vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([vault.keys.list()])
+                    // Report Key and Certificate loading errors independently of the other vault lists.
+                    const [items, passkeys, [keys, certificates]] = await Promise.all([
+                        vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([
+                            vault.keys.list(), vault.certificates.list()
+                        ])
                     ]);
 
                     if (!current()) return;
@@ -223,6 +259,13 @@ export default {
                         createdDisplay:this.formatDate(key.createdAt)
                     })) : [];
                     state.keysError = keys.status === "rejected" ? keys.reason?.message || "Unable to load keys." : "";
+                    state.certificates = certificates.status === "fulfilled" ? certificates.value.map(certificate => ({
+                        id:certificate.id, name:certificate.name, label:certificate.label, type:certificate.type,
+                        typeDisplay:certificate.type === "personal" ? "Personal" : "Public",
+                        formatDisplay:certificate.format === "pkcs12" ? "PKCS#12" : certificate.format.toUpperCase(),
+                        sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt)
+                    })) : [];
+                    state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
                 } catch (error) {
                     if (!current()) return;
                     this.syncStatus();
@@ -313,6 +356,68 @@ export default {
                 if (name) await this.openEditor("page:x:/pages/preferences/vault-key.js", {"key-name":name});
             },
 
+            async addCertificate() {
+                // Open the Certificate editor in creation mode.
+                if (state.busy || state.certificatesError) return;
+                await this.openEditor("page:x:/pages/preferences/vault-certificate.js");
+            },
+
+            async editCertificate({event}) {
+                // Open the editor using the selected certificate's current name.
+                if (state.busy || state.certificatesError) return;
+                const name = event.detail?.value ?? event.currentTarget.dataset.name;
+                if (name) await this.openEditor("page:x:/pages/preferences/vault-certificate.js", {"certificate-name":name});
+            },
+
+            async exportCertificate({event}) {
+                // Resolve the current identity before deciding whether confirmation is required.
+                const item = state.certificates.find(item => item.id === event.currentTarget.dataset.id);
+                if (!item || vault.status !== "unlocked") return;
+                await this.runAction(async () => {
+                    const revision = lockRevision;
+                    const current = () => alive && revision === lockRevision && vault.status === "unlocked" &&
+                        (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
+                    const info = await vault.certificates.getInfo(item.name);
+                    if (!current() || info?.id !== item.id) return;
+                    if (info.type === "personal") {
+                        const result = await dialog.confirm({
+                            title:"Export personal certificate",
+                            message:`Export '${info.name}'? The original container may contain private-key material.`
+                        });
+                        if (result !== "yes" || !current()) return;
+                    }
+
+                    // Verify the export still matches the file selected before any confirmation.
+                    const file = await vault.certificates.export(info.name);
+                    if (!file) return;
+                    try {
+                        if (!current() || file.fileName !== info.fileName || file.data.byteLength !== info.size) return;
+                        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", file.data));
+                        const fingerprint = Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
+                        const latest = await vault.certificates.getInfo(info.name);
+                        if (!current() || latest?.id !== info.id || fingerprint !== info.fingerprint) return;
+                        this.downloadCertificate(file);
+                    } finally {
+                        new Uint8Array(file.data).fill(0);
+                    }
+                });
+            },
+
+            downloadCertificate({fileName, data}) {
+                // Download locally and release the object URL after the browser can consume it.
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(new Blob([data], {type:"application/octet-stream"}));
+                try {
+                    link.href = url;
+                    link.download = fileName;
+                    document.body.append(link);
+                    link.click();
+                } finally {
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }
+            },
+
             async confirmRemoval(options, remove) {
                 // Recheck the session after the confirmation dialog closes.
                 if (vault.status !== "unlocked") return;
@@ -345,6 +450,20 @@ export default {
                     title:"Delete key",
                     message:`Delete key '${name}'? This permanently removes its locally stored private key and may prevent future signing operations.`
                 }, () => vault.keys.remove(name));
+            },
+
+            async removeCertificate({event}) {
+                // Confirm removal of the selected original file.
+                const item = state.certificates.find(item => item.id === event.currentTarget.dataset.id);
+                if (!item) return;
+                const warning = item.type === "personal" ? " This removes the locally stored original container, which may include private-key material." : "";
+                await this.confirmRemoval({title:"Remove certificate", message:`Remove certificate '${item.name}'?${warning}`}, async () => {
+                    const revision = lockRevision;
+                    const info = await vault.certificates.getInfo(item.name);
+                    if (alive && revision === lockRevision && vault.status === "unlocked" && info?.id === item.id) {
+                        await vault.certificates.remove(item.name);
+                    }
+                });
             }
         };
     }

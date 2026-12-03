@@ -1,0 +1,213 @@
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const INITIAL_FIELDS = {
+    name:"", label:"", description:"", type:"public", format:"pem",
+    typeDisplay:"", formatDisplay:"", fileName:"", size:null, fingerprint:"", createdDisplay:"", modifiedDisplay:"", revision:null
+};
+
+export default {
+    contract: {
+        description: "Import an original certificate file or edit its name and descriptive metadata.",
+        properties: {
+            certificateName: {type:"string", default:"", state:true, query:true}
+        }
+    },
+
+    meta: {
+        title:"Certificate",
+        icon:"x-file",
+        classes:["size-narrow"]
+    },
+
+    template: `
+        <x-notice x-if="state.error" type="error" label="Certificate editor" x-attr:message="state.error"></x-notice>
+        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
+
+        <x-form x-if="state.ready" command="save">
+            <x-datafields columns="2">
+                <x-datafield type="slug" label="ID" description="Unique identifier for the certificate" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing" type="select" label="Certificate type" x-prop:domain="state.types" x-model="state.type" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing && state.type == 'public'" type="select" label="File format" x-prop:domain="state.formats" x-model="state.format" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing && state.type == 'personal'" type="text" label="File format" value="PKCS#12" readonly></x-datafield>
+                <x-datafield x-if="!state.editing" columns="2" description="Maximum file size is 10 MiB.">
+                    <label>Certificate file
+                        <input type="file" x-attr:accept="state.type == 'personal' ? '.pfx,.p12' : '.cer,.crt,.pem,.der'" x-on:change="selectFile" x-attr:disabled="state.busy">
+                    </label>
+                </x-datafield>
+
+
+                <x-datafield x-if="state.editing" type="text" label="Certificate type" x-prop:value="state.typeDisplay" readonly></x-datafield>
+                <x-datafield x-if="state.editing" type="text" label="File format" x-prop:value="state.formatDisplay" readonly></x-datafield>
+                <x-datafield x-if="state.editing" type="text" label="Original filename" x-prop:value="state.fileName" readonly></x-datafield>
+                <x-datafield x-if="state.editing" type="number" label="File size (bytes)" x-prop:value="state.size" readonly></x-datafield>
+                <x-datafield x-if="state.editing" label="SHA-256 file fingerprint" columns="2" class="no-padding no-border"><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
+            </x-datafields>
+            <x-notice x-if="!state.editing" type="info" label="Encrypted local storage" message="Vault stores the original file encrypted without inspecting or validating the certificate."></x-notice>
+            <x-details label="Advanced">
+                <x-datafields columns="2">
+                    <x-datafield type="text" label="Label" description="Optional friendly display name" columns="2" x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield type="textarea" label="Description" columns="2" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
+                </x-datafields>
+                <x-datafields x-if="state.editing" columns="2">
+                    <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
+                    <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
+                </x-datafields>
+            </x-details>
+            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
+        </x-form>
+        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
+    `,
+
+    state: {
+        ready:false,
+        busy:false,
+        editing:false,
+        error:"",
+        ...INITIAL_FIELDS,
+        types:[{value:"public", label:"Public"}, {value:"personal", label:"Personal"}],
+        formats:[{value:"pem", label:"PEM"}, {value:"der", label:"DER"}]
+    },
+
+    controller({state, page, vault, bus, events}) {
+        let alive = true;
+        let closing = false;
+        let locked = false;
+        let original = null;
+        let fileInput = null;
+        let selectedFile = null;
+        let fileBytes = null;
+
+        return {
+            async load() {
+                // Require the current vault session and read only editable and display metadata.
+                const name = state.certificateName;
+                state.editing = Boolean(name);
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
+                try {
+                    await vault.ready();
+                    if (!alive || closing || locked) return;
+                    if (vault.status !== "unlocked") return this.onStatusChanged();
+                    if (name) {
+                        const info = await vault.certificates.getInfo(name);
+                        if (!this.canAccessVault()) return;
+                        if (!info) throw new Error("Certificate not found.");
+                        original = {name:info.name, label:info.label, description:info.description};
+                        Object.assign(state, original, {
+                            typeDisplay:info.type === "personal" ? "Personal" : "Public",
+                            formatDisplay:info.format === "pkcs12" ? "PKCS#12" : info.format.toUpperCase(),
+                            fileName:info.fileName, size:info.size, fingerprint:info.fingerprint, revision:info.revision,
+                            createdDisplay:new Date(info.createdAt).toLocaleString(), modifiedDisplay:new Date(info.modifiedAt).toLocaleString()
+                        });
+                    }
+                    state.ready = true;
+                } catch (error) {
+                    if (alive && !closing && !locked) state.error = error?.message || "Unable to load the certificate.";
+                }
+            },
+
+            canAccessVault() {
+                // Recheck the Page and remembered-session lifetime after asynchronous work.
+                return alive && !closing && !locked && vault.status === "unlocked" &&
+                    (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
+            },
+
+            selectFile({event}) {
+                // Keep the browser File in private controller state until Save.
+                if (!this.canAccessVault() || !state.ready || state.editing || state.busy) return;
+                fileInput = event.currentTarget;
+                selectedFile = fileInput.files?.[0] ?? null;
+                state.error = "";
+            },
+
+            clear() {
+                // Release local file material, displayed metadata, and the comparison snapshot.
+                if (fileInput) fileInput.value = "";
+                fileInput = selectedFile = null;
+                fileBytes?.fill(0);
+                fileBytes = original = null;
+                Object.assign(state, INITIAL_FIELDS, {ready:false, busy:false, editing:false, error:"", certificateName:"", type:"", format:""});
+            },
+
+            unload() {
+                // Stop pending reads and writes from updating a closed Page.
+                alive = false;
+                this.clear();
+            },
+
+            onStatusChanged(event) {
+                // Invalidate this editor when its vault session locks.
+                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
+                locked = true;
+                this.clear();
+                state.error = "The vault is locked. Unlock it and reopen the editor.";
+            },
+
+            async importFile(name, {type, format, label, description}) {
+                // Check the file size before reading from the local picker.
+                if (!selectedFile) throw new Error("Select a certificate file.");
+                if (!selectedFile.size || selectedFile.size > MAX_FILE_SIZE) throw new Error("Select a file between 1 byte and 10 MiB.");
+                const fileName = selectedFile.name;
+                const data = new Uint8Array(await selectedFile.arrayBuffer());
+                try {
+                    if (!this.canAccessVault()) return;
+                    fileBytes = data;
+                    await vault.certificates.import(name, data, {type, format:type === "personal" ? "pkcs12" : format, fileName, label, description});
+                } finally {
+                    data.fill(0);
+                    fileBytes = null;
+                }
+            },
+
+            async save() {
+                // Snapshot the submitted fields and prevent duplicate submissions.
+                if (!this.canAccessVault() || !state.ready || state.busy) return;
+                const {name, type, format, label, description} = state;
+                if (!name.trim()) return void (state.error = "Certificate name is required.");
+                state.error = "";
+                state.busy = true;
+                const originalName = original?.name;
+                let metadataSaved = false;
+                try {
+                    if (!originalName) {
+                        await this.importFile(name, {type, format, label, description});
+                    } else {
+                        // Keep the committed metadata baseline if the rename fails.
+                        const metadata = {};
+                        if (label !== original.label) metadata.label = label;
+                        if (description !== original.description) metadata.description = description;
+                        if (Object.keys(metadata).length) {
+                            await vault.certificates.update(originalName, metadata);
+                            if (!this.canAccessVault()) return;
+                            original = {name:originalName, label, description};
+                            metadataSaved = true;
+                        }
+                        if (name !== originalName) await vault.certificates.rename(originalName, name);
+                    }
+                    if (this.canAccessVault()) await this.close();
+                } catch (error) {
+                    if (!this.canAccessVault()) return;
+                    const message = error?.message || "Unable to save the certificate.";
+                    state.error = metadataSaved && name !== originalName
+                        ? `Certificate changes were saved under '${originalName}', but the rename failed: ${message}`
+                        : message;
+                } finally {
+                    if (alive && !closing && !locked) state.busy = false;
+                }
+            },
+
+            async close() {
+                // Clear the editor before closing the stack entry.
+                if (!alive || closing) return;
+                closing = true;
+                this.clear();
+                await page.close();
+            },
+
+            async cancel() {
+                // Prevent explicit cancellation while a submitted operation is pending.
+                if (!state.busy) await this.close();
+            }
+        };
+    }
+};

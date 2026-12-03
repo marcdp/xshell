@@ -5,6 +5,7 @@ import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/p
 import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-secret.js";
 import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
 import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
+import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -18,15 +19,26 @@ const key = {id:"key-id", name:"Signing", label:"Signing key", algorithm:"ECDSA"
 const secretButton = {event:{currentTarget:{dataset:{name:secret.name}}}};
 const passkeyButton = {event:{currentTarget:{dataset:{id:passkey.id}}}};
 const keyButton = {event:{currentTarget:{dataset:{name:key.name}}}};
+const certificateBytes = Uint8Array.of(0xff, 1, 0, 3);
+const fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", certificateBytes)).toString("hex");
+const certificate = {
+    id:"certificate-id", name:"container", label:"Personal container", type:"personal", format:"pkcs12", size:certificateBytes.length,
+    fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z"
+};
+const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
 
 function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
     // Record calls at the Vault, Navigation, Dialog, and Bus boundaries.
     const state = structuredClone(VaultPage.state);
-    const calls = {list:0, listPasskeys:0, listKeys:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[], open:[], navigate:[], confirm:[], subscriptions:[]};
+    const calls = {
+        list:0, listPasskeys:0, listKeys:0, listCertificates:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[],
+        removeCertificate:[], exportCertificate:[], open:[], navigate:[], confirm:[], subscriptions:[]
+    };
     let controller;
     let onStatusChanged;
     let onChanged;
     let keys = [key];
+    let certificates = [certificate];
     const dispatch = async (listener, detail) => {
         if (typeof listener === "string") return await controller[listener]({detail});
         return await listener?.({detail});
@@ -51,6 +63,19 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
                 calls.deleteKey.push(name);
                 keys = keys.filter(item => item.name !== name);
                 await dispatch(onChanged, {kind:"key", action:"removed"});
+            }
+        },
+        certificates: {
+            async list() { calls.listCertificates++; return certificates; },
+            async getInfo(name) { return certificates.find(item => item.name === name); },
+            async remove(name) {
+                calls.removeCertificate.push(name);
+                certificates = certificates.filter(item => item.name !== name);
+                await dispatch(onChanged, {kind:"certificate", action:"removed"});
+            },
+            async export(name) {
+                calls.exportCertificate.push(name);
+                return {fileName:certificate.fileName, data:certificateBytes.slice().buffer};
             }
         },
         lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
@@ -87,7 +112,10 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
 }
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
-    for (const [definition, properties] of [[VaultPage, []], [SecretPage, ["secretName"]], [PasskeyPage, ["passkeyId"]], [KeyPage, ["keyName"]]]) {
+    for (const [definition, properties] of [
+        [VaultPage, []], [SecretPage, ["secretName"]], [PasskeyPage, ["passkeyId"]],
+        [KeyPage, ["keyName"]], [CertificatePage, ["certificateName"]]
+    ]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
         assert.deepEqual(Object.keys(definition.contract.properties ?? {}), properties);
@@ -365,4 +393,94 @@ test("management isolates Keys load errors and discards stale Keys metadata afte
         assert.deepEqual(state.keys.map(item => item.name), unload ? [] : ["new-session"]);
         assert.equal(state.keysError, "");
     }
+});
+
+test("management lists Certificates after Keys, refreshes mutations, and isolates certificate errors", async () => {
+    const {state, vault, calls, controller, page, change, changeStatus} = createPage({status:"unlocked"});
+    await controller.load();
+    assert.equal(calls.listCertificates, 1);
+    assert.deepEqual(state.certificates.map(item => [item.id, item.name, item.label, item.typeDisplay, item.formatDisplay, item.sizeDisplay]),
+        [[certificate.id, certificate.name, certificate.label, "Personal", "PKCS#12", "4 B"]]);
+    assert.match(VaultPage.template, /certificate in state\.certificates" x-key="id"/u);
+    assert.ok(VaultPage.template.indexOf('label="Certificates"') > VaultPage.template.indexOf('label="Keys"'));
+
+    await controller.addCertificate();
+    await controller.editCertificate(certificateButton);
+    const href = "page:x:/pages/preferences/vault-certificate.js";
+    assert.deepEqual(calls.navigate, [
+        {href, page, open:"stack", params:{}},
+        {href, page, open:"stack", params:{"certificate-name":certificate.name}}
+    ]);
+    const list = vault.certificates.list;
+    vault.certificates.list = async () => { throw new Error("Unreadable certificate metadata."); };
+    await change("certificate");
+    assert.equal(state.certificatesError, "Unreadable certificate metadata.");
+    assert.deepEqual(state.certificates, []);
+    assert.deepEqual(state.items.map(item => item.id), [secret.id]);
+    assert.deepEqual(state.passkeys.map(item => item.id), [passkey.id]);
+    assert.deepEqual(state.keys.map(item => item.id), [key.id]);
+
+    vault.certificates.list = list;
+    await change("certificate");
+    await controller.removeCertificate(certificateButton);
+    assert.deepEqual(calls.removeCertificate, [certificate.name]);
+    assert.match(calls.confirm[0].message, /locally stored original container.*private-key/u);
+    assert.deepEqual(state.certificates, []);
+
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    vault.certificates.list = () => { started.resolve(); return pending.promise; };
+    const refreshing = change("certificate");
+    await started.promise;
+    await changeStatus("locked");
+    pending.resolve([certificate]);
+    await refreshing;
+    assert.deepEqual(state.certificates, []);
+    controller.unload();
+    assert.equal(state.certificatesError, "");
+});
+
+test("management confirms personal exports and discards results from a locked or replaced session", async () => {
+    const {controller, calls, vault, dialog, changeStatus} = createPage({status:"unlocked", confirmResult:"no"});
+    await controller.load();
+    const downloads = [];
+    controller.downloadCertificate = file => downloads.push({fileName:file.fileName, bytes:new Uint8Array(file.data).slice()});
+    await controller.exportCertificate(certificateButton);
+    assert.match(calls.confirm[0].message, /private-key material/u);
+    assert.deepEqual(calls.exportCertificate, []);
+
+    dialog.confirm = async () => "yes";
+    await controller.exportCertificate(certificateButton);
+    assert.deepEqual(downloads, [{fileName:certificate.fileName, bytes:certificateBytes}]);
+
+    const pending = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    vault.certificates.export = () => { started.resolve(); return pending.promise; };
+    const exporting = controller.exportCertificate(certificateButton);
+    await started.promise;
+    await changeStatus("locked");
+    await changeStatus("unlocked");
+    const stale = certificateBytes.slice();
+    pending.resolve({fileName:certificate.fileName, data:stale.buffer});
+    await exporting;
+    assert.equal(downloads.length, 1);
+    assert.deepEqual(stale, new Uint8Array(certificateBytes.length));
+});
+
+test("management exports a public-classified file only when the bytes match the selected file", async () => {
+    const {controller, calls, vault} = createPage({status:"unlocked"});
+    const publicCertificate = {...certificate, type:"public", format:"der"};
+    vault.certificates.list = async () => [publicCertificate];
+    vault.certificates.getInfo = async () => publicCertificate;
+    await controller.load();
+    const downloads = [];
+    controller.downloadCertificate = file => downloads.push(new Uint8Array(file.data).slice());
+    await controller.exportCertificate(certificateButton);
+    assert.deepEqual(downloads, [certificateBytes]);
+    assert.deepEqual(calls.confirm, []);
+    const replaced = Uint8Array.of(4, 3, 2, 1);
+    vault.certificates.export = async () => ({fileName:certificate.fileName, data:replaced.buffer});
+    await controller.exportCertificate(certificateButton);
+    assert.equal(downloads.length, 1);
+    assert.deepEqual(replaced, new Uint8Array(certificateBytes.length));
 });

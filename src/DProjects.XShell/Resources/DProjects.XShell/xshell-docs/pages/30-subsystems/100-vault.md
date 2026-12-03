@@ -1,10 +1,11 @@
 # Vault
 
-The framework-owned `vault` Service manages three independent entity types in a browser-local encrypted vault:
+The framework-owned `vault` Service manages four independent entity types in a browser-local encrypted vault:
 
 - **Secrets** store confidential JSON-compatible values.
 - **Passkeys** authenticate access to the vault.
 - **Keys** store asymmetric cryptographic signing key pairs.
+- **Certificates** store original public certificate files and personal certificate containers.
 
 XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault.js` and its contract is
 `xshell/contracts/vault.json`.
@@ -33,8 +34,8 @@ not a guarantee. The master password remains the permanent recovery method wheth
 
 ## Lifecycle and API
 
-The Service exposes `vault.secrets`, `vault.keys`, and `vault.passkeys` through getter-only properties. Each API object is stable and frozen.
-All three share the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
+The Service exposes `vault.secrets`, `vault.passkeys`, `vault.keys`, and `vault.certificates` through getter-only properties. Each API object
+is stable and frozen. All four share the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
 
 ### Vault lifecycle
 
@@ -59,7 +60,7 @@ vault.lock();
 `lock()` immediately invalidates the session epoch, clears the active DEK reference, revokes the current tab's remembered material, and aborts
 active IndexedDB writes. Operations verify the epoch after asynchronous cryptographic, WebAuthn, and storage work so a late completion cannot
 restore an unlocked session. `vault:status-changed` reports lifecycle changes and the current `sessionExpiresAt` on the Bus.
-Successful entity mutations emit `vault:changed` with `kind` (`secret`, `key`, or `passkey`) and `action` (`saved` or `removed`).
+Successful entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action` (`saved` or `removed`).
 
 ### Secrets
 
@@ -180,17 +181,51 @@ a description, or both. The ID, creation time, PRF salt, and wrapped DEK are imm
 
 Updating or removing a passkey also requires an unlocked vault.
 
+### Certificates
+
+Certificates are opaque file storage independent of Keys. The classification and format are selected at import:
+
+| Classification | Formats | File selection hints |
+| --- | --- | --- |
+| Public (`public`) | PEM (`pem`), DER (`der`) | `.cer`, `.crt`, `.pem`, `.der` |
+| Personal (`personal`) | PKCS#12 (`pkcs12`) | `.pfx`, `.p12` |
+
+Importing a file does not establish certificate validity, trust, private-key availability, or PKCS#12 password correctness.
+Vault preserves every original byte, including any protection already applied to a personal container. Import accepts an `ArrayBuffer` or
+typed-array view of 1 byte to 10 MiB and requires a safe original filename. It copies the supplied bytes and rejects duplicate case-sensitive names.
+
+```js
+await vault.certificates.import("company-ca", bytes, {
+    type: "public", format: "pem", fileName: "company-ca.pem", label: "Company CA"
+});
+const exists = await vault.certificates.has("company-ca");
+const info = await vault.certificates.getInfo("company-ca");
+const entries = await vault.certificates.list();
+await vault.certificates.update("company-ca", { description: "Internal CA file" });
+await vault.certificates.rename("company-ca", "production-ca");
+const file = await vault.certificates.export("production-ca"); // { fileName, data: ArrayBuffer }
+await vault.certificates.remove("production-ca");
+```
+
+`has()` works while locked. All other operations require an unlocked vault and never open an authentication dialog.
+`getInfo()` and `export()` return `undefined` for missing names. `list()` returns metadata sorted by name.
+Metadata includes the immutable UUID, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
+file. The digest identifies the original file bytes. Vault authenticates the ciphertext and verifies the size and fingerprint before returning
+a fresh buffer. Name, label, and description can be changed. Revisions start at 1 and increment on committed changes, alongside `modifiedAt`.
+Empty updates, same-name renames, and removal of missing records are no-ops.
+
 ## Vault Pages
 
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows vault status, session expiration, and Secret, passkey, and Key metadata. It opens authentication and confirmation dialogs, opens management editors as stacked Pages, and provides the explicit Lock action. |
+| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows vault status, session expiration, and metadata for all four collections. It opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
 | `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `vault.secrets.get(name, { interactive: false })`. |
 | `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
 | `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
+| `x/pages/preferences/vault-certificate.js` | A nonempty `certificate-name` query parameter opens a Certificate for name, label, and description editing. Otherwise the Page opens an import form with a local file picker. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
 
-The management Page opens Secret, passkey, and Key editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
+The management Page opens editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
 does not return a child close result. Successful vault mutations emit `vault:changed`, which refreshes the manager while it remains underneath
 the editor. Save and Cancel clear sensitive editor state and close the stack entry. Authentication and destructive confirmation remain modal dialogs. A vault
 status change also refreshes the management view; locking clears the lists and invalidates open editors.
@@ -202,6 +237,12 @@ The unlocked manager lists Keys after Passkeys and opens the editor at `page:x:/
 the selected algorithm and the applicable fields. The editor displays existing keys' algorithm and effective parameters as read-only values.
 The Key editor also saves metadata before attempting a rename, and reports a partial save so the user can retry the rename. Deletion requires
 confirmation because permanently removing the local private key may prevent future signing operations.
+
+In the unlocked manager, **Certificates** appears after **Keys**. Choose **Add certificate**, select a type and format, and select the original local
+file. Vault reads it in the browser and stores it encrypted. Editing displays metadata and allows changes to the name, label, and description.
+**Export** downloads the exact original file under its stored filename. Personal exports require confirmation because the downloaded container
+may include private-key material. The download is a separate copy outside the Vault. Removing a certificate deletes its locally stored original
+file after confirmation.
 
 ## Unlock-session policy
 
@@ -289,8 +330,8 @@ credential from an authenticator, alter other registrations, or change master-pa
 The Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
 separators become `-`, literal hyphens remain escaped to avoid path-boundary collisions, and empty segments remain encoded so names never start with
 `-` or contain `--`. The normalized prefix starts and ends with `/`; an empty base path is `/`. For example, `/admin` and `/admin/` both use
-`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create all five stores.
-The `secrets` and `keys` stores each have a unique `name` index:
+`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create all six stores.
+The `secrets`, `keys`, and `certificates` stores each have a unique `name` index.
 
 | Store | Contents |
 | --- | --- |
@@ -299,9 +340,10 @@ The `secrets` and `keys` stores each have a unique `name` index:
 | `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the JSON value, description, and optional custom label. |
 | `sessions` | Random session id and its structured-cloned, non-extractable AES-256-GCM session-wrapping `CryptoKey`. |
 | `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for PKCS#8 private key material, description, and optional custom label. |
+| `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the original bytes, original filename, label, and description. |
 
 Vault prefixes its authenticated data and passkey HKDF contexts with `xshell-vault:v2:`. The purpose binds each ciphertext to its password or
-passkey wrapping, Secret field, Key field, or remembered session.
+passkey wrapping, Secret field, Key field, Certificate field, or remembered session.
 
 Key generation temporarily creates an extractable private key so Web Crypto can export PKCS#8 bytes. The vault DEK encrypts those bytes with
 AES-GCM before storage. Separate authenticated-data purposes bind the private key, description, and label to the Key UUID, algorithm, applicable
@@ -317,6 +359,10 @@ parameters, public key, and fingerprint. Each purpose begins with `xshell-vault:
 Edits and renames verify the stored identity against the encrypted description before writing. Metadata reads, edits, and renames leave the
 private key ciphertext unopened. The Service clears its temporary private byte buffer after encryption.
 
+Each Certificate ciphertext uses `xshell-vault:v2:certificate-<field>:<id>:<type>:<format>:<size>:<fingerprint>` as authenticated data. The field
+is `data`, `filename`, `label`, or `description`. The mandatory encrypted filename authenticates the immutable identity before updates or renames.
+These operations and metadata reads leave the file ciphertext unopened.
+
 Secret names are plaintext at rest because IndexedDB uses them for efficient unique lookup. Secret values, secret descriptions, custom secret
 labels, passwords, raw DEKs, derived KEKs, and PRF outputs are never persisted as plaintext. Passkey descriptions are
 ordinary plaintext local metadata and must not contain sensitive information. For a remembered session, the `sessionStorage` entry
@@ -325,8 +371,8 @@ IndexedDB holds a structured clone of the non-extractable session-wrapping key. 
 creation time, and expiration. Persistence publishes tab metadata only after the key record and cleans up interrupted attempts.
 
 IndexedDB remains origin-scoped. Prefix-based names prevent accidental storage collisions between XShell applications at different paths on the
-same origin. Changing `config.app.basePath` selects a different database. Vault opens the version 1 database with all five stores and rejects a
-database that is missing a required store.
+same origin. Changing `config.app.basePath` selects a different database. Vault opens the version 1 database with all six stores and rejects
+earlier experimental layouts with missing stores. The existing database is preserved in that case.
 
 ## Browser-local boundary
 
@@ -364,6 +410,7 @@ node --test test/DProjects.XShell.Client.Test/vault-page.test.mjs
 node --test test/DProjects.XShell.Client.Test/vault-secret-page.test.mjs
 node --test test/DProjects.XShell.Client.Test/vault-passkey-page.test.mjs
 node --test test/DProjects.XShell.Client.Test/vault-key-page.test.mjs
+node --test test/DProjects.XShell.Client.Test/vault-certificate-page.test.mjs
 node --test test/DProjects.XShell.Client.Test/vault-unlock-page.test.mjs
 dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --filter FullyQualifiedName~VaultPageTemplatesCompile
 cd test/DProjects.XShell.Client.Test && npm test
@@ -390,6 +437,8 @@ supported browser:
   algorithm without adding a list entry. Record supported combinations for each browser version.
 - Reopen the mixed Keys list after locking and unlocking. Inspect the public key and fingerprint, edit the label or description, and rename
   a Key without changing its public identity or algorithm parameters. Delete a Key and verify the list refreshes.
+- Import synthetic public and personal files from Certificates. Edit metadata and export under the original filename. Confirm personal export
+  prompts, compare the downloaded bytes with the original, and confirm the list clears on lock and refreshes after removal.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.
 - Reload the application and verify vault discovery, remembered restoration when eligible, and locked password/passkey authentication otherwise.
 - Inspect IndexedDB and `sessionStorage`. Confirm they contain the documented records and wrapping material. Passwords, plaintext Secret values,

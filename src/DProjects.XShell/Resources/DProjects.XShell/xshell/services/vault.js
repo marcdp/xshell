@@ -1,5 +1,5 @@
-// Browser-local Vault for Secrets, Passkeys, and Keys.
-// A random DEK encrypts values and private keys and is wrapped by password- or passkey-derived KEKs.
+// Browser-local Vault for Secrets, Passkeys, Keys, and Certificates.
+// A random DEK encrypts values, private keys, and certificate files, and is wrapped by password- or passkey-derived KEKs.
 
 import {indexedDBName} from "../utils/urls.js";
 
@@ -7,6 +7,9 @@ const DB_VERSION = 1;
 const FORMAT_VERSION = 2;
 const SESSION_FORMAT_VERSION = 1;
 const MAX_REMEMBER_MINUTES = 43_200;
+const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
+const CERTIFICATE_STORE = "certificates";
+const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
 const KEY_STORE = "keys";
 const META_STORE = "metadata";
 const PASSKEY_STORE = "passkeys";
@@ -64,11 +67,11 @@ function checkDescription(description) {
 function namedMetadata(options, kind = "Secret", parameterFields = []) {
     // Validate writable metadata without accepting service-managed fields.
     if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options) ||
-        (kind === "Key" && ![null, Object.prototype].includes(Object.getPrototypeOf(options))))) {
+        (kind !== "Secret" && ![null, Object.prototype].includes(Object.getPrototypeOf(options))))) {
         throw new TypeError(`${kind} metadata must be an object.`);
     }
     const fields = ["label", "description", ...parameterFields];
-    if (options && Object.keys(options).some(key => !fields.includes(key))) {
+    if (options && (kind === "Certificate" ? Reflect.ownKeys(options) : Object.keys(options)).some(key => !fields.includes(key))) {
         throw new TypeError(`${kind} metadata contains an unknown property.`);
     }
     const descriptionProvided = options !== undefined && Object.hasOwn(options, "description");
@@ -213,17 +216,43 @@ function keyPurpose(record, field) {
     return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
 }
 
-async function encryptKeyText(key, record, field, value) {
+function certificatePurpose({id, type, format, size, fingerprint}, field) {
+    // Bind each encrypted field to the immutable file identity.
+    return `certificate-${field.toLowerCase()}:${id}:${type}:${format}:${size}:${fingerprint}`;
+}
+
+function isCertificateFormat(type, format) {
+    // Validate the selected classification independently of the file bytes.
+    return (type === "public" && (format === "pem" || format === "der")) || (type === "personal" && format === "pkcs12");
+}
+
+function checkCertificateFileName(fileName) {
+    // Require a basename suitable for downloads across platforms.
+    if (typeof fileName !== "string" || !fileName || fileName.trim() !== fileName || fileName.endsWith(".") ||
+        /[<>:"/\\|?*\p{Cc}\p{Bidi_Control}]/u.test(fileName) ||
+        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])\s*(?:\.|$)/iu.test(fileName)) {
+        throw new TypeError("Certificate requires a safe original filename.");
+    }
+    return fileName;
+}
+
+async function sha256Hex(data) {
+    // Encode the digest of the original bytes as lowercase hexadecimal.
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    try { return Array.from(digest, value => value.toString(16).padStart(2, "0")).join(""); }
+    finally { digest.fill(0); }
+}
+
+async function encryptText(key, value, purpose) {
     // Encrypt metadata with the vault DEK and discard its temporary UTF-8 bytes.
     const plaintext = ENCODER.encode(value);
-    try { return await encrypt(key, plaintext, keyPurpose(record, field)); }
+    try { return await encrypt(key, plaintext, purpose); }
     finally { plaintext.fill(0); }
 }
 
-async function decryptKeyText(key, record, field) {
-    // Read one metadata field without opening the encrypted private key.
-    if (record[field] === undefined && field === "label") return "";
-    const plaintext = await decrypt(key, record[field], keyPurpose(record, field));
+async function decryptText(key, payload, purpose) {
+    // Decode one encrypted UTF-8 field and discard its temporary bytes.
+    const plaintext = await decrypt(key, payload, purpose);
     try { return DECODER.decode(plaintext); }
     finally { plaintext.fill(0); }
 }
@@ -456,6 +485,16 @@ export default class Vault {
         rename: (oldName, newName) => this.#renameKey(oldName, newName),
         remove: name => this.#deleteKey(name)
     });
+    #certificates = Object.freeze({
+        import: (name, data, options) => this.#importCertificate(name, data, options),
+        has: name => this.#hasCertificate(name),
+        getInfo: name => this.#getCertificateInfo(name),
+        list: () => this.#listCertificates(),
+        update: (name, options) => this.#updateCertificate(name, options),
+        rename: (oldName, newName) => this.#renameCertificate(oldName, newName),
+        remove: name => this.#removeCertificate(name),
+        export: name => this.#exportCertificate(name)
+    });
     #passkeys = Object.freeze({
         add: options => this.#addPasskey(options),
         list: () => this.#listPasskeys(),
@@ -490,6 +529,7 @@ export default class Vault {
     get sessionExpiresAt() { return this.#sessionExpiresAt; }
     get secrets() { return this.#secrets; }
     get keys() { return this.#keys; }
+    get certificates() { return this.#certificates; }
     get passkeys() { return this.#passkeys; }
 
     // methods
@@ -817,9 +857,8 @@ export default class Vault {
             const spki = await crypto.subtle.exportKey("spki", publicKey);
             this.#assertCurrent(epoch);
             record.publicKey = base64Encode(spki);
-            const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", spki));
+            record.fingerprint = await sha256Hex(spki);
             this.#assertCurrent(epoch);
-            record.fingerprint = Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
             privateBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
             privateKey = null;
             this.#assertCurrent(epoch);
@@ -839,7 +878,7 @@ export default class Vault {
         if (record.label === undefined) delete record.label;
         record.createdAt = record.modifiedAt = new Date().toISOString();
         record.revision = 1;
-        await this.#saveKey(name, () => this.#request(KEY_STORE, "readwrite", store => store.add(record)));
+        await this.#saveIndexedName(name, () => this.#request(KEY_STORE, "readwrite", store => store.add(record)));
         this.#notifyChanged("key", "saved");
         this.#assertCurrent(epoch);
         return this.#keyInfo(record, parameters, label, description);
@@ -911,7 +950,7 @@ export default class Vault {
         const identity = await this.#authenticateKeyIdentity(record, key, epoch);
 
         // Preserve the key pair and reject a name collision in the write transaction.
-        await this.#saveKey(newName, () => this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(oldName), (store, current) => {
+        await this.#saveIndexedName(newName, () => this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(oldName), (store, current) => {
             this.#assertCurrent(epoch);
             return store.put(this.#reviseKey(current, oldName, identity, { name:newName }));
         }));
@@ -933,6 +972,152 @@ export default class Vault {
         });
         if (removed) this.#notifyChanged("key", "removed");
         this.#assertCurrent(epoch);
+    }
+
+    async #importCertificate(name, data, options) {
+        // Validate the selected metadata and copy the exact byte range before yielding.
+        checkName(name, "Certificate");
+        const metadata = namedMetadata(options, "Certificate", CERTIFICATE_IMPORT_FIELDS);
+        if (!options || !CERTIFICATE_IMPORT_FIELDS.every(field => Object.hasOwn(options, field))) {
+            throw new TypeError("Certificate type, format, and original filename are required.");
+        }
+        const { type, format, fileName } = options;
+        if (!isCertificateFormat(type, format)) throw new TypeError("Invalid certificate type and format combination.");
+        checkCertificateFileName(fileName);
+        const source = bytes(data);
+        if (!source?.length || source.length > MAX_CERTIFICATE_SIZE) {
+            throw new RangeError("Certificate data must be binary and between 1 byte and 10 MiB.");
+        }
+        const plaintext = source.slice();
+        let key, epoch, record;
+        try {
+            // Encrypt the original bytes with authenticated file identity.
+            ({ key, epoch } = await this.#session());
+            this.#assertCurrent(epoch);
+            const fingerprint = await sha256Hex(plaintext);
+            this.#assertCurrent(epoch);
+            record = {id:newRecordId(), name, version:FORMAT_VERSION, type, format, size:plaintext.length, fingerprint};
+            record.data = await encrypt(key, plaintext, certificatePurpose(record, "data"));
+            this.#assertCurrent(epoch);
+        } finally {
+            plaintext.fill(0);
+        }
+
+        // Store the file and independently encrypted metadata in one unique-index write.
+        const {label, description} = metadata;
+        [record.fileName, record.label, record.description] = await Promise.all(
+            Object.entries({fileName, label, description}).map(([field, value]) => encryptText(key, value, certificatePurpose(record, field)))
+        );
+        this.#assertCurrent(epoch);
+        record.createdAt = record.modifiedAt = new Date().toISOString();
+        record.revision = 1;
+        const checkSession = () => this.#assertCurrent(epoch);
+        await this.#saveIndexedName(name, () => this.#writeRecord(
+            CERTIFICATE_STORE, store => store.index(NAME_INDEX).getKey(name), (store, existing) => {
+                checkSession();
+                if (existing !== undefined) throw new DOMException("Duplicate certificate name.", "ConstraintError");
+                return store.add(record);
+            }, checkSession), "certificate");
+        this.#notifyChanged("certificate", "saved");
+        this.#assertCurrent(epoch);
+        return this.#certificateInfo(record, [fileName, label, description]);
+    }
+
+    async #hasCertificate(name) {
+        // Read only the indexed primary key, including while locked.
+        checkName(name, "Certificate");
+        await this.#ready;
+        return await this.#request(CERTIFICATE_STORE, "readonly", store => store.index(NAME_INDEX).getKey(name)) !== undefined;
+    }
+
+    async #getCertificateInfo(name) {
+        // Read one certificate's metadata without decrypting the file.
+        checkName(name, "Certificate");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findCertificate(name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        const fields = await this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]);
+        this.#assertCurrent(epoch);
+        return this.#certificateInfo(record, fields);
+    }
+
+    async #listCertificates() {
+        // Read certificate metadata and sort it by name.
+        const { key, epoch } = await this.#session();
+        const records = await this.#request(CERTIFICATE_STORE, "readonly", store => store.getAll());
+        this.#assertCurrent(epoch);
+        const items = await Promise.all(records.map(async record => this.#certificateInfo(record,
+            await this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]))));
+        this.#assertCurrent(epoch);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #updateCertificate(name, options) {
+        // Encrypt only the supplied fields, bound to the existing file identity.
+        checkName(name, "Certificate");
+        if (options === undefined) throw new TypeError("Certificate metadata must be an object.");
+        const metadata = namedMetadata(options, "Certificate");
+        await this.#changeCertificate(name, !metadata.labelProvided && !metadata.descriptionProvided, async (key, record) => {
+            const fields = ["label", "description"].filter(field => metadata[field + "Provided"]);
+            return Object.fromEntries(await Promise.all(fields.map(async field =>
+                [field, await encryptText(key, metadata[field], certificatePurpose(record, field))])));
+        });
+    }
+
+    async #renameCertificate(oldName, newName) {
+        // Keep the UUID and encrypted fields when changing the indexed name.
+        checkName(oldName, "Certificate");
+        checkName(newName, "Certificate");
+        await this.#saveIndexedName(newName, () => this.#changeCertificate(oldName, oldName === newName, () => ({name:newName})), "certificate");
+    }
+
+    async #removeCertificate(name) {
+        // Delete the complete record without accessing encrypted material.
+        checkName(name, "Certificate");
+        const { epoch } = await this.#session();
+        this.#assertCurrent(epoch);
+        const checkSession = () => this.#assertCurrent(epoch);
+        let removed = false;
+        await this.#writeRecord(CERTIFICATE_STORE, store => store.index(NAME_INDEX).getKey(name), (store, id) => {
+            checkSession();
+            if (id === undefined) return;
+            removed = true;
+            return store.delete(id);
+        }, checkSession);
+        if (removed) this.#notifyChanged("certificate", "removed");
+        this.#assertCurrent(epoch);
+    }
+
+    async #exportCertificate(name) {
+        // Authenticate the filename and file identity before opening the payload.
+        checkName(name, "Certificate");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findCertificate(name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        const [fileName] = await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
+        this.#assertCurrent(epoch);
+        if (!bytes(record.data?.ciphertext, record.size + 16)) throw new Error("Certificate data size is damaged.");
+
+        // Verify the exact plaintext bytes and clear them if anything prevents disclosure.
+        let plaintext;
+        try {
+            plaintext = await decrypt(key, record.data, certificatePurpose(record, "data"));
+            this.#assertCurrent(epoch);
+            if (plaintext.length !== record.size || await sha256Hex(plaintext) !== record.fingerprint) {
+                throw new Error("Certificate data does not match its stored size or file fingerprint.");
+            }
+            this.#assertCurrent(epoch);
+            const data = plaintext.buffer;
+            plaintext = null;
+            return {fileName, data};
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw error;
+        } finally {
+            plaintext?.fill(0);
+        }
     }
 
     async #addPasskey(options) {
@@ -1311,11 +1496,11 @@ export default class Vault {
         return this.#request(KEY_STORE, "readonly", store => store.index(NAME_INDEX).get(name));
     }
 
-    async #saveKey(name, write) {
+    async #saveIndexedName(name, write, kind = "key") {
         // Translate unique-index conflicts after the write transaction fails.
         try { await write(); }
         catch (error) {
-            if (error?.name === "ConstraintError") throw new Error(`A key named '${name}' already exists.`, { cause:error });
+            if (error?.name === "ConstraintError") throw new Error(`A ${kind} named '${name}' already exists.`, { cause:error });
             throw error;
         }
     }
@@ -1332,8 +1517,8 @@ export default class Vault {
     async #encryptKeyMetadata(key, record, metadata) {
         // Distinguish omitted fields from a cleared label or description.
         const [label, description] = await Promise.all([
-            metadata.labelProvided && metadata.label ? encryptKeyText(key, record, "label", metadata.label) : undefined,
-            metadata.descriptionProvided ? encryptKeyText(key, record, "description", metadata.description) : undefined
+            metadata.labelProvided && metadata.label ? encryptText(key, metadata.label, keyPurpose(record, "label")) : undefined,
+            metadata.descriptionProvided ? encryptText(key, metadata.description, keyPurpose(record, "description")) : undefined
         ]);
         const fields = {};
         if (metadata.labelProvided) fields.label = label;
@@ -1370,7 +1555,8 @@ export default class Vault {
         // Authenticate and decrypt the requested descriptive fields in the current session.
         let values;
         try {
-            values = await Promise.all(fields.map(field => decryptKeyText(key, record, field)));
+            values = await Promise.all(fields.map(field =>
+                field === "label" && record.label === undefined ? "" : decryptText(key, record[field], keyPurpose(record, field))));
         } catch (error) {
             this.#assertCurrent(epoch);
             throw new Error("Key metadata cannot be decrypted or is damaged.", { cause:error });
@@ -1387,13 +1573,75 @@ export default class Vault {
         return this.#keyInfo(record, parameters, label, description);
     }
 
+    #findCertificate(name) {
+        // Look up a certificate by its case-sensitive indexed name.
+        return this.#request(CERTIFICATE_STORE, "readonly", store => store.index(NAME_INDEX).get(name));
+    }
+
+    #validateCertificateRecord(record) {
+        // Validate persisted fields before incorporating them into authenticated data.
+        this.#validateNamedRecord(record, "Certificate");
+        if (!isCertificateFormat(record.type, record.format) || !Number.isSafeInteger(record.size) ||
+            record.size < 1 || record.size > MAX_CERTIFICATE_SIZE ||
+            typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
+            throw new Error("Certificate file identity is damaged.");
+        }
+    }
+
+    async #readCertificateMetadata(record, key, epoch, fields) {
+        // Authenticate the selected metadata independently of the payload.
+        this.#validateCertificateRecord(record);
+        try {
+            const values = await Promise.all(fields.map(field => decryptText(key, record[field], certificatePurpose(record, field))));
+            this.#assertCurrent(epoch);
+            if (fields[0] === "fileName") checkCertificateFileName(values[0]);
+            return values;
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw new Error("Certificate metadata cannot be decrypted or is damaged.", { cause:error });
+        }
+    }
+
+    #certificateInfo(record, [fileName, label, description]) {
+        // Project metadata without exposing internal encrypted fields.
+        const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, revision} = record;
+        return {id, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, revision};
+    }
+
+    async #changeCertificate(name, unchanged, change) {
+        // Verify immutable identity with the mandatory filename before editing.
+        const { key, epoch } = await this.#session();
+        const record = await this.#findCertificate(name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Certificate '${name}' was not found.`);
+        if (unchanged) return;
+        await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
+        this.#assertCurrent(epoch);
+        const fields = await change(key, record);
+        this.#assertCurrent(epoch);
+        const identity = certificatePurpose(record, "fileName");
+        const checkSession = () => this.#assertCurrent(epoch);
+
+        // Merge with the current revision so independent concurrent edits are preserved.
+        await this.#writeRecord(CERTIFICATE_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
+            checkSession();
+            if (!current) throw new Error(`Certificate '${name}' changed during the operation.`);
+            this.#validateCertificateRecord(current);
+            if (certificatePurpose(current, "fileName") !== identity) throw new Error(`Certificate '${name}' changed during the operation.`);
+            if (current.revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Certificate revision cannot exceed the maximum safe integer.");
+            return store.put({...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1});
+        }, checkSession);
+        this.#notifyChanged("certificate", "saved");
+        this.#assertCurrent(epoch);
+    }
+
     async #loadPasskeys() {
         // Validate registrations before exposing metadata or using credentials.
         const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
         return records.map(validatePasskey);
     }
 
-    #writeRecord(name, read, write) {
+    #writeRecord(name, read, write, checkCommit) {
         // Read and write a record in a single transaction that can be aborted when the vault locks.
         return new Promise((resolve, reject) => {
             let transaction;
@@ -1411,6 +1659,14 @@ export default class Vault {
                     try {
                         const result = write(store, request.result);
                         if (!result) return;
+                        if (checkCommit) result.onsuccess = () => {
+                            // Recheck expiry while a successful write can still be aborted.
+                            try { checkCommit(); }
+                            catch (error) {
+                                failure = error;
+                                try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
+                            }
+                        };
                         result.onerror = () => {
                             failure = result.error;
                             try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
@@ -1757,13 +2013,15 @@ export default class Vault {
                 database.createObjectStore(SESSION_STORE, { keyPath: "id" });
                 const keys = database.createObjectStore(KEY_STORE, { keyPath: "id" });
                 keys.createIndex(NAME_INDEX, "name", { unique:true });
+                const certificates = database.createObjectStore(CERTIFICATE_STORE, { keyPath: "id" });
+                certificates.createIndex(NAME_INDEX, "name", { unique:true });
             };
             request.onerror = () => reject(request.error || new Error("Vault database could not be opened."));
             request.onblocked = () => reject(new Error("Opening the Vault database is blocked by another tab."));
             request.onsuccess = () => {
                 // Reject damaged databases before opening a vault session.
                 const database = request.result;
-                if (![META_STORE, SECRET_STORE, PASSKEY_STORE, KEY_STORE, SESSION_STORE].every(name => database.objectStoreNames.contains(name))) {
+                if (![META_STORE, SECRET_STORE, PASSKEY_STORE, KEY_STORE, SESSION_STORE, CERTIFICATE_STORE].every(name => database.objectStoreNames.contains(name))) {
                     database.close();
                     reject(new Error("Vault database is missing a required store."));
                     return;

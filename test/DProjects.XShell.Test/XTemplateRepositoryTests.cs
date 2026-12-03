@@ -77,13 +77,13 @@ namespace DProjects.XShell.Test {
             // Compile each Preferences Vault Page through the module file pipeline.
             var directory = Path.Combine(GetResourceDirectory(), "x");
             var compiler = new ModuleFileCompiler();
-            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-unlock.js" };
+            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-certificate.js", "vault-unlock.js" };
             foreach (var file in pages) {
                 var result = await compiler.CompileAsync(Path.Combine(directory, "manifest.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);
                 Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
             }
-            // Confirm the stacked Key editor is discoverable in the generated x module inventory.
+            // Confirm every Preferences Vault Page is discoverable in the generated x module inventory.
             var manifest = Path.Combine(directory, "manifest.jsonc");
             var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest, DescriptorKind.Module, TestContext.Current.CancellationToken);
             using var document = JsonDocument.Parse(descriptor);

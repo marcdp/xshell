@@ -18,7 +18,7 @@ export default {
 
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
-                <x-datafield type="slug" label="Name" description="Unique, case-sensitive key name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy"></x-datafield>
