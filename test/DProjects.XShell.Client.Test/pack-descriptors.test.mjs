@@ -69,7 +69,7 @@ function readDescriptor(path) {
 function assertCatalog(output, ids) {
     const expected = Object.fromEntries([...ids].sort().map(id => [id, { url: id + "/index.json" }]));
     const catalog = readDescriptor(join(output, "index.json"));
-    assert.deepEqual(catalog, { id: "", label: "", description: "", author: "", website: "", icon: "", modules: expected });
+    assert.deepEqual(catalog, { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: expected });
     assert.deepEqual(Object.keys(catalog.modules), Object.keys(expected));
     for (const id of ids) {
         const index = readDescriptor(join(output, catalog.modules[id].url));

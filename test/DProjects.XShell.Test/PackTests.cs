@@ -93,27 +93,35 @@ namespace DProjects.XShell.Test {
 
             // Exercise the real CLI binding for both omitted flags and explicit empty values.
             await RunPackAsync(source);
-            AssertMetadata("", "", "");
+            AssertTags(AssertMetadata("", "", ""));
+
+            // An older catalog without tags is upgraded on the next publication.
+            File.WriteAllText(catalogPath, """{ "modules": {} }""");
+            await RunPackAsync(source);
+            AssertTags(AssertMetadata("", "", ""));
+
             await RunPackAsync(source, "--id", "xshell-official", "--label", "Official", "--description", "Production modules.",
-                "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module");
-            AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
+                "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module", "--tags", "ui", "--tags=framework");
+            AssertTags(AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module"), "ui", "framework");
 
             // Replace the catalog's module entries to verify publication derives them from module indexes.
             File.WriteAllText(catalogPath, """
                 {
                     "id": "xshell-official", "label": "Official", "description": "Production modules.",
                     "author": "XShell Team", "website": "https://example.test", "icon": "x-module",
+                    "tags": ["ui", "framework"],
                     "modules": { "stale": { "url": "stale/index.json" } }
                 }
                 """);
             await RunPackAsync(extra);
             var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
+            AssertTags(catalog, "ui", "framework");
             Assert.Equal(["extra", ModuleId], catalog.GetProperty("modules").EnumerateObject().Select(item => item.Name));
 
             var moduleIndexPath = Path.Combine(output, ModuleId, "index.json");
             var moduleIndex = File.ReadAllText(moduleIndexPath);
-            await RunPackAsync(source, "--label", "Stable");
-            AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module");
+            await RunPackAsync(source, "--label", "Stable", "--tags", "stable");
+            AssertTags(AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module"), "stable");
             await RunPackAsync(source, "--description", "Stable modules.");
             AssertMetadata("xshell-official", "Stable", "Stable modules.", "XShell Team", "https://example.test", "x-module");
             await RunPackAsync(source, "--website", "https://stable.example.test");
@@ -126,8 +134,8 @@ namespace DProjects.XShell.Test {
             AssertMetadata("xshell-stable", "", "", "XShell Team", "https://stable.example.test", "x-module");
             await RunPackAsync(source, "--author=", "--website=", "--icon=");
             AssertMetadata("xshell-stable", "", "");
-            await RunPackAsync(source, "--id=");
-            AssertMetadata("", "", "");
+            await RunPackAsync(source, "--id=", "--tags=");
+            AssertTags(AssertMetadata("", "", ""));
             Assert.Equal(moduleIndex, File.ReadAllText(moduleIndexPath));
 
             async Task RunPackAsync(string input, params string[] flags) {
@@ -144,6 +152,22 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(icon, root.GetProperty("icon").GetString());
                 return root.Clone();
             }
+            static void AssertTags(JsonElement catalog, params string[] tags) =>
+                Assert.Equal(tags, catalog.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
+        }
+        [Theory]
+        [InlineData("--tags=UI", "invalid")]
+        [InlineData("--tags=framework", "duplicate")]
+        [InlineData("--tags=", "invalid")]
+        public async Task RepositoryTags_CliRejectsInvalidValuesWithoutPublishing(string flag, string error) {
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            var output = workspace.PathFor("repository");
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => Program.Main(["pack", source, output, "--tags=framework", flag]));
+
+            Assert.Contains($"{error} tag", exception.Message);
+            Assert.False(Directory.Exists(output));
         }
         [Fact]
         public async Task Repository_RejectsDuplicateAuthoredIdentitiesBeforePublishing() {

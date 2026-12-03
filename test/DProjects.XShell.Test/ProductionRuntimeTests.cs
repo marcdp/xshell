@@ -27,7 +27,8 @@ namespace DProjects.XShell.Test {
                 }
                 var app = manifests.Single(module => module.Module == "x-demo");
                 var descriptor = ModuleIndexBuilder.FindManifest(Path.Combine(resources, app.Module))!;
-                using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token));
+                var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework"] };
+                using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token, metadata: metadata));
                 using var developmentIndex = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(descriptor, token));
                 var dependencies = developmentIndex.RootElement.GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
                 Assert.Equal(app.Dependencies, dependencies.EnumerateObject().Select(property => new KeyValuePair<string, string>(property.Name, property.Value.GetString()!)));

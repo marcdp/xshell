@@ -9,9 +9,6 @@ namespace DProjects.XShell.Services {
 
     internal sealed partial class ResourceMetadataBuilder {
 
-        // vars
-        private static readonly Regex TagPattern = new("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
-
         // methods
         public async Task<IReadOnlyList<EnrichedFileIndexItem>> EnrichAsync(string moduleRoot, IEnumerable<FileIndexItem> files,
             CancellationToken cancellationToken) {
@@ -153,18 +150,8 @@ namespace DProjects.XShell.Services {
             }
             if (tags == null) throw new InvalidOperationException(
                 $"Resource metadata 'contract.tags' in '{displayPath}' must be a static array of string literals.");
-            ValidateTags(tags, displayPath, "contract.tags");
+            MetadataTags.Validate(tags, $"Resource metadata 'contract.tags' in '{displayPath}'");
             resource["tags"] = new JsonArray(tags.Select(tag => JsonValue.Create(tag)).ToArray());
-        }
-        private static void ValidateTags(IEnumerable<string> tags, string displayPath, string propertyPath) {
-            // Reject invalid or duplicate identifiers without normalizing authored order or values.
-            var unique = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var tag in tags) {
-                if (!TagPattern.IsMatch(tag)) throw new InvalidOperationException(
-                    $"Resource metadata '{propertyPath}' in '{displayPath}' contains invalid tag '{tag}'. Tags must use lowercase kebab-case.");
-                if (!unique.Add(tag)) throw new InvalidOperationException(
-                    $"Resource metadata '{propertyPath}' in '{displayPath}' contains duplicate tag '{tag}'.");
-            }
         }
         private static async Task<JsonObject> BuildJsonAsync(string sourcePath, string type, IReadOnlyList<string> properties,
             CancellationToken cancellationToken, string? contractDisplayPath = null) {
@@ -187,7 +174,7 @@ namespace DProjects.XShell.Services {
                 throw new InvalidOperationException($"Resource metadata 'contract.tags' in '{contractDisplayPath}' must be an array of strings.");
             }
             var tags = array.Select(item => item!.GetValue<string>()).ToArray();
-            ValidateTags(tags, contractDisplayPath, "contract.tags");
+            MetadataTags.Validate(tags, $"Resource metadata 'contract.tags' in '{contractDisplayPath}'");
             resource["tags"] = new JsonArray(tags.Select(tag => JsonValue.Create(tag)).ToArray());
             return resource;
         }

@@ -33,10 +33,13 @@ Run Pack with a source directory and a destination local package repository. Ser
 xshell pack ./resources/x-demo ./repository
 xshell pack ./resources ./repository --id xshell-official --label "XShell Official" --description "Official XShell modules."
 xshell pack ./resources ./repository --author "XShell Team" --website "https://example.test" --icon "x-module"
+xshell pack ./resources ./repository --tags framework --tags ui --tags utilities
 ```
 
 The optional `--id`, `--label`, `--description`, `--author`, `--website`, and `--icon` flags set repository metadata independently. Omitting a flag
 preserves its field on incremental publication and defaults it to an empty string in a new repository. Use an empty value, such as `--id=`, to clear it.
+Repeat `--tags` once per tag to replace the entire ordered collection. Omit `--tags` to preserve the published tags or to use `[]` for a new repository.
+Use `--tags=` by itself to clear all tags. Pack rejects invalid identifiers and duplicates.
 
 When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
@@ -70,8 +73,9 @@ for the same authored source. The earlier generation stays in the repository.
 
 The production catalog uses the same contract as Development. At the repository root, `index.json` maps module IDs to module index URLs.
 Generated repository indexes always include `id`, `label`, `description`, `author`, `website`, and `icon` strings, defaulting to empty strings.
-Bootstrap also accepts older indexes that omit these fields. Repository order and module and dependency resolution are determined
-independently of these strings.
+`tags` is an ordered array of unique lowercase kebab-case identifiers using the [shared tag rules](../20-components/10-manifest.md#shared-contract-model).
+It defaults to `[]`. Bootstrap accepts older indexes that omit metadata fields. Tags describe the repository and have no effect on identity,
+precedence, or resolution.
 
 ```json
 {
@@ -81,6 +85,7 @@ independently of these strings.
     "author": "XShell Team",
     "website": "https://example.test",
     "icon": "x-module",
+    "tags": ["framework", "ui", "utilities"],
     "modules": {
         "x": { "url": "x/index.json" }
     }

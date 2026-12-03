@@ -84,10 +84,11 @@ namespace DProjects.XShell.Services {
             var catalogPath = Path.Combine(repositoryPath, IndexName);
             RequireFilePath(catalogPath);
             var existingCatalog = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
-            var previousMetadata = ReadMetadata(existingCatalog);
+            var previousMetadata = ReadMetadata(existingCatalog, readTags: metadata.Tags == null);
             var catalog = RepositoryIndexBuilder.CreateJson(moduleIds, new RepositoryMetadata(
                 metadata.Id ?? previousMetadata.Id, metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
-                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon));
+                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon,
+                metadata.Tags ?? previousMetadata.Tags));
             if (catalog != existingCatalog) indexUpdates.Add((catalogPath, catalog));
 
             // each installed package and index is independently valid if a later operation fails
@@ -105,17 +106,27 @@ namespace DProjects.XShell.Services {
         }
 
         // private methods
-        private static RepositoryMetadata ReadMetadata(string? catalog) {
+        private static RepositoryMetadata ReadMetadata(string? catalog, bool readTags) {
             // An invalid root catalog can still be rebuilt from the authoritative module indexes.
             if (catalog == null) return default;
             try {
                 using var document = JsonDocument.Parse(catalog);
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) return default;
+
+                // Read existing tags only when publication needs to preserve them.
+                string[]? tags = null;
+                if (readTags && root.TryGetProperty("tags", out var tagsElement)) {
+                    if (tagsElement.ValueKind != JsonValueKind.Array || tagsElement.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {
+                        throw new InvalidOperationException("Repository metadata 'tags' must be an array of strings.");
+                    }
+                    tags = tagsElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray();
+                }
+
                 string? ReadString(string name) =>
                     root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
                 return new RepositoryMetadata(ReadString("id"), ReadString("label"), ReadString("description"),
-                    ReadString("author"), ReadString("website"), ReadString("icon"));
+                    ReadString("author"), ReadString("website"), ReadString("icon"), tags);
             } catch (JsonException) {
                 return default;
             }

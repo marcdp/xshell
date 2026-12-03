@@ -7,6 +7,7 @@ namespace DProjects.XShell.Commands {
     [Description("Build and incrementally publish a local XShell module repository")]
     [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
     [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
+    [Example("xshell pack ./resources ./repository --tags framework --tags ui", "Publish a repository with ordered tags")]
     public class Pack(IEnvironment environment) : ICommand {
 
         // props
@@ -27,6 +28,8 @@ namespace DProjects.XShell.Commands {
         public string[] Website { get; init; } = [];
         [Flag('i', "Repository icon (pass an empty string to clear it)", new string[] { })]
         public string[] Icon { get; init; } = [];
+        [Flag('t', "Repository tags (repeat for each tag, or use --tags= alone to clear all tags)", new string[] { })]
+        public string[] Tags { get; init; } = [];
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
@@ -56,8 +59,9 @@ namespace DProjects.XShell.Commands {
                 }
 
                 // publish the staged generations and report their manifest paths
+                string[]? tags = Tags switch { [] => null, [""] => [], _ => Tags };
                 var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
-                    Website.LastOrDefault(), Icon.LastOrDefault());
+                    Website.LastOrDefault(), Icon.LastOrDefault(), tags);
                 await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken, metadata);
                 foreach (var package in packages) {
                     await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));

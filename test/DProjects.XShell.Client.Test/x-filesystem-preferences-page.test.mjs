@@ -52,13 +52,14 @@ function createManager({confirmResult = null, navigationError = null} = {}) {
     return {state, calls, controller, emit, page};
 }
 
-function createDetail({filesystemName = "", validationErrors = []} = {}) {
+function createDetail({filesystemName = "", validationErrors = [], getUrl = async provider => `${provider}:`} = {}) {
     // Provide generated-schema validators and capture the generic Filesystems editor calls.
     const state = {...structuredClone(FilesystemDetailPage.state), filesystemName};
-    const calls = {listProviders: 0, getDefinition: [], saveDefinition: [], close: []};
+    const calls = {listProviders: 0, getDefinition: [], getUrl: [], saveDefinition: [], close: []};
     const filesystems = {
         async listProviders() { calls.listProviders++; return structuredClone(providers); },
         async getDefinition(name) { calls.getDefinition.push(name); return name === definition.name ? structuredClone(definition) : null; },
+        getUrl(...args) { calls.getUrl.push(structuredClone(args)); return getUrl(...args); },
         async saveDefinition(...args) { calls.saveDefinition.push(structuredClone(args)); }
     };
     const editors = {
@@ -93,8 +94,8 @@ test("Filesystem manager opens stacked editors and refreshes from the Filesystem
     await manager.controller.load();
     assert.deepEqual(manager.calls.subscriptions, [{type: "filesystems:definitions-changed", handler: "onDefinitionsChanged"}]);
     assert.equal(manager.calls.list, 1);
-    assert.match(FilesystemsPage.template, /<x-listview-column label="Description">/u);
-    assert.match(FilesystemsPage.template, /x-text="item\.description \|\| '—'"/u);
+    assert.match(FilesystemsPage.template, /<x-listview-column label="Label">/u);
+    assert.match(FilesystemsPage.template, /x-text="item\.label"/u);
 
     await manager.controller.add();
     await manager.controller.edit({event: {detail: {value: "work"}, currentTarget: {dataset: {}}}});
@@ -117,11 +118,12 @@ test("Filesystem manager opens stacked editors and refreshes from the Filesystem
 
 test("Filesystem manager confirms removal and relies on the Filesystems event for one refresh", async () => {
     // Keep cancellation side-effect free and use the same domain notification path as other callers.
-    for (const [confirmResult, removed] of [[null, false], ["yes", true]]) {
-        const {calls, controller} = createManager({confirmResult});
+    for (const [confirmResult, removed, label, displayName] of [[null, false, "Work Files", "Work Files"], ["yes", true, "", "work"]]) {
+        const {state, calls, controller} = createManager({confirmResult});
         await controller.load();
+        state.items = [{...definition, label}];
         await controller.remove({event: {currentTarget: {dataset: {name: "work"}}}});
-        assert.deepEqual(calls.confirm, [{title: "Delete filesystem", message: "Delete filesystem 'Work Files'?"}]);
+        assert.deepEqual(calls.confirm, [{title: "Delete filesystem", message: `Delete filesystem '${displayName}'?`}]);
         assert.deepEqual(calls.remove, removed ? ["work"] : []);
         assert.equal(calls.list, removed ? 2 : 1);
     }
@@ -139,14 +141,19 @@ test("Filesystem detail selects Memory for new definitions and switches provider
     assert.deepEqual(state.options, {instance: null});
     assert.equal(state.credentialsSchema, null);
 
-    state.provider = "secure";
-    controller.providerChanged();
+    assert.equal(state.url, "mem:");
+    assert.equal(state.reference, "");
+    await controller.providerChanged({event: {detail: {newValue: "secure"}}});
     assert.deepEqual(state.optionsSchema, providers[0].optionsSchema);
     assert.deepEqual(state.credentialsSchema, providers[0].credentialsSchema);
     assert.deepEqual(state.options, providers[0].defaults);
+    assert.equal(state.url, "secure:");
+    assert.deepEqual(calls.getUrl, [["mem", {instance: null}], ["secure", providers[0].defaults]]);
     assert.match(FilesystemDetailPage.template, /type="slug" label="Name"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     assert.match(FilesystemDetailPage.template, /type="textarea" label="Description" x-model="state\.description"/u);
     assert.match(FilesystemDetailPage.template, /x-prop:schema="state\.optionsSchema"/u);
+    assert.match(FilesystemDetailPage.template, /ref="optionsEditor"[\s\S]*label="URL" readonly x-prop:value="state\.url"[\s\S]*ref="credentialsEditor"/u);
+    assert.match(FilesystemDetailPage.template, /label="Reference" readonly x-prop:value="state\.reference"/u);
     assert.match(FilesystemDetailPage.template, /x-if="state\.credentialsSchema"[\s\S]*x-prop:schema="state\.credentialsSchema"/u);
 });
 
@@ -157,14 +164,78 @@ test("Filesystem detail loads existing values, merges defaults, and locks identi
     assert.deepEqual(calls.getDefinition, ["work"]);
     assert.equal(state.editing, true);
     assert.equal(state.name, "work");
+    assert.equal(state.url, "secure:");
+    assert.equal(state.reference, "named:work");
     assert.equal(state.label, "Work Files");
     assert.equal(state.description, "Company documents");
     assert.equal(state.provider, "secure");
     assert.deepEqual(state.options, {path: "/documents", readonly: false});
     assert.deepEqual(state.credentials, {token: "private"});
+    assert.deepEqual(calls.getUrl, [["secure", {path: "/documents", readonly: false}]]);
     assert.deepEqual(providers[0].defaults, {path: "/default", readonly: false});
     assert.match(FilesystemDetailPage.template, /label="Name"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     assert.match(FilesystemDetailPage.template, /label="Provider"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
+});
+
+test("Filesystem detail updates the URL from options and the reference from a valid name", async () => {
+    // Keep projection inputs separate from credentials and registration metadata.
+    const {state, calls, controller} = createDetail({
+        async getUrl(provider, options) { return `${provider}:${options.instance ?? ""}`; }
+    });
+    await controller.load();
+    await controller.optionsChanged({event: {detail: {newValue: {instance: "documents"}}}});
+    assert.equal(state.url, "mem:documents");
+
+    for (const [name, reference] of [["documents", "named:documents"], ["", ""], ["bad/name", ""], ["-bad", ""], ["Work.v2", "named:Work.v2"]]) {
+        controller.nameChanged({event: {detail: {newValue: name}}});
+        assert.equal(state.reference, reference);
+    }
+    controller.credentialsChanged({event: {detail: {newValue: {token: "private"}}}});
+    state.label = "My files";
+    state.description = "Shared documents";
+    assert.deepEqual(calls.getUrl, [["mem", {instance: null}], ["mem", {instance: "documents"}]]);
+});
+
+test("Filesystem detail clears stale URLs and discards results after unload", async () => {
+    // Control completion order independently from the order of options changes.
+    const pending = new Map();
+    const {state, controller} = createDetail({
+        getUrl(provider, options) {
+            if (!options.instance) return Promise.resolve(`${provider}:`);
+            const result = Promise.withResolvers();
+            pending.set(options.instance, result);
+            return result.promise;
+        }
+    });
+    await controller.load();
+    const change = instance => controller.optionsChanged({event: {detail: {newValue: {instance}}}});
+    const older = change("older");
+    assert.equal(state.url, "");
+    const latest = change("latest");
+    pending.get("latest").resolve("mem:latest");
+    await latest;
+    pending.get("older").resolve("mem:older");
+    await older;
+    assert.equal(state.url, "mem:latest");
+
+    const invalid = change("invalid");
+    assert.equal(state.url, "");
+    pending.get("invalid").reject(new Error("Projection failed"));
+    await invalid;
+    assert.equal(state.url, "");
+    assert.equal(state.error, "");
+
+    const obsoleteProvider = change("before-switch");
+    await controller.providerChanged({event: {detail: {newValue: "secure"}}});
+    pending.get("before-switch").resolve("mem:before-switch");
+    await obsoleteProvider;
+    assert.equal(state.url, "secure:");
+
+    const afterClose = change("before-close");
+    controller.unload();
+    pending.get("before-close").resolve("secure:before-close");
+    await afterClose;
+    assert.equal(state.url, "");
 });
 
 test("Filesystem detail validates generated schemas before saving", async () => {
@@ -205,14 +276,14 @@ test("Filesystem detail saves through Filesystems and clears credentials on ever
     assert.deepEqual(unloaded.state.credentials, {});
 });
 
-test("Filesystem detail omits credentials for providers without a credential schema", async () => {
-    // Preserve existing credentials semantics by passing undefined when the selected provider has no credential form.
+test("Filesystem detail saves a blank label and omits credentials when there is no credential schema", async () => {
+    // Keep an omitted label separate from the registration name.
     const {state, calls, controller} = createDetail();
     await controller.load();
     Object.assign(state, {name: "scratch", label: "", options: {instance: "scratch"}});
     await controller.save();
     assert.deepEqual(calls.saveDefinition, [[
-        {name: "scratch", label: "scratch", description: "", provider: "mem", options: {instance: "scratch"}},
+        {name: "scratch", label: "", description: "", provider: "mem", options: {instance: "scratch"}},
         undefined
     ]]);
     assert.deepEqual(calls.close, [undefined]);

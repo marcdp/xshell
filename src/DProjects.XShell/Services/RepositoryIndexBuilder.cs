@@ -3,7 +3,8 @@ using System.Text.Json.Nodes;
 
 namespace DProjects.XShell.Services {
 
-    internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon);
+    internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
+        IReadOnlyList<string>? Tags);
 
     internal sealed class RepositoryIndexBuilder {
 
@@ -40,7 +41,9 @@ namespace DProjects.XShell.Services {
                 modules[id] = new JsonObject { ["url"] = $"{id}/index.json" };
             }
 
-            // Write every repository metadata field, defaulting unset values to empty strings.
+            // Write every repository metadata field and preserve authored tag order.
+            var tags = metadata.Tags ?? [];
+            MetadataTags.Validate(tags, "Repository metadata 'tags'");
             var catalog = new JsonObject {
                 ["id"] = metadata.Id ?? "",
                 ["label"] = metadata.Label ?? "",
@@ -48,6 +51,7 @@ namespace DProjects.XShell.Services {
                 ["author"] = metadata.Author ?? "",
                 ["website"] = metadata.Website ?? "",
                 ["icon"] = metadata.Icon ?? "",
+                ["tags"] = new JsonArray(tags.Select(tag => JsonValue.Create(tag)).ToArray()),
                 ["modules"] = modules
             };
             return catalog.ToJsonString(JsonOptions);

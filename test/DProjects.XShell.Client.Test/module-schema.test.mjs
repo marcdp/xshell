@@ -136,7 +136,7 @@ test("module and generated resource tags use ordered lowercase kebab-case identi
     }
 });
 
-test("the runtime schema loader and validator enforce optional framework metadata", async t => {
+test("the runtime schema loader and validator enforce optional framework and repository metadata", async t => {
     // Load the effective configuration schema with its runtime-bundled references.
     const base = "https://example.test/_assets/xshell/schemas/";
     const schemas = new Map([["config", ConfigSchema], ["module", ModuleSchema], ["contract", ContractSchema]]);
@@ -165,6 +165,19 @@ test("the runtime schema loader and validator enforce optional framework metadat
         config.xshell[key] = value;
         assert.equal(runtimeValidator.validate(config, schema).valid, false, `${key}: ${JSON.stringify(value)}`);
         config.xshell[key] = metadata[key];
+    }
+
+    // Validate repository tags through the same shared contract.
+    const repository = { id: "official", url: "https://example.test/index.json" };
+    config.app.repositories = [repository];
+    assert.equal(runtimeValidator.validate(config, schema).valid, true);
+    for (const tags of [[], ["ui", "framework-2"]]) {
+        repository.tags = tags;
+        assert.equal(runtimeValidator.validate(config, schema).valid, true);
+    }
+    for (const tags of [null, "ui", [1], ["UI"], ["ui toolkit"], ["core_ui"], ["core--ui"], ["ui-"], ["ui", "ui"]]) {
+        repository.tags = tags;
+        assert.equal(runtimeValidator.validate(config, schema).valid, false, JSON.stringify(tags));
     }
 });
 

@@ -42,7 +42,8 @@
               "description": {"type": "string"},
               "author": {"type": "string"},
               "website": {"type": "string"},
-              "icon": {"type": "string"}
+              "icon": {"type": "string"},
+              "tags": {"$ref": "./contract.schema.json#/$defs/tags"}
             },
             "required": ["id", "url"],
             "additionalProperties": false

@@ -12,6 +12,33 @@ namespace DProjects.XShell.Test {
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
             Assert.Empty(index.RootElement.GetProperty("modules").EnumerateObject());
+            Assert.Empty(index.RootElement.GetProperty("tags").EnumerateArray());
+        }
+        [Fact]
+        public void Catalog_PreservesTagOrder() {
+            var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework", "utility-2"] };
+            using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(["demo"], metadata));
+
+            Assert.Equal(metadata.Tags, index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
+        }
+        [Theory]
+        [InlineData("UI", "invalid")]
+        [InlineData("2d", "invalid")]
+        [InlineData("données", "invalid")]
+        [InlineData("web ui", "invalid")]
+        [InlineData("web_ui", "invalid")]
+        [InlineData("web--ui", "invalid")]
+        [InlineData("web-", "invalid")]
+        [InlineData("web\n", "invalid")]
+        [InlineData("", "invalid")]
+        [InlineData(null, "invalid")]
+        [InlineData("framework", "duplicate")]
+        public void Catalog_RejectsInvalidOrDuplicateTags(string? tag, string error) {
+            var metadata = default(RepositoryMetadata) with { Tags = ["framework", tag!] };
+
+            var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.CreateJson(["demo"], metadata));
+
+            Assert.Contains($"Repository metadata 'tags' contains {error} tag", exception.Message);
         }
         [Fact]
         public async Task Builder_IncludesSortedModulesAndFramework() {

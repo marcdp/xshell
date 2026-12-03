@@ -30,6 +30,9 @@ export default {
                             <span>
                                 <div x-text="repository.label"></div>
                                 <div x-text="repository.description"></div>
+                                <div x-if="repository.tags.length > 0">
+                                    <x-chip x-for="tag in repository.tags" x-attr:label="tag"></x-chip>
+                                </div>
                             </span>
                             <x-anchor class="plain" x-attr:href="repository.url" target="_blank" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
                         </x-listview-item>
@@ -71,8 +74,8 @@ export default {
         return {
             load() {
                 // Load configured repositories in their precedence order.
-                state.repositories = (config.app.repositories || []).map(({ id, url, label, description }, position) => ({
-                    id, position, url, label: label || url, description: description ?? ""
+                state.repositories = (config.app.repositories || []).map(({ id, url, label, description, tags }, position) => ({
+                    id, position, url, label: label || url, description: description ?? "", tags: tags ?? []
                 }));
 
                 // Include the framework alongside installed application modules.

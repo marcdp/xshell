@@ -64,8 +64,8 @@ async function listen(server) {
     await once(server, "listening");
 }
 
-async function pack(source) {
-    const result = await promisify(execFile)("dotnet", [assembly, "pack", source, repository], {timeout: 60000, windowsHide: true});
+async function pack(source, ...flags) {
+    const result = await promisify(execFile)("dotnet", [assembly, "pack", source, repository, ...flags], {timeout: 60000, windowsHide: true});
     return result.stdout.trim().split(/\r?\n/);
 }
 
@@ -220,7 +220,7 @@ async function runSite(packages, name, prefix) {
         assert.equal(config.app.params.integration, "packed + static");
         assert.deepEqual(config.app.repositories, [
             { id: packageOrigin + "/repository/index.json", url: packageOrigin + "/repository/index.json",
-                label: "", description: "", author: "", website: "", icon: "" }
+                label: "", description: "", author: "", website: "", icon: "", tags: developmentCatalog.tags }
         ]);
         assert.equal(config.xshell.services.temp.options.url, prefix + "/temp");
         assert.equal(config.xshell.services.areas.options.default, "cookbook");
@@ -342,7 +342,7 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
-    const first = await pack(resources);
+    const first = await pack(resources, ...developmentCatalog.tags.flatMap(tag => ["--tags", tag]));
     const {files, packages} = await verifyRepository();
     assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).manifestPath));
     const original = await snapshot(files);

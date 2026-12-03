@@ -45,6 +45,17 @@ from the same options projection used by Filesystems. The domain URL identifies 
 The resulting Filesystem is a runtime provider instance, not an individually registered XShell Service. Filesystems owns result caching,
 in-flight promise sharing, and failed-creation eviction. Provider construction does not create Loader registry diagnostics or Bus events.
 
+Use `getUrl(provider, options)` to compute a canonical URL from non-secret options. The method overlays the supplied options on configured defaults,
+validates them, and requires the resulting scheme to match the provider ID. It leaves the supplied options untouched and runs without opening a
+Filesystem, accessing credentials, or writing to storage.
+
+~~~js
+const url = await filesystems.getUrl("https", {
+    host: "files.example.com",
+    path: "/documents"
+});
+~~~
+
 The matching provider definition determines whether Filesystems retains an instance. The current memory definitions give anonymous and named identities different
 semantics:
 
@@ -87,7 +98,8 @@ validates the effective options through `Implementation.optionsDefinition.schema
 `Implementation.optionsDefinition.getUrl()`. The selected provider ID must agree with the derived URL scheme; the URL itself is not persisted.
 
 The `name` is the stable programmatic registration identity: it is chosen when the definition is created and is read-only during ordinary editing. The
-`label` is the editable human-readable display name, while `description` is editable optional explanatory metadata. `provider` selects the implementation and
+`label` is an optional editable display name. An omitted or blank label is stored as an empty string. Navigation displays the registration name
+when the label is empty. The optional `description` provides explanatory metadata. `provider` selects the implementation and
 `options` contains its declarative configuration. Label and description do not affect provider options, credentials, the provider URL, or runtime cache identity.
 Changing a registration name would require an explicit rename operation across its persisted definition, credentials, named runtime cache identity, and callers
 of `openNamed(name)`; the current management Page does not support that operation.
@@ -98,8 +110,9 @@ invalidates that name's cache entry. Callers should retain the original `named:<
 are not replaced by the provider's canonical URL.
 
 The Filesystems Preferences Page lists named definitions and opens a generic provider-driven detail Page as a normal Navigation stack entry for add or edit
-operations. The detail Page renders
-non-secret options from `optionsSchema` and, when present, credentials from `credentialsSchema`. Providers without a credential schema show no credential form.
+operations. The detail Page renders non-secret options from `optionsSchema` and, when present, credentials from `credentialsSchema`.
+The read-only **URL** field previews the result of `getUrl()` and is blank while the provider options are incomplete or invalid.
+The **Reference** field shows `named:<name>` for a valid name. Both fields can be selected and copied. They are calculated from the form and stay out of storage.
 Pages call only Filesystems domain methods; storage access remains inside the Service:
 
 ~~~text

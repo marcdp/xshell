@@ -67,7 +67,7 @@ export default {
 
                     state.items = definitions.map(item => ({
                         name: item.name,
-                        label: item.label,
+                        label: item.label || item.name,
                         description: item.description,
                         provider: item.provider,
                         href: "page:x-filesystem:/pages/explorer.js?src=" + encodeURIComponent("named:" + item.name) + "&path=%2F"

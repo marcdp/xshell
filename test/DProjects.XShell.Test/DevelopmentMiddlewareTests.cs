@@ -704,6 +704,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("", index.RootElement.GetProperty("author").GetString());
             Assert.Equal("", index.RootElement.GetProperty("website").GetString());
             Assert.Equal("", index.RootElement.GetProperty("icon").GetString());
+            Assert.Empty(index.RootElement.GetProperty("tags").EnumerateArray());
             Assert.Equal(["x-demo", "xshell"], index.RootElement.GetProperty("modules").EnumerateObject().Select(item => item.Name));
             Assert.Equal("x-demo/index.json", index.RootElement.GetProperty("modules").GetProperty("x-demo").GetProperty("url").GetString());
             Assert.Contains("x-filesystem", updated.Text);
@@ -719,7 +720,7 @@ namespace DProjects.XShell.Test {
             // Bind metadata from the same JSON options used by configured middleware.
             var options = JsonSerializer.SerializeToElement(new {
                 directory = root, id = "xshell-dev", label = "Development", description = "Local modules.",
-                author = "XShell Team", website = "https://example.test", icon = "x-module"
+                author = "XShell Team", website = "https://example.test", icon = "x-module", tags = new[] { "local", "development" }
             });
             var response = await SendAsync(root, "/_resources/index.json", options: options);
             using var index = JsonDocument.Parse(response.Text);
@@ -731,7 +732,22 @@ namespace DProjects.XShell.Test {
             Assert.Equal("XShell Team", index.RootElement.GetProperty("author").GetString());
             Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
             Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
+            Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
             Assert.Equal("demo/index.json", index.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("url").GetString());
+        }
+        [Theory]
+        [InlineData("Development")]
+        [InlineData("local")]
+        public async Task DevelopmentRepositoryIndex_RejectsInvalidOrDuplicateTags(string tag) {
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            var root = workspace.PathFor("resources");
+            var options = JsonSerializer.SerializeToElement(new { directory = root, tags = new[] { "local", tag } });
+
+            var response = await SendAsync(root, "/_resources/index.json", options: options);
+
+            Assert.Equal(StatusCodes.Status500InternalServerError, response.StatusCode);
+            Assert.Empty(response.Body);
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_HandlesBasePathsAndProductionFallsThrough() {

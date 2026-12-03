@@ -7,6 +7,38 @@ namespace DProjects.XShell.Test {
     public sealed class RepositoryPublisherTests {
 
         // methods
+        [Theory]
+        [InlineData("null", "must be an array of strings")]
+        [InlineData("[1]", "must be an array of strings")]
+        [InlineData("[\"UI\"]", "invalid tag")]
+        [InlineData("[\"ui\", \"ui\"]", "duplicate tag")]
+        public async Task InvalidCatalogTags_CanBeReplacedExplicitly(string tags, string error) {
+            var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
+            try {
+                // Preserve the catalog and staged package when omitted tags would retain invalid metadata.
+                var repository = Directory.CreateDirectory(Path.Combine(workspace.FullName, "repository")).FullName;
+                var catalogPath = Path.Combine(repository, "index.json");
+                var original = $$"""{ "label": "Existing", "tags": {{tags}} }""";
+                File.WriteAllText(catalogPath, original);
+                var package = await BuildAsync(workspace.FullName, "demo");
+                var publisher = new RepositoryPublisher();
+                var token = TestContext.Current.CancellationToken;
+                var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository, [package], token));
+                Assert.Contains(error, exception.Message);
+                Assert.Equal(original, File.ReadAllText(catalogPath));
+                Assert.False(Directory.Exists(Path.Combine(repository, "demo")));
+
+                // Explicit replacement repairs the tags while preserving other metadata.
+                var metadata = default(RepositoryMetadata) with { Tags = ["ui"] };
+                await publisher.PublishAsync(repository, [package], token, metadata);
+                using var catalog = JsonDocument.Parse(File.ReadAllText(catalogPath));
+                Assert.Equal("Existing", catalog.RootElement.GetProperty("label").GetString());
+                Assert.Equal("ui", Assert.Single(catalog.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
+
         [Fact]
         public async Task CancellationBeforeAndDuringPreflightReleasesTheStableLock() {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");

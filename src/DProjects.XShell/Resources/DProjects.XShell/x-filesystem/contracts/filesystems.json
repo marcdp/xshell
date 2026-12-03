@@ -71,7 +71,7 @@
                     "name": "definition",
                     "type": "object",
                     "required": true,
-                    "description": "Definition containing name, label, description, provider, and non-secret provider options."
+                    "description": "Definition containing name, provider, and optional label, description, and non-secret provider options. An omitted or blank label is saved as an empty string."
                 },
                 {
                     "name": "credentials",
@@ -114,6 +114,28 @@
             "returns": {
                 "type": "object",
                 "description": "Promise resolving to an instance implementing the Filesystem contract."
+            }
+        },
+        "getUrl": {
+            "description": "Merges configured provider defaults, validates options, and returns the canonical URL without opening a Filesystem or accessing credentials.",
+            "parameters": [
+                {
+                    "name": "provider",
+                    "type": "string",
+                    "required": true,
+                    "schema": {"minLength": 1},
+                    "description": "Configured provider identifier."
+                },
+                {
+                    "name": "options",
+                    "type": "object",
+                    "required": true,
+                    "description": "Non-secret provider options to overlay on the configured defaults."
+                }
+            ],
+            "returns": {
+                "type": "string",
+                "description": "Promise resolving to the canonical filesystem URL for the selected provider."
             }
         },
         "open": {

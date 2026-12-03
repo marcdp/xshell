@@ -90,14 +90,17 @@ Bootstrap generates, rather than authors, `config.app`:
     "basePath": "/demo",
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
-    "sources": ["https://example.test/demo/_resources/DProjects.XShell/index.json"],
+    "repositories": [
+      { "id": "xshell-dev", "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "tags": ["development", "local"] }
+    ],
     "environment": "Development"
   }
 }
 ```
 
-Identity and descriptive fields come from the effective root module. `basePath`, `baseUrl`, `params`, `sources`, and `environment` come from host
-inputs. `sources` preserves configured order and includes normalized URLs that were unavailable during bootstrap. The current hosting environment
+Identity and descriptive fields come from the effective root module. `basePath`, `baseUrl`, `params`, and `environment` come from host inputs.
+Bootstrap combines the host's ordered repository URLs with available metadata in [`repositories`](../50-specifications/application.md#effective-configapp).
+It retains entries for unavailable repositories. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
 Each ASP.NET application handler requires at least one repository index URL. List local or independently hosted repository indexes in
@@ -105,7 +108,7 @@ Each ASP.NET application handler requires at least one repository index URL. Lis
 or `StaticFilesMiddleware` for prebuilt files. Both handlers take a physical `directory` resolved relative to the configuration file.
 
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,
-`sources`, or `environment` in the `app.required` array.
+`repositories`, or `environment` in the `app.required` array.
 
 ## Effective modules and asset locations
 

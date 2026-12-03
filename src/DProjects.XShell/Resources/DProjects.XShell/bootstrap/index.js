@@ -453,6 +453,7 @@ async function main() {
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
 
         // Use the advertised ID when present and fall back to the normalized index URL.
+        const tagPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
         const repositories = configuredRepositoryUrls.map((repositoryUrl, position) => {
             const url = normalizeRepositoryUrl(repositoryUrl);
             const repositoryIndex = repositoriesByPosition.get(position)?.repositoryIndex;
@@ -461,6 +462,11 @@ async function main() {
             for (const key of ["label", "description", "author", "website", "icon"]) {
                 if (typeof repositoryIndex?.[key] === "string") repository[key] = repositoryIndex[key];
             }
+
+            // Ignore malformed descriptive tags so they cannot affect repository resolution or configuration validation.
+            const tags = repositoryIndex?.tags;
+            repository.tags = Array.isArray(tags) && tags.every(tag => typeof tag === "string" && tagPattern.test(tag)) &&
+                new Set(tags).size === tags.length ? [...tags] : [];
             return repository;
         });
         config.app = {

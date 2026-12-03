@@ -1,6 +1,7 @@
+import {DEFINITION_NAME_PATTERN} from "../utils/path.js";
+
 const DEFINITION_PREFIX = "x-filesystem:filesystem:";
 const CREDENTIAL_PREFIX = "x-filesystem:credentials:";
-const DEFINITION_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NAMED_SCHEME = "named";
 
 export default class Filesystems {
@@ -155,7 +156,7 @@ export default class Filesystems {
         const records = await this.#preferences.list(DEFINITION_PREFIX);
         return records.map(record => {
             const value = structuredClone(record.value);
-            return {name: value.name, label: value.label, description: value.description ?? "", provider: value.provider, options: value.options};
+            return {name: value.name, label: value.label ?? "", description: value.description ?? "", provider: value.provider, options: value.options};
         }).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
     }
     async getDefinition(name) {
@@ -191,7 +192,7 @@ export default class Filesystems {
             } else {
                 await this.#secrets.get(credentialName);
                 await this.#secrets.set(credentialName, validatedCredentials, {
-                    label: `${resolved.definition.label} credentials`,
+                    label: `${resolved.definition.label || resolved.definition.name} credentials`,
                     description: `Credentials for filesystem '${resolved.definition.name}'.`
                 });
             }
@@ -242,6 +243,17 @@ export default class Filesystems {
             if (this.#namedInstances.get(name) === creation) this.#namedInstances.delete(name);
             throw error;
         }
+    }
+    async getUrl(provider, options) {
+        // Project non-secret provider options without opening an instance.
+        if (typeof provider !== "string" || !provider.trim()) throw new TypeError("Filesystem provider must be a non-empty string.");
+        if (!options || typeof options !== "object" || Array.isArray(options)) {
+            throw new TypeError("Filesystem provider options must be a non-null object.");
+        }
+        const {canonicalUrl} = await this.#resolveProviderOptions(provider.trim().toLowerCase(), options);
+        const url = new URL(canonicalUrl);
+        if (url.username || url.password) throw new Error("Filesystem preview URLs cannot contain credentials.");
+        return canonicalUrl;
     }
     async open(url) {
         // Resolve and materialize the provider entirely within the Filesystems domain.
@@ -567,23 +579,27 @@ export default class Filesystems {
         const provider = definition.provider.trim().toLowerCase();
         const normalized = {
             name: definition.name,
-            label: definition.label?.trim() ? definition.label : definition.name,
+            label: definition.label?.trim() ? definition.label : "",
             description: definition.description?.trim() || "",
             provider,
             options: ownOptions
         };
+        const resolved = await this.#resolveProviderOptions(provider, ownOptions);
+        return {definition: normalized, ...resolved};
+    }
 
+    async #resolveProviderOptions(provider, ownOptions) {
         // Validate effective options and require the canonical URL to dispatch back to the selected provider.
         const providerDefinition = this.#providers.get(provider);
         if (!providerDefinition) throw new Error(`Filesystem provider not found: ${provider}`);
+        const options = this.#mergeProviderOptions(providerDefinition, ownOptions);
         const Implementation = await this.#importProvider(provider, providerDefinition);
         const optionsDefinition = this.#getProviderOptionsDefinition(provider, Implementation);
-        const options = this.#mergeProviderOptions(providerDefinition, ownOptions);
         this.#validateProviderOptions(provider, optionsDefinition, options);
         const canonicalUrl = this.#getProviderUrl(provider, optionsDefinition, options);
         if (this.#getScheme(canonicalUrl) !== provider) {
             throw new Error(`Filesystem provider '${provider}' generated a URL for a different provider: ${canonicalUrl}`);
         }
-        return {definition: normalized, Implementation, options, canonicalUrl};
+        return {Implementation, options, canonicalUrl};
     }
 }

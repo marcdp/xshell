@@ -2,6 +2,9 @@
 export const PATH_INVALID_CHARS = [":", "*", "?", "<", ">", "|", "\""];
 export const PATH_NAME_INVALID_CHARS = [...PATH_INVALID_CHARS, "/", "\\"];
 
+// Named registrations use a separate identity from filesystem entry paths.
+export const DEFINITION_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 export function combine(path, ...names) {
     for (let name of names) {
         if ((path === "" || path === "/") && name.startsWith("/")) {

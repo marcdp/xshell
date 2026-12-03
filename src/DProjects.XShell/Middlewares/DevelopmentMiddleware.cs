@@ -16,6 +16,7 @@ namespace DProjects.XShell.Middlewares {
             public string? Author { get; init; }
             public string? Website { get; init; }
             public string? Icon { get; init; }
+            public string[]? Tags { get; init; }
         }
 
 
@@ -182,7 +183,8 @@ namespace DProjects.XShell.Middlewares {
             if (relativePath != "/index.json") return false;
             try {
                 // generate the repository module catalog on demand
-                var metadata = new Services.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website, mOptions.Icon);
+                var metadata = new Services.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website,
+                    mOptions.Icon, mOptions.Tags);
                 var json = await mRepositoryIndexBuilder.BuildAsync(mFiles.DirectoryPath, context.RequestAborted, mFiles.Contains, metadata);
                 await WriteGeneratedResponseAsync(context, json, "application/json");
             } catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException) {

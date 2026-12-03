@@ -1,3 +1,5 @@
+import {DEFINITION_NAME_PATTERN} from "../../utils/path.js";
+
 export default {
     contract: {
         description: "Add or edit one named Filesystem definition.",
@@ -19,7 +21,7 @@ export default {
 
         <x-form x-if="state.ready" ref="form">
             <x-datafields columns="1">
-                <x-datafield type="slug" label="Name" required x-model="state.name" description="Stable identifier used by the application." x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="slug" label="Name" required x-model="state.name" x-on:change="nameChanged" description="Stable identifier used by the application." x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield type="select" label="Provider" required x-model="state.provider" x-prop:domain="state.providerDomain" x-on:change="providerChanged" x-attr:disabled="state.busy || state.editing"></x-datafield>
             </x-datafields>
 
@@ -35,6 +37,8 @@ export default {
                 <x-datafields columns="1">
                     <x-datafield type="text" label="Label" x-model="state.label" description="Optional human-readable name." x-attr:disabled="state.busy"></x-datafield>
                     <x-datafield type="textarea" label="Description" x-model="state.description" description="Optional description of this filesystem registration." x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield type="text" label="Reference" readonly x-prop:value="state.reference" description="Reference used to open this filesystem by name."></x-datafield>
+                    <x-datafield type="text" label="URL" readonly x-prop:value="state.url" description="Effective URL generated from provider options."></x-datafield>
                 </x-datafields>
             </x-details>
 
@@ -55,6 +59,8 @@ export default {
         label: "",
         description: "",
         provider: "",
+        url: "",
+        reference: "",
         optionsSchema: null,
         credentialsSchema: null,
         options: {},
@@ -63,6 +69,7 @@ export default {
 
     controller({state, filesystems, page}) {
         let alive = true;
+        let urlRevision = 0;
 
         return {
             async load() {
@@ -91,6 +98,7 @@ export default {
                         this.selectProvider(provider.id);
                     }
 
+                    this.nameChanged();
                     state.ready = true;
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to load the filesystem editor.";
@@ -98,11 +106,13 @@ export default {
             },
 
             unload() {
-                // Discard potentially sensitive credentials when the editor closes.
+                // Discard the previews and provider form values when the editor closes.
                 alive = false;
                 state.description = "";
                 state.credentials = {};
                 state.options = {};
+                state.url = "";
+                state.reference = "";
             },
 
             selectProvider(providerId, options = {}, credentials = null) {
@@ -115,23 +125,46 @@ export default {
                 state.credentialsSchema = provider.credentialsSchema ? structuredClone(provider.credentialsSchema) : null;
                 state.options = {...structuredClone(provider.defaults ?? {}), ...structuredClone(options ?? {})};
                 state.credentials = credentials && typeof credentials === "object" ? structuredClone(credentials) : {};
+                return this.refreshUrl();
             },
 
-            providerChanged() {
+            providerChanged({event} = {}) {
                 // A new definition may switch provider; reset configuration to that provider's defaults.
                 if (!state.ready || state.editing) return;
                 try {
                     state.error = "";
-                    this.selectProvider(state.provider);
+                    return this.selectProvider(event ? event.detail.newValue : state.provider);
                 } catch (error) {
+                    urlRevision++;
+                    state.url = "";
                     state.error = error?.message || "Unable to select the filesystem provider.";
                 }
+            },
+
+            nameChanged({event} = {}) {
+                // Use the field event value even if its model binding has not run yet.
+                const name = event ? event.detail.newValue : state.name;
+                state.reference = typeof name === "string" && DEFINITION_NAME_PATTERN.test(name) ? `named:${name}` : "";
             },
 
             optionsChanged({event}) {
                 // Keep a detached JSON representation and omit undefined optional fields.
                 state.options = JSON.parse(JSON.stringify(event.detail.newValue));
                 state.error = "";
+                return this.refreshUrl();
+            },
+
+            async refreshUrl() {
+                // Clear the old preview immediately and publish only the latest valid projection.
+                if (!alive) return;
+                const revision = ++urlRevision;
+                state.url = "";
+                try {
+                    const url = await filesystems.getUrl(state.provider, JSON.parse(JSON.stringify(state.options)));
+                    if (alive && revision === urlRevision) state.url = url;
+                } catch {
+                    // Incomplete options are expected while editing. Save reports authoritative validation errors.
+                }
             },
 
             credentialsChanged({event}) {
@@ -168,7 +201,7 @@ export default {
                 try {
                     const definition = {
                         name,
-                        label: state.label.trim() || name,
+                        label: state.label.trim(),
                         description: state.description.trim(),
                         provider: state.provider,
                         options: JSON.parse(JSON.stringify(state.options))

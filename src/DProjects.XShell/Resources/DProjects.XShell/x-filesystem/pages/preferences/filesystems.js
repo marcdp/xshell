@@ -16,18 +16,16 @@ export default {
             <x-datafield label="Filesystems" class="no-padding">
                 <x-listview view="details" x-on:activate="edit">
                     <x-listview-head>
-                        <x-listview-column label="Name" width="12em"></x-listview-column>
-                        <x-listview-column label="Label" width="14em"></x-listview-column>
-                        <x-listview-column label="Description"></x-listview-column>
+                        <x-listview-column label="Filesystem" width="12em"></x-listview-column>
+                        <x-listview-column label="Label"></x-listview-column>
                         <x-listview-column label="Provider" width="8em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add filesystem" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="name" x-prop:value="item.name" icon="x-filesystem" x-attr:label="item.name" x-attr:description="item.provider">
+                        <x-listview-item x-for="item in state.items" x-key="name" x-prop:value="item.name" icon="x-filesystem" x-attr:label="item.name">
                             <span x-text="item.label"></span>
-                            <span x-text="item.description || '—'"></span>
                             <span x-text="item.provider"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
@@ -140,7 +138,7 @@ export default {
                 await this.runAction(async () => {
                     const result = await dialog.confirm({
                         title: "Delete filesystem",
-                        message: `Delete filesystem '${item.label}'?`
+                        message: `Delete filesystem '${item.label || item.name}'?`
                     });
                     if (result !== "yes" || !alive) return;
 

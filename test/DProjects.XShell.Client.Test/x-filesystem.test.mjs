@@ -199,17 +199,86 @@ test("Filesystems.open resolves and imports providers locally", async () => {
     await assert.rejects(() => filesystems.open("unknown:missing"), /Filesystem provider not found: unknown:missing/);
 });
 
-test("Filesystems contract exposes the minimal named management API and existing operations", () => {
+test("Filesystems contract exposes named management, URL projection, and opening operations", () => {
     // Validate the public methods through the shared Service contract vocabulary.
     const result = new JsonValidator().validate(FilesystemsContract, ContractSchema);
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     assert.deepEqual(Object.keys(FilesystemsContract.methods), [
-        "listProviders", "listDefinitions", "getDefinition", "saveDefinition", "removeDefinition", "openNamed", "open", "getEditor"
+        "listProviders", "listDefinitions", "getDefinition", "saveDefinition", "removeDefinition", "openNamed", "getUrl", "open", "getEditor"
     ]);
     assert.equal("openEditor" in Filesystems.prototype, false);
     assert.deepEqual(Object.keys(FilesystemsContract.events), ["filesystems:definitions-changed"]);
     assert.deepEqual(Object.keys(FilesystemsContract.events["filesystems:definitions-changed"].detail), ["name", "action"]);
     assert.deepEqual(FilesystemsContract.events["filesystems:definitions-changed"].detail.action.schema.enum, ["saved", "removed"]);
+});
+
+test("Filesystems.getUrl generates canonical URLs from validated built-in provider options", async () => {
+    // Use the same scheme registrations as the filesystem module.
+    const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/", import.meta.url);
+    const http = new URL("filesystem-http.js", root).href;
+    const {filesystems} = createRuntime({
+        http: {implementation: http, options: {scheme: "http"}},
+        https: {implementation: http, options: {scheme: "https", host: "default.example.test"}},
+        mem: {implementation: new URL("filesystem-mem.js", root).href},
+        opfs: {implementation: new URL("filesystem-opfs.js", root).href},
+        file: {implementation: new URL("filesystem-file.js", root).href}
+    });
+
+    assert.equal(await filesystems.getUrl("https", {path: "/files/"}), "https://default.example.test/files");
+    const options = Object.freeze({host: "other.example.test:8080", path: "/documents/", isReadonly: true});
+    assert.equal(await filesystems.getUrl("http", options), "http://other.example.test:8080/documents");
+    assert.deepEqual(options, {host: "other.example.test:8080", path: "/documents/", isReadonly: true});
+    assert.equal(await filesystems.getUrl("mem", {}), "mem:");
+    assert.equal(await filesystems.getUrl("mem", {instance: "preview"}), "mem:preview");
+    assert.equal(await filesystems.getUrl("opfs", {}), "opfs:");
+    assert.equal(await filesystems.getUrl("file", {}), "file:");
+
+    for (const id of ["", "  ", null, []]) await assert.rejects(filesystems.getUrl(id, {}), /provider must be a non-empty string/u);
+    await assert.rejects(filesystems.getUrl("named", {}), /provider not found: named/u);
+    await assert.rejects(filesystems.getUrl("missing", {}), /provider not found: missing/u);
+    await assert.rejects(filesystems.getUrl("http", null), /options must be a non-null object/u);
+    await assert.rejects(filesystems.getUrl("http", {}), /Invalid Filesystem provider options/u);
+    await assert.rejects(filesystems.getUrl("https", {path: "relative"}), /Invalid Filesystem provider options/u);
+    await assert.rejects(filesystems.getUrl("https", {credentials: {token: "private"}}), /Invalid Filesystem provider options/u);
+    await assert.rejects(filesystems.getUrl("http", {scheme: "https", host: "example.test"}), /generated a URL for a different provider/u);
+    await assert.rejects(filesystems.getUrl("https", {host: "user:private@example.test"}), /Invalid HTTP filesystem host/u);
+    await assert.rejects(filesystems.getUrl("mem", {instance: "//user:private@example.test"}), {
+        message: "Filesystem preview URLs cannot contain credentials."
+    });
+});
+
+test("Filesystems.getUrl clones options and stays outside runtime and persistence", async () => {
+    // A provider projection may mutate its private options without affecting the caller or defaults.
+    const implementation = "data:text/javascript," + encodeURIComponent(`export default class {
+        static optionsDefinition = {
+            schema: {type: "object", required: ["root", "path"], properties: {root: {type: "string"}, path: {type: "object"}}},
+            getUrl(options) {
+                const url = "preview:" + options.root + "/" + options.path.name;
+                options.path.name = "changed";
+                return url;
+            }
+        };
+        static get credentialsDefinition() { throw new Error("credentials must stay private"); }
+        static getCacheKey() { throw new Error("preview must not access the runtime cache"); }
+        constructor() { throw new Error("preview must not construct an instance"); }
+    }`);
+    const jsonValidator = new JsonValidator();
+    const preferences = createPreferences();
+    const secrets = createSecrets();
+    const services = createServices();
+    const events = [];
+    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, secrets, services,
+        bus: {emit(...args) { events.push(args); }}}, {
+        providers: {preview: {implementation, options: {root: "default", path: {name: "defaultPath"}}}}
+    });
+    const options = {path: {name: "supplied"}};
+    assert.equal(await filesystems.getUrl("preview", options), "preview:default/supplied");
+    assert.deepEqual(options, {path: {name: "supplied"}});
+    assert.equal(await filesystems.getUrl("preview", {}), "preview:default/defaultPath");
+    assert.deepEqual(preferences.calls, {set: 0, delete: 0});
+    assert.deepEqual(secrets.calls, {has: [], get: [], set: [], delete: []});
+    assert.deepEqual(services.resolved, []);
+    assert.deepEqual(events, []);
 });
 
 test("Filesystems emits definition changes only after successful save and removal persistence", async () => {
@@ -362,9 +431,12 @@ test("Filesystems saves, lists, replaces, and validates named definitions", asyn
     const updated = await filesystems.listDefinitions();
     assert.deepEqual(updated.map(definition => definition.name), ["alpha", "work"]);
     assert.equal(updated[0].description, "");
-    assert.equal(updated[1].label, "work");
+    assert.equal(updated[1].label, "");
     assert.equal(updated[1].description, "");
     assert.equal(updated[1].options.host, "updated.example.com");
+    assert.equal((await filesystems.getDefinition("work")).label, "");
+    await filesystems.saveDefinition({...input, label: "   "});
+    assert.equal((await filesystems.getDefinition("work")).label, "");
 
     const writeCount = preferences.calls.set;
     for (const invalidName of ["", "bad name", "-leading", "slash/name"]) {
@@ -1318,7 +1390,12 @@ test("global Filesystems Page builds named Explorer targets without opening regi
         events: {on(target, type, handler) { subscriptions.push({target, type, handler}); }},
         bus: {},
         filesystems: {
-            async listDefinitions() { return [{name: "documents", label: "Documents", description: "Shared files", provider: "https"}]; },
+            async listDefinitions() {
+                return [
+                    {name: "documents", label: "Documents", description: "Shared files", provider: "https"},
+                    {name: "scratch", label: "", description: "", provider: "mem"}
+                ];
+            },
             async open() { opens++; }
         }
     });
@@ -1334,6 +1411,12 @@ test("global Filesystems Page builds named Explorer targets without opening regi
         description: "Shared files",
         provider: "https",
         href: "page:x-filesystem:/pages/explorer.js?src=named%3Adocuments&path=%2F"
+    }, {
+        name: "scratch",
+        label: "scratch",
+        description: "",
+        provider: "mem",
+        href: "page:x-filesystem:/pages/explorer.js?src=named%3Ascratch&path=%2F"
     }]);
     assert.match(globalFilesystemsDefinition.template, /open="top"/);
     assert.match(globalFilesystemsDefinition.template, /workspace\.js\?menu-name=preferences&item=filesystems" open="stack"/);

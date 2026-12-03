@@ -123,7 +123,8 @@ Declare `DProjects.XShell.Middlewares.DevelopmentMiddleware` to expose a reposit
         "description": "Local development modules.",
         "author": "XShell Team",
         "website": "https://example.test",
-        "icon": "x-module"
+        "icon": "x-module",
+        "tags": ["development", "local"]
     }
 }
 ```
@@ -135,6 +136,7 @@ and directories. Add each repository index URL you want the application to use t
 
 The optional string options `id`, `label`, `description`, `author`, `website`, and `icon` supply metadata for the generated
 [repository index](50-packaging.md#production-index-documents). Each field defaults to an empty string.
+The optional `tags` array uses the same validation as Pack. Tags retain their configured order and default to `[]`.
 
 The dynamic handler generates:
 

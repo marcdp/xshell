@@ -132,7 +132,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
-        params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl }], environment: "Development"
+        params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl, tags: [] }], environment: "Development"
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
@@ -156,7 +156,8 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const fallbackUrl = "https://fallback.test/index.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
-    const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
+    const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
+        website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
     Object.assign(docs.get(fallbackUrl), { id: " ", label: 123, description: "Alternate repository." });
     const unavailable = origin + "/unavailable/index.json";
@@ -165,9 +166,9 @@ test("repository priority wins when an earlier repository satisfies a requested 
     assert.deepEqual(first.errors, []);
     assert.equal(first.config.app.label, "First");
     assert.deepEqual(plain(first.config.app.repositories), [
-        { id: unavailable, url: unavailable },
+        { id: unavailable, url: unavailable, tags: [] },
         { url: repositoryUrl, ...metadata },
-        { id: fallbackUrl, url: fallbackUrl, description: "Alternate repository." },
+        { id: fallbackUrl, url: fallbackUrl, description: "Alternate repository.", tags: [] },
         { url: repositoryUrl, ...metadata }
     ]);
     assert.deepEqual(first.calls.filter(url => first.config.app.repositories.some(repository => repository.url === url)),
@@ -177,16 +178,28 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const state = {};
     modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
     assert.deepEqual(plain(state.repositories), [
-        { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "" },
-        { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." },
-        { id: fallbackUrl, position: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository." },
-        { id: "primary", position: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." }
+        { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "", tags: [] },
+        { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags },
+        { id: fallbackUrl, position: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository.", tags: [] },
+        { id: "primary", position: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags }
     ]);
 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
     assert.equal(later.config.modules.app.configUrl, "https://fallback.test/app/2.0.0/manifest.json");
+});
+
+test("malformed repository tags fall back to an empty array while modules still resolve", async () => {
+    const docs = application({ label: "Available" });
+    const catalog = docs.get(repositoryUrl);
+    for (const tags of [null, "ui", ["ui", 1], ["ui", "UI"], ["ui", "ui"], ["core--ui"], ["ui\n"]]) {
+        catalog.tags = tags;
+        const { config, errors } = await start(docs);
+        assert.deepEqual(errors, [], JSON.stringify(tags));
+        assert.equal(config.app.label, "Available");
+        assert.deepEqual(plain(config.app.repositories[0].tags), []);
+    }
 });
 
 test("production uses indexed hashes and sends the generated application-relative mappings", async () => {

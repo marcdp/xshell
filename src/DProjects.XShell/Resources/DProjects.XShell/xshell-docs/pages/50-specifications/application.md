@@ -66,7 +66,12 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
     "repositories": [
-      { "id": "xshell-dev", "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "label": "XShell Development" }
+      {
+        "id": "xshell-dev",
+        "url": "https://example.test/demo/_resources/DProjects.XShell/index.json",
+        "label": "XShell Development",
+        "tags": ["development", "local"]
+      }
     ],
     "environment": "Development"
   }
@@ -83,12 +88,15 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `basePath` | Host application request-path prefix with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
-| `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
+| `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, an ordered `tags` array, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |
 
 Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. It uses the
 advertised nonblank string `id` or falls back to the absolute index URL, including for unavailable repositories. Repository IDs can repeat, and
 resolution uses the configured repository URLs and their precedence order.
+
+When a repository index supplies a valid `tags` array, bootstrap copies the identifiers in their authored order. Repositories with missing or malformed
+tags and unavailable repositories get `[]`. The effective configuration schema validates supplied tags with the shared contract tag rules.
 
 The current `config.schema.json` declares every property above and describes the object as a generated runtime projection. Its current required list
 omits `id`, `repositories`, and `environment`, even though bootstrap always emits them.
