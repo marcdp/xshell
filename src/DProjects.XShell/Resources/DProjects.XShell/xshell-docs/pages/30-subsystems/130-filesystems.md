@@ -140,11 +140,11 @@ Filesystems Service
 
 `getDefinition(name)` returns one defensive definition plus its optional credentials for editing. `saveDefinition(definition, credentials)` preserves existing
 credentials when the second argument is omitted, replaces them when it is an object, and removes them when it is `null`. Named opening through either
-`openNamed(name)` or `open("named:" + name)` retrieves and validates
-stored credentials before passing them separately to the provider constructor. Credential-bearing saves establish Vault access before changing either
+`openNamed(name)` or `open("named:" + name)` retrieves stored credentials with `vault.secrets.get()` and validates them before passing them separately to the
+provider constructor. Credential-bearing saves establish Vault access before changing either
 persistence boundary, so cancelled or failed vault access leaves the definition unchanged. Removal derives the credential key from the definition name and does
 not require the provider to remain installed; stale named definitions and any associated Secret therefore remain removable. Removing a definition first checks
-for that deterministic Secret without unlocking the vault and requests authentication only when the Secret exists. Removing a non-secret filesystem therefore
+for that deterministic Secret with `vault.secrets.has()` and requests authentication only when the Secret exists. Removing a non-secret filesystem therefore
 does not require Vault authentication. Credential payloads never enter provider URLs or cache keys.
 
 Stack navigation is not a request/response dialog: the manager does not wait for a child close result. After `saveDefinition()` or `removeDefinition()` commits,

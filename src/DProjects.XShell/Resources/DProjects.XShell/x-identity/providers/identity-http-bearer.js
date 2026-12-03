@@ -63,7 +63,7 @@ export default class HttpBearerProvider {
     async restore(metadata, config) {
         // Check the reference without unlocking or decrypting the vault during restoration.
         const name = this.#reference(config);
-        if (!await this.#services.resolve("vault").hasSecret(name)) throw new Error("Bearer credential is missing.");
+        if (!await this.#services.resolve("vault").secrets.has(name)) throw new Error("Bearer credential is missing.");
         return this.#identity(metadata, name);
     }
 
@@ -77,7 +77,7 @@ export default class HttpBearerProvider {
     async describe(config) {
         const name = this.#reference(config);
         return {options: config.owned ? {} : {secret: name}, credentialSource: config.owned ? "owned" : "reference",
-            available: await this.#services.resolve("vault").hasSecret(name)};
+            available: await this.#services.resolve("vault").secrets.has(name)};
     }
 
     async prepareUpdate(metadata, config, options, credentials) {
@@ -95,7 +95,7 @@ export default class HttpBearerProvider {
         const vault = this.#services.resolve("vault");
         if (referenced) {
             const secret = secretName(options);
-            validateToken(await vault.getSecret(secret));
+            validateToken(await vault.secrets.get(secret));
             return {secret};
         }
         const secret = await createOwnedSecret(vault, secretNamespace, validateToken(credentials.token));
@@ -117,7 +117,7 @@ export default class HttpBearerProvider {
             ...metadata,
             async authenticate(request) {
                 const prepared = prepareRequest(request, metadata.realm, allowInsecureLocalhost, {conflictingHeaders});
-                const token = validateToken(await services.resolve("vault").getSecret(name));
+                const token = validateToken(await services.resolve("vault").secrets.get(name));
                 prepared.signal.throwIfAborted();
                 prepared.headers.set("Authorization", `Bearer ${token}`);
                 return prepared;

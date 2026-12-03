@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets and Keys, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent getSecret() authentication; null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets and Keys, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
@@ -118,7 +118,7 @@
           "revision": {
             "type": "integer",
             "minimum": 1,
-            "description": "Current revision number, starting at 1 and incrementing on every successful set() or rename()."
+            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
           }
         }
       }
@@ -242,6 +242,226 @@
           "reason": { "type": "string" }
         }
       }
+    },
+    "secretsApi": {
+      "type": "object",
+      "description": "Confidential value management operations.",
+      "methods": {
+        "set": {
+          "description": "Creates or updates a secret by unique case-sensitive name. Values, descriptions, and custom labels use fresh IVs and UUID-bound authenticated encryption. Omitting label or description preserves it. An empty label clears it. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "value", "ref": "secret", "required": true },
+            { "name": "options", "ref": "secretMetadata", "required": false }
+          ],
+          "returns": { "type": "void" }
+        },
+        "has": {
+          "description": "Returns whether a named Secret exists without decrypting it or requiring an unlocked vault.",
+          "parameters": [
+            {
+              "name": "name",
+              "type": "string",
+              "required": true,
+              "schema": {
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            }
+          ],
+          "returns": {
+            "type": "boolean"
+          }
+        },
+        "get": {
+          "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
+          ],
+          "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
+        },
+        "getInfo": {
+          "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
+        },
+        "list": {
+          "description": "Lists immutable ids, names, labels, timestamps, and current revisions without exposing values. Requires an unlocked vault.",
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "revision"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "description": "Immutable UUID generated when the secret is created."
+                  },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                  "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
+                  "description": { "type": "string" },
+                  "createdAt": { "type": "string", "format": "date-time" },
+                  "modifiedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Timestamp of the last successful modification."
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "rename": {
+          "description": "Atomically changes a secret's unique case-sensitive name while preserving its immutable id and encrypted fields. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
+          "parameters": [
+            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "type": "void" }
+        },
+        "remove": {
+          "description": "Removes the secret with the supplied name if present. Requires an unlocked vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "returns": { "type": "void" }
+        }
+      }
+    },
+    "keysApi": {
+      "type": "object",
+      "description": "Asymmetric key management operations.",
+      "methods": {
+        "create": {
+          "description": "Generates an ECDSA, Ed25519, RSA-PSS, or RSASSA-PKCS1-v1_5 Key and returns its metadata with effective parameters. Rejects duplicate names. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "keyCreation", "required": false }
+          ],
+          "returns": { "ref": "keyInfo" }
+        },
+        "has": {
+          "description": "Checks whether the exact Key name exists without reading metadata or requiring an unlocked vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "returns": { "type": "boolean" }
+        },
+        "getInfo": {
+          "description": "Returns public and descriptive metadata for a named Key, or undefined if absent. Requires an unlocked vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "returns": { "ref": "keyInfo", "description": "Key metadata or undefined." }
+        },
+        "list": {
+          "description": "Lists Key metadata in name order. Requires an unlocked vault.",
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "revision"],
+                "properties": {
+                  "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
+                  "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
+                  "description": { "type": "string" },
+                  "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"] },
+                  "namedCurve": { "type": "string", "enum": ["P-256", "P-384", "P-521"] },
+                  "modulusLength": { "type": "integer", "enum": [2048, 3072, 4096] },
+                  "hash": { "type": "string", "enum": ["SHA-256", "SHA-384", "SHA-512"] },
+                  "usages": { "type": "array", "enum": [["sign", "verify"]] },
+                  "publicKey": { "type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Standard Base64-encoded DER SubjectPublicKeyInfo (SPKI)." },
+                  "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hexadecimal SHA-256 digest of the DER SPKI bytes." },
+                  "createdAt": { "type": "string", "format": "date-time" },
+                  "modifiedAt": { "type": "string", "format": "date-time" },
+                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and increments on every committed modification." }
+                },
+                "if": { "required": ["algorithm"], "properties": { "algorithm": { "enum": ["RSA-PSS", "RSASSA-PKCS1-v1_5"] } } },
+                "then": { "required": ["modulusLength", "hash"], "properties": { "namedCurve": false } },
+                "else": {
+                  "properties": { "modulusLength": false, "hash": false },
+                  "if": { "required": ["algorithm"], "properties": { "algorithm": { "const": "Ed25519" } } },
+                  "then": { "properties": { "namedCurve": false } },
+                  "else": { "required": ["namedCurve"] }
+                }
+              }
+            }
+          }
+        },
+        "update": {
+          "description": "Updates the label, description, or both for an existing Key. Omitted fields are preserved. An empty update is a no-op. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "keyMetadata", "required": true }
+          ],
+          "returns": { "type": "void" }
+        },
+        "rename": {
+          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use. Renaming to the current name is a no-op. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+          ],
+          "returns": { "type": "void" }
+        },
+        "remove": {
+          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "returns": { "type": "void" }
+        }
+      }
+    },
+    "passkeysApi": {
+      "type": "object",
+      "description": "Local passkey registration management operations.",
+      "methods": {
+        "add": {
+          "description": "Reauthenticates with the master password, registers a PRF-capable passkey with a unique XShell ID, and stores an independent wrapping of the data encryption key. Requires an unlocked vault and user interaction.",
+          "parameters": [{ "name": "options", "ref": "passkeyEnrollment", "required": true }],
+          "returns": { "ref": "passkeyInfo" }
+        },
+        "list": {
+          "description": "Lists safe local registration metadata without cryptographic material. Does not require an unlocked vault.",
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "label", "description", "createdAt"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+                  "label": { "type": "string", "minLength": 1 },
+                  "description": { "type": "string" },
+                  "createdAt": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
+          }
+        },
+        "update": {
+          "description": "Updates the label, description, or both for a local passkey registration selected by XShell ID. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } },
+            { "name": "options", "ref": "passkeyMetadata", "required": true }
+          ],
+          "returns": { "type": "void" }
+        },
+        "remove": {
+          "description": "Removes one local passkey wrapping without changing secrets, other passkeys, or master-password recovery. Requires an unlocked vault.",
+          "parameters": [{ "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }],
+          "returns": { "type": "void" }
+        }
+      }
     }
   },
   "properties": {
@@ -260,6 +480,18 @@
       "readonly": true,
       "schema": { "type": ["string", "null"], "format": "date-time" },
       "description": "Absolute UTC expiration of the active remembered session, or null for a memory-only or locked session."
+    },
+    "secrets": {
+      "ref": "secretsApi",
+      "readonly": true
+    },
+    "keys": {
+      "ref": "keysApi",
+      "readonly": true
+    },
+    "passkeys": {
+      "ref": "passkeysApi",
+      "readonly": true
     }
   },
   "methods": {
@@ -288,208 +520,6 @@
     },
     "lock": {
       "description": "Immediately invalidates the active session, revokes remembered access for the current tab, aborts active storage writes, and discards the in-memory data encryption key reference.",
-      "returns": { "type": "void" }
-    },
-    "setSecret": {
-      "description": "Creates or updates a secret by unique case-sensitive name. Values, descriptions, and custom labels use fresh IVs and UUID-bound authenticated encryption. Omitting label or description preserves it. An empty label clears it. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "value", "ref": "secret", "required": true },
-        { "name": "options", "ref": "secretMetadata", "required": false }
-      ],
-      "returns": { "type": "void" }
-    },
-    "hasSecret": {
-      "description": "Returns whether a named Secret exists without decrypting it or requiring an unlocked vault.",
-      "parameters": [
-        {
-          "name": "name",
-          "type": "string",
-          "required": true,
-          "schema": {
-            "minLength": 1,
-            "pattern": "\\S"
-          }
-        }
-      ],
-      "returns": {
-        "type": "boolean"
-      }
-    },
-    "getSecret": {
-      "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
-      ],
-      "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
-    },
-    "getSecretInfo": {
-      "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
-    },
-    "listSecrets": {
-      "description": "Lists immutable ids, names, labels, timestamps, and current revisions without exposing values. Requires an unlocked vault.",
-      "returns": {
-        "type": "array",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "revision"],
-            "properties": {
-              "id": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "description": "Immutable UUID generated when the secret is created."
-              },
-              "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
-              "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
-              "description": { "type": "string" },
-              "createdAt": { "type": "string", "format": "date-time" },
-              "modifiedAt": {
-                "type": "string",
-                "format": "date-time",
-                "description": "Timestamp of the last successful modification."
-              },
-              "revision": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "Current revision number, starting at 1 and incrementing on every successful set() or rename()."
-              }
-            }
-          }
-        }
-      }
-    },
-    "renameSecret": {
-      "description": "Atomically changes a secret's unique case-sensitive name while preserving its immutable id and encrypted fields. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
-      "parameters": [
-        { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
-      ],
-      "returns": { "type": "void" }
-    },
-    "deleteSecret": {
-      "description": "Removes the secret with the supplied name if present. Requires an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "type": "void" }
-    },
-    "createKey": {
-      "description": "Generates an ECDSA, Ed25519, RSA-PSS, or RSASSA-PKCS1-v1_5 Key and returns its metadata with effective parameters. Rejects duplicate names. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "options", "ref": "keyCreation", "required": false }
-      ],
-      "returns": { "ref": "keyInfo" }
-    },
-    "hasKey": {
-      "description": "Checks whether the exact Key name exists without reading metadata or requiring an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "type": "boolean" }
-    },
-    "getKeyInfo": {
-      "description": "Returns public and descriptive metadata for a named Key, or undefined if absent. Requires an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "ref": "keyInfo", "description": "Key metadata or undefined." }
-    },
-    "listKeys": {
-      "description": "Lists Key metadata in name order. Requires an unlocked vault.",
-      "returns": {
-        "type": "array",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "revision"],
-            "properties": {
-              "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-              "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
-              "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
-              "description": { "type": "string" },
-              "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"] },
-              "namedCurve": { "type": "string", "enum": ["P-256", "P-384", "P-521"] },
-              "modulusLength": { "type": "integer", "enum": [2048, 3072, 4096] },
-              "hash": { "type": "string", "enum": ["SHA-256", "SHA-384", "SHA-512"] },
-              "usages": { "type": "array", "enum": [["sign", "verify"]] },
-              "publicKey": { "type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Standard Base64-encoded DER SubjectPublicKeyInfo (SPKI)." },
-              "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hexadecimal SHA-256 digest of the DER SPKI bytes." },
-              "createdAt": { "type": "string", "format": "date-time" },
-              "modifiedAt": { "type": "string", "format": "date-time" },
-              "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and increments on every committed modification." }
-            },
-            "if": { "required": ["algorithm"], "properties": { "algorithm": { "enum": ["RSA-PSS", "RSASSA-PKCS1-v1_5"] } } },
-            "then": { "required": ["modulusLength", "hash"], "properties": { "namedCurve": false } },
-            "else": {
-              "properties": { "modulusLength": false, "hash": false },
-              "if": { "required": ["algorithm"], "properties": { "algorithm": { "const": "Ed25519" } } },
-              "then": { "properties": { "namedCurve": false } },
-              "else": { "required": ["namedCurve"] }
-            }
-          }
-        }
-      }
-    },
-    "updateKey": {
-      "description": "Updates the label, description, or both for an existing Key. Omitted fields are preserved. An empty update is a no-op. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "options", "ref": "keyMetadata", "required": true }
-      ],
-      "returns": { "type": "void" }
-    },
-    "renameKey": {
-      "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use. Renaming to the current name is a no-op. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
-      ],
-      "returns": { "type": "void" }
-    },
-    "deleteKey": {
-      "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "type": "void" }
-    },
-    "addPasskey": {
-      "description": "Reauthenticates with the master password, registers a PRF-capable passkey with a unique XShell ID, and stores an independent wrapping of the data encryption key. Requires an unlocked vault and user interaction.",
-      "parameters": [{ "name": "options", "ref": "passkeyEnrollment", "required": true }],
-      "returns": { "ref": "passkeyInfo" }
-    },
-    "listPasskeys": {
-      "description": "Lists safe local registration metadata without cryptographic material. Does not require an unlocked vault.",
-      "returns": {
-        "type": "array",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "label", "description", "createdAt"],
-            "properties": {
-              "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
-              "label": { "type": "string", "minLength": 1 },
-              "description": { "type": "string" },
-              "createdAt": { "type": "string", "format": "date-time" }
-            }
-          }
-        }
-      }
-    },
-    "updatePasskey": {
-      "description": "Updates the label, description, or both for a local passkey registration selected by XShell ID. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } },
-        { "name": "options", "ref": "passkeyMetadata", "required": true }
-      ],
-      "returns": { "type": "void" }
-    },
-    "removePasskey": {
-      "description": "Removes one local passkey wrapping without changing secrets, other passkeys, or master-password recovery. Requires an unlocked vault.",
-      "parameters": [{ "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }],
       "returns": { "type": "void" }
     }
   },

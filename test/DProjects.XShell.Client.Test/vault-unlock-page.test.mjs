@@ -16,17 +16,21 @@ function deferred() {
 function createPage({status = "locked", rememberMinutes = 0, maxRememberMinutes = 0} = {}) {
     // Create lightweight service and Page doubles while retaining observable lifecycle calls.
     const state = structuredClone(VaultUnlockPage.state);
-    const calls = {get:0, initialize:[], addPasskey:[], unlock:[], unlockWithPasskey:[], close:[], lock:0};
+    const calls = {get:0, initialize:[], addPasskey:[], unlock:[], unlockWithPasskey:[], postRender:[], close:[], lock:0};
     const vault = {
         status,
         options: {rememberMinutes, maxRememberMinutes, pageUnlock:null, pageManager:null},
         async ready() { return this.status; },
-        async listPasskeys() {
-            return this.status == "uninitialized" ? [] : [{id:"passkey", label:"Laptop", description:"", createdAt:"2026-01-01T00:00:00.000Z"}];
+        passkeys: {
+            async list() {
+                return vault.status === "uninitialized" ? [] : [{id:"passkey", label:"Laptop", description:"", createdAt:"2026-01-01T00:00:00.000Z"}];
+            },
+            async add(options) { calls.addPasskey.push(options); }
         },
-        async get() { calls.get++; throw new Error("authentication Page must not call get()"); },
+        secrets: {
+            async get() { calls.get++; throw new Error("authentication Page must not read secrets"); }
+        },
         async initialize(options) { calls.initialize.push(options); this.status = "unlocked"; },
-        async addPasskey(options) { calls.addPasskey.push(options); },
         async unlock(options) { calls.unlock.push(options); this.status = "unlocked"; },
         async unlockWithPasskey(options) { calls.unlockWithPasskey.push(options); this.status = "unlocked"; },
         lock() { calls.lock++; this.status = "locked"; }
@@ -34,6 +38,7 @@ function createPage({status = "locked", rememberMinutes = 0, maxRememberMinutes 
     const controller = VaultUnlockPage.controller({
         state,
         vault,
+        postRender(name) { calls.postRender.push(name); },
         page:{async close(result) { calls.close.push(result); }},
         bus:{},
         events:{on() {}}
@@ -162,7 +167,7 @@ test("Vault authentication Page automatically enrolls the selected default passk
     await withWebAuthn(async () => {
         const enrollment = deferred();
         const page = await loadInitializationPage();
-        page.vault.addPasskey = async options => {
+        page.vault.passkeys.add = async options => {
             page.calls.addPasskey.push(options);
             await enrollment.promise;
         };
@@ -210,7 +215,7 @@ test("Vault authentication Page preserves initialization after enrollment failur
     await withWebAuthn(async () => {
         const page = await loadInitializationPage();
         let attempts = 0;
-        page.vault.addPasskey = async options => {
+        page.vault.passkeys.add = async options => {
             page.calls.addPasskey.push(options);
             if (++attempts === 1) throw new Error("Passkey registration was cancelled.");
         };
@@ -232,7 +237,7 @@ test("Vault authentication Page preserves initialization after enrollment failur
 test("Vault authentication Page permits skipping after cancelled automatic enrollment", async () => {
     await withWebAuthn(async () => {
         const page = await loadInitializationPage();
-        page.vault.addPasskey = async options => {
+        page.vault.passkeys.add = async options => {
             page.calls.addPasskey.push(options);
             throw new Error("No eligible authenticator.");
         };
@@ -250,7 +255,7 @@ test("Vault authentication Page does not complete enrollment after an external l
     await withWebAuthn(async () => {
         const pending = deferred();
         const page = await loadInitializationPage();
-        page.vault.addPasskey = async options => {
+        page.vault.passkeys.add = async options => {
             page.calls.addPasskey.push(options);
             await pending.promise;
         };
@@ -272,7 +277,7 @@ test("Vault authentication Page clears sensitive enrollment state on unload", as
     await withWebAuthn(async () => {
         const pending = deferred();
         const page = await loadInitializationPage();
-        page.vault.addPasskey = async options => {
+        page.vault.passkeys.add = async options => {
             page.calls.addPasskey.push(options);
             await pending.promise;
         };
@@ -316,6 +321,7 @@ test("Vault authentication Page preserves password and passkey unlock flows", as
     await withWebAuthn(async () => {
         const passkey = createPage({maxRememberMinutes:15});
         await passkey.controller.load();
+        assert.deepEqual(passkey.calls.postRender, ["authenticate"]);
         passkey.state.credential = "passkey:passkey";
         passkey.state.rememberMinutes = "15";
         await passkey.controller.authenticate();

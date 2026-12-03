@@ -72,7 +72,7 @@ export default {
 
                     if (state.editing) {
                         // Load editable metadata and display the immutable registration ID.
-                        const passkey = (await vault.listPasskeys()).find(item => item.id === id);
+                        const passkey = (await vault.passkeys.list()).find(item => item.id === id);
                         if (!this.canAccessVault()) return;
                         if (!passkey) throw new Error("Passkey not found.");
                         state.id = passkey.id;
@@ -86,7 +86,7 @@ export default {
                             typeof credentials?.create !== "function") {
                             throw new Error("Adding a passkey requires a secure origin and WebAuthn credential support.");
                         }
-                        const passkeys = await vault.listPasskeys();
+                        const passkeys = await vault.passkeys.list();
                         if (!this.canAccessVault()) return;
                         state.warning = passkeys.length > 0;
                     }
@@ -134,10 +134,10 @@ export default {
                 state.busy = true;
                 try {
                     if (state.editing) {
-                        await vault.updatePasskey(passkeyId, {label, description});
+                        await vault.passkeys.update(passkeyId, {label, description});
                     } else {
                         // Keep the disabled password field populated while enrollment is pending.
-                        await vault.addPasskey({id, label, description, password:state.password});
+                        await vault.passkeys.add({id, label, description, password:state.password});
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

@@ -8,6 +8,7 @@ import Workspace from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/p
 import Code from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-code.js";
 import AreasContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/areas.json" with { type: "json" };
 import NavigationContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/navigation.json" with { type: "json" };
+import VaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with { type: "json" };
 import SchemaLoader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/schema-json.js";
 import Page from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/page.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
@@ -218,6 +219,23 @@ test("Diagnostics displays qualified type methods without constructing the Servi
     assert.equal(getEntries.mock.callCount(), 0);
     assert.equal(getCollection.mock.callCount(), 0);
     assert.equal(loader.load.mock.callCount(), 0);
+});
+
+test("Diagnostics displays Vault lifecycle and entity methods in their respective sections", async t => {
+    const {controller, state} = inspect(t, {kind:"service", id:"vault"}, {
+        services:{vault:{contractId:"vault", moduleId:"xshell"}}, contracts:{vault:VaultContract}
+    });
+    await controller.load();
+    assert.equal(state.error, "");
+    assert.deepEqual(section(state.detail, "Methods").map(entry => entry.name),
+        ["ready()", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "restoreSession()", "lock()"]);
+    assert.deepEqual(section(state.detail, "Type methods").map(entry => entry.name), [
+        "secretsApi.set(name, value, options)", "secretsApi.has(name)", "secretsApi.get(name, options)", "secretsApi.getInfo(name)",
+        "secretsApi.list()", "secretsApi.rename(oldName, newName)", "secretsApi.remove(name)",
+        "keysApi.create(name, options)", "keysApi.has(name)", "keysApi.getInfo(name)", "keysApi.list()", "keysApi.update(name, options)",
+        "keysApi.rename(oldName, newName)", "keysApi.remove(name)",
+        "passkeysApi.add(options)", "passkeysApi.list()", "passkeysApi.update(id, options)", "passkeysApi.remove(id)"
+    ]);
 });
 
 test("Registered contract lookup is independent of Service registrations", async t => {

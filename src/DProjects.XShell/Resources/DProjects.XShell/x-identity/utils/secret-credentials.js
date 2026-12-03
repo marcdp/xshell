@@ -21,9 +21,9 @@ export function requireOwnedSecret(type, name, legacyType) {
 export async function createOwnedSecret(vault, type, value) {
     // Open the vault through its standard access flow and avoid taking over an existing entry.
     const name = prefix(type) + crypto.randomUUID();
-    if (await vault.getSecret(name) !== undefined) throw new Error("Identity credential reference already exists.");
+    if (await vault.secrets.get(name) !== undefined) throw new Error("Identity credential reference already exists.");
     try {
-        await vault.setSecret(name, value);
+        await vault.secrets.set(name, value);
     } catch {
         // A vault operation can fail after committing. Clean up the generated name before reporting failure.
         try { await removeOwnedSecret(vault, type, name); }
@@ -36,5 +36,5 @@ export async function createOwnedSecret(vault, type, value) {
 export async function removeOwnedSecret(vault, type, name, legacyType) {
     // Skip absent entries so interrupted cleanup can safely retry without reading secret values.
     const owned = requireOwnedSecret(type, name, legacyType);
-    if (await vault.hasSecret(owned)) await vault.deleteSecret(owned);
+    if (await vault.secrets.has(owned)) await vault.secrets.remove(owned);
 }

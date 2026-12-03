@@ -15,13 +15,15 @@ function createPage({secretName = "", value = "decrypted value", status = "unloc
     const vault = {
         status,
         async ready() { return this.status; },
-        async getSecret(...args) { calls.get.push(args); return value; },
-        async getSecretInfo(name) {
-            calls.getInfo.push(name);
-            return name === metadata.name ? metadata : undefined;
-        },
-        async setSecret(...args) { calls.set.push(args); },
-        async renameSecret(...args) { calls.rename.push(args); }
+        secrets: {
+            async get(...args) { calls.get.push(args); return value; },
+            async getInfo(name) {
+                calls.getInfo.push(name);
+                return name === metadata.name ? metadata : undefined;
+            },
+            async set(...args) { calls.set.push(args); },
+            async rename(...args) { calls.rename.push(args); }
+        }
     };
     let onStatusChanged;
     const controller = SecretPage.controller({
@@ -126,8 +128,8 @@ test("secret editor rejects blank names, empty Text, invalid JSON, and duplicate
 test("secret editor reports partial save failures and retries only the rename", async () => {
     const {state, vault, calls, controller} = createPage({secretName:"token"});
     await controller.load();
-    const rename = vault.renameSecret;
-    vault.renameSecret = async (...args) => {
+    const rename = vault.secrets.rename;
+    vault.secrets.rename = async (...args) => {
         await rename(...args);
         throw new Error("duplicate name");
     };
@@ -138,7 +140,7 @@ test("secret editor reports partial save failures and retries only the rename", 
     assert.match(state.error, /changes were saved under 'token'.*rename failed.*duplicate name/u);
     assert.deepEqual(calls.close, []);
 
-    vault.renameSecret = rename;
+    vault.secrets.rename = rename;
     state.name = "available";
     await controller.save();
     assert.equal(calls.set.length, 1);
@@ -156,7 +158,7 @@ test("secret editor requires an unlocked session and ignores a read finishing af
     const {state, vault, calls, controller, changeStatus} = createPage({secretName:"token"});
     const started = Promise.withResolvers();
     const reading = Promise.withResolvers();
-    vault.getSecret = () => { started.resolve(); return reading.promise; };
+    vault.secrets.get = () => { started.resolve(); return reading.promise; };
     const load = controller.load();
     await started.promise;
     changeStatus("locked");
@@ -176,8 +178,8 @@ test("secret editor suppresses duplicate submissions and skips rename after a lo
     const {state, vault, calls, controller, changeStatus} = createPage({secretName:"token"});
     await controller.load();
     const writing = Promise.withResolvers();
-    const set = vault.setSecret;
-    vault.setSecret = (...args) => { set(...args); return writing.promise; };
+    const set = vault.secrets.set;
+    vault.secrets.set = (...args) => { set(...args); return writing.promise; };
     Object.assign(state, {name:"replacement", editorValue:"replacement value"});
     const save = controller.save();
     await controller.save();
@@ -216,7 +218,7 @@ test("secret editor does not write when cancelled during the duplicate check", a
     const {state, vault, calls, controller} = createPage();
     await controller.load();
     const lookup = Promise.withResolvers();
-    vault.getSecretInfo = () => lookup.promise;
+    vault.secrets.getInfo = () => lookup.promise;
     Object.assign(state, {name:"new-secret", editorValue:"secret value"});
     const save = controller.save();
     await controller.cancel();

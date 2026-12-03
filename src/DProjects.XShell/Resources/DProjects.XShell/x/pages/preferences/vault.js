@@ -207,7 +207,7 @@ export default {
 
                     // Report Key loading errors without discarding the other vault lists.
                     const [items, passkeys, [keys]] = await Promise.all([
-                        vault.listSecrets(), vault.listPasskeys(), Promise.allSettled([vault.listKeys()])
+                        vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([vault.keys.list()])
                     ]);
 
                     if (!current()) return;
@@ -327,7 +327,7 @@ export default {
             async remove({event}) {
                 // Delete by the secret's current name after confirmation.
                 const name = event.currentTarget.dataset.name;
-                if (name) await this.confirmRemoval({title:"Delete secret", message:`Delete secret '${name}'?`}, () => vault.deleteSecret(name));
+                if (name) await this.confirmRemoval({title:"Delete secret", message:`Delete secret '${name}'?`}, () => vault.secrets.remove(name));
             },
 
             async removePasskey({event}) {
@@ -335,7 +335,7 @@ export default {
                 const passkey = state.passkeys.find(item => item.id === event.currentTarget.dataset.id);
                 if (passkey) await this.confirmRemoval({
                     title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
-                }, () => vault.removePasskey(passkey.id));
+                }, () => vault.passkeys.remove(passkey.id));
             },
 
             async removeKey({event}) {
@@ -344,7 +344,7 @@ export default {
                 if (name) await this.confirmRemoval({
                     title:"Delete key",
                     message:`Delete key '${name}'? This permanently removes its locally stored private key and may prevent future signing operations.`
-                }, () => vault.deleteKey(name));
+                }, () => vault.keys.remove(name));
             }
         };
     }

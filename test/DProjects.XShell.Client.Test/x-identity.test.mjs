@@ -35,10 +35,12 @@ function fixture(options = {}) {
         async delete(name) { records.delete(name); }
     };
     const vault = {
-        async getSecret(name) { state.vaultCalls.push("get"); return tokens.get(name); },
-        async hasSecret(name) { state.vaultCalls.push("has"); return tokens.has(name); },
-        async setSecret(name, value) { state.vaultCalls.push("set"); tokens.set(name, structuredClone(value)); },
-        async deleteSecret(name) { state.vaultCalls.push("delete"); tokens.delete(name); }
+        secrets: {
+            async get(name) { state.vaultCalls.push("get"); return tokens.get(name); },
+            async has(name) { state.vaultCalls.push("has"); return tokens.has(name); },
+            async set(name, value) { state.vaultCalls.push("set"); tokens.set(name, structuredClone(value)); },
+            async remove(name) { state.vaultCalls.push("delete"); tokens.delete(name); }
+        }
     };
     const create = (overrides = {}) => new Principal({
         config: {app: {baseUrl: root.href}},
@@ -181,13 +183,13 @@ test("revision-protected removal can retry an interrupted cleanup using the mark
     await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "owned"});
     const [{revision}] = await principal.listDefinitions();
     const {config} = await preferences.get("x-identity:" + realm);
-    const remove = vault.deleteSecret;
-    vault.deleteSecret = async () => { throw new Error("locked"); };
+    const remove = vault.secrets.remove;
+    vault.secrets.remove = async () => { throw new Error("locked"); };
     await assert.rejects(principal.removeIdentity(realm, {revision}), /cleanup could not be completed/);
     const [marked] = await create().listDefinitions();
     assert.equal(marked.status, "removing");
     assert.ok(tokens.has(config.secret));
-    vault.deleteSecret = remove;
+    vault.secrets.remove = remove;
     await assert.rejects(principal.removeIdentity(realm, {revision}), {code: "IDENTITY_REMOVAL_CONFLICT"});
     assert.ok(tokens.has(config.secret));
     assert.equal(await create().removeIdentity(realm, {revision: marked.revision}), true);
@@ -211,8 +213,8 @@ test("credential updates protect owned references and keep the committed definit
     assert.equal(state.events.length, 1);
 
     preferences.set = set;
-    const remove = vault.deleteSecret;
-    vault.deleteSecret = async () => { throw new Error("temporarily locked"); };
+    const remove = vault.secrets.remove;
+    vault.secrets.remove = async () => { throw new Error("temporarily locked"); };
     assert.deepEqual(await principal.updateIdentity(realm, {revision: definition.revision, options: {secret: "api"}}), {cleanupPending: true});
     const pending = await principal.getDefinition(realm);
     assert.deepEqual(pending.options, {secret: "api"});
@@ -222,7 +224,7 @@ test("credential updates protect owned references and keep the committed definit
     assert.equal(tokens.get(prior.secret), "initial");
     await assert.rejects(original.authenticate(new Request(realm)), /registration has changed or been removed/);
     const beforeRecovery = principal.getIdentity(realm);
-    vault.deleteSecret = remove;
+    vault.secrets.remove = remove;
     await principal.ready();
     const cleaned = await principal.getDefinition(realm);
     assert.equal(cleaned.cleanupPending, false);
@@ -429,8 +431,8 @@ test("credential validation and failed registration never publish or delete shar
         await assert.rejects(principal.addIdentity(definition, credentials), /write failed/);
         assert.deepEqual([...tokens], [["api", "first-token"]]);
     }
-    const set = vault.setSecret;
-    vault.setSecret = async (...args) => { await set(...args); throw new Error("storage detail"); };
+    const set = vault.secrets.set;
+    vault.secrets.set = async (...args) => { await set(...args); throw new Error("storage detail"); };
     await assert.rejects(principal.addIdentity(basic, {username: "user", password: ""}), /credential could not be stored/);
     assert.deepEqual([...tokens], [["api", "first-token"]]);
     assert.deepEqual(principal.identities, []);
@@ -510,8 +512,8 @@ test("concurrent credential preparation discards obsolete Requests through both 
         tokens.set("api-b", "second-token");
         const sibling = await principal.addIdentity({...bearer, realm: "https://other.example.test/", secret: "sibling"});
         const started = Promise.withResolvers(), resume = Promise.withResolvers();
-        const get = vault.getSecret;
-        vault.getSecret = async name => {
+        const get = vault.secrets.get;
+        vault.secrets.get = async name => {
             const value = await get(name);
             if (name === "api") {
                 started.resolve();
@@ -624,7 +626,7 @@ test("bearer credentials use the current vault value and preserve applicable Req
         await assert.rejects(identity.authenticate(new Request(realm)), /missing or invalid/);
         await assert.rejects(principal.addIdentity({...bearer, realm: "https://other.test/"}), /missing or invalid/);
     }
-    vault.getSecret = async () => { throw new Error("Vault locked"); };
+    vault.secrets.get = async () => { throw new Error("Vault locked"); };
     await assert.rejects(principal.authenticate(new Request(realm)), /Vault locked/);
     tokens.delete("api");
     const reloaded = create();

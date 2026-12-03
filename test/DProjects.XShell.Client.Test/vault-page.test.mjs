@@ -36,16 +36,22 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
         options:{pageUnlock, pageManager:"page:x:/pages/preferences/vault.js"},
         sessionExpiresAt:null,
         async ready() { return this.status; },
-        async listSecrets() { calls.list++; return [secret]; },
-        async listPasskeys() { calls.listPasskeys++; return [passkey]; },
-        async listKeys() { calls.listKeys++; return keys; },
-        async getSecret() { calls.get++; throw new Error("Management must not load decrypted values."); },
-        async deleteSecret(name) { calls.delete.push(name); await dispatch(onChanged, {kind:"secret", action:"removed"}); },
-        async removePasskey(id) { calls.removePasskey.push(id); await dispatch(onChanged, {kind:"passkey", action:"removed"}); },
-        async deleteKey(name) {
-            calls.deleteKey.push(name);
-            keys = keys.filter(item => item.name !== name);
-            await dispatch(onChanged, {kind:"key", action:"removed"});
+        secrets: {
+            async list() { calls.list++; return [secret]; },
+            async get() { calls.get++; throw new Error("Management must not load decrypted values."); },
+            async remove(name) { calls.delete.push(name); await dispatch(onChanged, {kind:"secret", action:"removed"}); }
+        },
+        passkeys: {
+            async list() { calls.listPasskeys++; return [passkey]; },
+            async remove(id) { calls.removePasskey.push(id); await dispatch(onChanged, {kind:"passkey", action:"removed"}); }
+        },
+        keys: {
+            async list() { calls.listKeys++; return keys; },
+            async remove(name) {
+                calls.deleteKey.push(name);
+                keys = keys.filter(item => item.name !== name);
+                await dispatch(onChanged, {kind:"key", action:"removed"});
+            }
         },
         lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
     };
@@ -228,7 +234,7 @@ test("management ignores a list result from before an external lock or unload", 
         await controller.load();
         const pending = Promise.withResolvers();
         const started = Promise.withResolvers();
-        vault.listSecrets = () => { started.resolve(); return pending.promise; };
+        vault.secrets.list = () => { started.resolve(); return pending.promise; };
         const refresh = controller.refresh();
         await started.promise;
 
@@ -265,7 +271,7 @@ test("management displays Keys only while unlocked and refreshes after Key mutat
         id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString()
     }]);
     assert.equal(calls.listKeys, 1);
-    vault.listKeys = async () => [
+    vault.keys.list = async () => [
         {...key, label:"Updated label"},
         {id:"ecdsa384", name:"ECDSA 384", algorithm:"ECDSA", namedCurve:"P-384"},
         {id:"ecdsa521", name:"ECDSA 521", algorithm:"ECDSA", namedCurve:"P-521"},
@@ -335,7 +341,7 @@ test("management deletes Keys only after confirmation and refreshes the list", a
 test("management isolates Keys load errors and discards stale Keys metadata after lock or unload", async () => {
     const {state, vault, controller, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
-    vault.listKeys = async () => { throw new Error("Keys require the current vault layout."); };
+    vault.keys.list = async () => { throw new Error("Keys require the current vault layout."); };
     await controller.refresh();
     assert.match(state.keysError, /current vault layout/u);
     assert.deepEqual(state.keys, []);
@@ -345,13 +351,13 @@ test("management isolates Keys load errors and discards stale Keys metadata afte
     for (const unload of [false, true]) {
         const started = Promise.withResolvers();
         const pending = Promise.withResolvers();
-        vault.listKeys = () => { started.resolve(); return pending.promise; };
+        vault.keys.list = () => { started.resolve(); return pending.promise; };
         const refresh = controller.refresh();
         await started.promise;
         if (unload) controller.unload();
         else {
             await changeStatus("locked");
-            vault.listKeys = async () => [{...key, name:"new-session"}];
+            vault.keys.list = async () => [{...key, name:"new-session"}];
             await changeStatus("unlocked");
         }
         pending.resolve([key]);

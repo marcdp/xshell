@@ -12,9 +12,11 @@ function createPage({passkeyId = "", status = "unlocked"} = {}) {
     const vault = {
         status,
         async ready() { return this.status; },
-        async listPasskeys() { calls.listPasskeys++; return [registration]; },
-        async addPasskey(options) { calls.addPasskey.push(options); },
-        async updatePasskey(...args) { calls.updatePasskey.push(args); }
+        passkeys: {
+            async list() { calls.listPasskeys++; return [registration]; },
+            async add(options) { calls.addPasskey.push(options); },
+            async update(...args) { calls.updatePasskey.push(args); }
+        }
     };
     let onStatusChanged;
     const controller = PasskeyPage.controller({
@@ -64,8 +66,8 @@ test("passkey editor keeps the master password populated during enrollment and c
     state.password = "master password";
 
     const pending = Promise.withResolvers();
-    const addPasskey = vault.addPasskey;
-    vault.addPasskey = options => { addPasskey(options); return pending.promise; };
+    const addPasskey = vault.passkeys.add;
+    vault.passkeys.add = options => { addPasskey(options); return pending.promise; };
     const save = controller.save();
     assert.equal(state.busy, true);
     assert.equal(state.password, "master password");
@@ -118,7 +120,7 @@ test("passkey editor reports enrollment failure and keeps nonsensitive input ava
     await controller.load();
     Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"mistyped password"});
     const pending = Promise.withResolvers();
-    vault.addPasskey = () => pending.promise;
+    vault.passkeys.add = () => pending.promise;
     const save = controller.save();
     assert.equal(state.password, "mistyped password");
     pending.reject(new Error("The master password is incorrect."));
@@ -145,7 +147,7 @@ test("passkey editor clears the form on lock and ignores a late enrollment resul
     const {state, vault, calls, controller, changeStatus} = createPage();
     await controller.load();
     const enrollment = Promise.withResolvers();
-    vault.addPasskey = () => enrollment.promise;
+    vault.passkeys.add = () => enrollment.promise;
     Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"master password"});
     const save = controller.save();
 
@@ -169,7 +171,7 @@ test("passkey editor ignores a metadata update finishing after an external lock"
     const {state, vault, calls, controller, changeStatus} = createPage({passkeyId:registration.id});
     await controller.load();
     const update = Promise.withResolvers();
-    vault.updatePasskey = () => update.promise;
+    vault.passkeys.update = () => update.promise;
     state.description = "Updated description";
     const save = controller.save();
     changeStatus("locked");
@@ -188,7 +190,7 @@ test("passkey editor clears the password on cancel or unload and ignores late co
         const {state, vault, calls, controller} = createPage();
         await controller.load();
         const enrollment = Promise.withResolvers();
-        vault.addPasskey = () => enrollment.promise;
+        vault.passkeys.add = () => enrollment.promise;
         Object.assign(state, {id:"tablet", label:"Tablet", password:"master password"});
         const save = controller.save();
         if (cancel) await controller.cancel();

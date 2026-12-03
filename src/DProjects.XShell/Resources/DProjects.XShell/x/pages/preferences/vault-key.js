@@ -89,7 +89,7 @@ export default {
 
                     // Load the public and editable metadata for an existing Key.
                     if (state.editing) {
-                        const info = await vault.getKeyInfo(name);
+                        const info = await vault.keys.getInfo(name);
                         if (!this.canAccessVault()) return;
                         if (!info) throw new Error("Key not found.");
                         original = {name:info.name, label:info.label, description:info.description};
@@ -160,19 +160,19 @@ export default {
                 try {
                     if (!originalName) {
                         const parameters = this.creationParameters();
-                        await vault.createKey(name, {label, description, ...parameters});
+                        await vault.keys.create(name, {label, description, ...parameters});
                     } else {
                         // Save changed fields first and keep their new baseline if the rename fails.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (Object.keys(metadata).length) {
-                            await vault.updateKey(originalName, metadata);
+                            await vault.keys.update(originalName, metadata);
                             if (!this.canAccessVault()) return;
                             original = {name:originalName, label, description};
                             metadataSaved = true;
                         }
-                        if (name !== originalName) await vault.renameKey(originalName, name);
+                        if (name !== originalName) await vault.keys.rename(originalName, name);
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

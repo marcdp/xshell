@@ -73,7 +73,7 @@ export default {
 
                     // Load the selected value without opening an authentication dialog.
                     if (state.editing) {
-                        const [value, info] = await Promise.all([vault.getSecret(name, {interactive:false}), vault.getSecretInfo(name)]);
+                        const [value, info] = await Promise.all([vault.secrets.get(name, {interactive:false}), vault.secrets.getInfo(name)]);
                         if (!this.canAccessVault()) return;
                         if (value === undefined || !info) throw new Error("Secret not found.");
 
@@ -140,22 +140,22 @@ export default {
                 try {
                     if (!originalName) {
                         // Check for a duplicate before calling the upsert API.
-                        const duplicate = await vault.getSecretInfo(name);
+                        const duplicate = await vault.secrets.getInfo(name);
                         if (!this.canAccessVault()) return;
                         if (duplicate) throw new Error("A secret with this name already exists.");
-                        await vault.setSecret(name, value, {label, description});
+                        await vault.secrets.set(name, value, {label, description});
                     } else {
                         // Write edited fields first, then rename the original entry if requested.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (valueType !== original.valueType || editorValue !== original.editorValue || Object.keys(metadata).length) {
-                            await vault.setSecret(originalName, value, metadata);
+                            await vault.secrets.set(originalName, value, metadata);
                             if (!this.canAccessVault()) return;
                             changesSaved = true;
                             original = {name:originalName, label, description, valueType, editorValue};
                         }
-                        if (name !== originalName) await vault.renameSecret(originalName, name);
+                        if (name !== originalName) await vault.secrets.rename(originalName, name);
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

@@ -21,7 +21,7 @@ export default {
     template: `
         <p>The <code>vault</code> service provides encrypted browser-local
         storage. When the vault is locked or uninitialized, calling
-        <code>vault.getSecret()</code> automatically opens the authentication Page.</p>
+        <code>vault.secrets.get()</code> automatically opens the authentication Page.</p>
 
         <h2>Vault status</h2>
         <x-datafields columns="2">
@@ -68,17 +68,17 @@ export default {
         unlocking if necessary. The other operations then use the unlocked vault.</p>
 
         <x-code language="javascript" x-pre>// Automatically authenticate when needed
-const value = await vault.getSecret("x-demo:vault-example");
+const value = await vault.secrets.get("x-demo:vault-example");
 
 // These methods require an unlocked vault
-await vault.setSecret("x-demo:vault-example", {
+await vault.secrets.set("x-demo:vault-example", {
     message: "Hello from XShell"
 }, {
     label: "XShell demo secret"
 });
 
-const entries = await vault.listSecrets();
-await vault.deleteSecret("x-demo:vault-example");</x-code>
+const entries = await vault.secrets.list();
+await vault.secrets.remove("x-demo:vault-example");</x-code>
 
         <h2>Lifecycle events</h2>
         <p>The <code>vault:status-changed</code> Bus event reports vault
@@ -133,13 +133,13 @@ await vault.deleteSecret("x-demo:vault-example");</x-code>
 
             try {
                 // Automatically opens initialization/unlock dialog.
-                const existing = await vault.getSecret(SAMPLE_ID);
+                const existing = await vault.secrets.get(SAMPLE_ID);
                 if (!alive) return;
 
                 await action(existing);
                 if (!alive) return;
 
-                const entries = await vault.listSecrets();
+                const entries = await vault.secrets.list();
                 if (!alive) return;
 
                 state.exists = entries.some(item => item.name === SAMPLE_ID)
@@ -207,7 +207,7 @@ await vault.deleteSecret("x-demo:vault-example");</x-code>
                 await run(async existing => {
                     checkSample(existing);
 
-                    await vault.setSecret(SAMPLE_ID, SAMPLE_VALUE, {
+                    await vault.secrets.set(SAMPLE_ID, SAMPLE_VALUE, {
                         label: "XShell demo secret",
                         description: "XShell Cookbook example"
                     });
@@ -237,7 +237,7 @@ await vault.deleteSecret("x-demo:vault-example");</x-code>
                     checkSample(existing);
 
                     if (existing !== undefined) {
-                        await vault.deleteSecret(SAMPLE_ID);
+                        await vault.secrets.remove(SAMPLE_ID);
                     }
 
                     if (alive) state.value = "Not read";

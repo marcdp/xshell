@@ -24,7 +24,7 @@ credential creation and retrieval. The checkbox is selected by default. After th
 unlocked** policy is established, the Page automatically attempts enrollment with ID `this-device`, label **This device**, and description
 **Use this device to unlock vault**.
 The Page retains the initialization password in private controller closure state only for this optional step because
-`addPasskey()` reauthenticates against the master password; it does not expose the password through reactive Page state or the dialog result.
+`vault.passkeys.add()` reauthenticates against the master password; it does not expose the password through reactive Page state or the dialog result.
 
 The checkbox can be cleared to finish without enrollment. If automatic registration is cancelled or fails, the initialized vault remains intact
 and the Page exposes **Create passkey** for a user-initiated retry and **Not now** to finish without one. A separate click can be necessary in browser
@@ -32,6 +32,11 @@ environments that require fresh user activation for `navigator.credentials.creat
 not a guarantee. The master password remains the permanent recovery method whether or not a passkey is enrolled.
 
 ## Lifecycle and API
+
+The Service exposes `vault.secrets`, `vault.keys`, and `vault.passkeys` through getter-only properties. Each API object is stable and frozen.
+All three share the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
+
+### Vault lifecycle
 
 Construction remains synchronous while IndexedDB discovery and an eligible remembered-session restoration attempt are asynchronous. Consumers can
 use `await vault.ready()` to wait for both and read the resulting `uninitialized`, `locked`, or `unlocked` status. Restoration does not derive a
@@ -45,69 +50,60 @@ await vault.unlock({ password, rememberMinutes: 60 });
 await vault.unlockWithPasskey(); // browser selection
 await vault.unlockWithPasskey({ id: "work-laptop", rememberMinutes: 60 });
 await vault.restoreSession();
+const status = vault.status;
 const expiration = vault.sessionExpiresAt; // ISO 8601 UTC string or null
 const { rememberMinutes, maxRememberMinutes, pageUnlock, pageManager } = vault.options;
-
-await vault.setSecret("api-token", "secret", { label: "Production token", description: "Production API token" });
-const exists = await vault.hasSecret("api-token");
-const token = await vault.getSecret("api-token");
-const tokenWithoutPrompt = await vault.getSecret("api-token", { interactive: false });
-const info = await vault.getSecretInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
-const entries = await vault.listSecrets(); // the same metadata for every secret
-await vault.renameSecret("api-token", "api-token-production");
-await vault.deleteSecret("api-token-production");
-
-const registration = await vault.addPasskey({ id: "work-laptop", label: "Laptop", password, description: "Work computer" });
-const registrations = await vault.listPasskeys();
-await vault.updatePasskey(registration.id, { label: "Workstation", description: "Primary workstation" });
-await vault.removePasskey(registration.id);
 vault.lock();
 ```
-
-Reading Secret values or metadata, changing Secrets, and enrolling, editing, or removing Passkeys require an unlocked vault. `getSecret()` can
-authenticate transparently. After the remembered-session restoration attempt, it opens the configured Page when the vault is
-locked or uninitialized, waits for initialization or unlocking, verifies the actual Service status, and continues the original lookup. A missing
-secret still returns `undefined`, including after creating an empty vault. Cancellation rejects with an `AbortError`; it is never represented by
-`undefined`. Pass `{ interactive: false }` in automated Tasks, background work, or any call path where UI must not appear. Other methods retain their
-existing non-interactive unlock requirement.
-
-`hasSecret(name)` is a metadata-free existence check over the exact Secret name. It returns only a boolean, does not decrypt the record, does not require
-an unlocked vault, and never triggers authentication.
-
-Concurrent interactive `getSecret()` calls share one authentication dialog and resume independently, so each caller receives the value for its own name.
-Cancellation rejects every caller waiting on that dialog. The pending attempt is cleared after success, cancellation, or load failure, and a later
-request may open a new dialog. A non-interactive caller neither opens nor joins an interactive attempt. Expiration and epoch checks run again before
-and during decryption, so authentication success cannot make a later lock or expiration return plaintext.
-
-Each secret has three distinct identity fields. `id` is an immutable UUID generated with `crypto.randomUUID()` and used as the IndexedDB primary
-key and encryption identity. `name` is the required, unique, case-sensitive identifier used by `setSecret()`, `getSecret()`, `getSecretInfo()`, `renameSecret()`, and
-`deleteSecret()`. `label` is an optional, non-unique display value. An unset label is reported as an empty string. A custom label survives a rename.
-Labels are for display. Lookup uses the exact name. Renaming removes the old name without creating an alias, so application references to it must be updated.
-
-`getSecretInfo()` and `listSecrets()` return `id`, `name`, decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
-and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
-Every successful `setSecret()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
-unchanged. A successful `renameSecret()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
-name owned by another secret fails atomically without changing either record.
-
-Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `setSecret()` changes that encrypted field; omitting a field
-preserves it. An empty string clears the corresponding field.
-
-Revisions are current metadata, not stored historical versions. The Vault Service provides no revision history, rollback, or optimistic-
-concurrency guarantee. Callers cannot supply ids, timestamps, or revisions through `setSecret()` options.
-
-Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
-optional single hyphens between groups. `listPasskeys()` is safe while locked and returns only `id`, `label`, `description`, and `createdAt`.
-Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
-
-`addPasskey()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
-the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `updatePasskey()` accepts a label,
-a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
 
 `lock()` immediately invalidates the session epoch, clears the active DEK reference, revokes the current tab's remembered material, and aborts
 active IndexedDB writes. Operations verify the epoch after asynchronous cryptographic, WebAuthn, and storage work so a late completion cannot
 restore an unlocked session. `vault:status-changed` reports lifecycle changes and the current `sessionExpiresAt` on the Bus.
 Successful entity mutations emit `vault:changed` with `kind` (`secret`, `key`, or `passkey`) and `action` (`saved` or `removed`).
+
+### Secrets
+
+```js
+await vault.secrets.set("api-token", "secret", { label: "Production token", description: "Production API token" });
+const exists = await vault.secrets.has("api-token");
+const token = await vault.secrets.get("api-token");
+const tokenWithoutPrompt = await vault.secrets.get("api-token", { interactive: false });
+const info = await vault.secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
+const entries = await vault.secrets.list(); // the same metadata for every secret
+await vault.secrets.rename("api-token", "api-token-production");
+await vault.secrets.remove("api-token-production");
+```
+
+Reading Secret values or metadata and changing Secrets require an unlocked vault. `vault.secrets.get()` can authenticate transparently.
+After the remembered-session restoration attempt, it opens the configured Page when the vault is locked or uninitialized, waits for initialization
+or unlocking, verifies the actual Service status, and continues the original lookup. A missing secret
+still returns `undefined`, including after creating an empty vault. Cancellation rejects with an `AbortError`; it is never represented by
+`undefined`. Pass `{ interactive: false }` in automated Tasks, background work, or any call path where UI must not appear. Other methods retain their
+existing non-interactive unlock requirement.
+
+`vault.secrets.has(name)` is a metadata-free existence check over the exact Secret name. It returns a boolean while locked and skips decryption and authentication.
+
+Concurrent interactive `vault.secrets.get()` calls share one authentication dialog and resume independently, so each caller receives the value for its own name.
+Cancellation rejects every caller waiting on that dialog. The pending attempt is cleared after success, cancellation, or load failure, and a later
+request may open a new dialog. A non-interactive caller neither opens nor joins an interactive attempt. Expiration and epoch checks run again before
+and during decryption, so authentication success cannot make a later lock or expiration return plaintext.
+
+Each secret has three distinct identity fields. `id` is an immutable UUID generated with `crypto.randomUUID()` and used as the IndexedDB primary
+key and encryption identity. `name` is the required, unique, case-sensitive identifier used by the Secrets API. `label` is an optional, non-unique display value.
+An unset label is reported as an empty string. A custom label survives a rename.
+Labels are for display. Lookup uses the exact name. Renaming removes the old name without creating an alias, so application references to it must be updated.
+
+`vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `name`, decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
+and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
+Every successful `vault.secrets.set()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
+unchanged. A successful `vault.secrets.rename()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
+name owned by another secret fails atomically without changing either record.
+
+Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `vault.secrets.set()` changes that encrypted field; omitting a field
+preserves it. An empty string clears the corresponding field.
+
+Revisions are current metadata, not stored historical versions. The Vault Service provides no revision history, rollback, or optimistic-
+concurrency guarantee. Callers cannot supply ids, timestamps, or revisions through `vault.secrets.set()` options.
 
 ### Keys
 
@@ -129,28 +125,28 @@ Algorithm availability depends on the browser's Web Crypto implementation. An un
 and leaves the vault unchanged.
 
 ```js
-await vault.createKey("default-key");
-await vault.createKey("document-signing", { algorithm: "ECDSA", namedCurve: "P-384", label: "Document signing" });
-await vault.createKey("ed25519-signing", { algorithm: "Ed25519" });
-await vault.createKey("pss-signing", { algorithm: "RSA-PSS" }); // 3072 bits and SHA-256
-await vault.createKey("rsa-signing", { algorithm: "RSASSA-PKCS1-v1_5", modulusLength: 4096, hash: "SHA-512" });
-const exists = await vault.hasKey("document-signing");
-const info = await vault.getKeyInfo("document-signing");
-const keys = await vault.listKeys();
-await vault.updateKey("document-signing", { label: "Production signing" });
-await vault.renameKey("document-signing", "production-signing");
-await vault.deleteKey("production-signing");
+await vault.keys.create("default-key");
+await vault.keys.create("document-signing", { algorithm: "ECDSA", namedCurve: "P-384", label: "Document signing" });
+await vault.keys.create("ed25519-signing", { algorithm: "Ed25519" });
+await vault.keys.create("pss-signing", { algorithm: "RSA-PSS" }); // 3072 bits and SHA-256
+await vault.keys.create("rsa-signing", { algorithm: "RSASSA-PKCS1-v1_5", modulusLength: 4096, hash: "SHA-512" });
+const exists = await vault.keys.has("document-signing");
+const info = await vault.keys.getInfo("document-signing");
+const keys = await vault.keys.list();
+await vault.keys.update("document-signing", { label: "Production signing" });
+await vault.keys.rename("document-signing", "production-signing");
+await vault.keys.remove("production-signing");
 ```
 
 | Method | Behavior |
 | --- | --- |
-| `createKey(name, options?)` | Generates a new pair and returns its metadata with effective parameters. A duplicate name rejects without changing the existing Key. |
-| `hasKey(name)` | Checks the exact name in the index without reading metadata. It works while the vault is locked. |
-| `getKeyInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
-| `listKeys()` | Lists Key metadata in the same name order as `listSecrets()`. |
-| `updateKey(name, options)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
-| `renameKey(oldName, newName)` | Changes the name without leaving an alias. Renaming to the current name leaves the record unchanged. A collision fails atomically. |
-| `deleteKey(name)` | Removes the Key and its encrypted private material if present. |
+| `vault.keys.create(name, options?)` | Generates a new pair and returns its metadata with effective parameters. A duplicate name rejects without changing the existing Key. |
+| `vault.keys.has(name)` | Checks the exact name in the index without reading metadata. It works while the vault is locked. |
+| `vault.keys.getInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
+| `vault.keys.list()` | Lists Key metadata in the same name order as `vault.secrets.list()`. |
+| `vault.keys.update(name, options)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
+| `vault.keys.rename(oldName, newName)` | Changes the name without leaving an alias. Renaming to the current name leaves the record unchanged. A collision fails atomically. |
+| `vault.keys.remove(name)` | Removes the Key and its encrypted private material if present. |
 
 Names must contain a non-whitespace character. They are case-sensitive and unique within Keys. A Key and a Secret can share the same name. The
 returned metadata includes the immutable UUID `id`, `name`, optional display `label` and `description` as strings, `algorithm`,
@@ -161,16 +157,35 @@ ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and 
 Irrelevant parameters are omitted from storage and returned metadata. Edits preserve the UUID, algorithm and its effective parameters, key pair,
 public key, fingerprint, and creation time.
 
-Key management uses the existing password, passkey, and remembered sessions. Every management operation except `hasKey()` requires an unlocked vault.
+Key management uses the existing password, passkey, and remembered sessions. Every management operation except `vault.keys.has()` requires an unlocked vault.
 None opens the authentication Page. Lock or expiration invalidates in-flight access to Key metadata and aborts active writes. Committed Key mutations
 emit `vault:changed` with `kind: "key"` and action `"saved"` or `"removed"`.
+
+### Passkeys
+
+```js
+const registration = await vault.passkeys.add({ id: "work-laptop", label: "Laptop", password, description: "Work computer" });
+const registrations = await vault.passkeys.list();
+await vault.passkeys.update(registration.id, { label: "Workstation", description: "Primary workstation" });
+await vault.passkeys.remove(registration.id);
+```
+
+Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
+optional single hyphens between groups. `vault.passkeys.list()` is safe while locked and returns only `id`, `label`, `description`, and `createdAt`.
+Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
+
+`vault.passkeys.add()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
+the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `vault.passkeys.update()` accepts a label,
+a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
+
+Updating or removing a passkey also requires an unlocked vault.
 
 ## Vault Pages
 
 | Page | Responsibilities and context |
 | --- | --- |
 | `x/pages/preferences/vault.js` | The Vault entry in Preferences shows vault status, session expiration, and Secret, passkey, and Key metadata. It opens authentication and confirmation dialogs, opens management editors as stacked Pages, and provides the explicit Lock action. |
-| `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `getSecret(name, { interactive: false })`. |
+| `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `vault.secrets.get(name, { interactive: false })`. |
 | `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
 | `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
@@ -210,7 +225,7 @@ prompt. The `x` module supplies the authentication and management Pages when it 
 ```
 
 Set `pageUnlock: null` to disable automatic dialogs. `pageUnlock` identifies the initialization and authentication Page opened by interactive
-`getSecret()` through the Dialog Service with an empty context. `pageManager` identifies the Page used for explicit management navigation; ordinary
+`vault.secrets.get()` through the Dialog Service with an empty context. `pageManager` identifies the Page used for explicit management navigation; ordinary
 Vault calls never open it. Either Page option may be null or a nonempty Page reference, including a path normalized from a module manifest.
 The Service does not hardcode an `x` resource. A configured Page is an interaction policy, not an authorization boundary for same-origin Services.
 

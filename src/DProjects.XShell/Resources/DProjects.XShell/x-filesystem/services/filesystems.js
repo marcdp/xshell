@@ -171,7 +171,7 @@ export default class Filesystems {
         const credentialsDefinition = this.#getProviderCredentialsDefinition(resolved.definition.provider, resolved.Implementation);
         let credentials = null;
         if (credentialsDefinition !== undefined) {
-            const storedCredentials = await this.#vault.getSecret(CREDENTIAL_PREFIX + name);
+            const storedCredentials = await this.#vault.secrets.get(CREDENTIAL_PREFIX + name);
             credentials = this.#validateCredentials(resolved.definition.provider, credentialsDefinition, storedCredentials);
         }
         return {...structuredClone(resolved.definition), credentials};
@@ -187,13 +187,13 @@ export default class Filesystems {
         if (validatedCredentials !== undefined) {
             const credentialName = CREDENTIAL_PREFIX + resolved.definition.name;
             if (validatedCredentials === null) {
-                if (await this.#vault.hasSecret(credentialName)) {
-                    await this.#vault.getSecret(credentialName);
-                    await this.#vault.deleteSecret(credentialName);
+                if (await this.#vault.secrets.has(credentialName)) {
+                    await this.#vault.secrets.get(credentialName);
+                    await this.#vault.secrets.remove(credentialName);
                 }
             } else {
-                await this.#vault.getSecret(credentialName);
-                await this.#vault.setSecret(credentialName, validatedCredentials, {
+                await this.#vault.secrets.get(credentialName);
+                await this.#vault.secrets.set(credentialName, validatedCredentials, {
                     label: `${resolved.definition.label || resolved.definition.name} credentials`,
                     description: `Credentials for filesystem '${resolved.definition.name}'.`
                 });
@@ -211,9 +211,9 @@ export default class Filesystems {
         const stored = await this.#preferences.get(DEFINITION_PREFIX + name, null);
         if (stored !== null) {
             const credentialName = CREDENTIAL_PREFIX + name;
-            if (await this.#vault.hasSecret(credentialName)) {
-                await this.#vault.getSecret(credentialName);
-                await this.#vault.deleteSecret(credentialName);
+            if (await this.#vault.secrets.has(credentialName)) {
+                await this.#vault.secrets.get(credentialName);
+                await this.#vault.secrets.remove(credentialName);
             }
         }
 
@@ -232,7 +232,7 @@ export default class Filesystems {
             if (stored === null) throw new Error(`Filesystem definition not found: ${name}`);
             const resolved = await this.#resolveDefinition(stored);
             const credentialsDefinition = this.#getProviderCredentialsDefinition(resolved.canonicalUrl, resolved.Implementation);
-            const storedCredentials = credentialsDefinition === undefined ? undefined : await this.#vault.getSecret(CREDENTIAL_PREFIX + name);
+            const storedCredentials = credentialsDefinition === undefined ? undefined : await this.#vault.secrets.get(CREDENTIAL_PREFIX + name);
             const credentials = this.#validateCredentials(resolved.canonicalUrl, credentialsDefinition, storedCredentials);
             return await this.#createProvider(resolved.definition.provider, resolved.canonicalUrl, resolved.options, resolved.Implementation, credentialsDefinition, credentials);
         })();

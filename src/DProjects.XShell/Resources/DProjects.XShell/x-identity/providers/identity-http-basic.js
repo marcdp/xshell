@@ -65,7 +65,7 @@ export default class HttpBasicProvider {
     async restore(metadata, config) {
         // A locked vault can confirm the credential name without decrypting its contents.
         const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
-        if (!await this.#services.resolve("vault").hasSecret(secret)) throw new Error("HTTP Basic credential is missing.");
+        if (!await this.#services.resolve("vault").secrets.has(secret)) throw new Error("HTTP Basic credential is missing.");
         return this.#identity(metadata, secret);
     }
 
@@ -76,7 +76,7 @@ export default class HttpBasicProvider {
 
     async describe(config) {
         const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
-        return {options: {}, credentialSource: "owned", available: await this.#services.resolve("vault").hasSecret(secret)};
+        return {options: {}, credentialSource: "owned", available: await this.#services.resolve("vault").secrets.has(secret)};
     }
 
     async prepareUpdate(metadata, config, options, credentials) {
@@ -96,7 +96,7 @@ export default class HttpBasicProvider {
             ...metadata,
             async authenticate(request) {
                 const prepared = prepareRequest(request, metadata.realm, allowInsecureLocalhost, {conflictingHeaders});
-                const credentials = validateCredentials(await services.resolve("vault").getSecret(secret));
+                const credentials = validateCredentials(await services.resolve("vault").secrets.get(secret));
                 prepared.signal.throwIfAborted();
                 prepared.headers.set("Authorization", `Basic ${encodeCredentials(credentials)}`);
                 return prepared;

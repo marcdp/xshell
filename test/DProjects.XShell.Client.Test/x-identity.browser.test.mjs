@@ -112,7 +112,7 @@ async function verifyIdentityStorage() {
         if (!sessionStorage.getItem("identity-credentials")) {
             // Provision both owned credentials and one independently named reference using the real encrypted vault.
             await vault.initialize({password});
-            await vault.setSecret("shared", "shared-token");
+            await vault.secrets.set("shared", "shared-token");
             await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", options: {secret: "shared"}});
             const oldBasicIdentity = await principal.addIdentity(basic, {username: "old-basic-user", password: ""});
             const oldBearerIdentity = await principal.addIdentity(ownedBearer, {token: "old-bearer-token"});
@@ -125,7 +125,7 @@ async function verifyIdentityStorage() {
             await other.updateIdentity(ownedBearerRealm, {revision: bearerDefinition.revision}, {token: "owned-browser-token"});
             await rejects(() => oldBasicIdentity.authenticate(new Request(basicRealm)), /registration has changed or been removed/);
             await rejects(() => oldBearerIdentity.authenticate(new Request(ownedBearerRealm)), /registration has changed or been removed/);
-            check(!await vault.hasSecret(oldBasic) && !await vault.hasSecret(oldBearer), "Replaced credentials were not retired");
+            check(!await vault.secrets.has(oldBasic) && !await vault.secrets.has(oldBearer), "Replaced credentials were not retired");
             const definitions = JSON.stringify(await preferences.list("x-identity:"));
             check(!/Zoe|pass:|owned-browser-token|shared-token/.test(definitions), "Preferences contained credential material");
             sessionStorage.setItem("identity-credentials", "created");
@@ -157,25 +157,25 @@ async function verifyIdentityStorage() {
             "Provider-owned token did not survive reload");
 
         // A failed definition write rolls back its new vault entry, and interrupted cleanup retains the owned reference for retry.
-        const before = (await vault.listSecrets()).length;
+        const before = (await vault.secrets.list()).length;
         const set = preferences.set;
         preferences.set = async () => { throw new Error("definition write failure"); };
         await rejects(() => principal.addIdentity({...basic, realm: "https://failed.example.test/"}, {username: "user", password: ""}),
             /definition write failure/);
         preferences.set = set;
-        check((await vault.listSecrets()).length === before, "Failed registration retained a new vault entry");
+        check((await vault.secrets.list()).length === before, "Failed registration retained a new vault entry");
         const {config: basicConfig} = await preferences.get("x-identity:" + basicRealm);
         const {config: ownedConfig} = await preferences.get("x-identity:" + ownedBearerRealm);
         vault.lock();
         await rejects(() => principal.removeIdentity(basicRealm), /cleanup could not be completed/);
-        check((await preferences.get("x-identity:" + basicRealm)).removing && await vault.hasSecret(basicConfig.secret), "Interrupted removal lost its reference");
+        check((await preferences.get("x-identity:" + basicRealm)).removing && await vault.secrets.has(basicConfig.secret), "Interrupted removal lost its reference");
         await rejects(() => principal.authenticate(new Request(basicRealm)), /unavailable/);
         await vault.unlock({password});
         await principal.ready();
-        check(!await vault.hasSecret(basicConfig.secret) && principal.getIdentity(basicRealm) === null, "Pending Basic cleanup did not recover");
+        check(!await vault.secrets.has(basicConfig.secret) && principal.getIdentity(basicRealm) === null, "Pending Basic cleanup did not recover");
         await principal.removeIdentity(ownedBearerRealm);
         await principal.removeIdentity(bearerRealm);
-        check(!await vault.hasSecret(ownedConfig.secret) && await vault.getSecret("shared") === "shared-token", "Cleanup crossed credential ownership boundaries");
+        check(!await vault.secrets.has(ownedConfig.secret) && await vault.secrets.get("shared") === "shared-token", "Cleanup crossed credential ownership boundaries");
         return;
     }
 
@@ -183,7 +183,7 @@ async function verifyIdentityStorage() {
         const beforeReload = sessionStorage.getItem("identity-fingerprint");
         if (!beforeReload) {
             await vault.initialize({password: "browser integration password"});
-            await vault.setSecret("api", "stored-token");
+            await vault.secrets.set("api", "stored-token");
             await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", secret: "api"});
             const identity = await principal.addIdentity(publicOptions);
             const other = await principal.addIdentity({...publicOptions, realm: secondRealm});
@@ -259,10 +259,10 @@ async function verifyIdentityStorage() {
         await rejects(() => principal.authenticate(new Request(bearerRealm)), /locked|unlock/i);
         await vault.unlock({password: "browser integration password"});
         check((await principal.authenticate(new Request(bearerRealm))).headers.get("authorization") === "Bearer stored-token", "Token did not restore");
-        await vault.setSecret("api", "new-token");
+        await vault.secrets.set("api", "new-token");
         check((await principal.authenticate(new Request(bearerRealm))).headers.get("authorization") === "Bearer new-token", "Token rotation did not apply");
         await principal.removeIdentity(bearerRealm);
-        check(await vault.getSecret("api") === "new-token", "Shared token was deleted");
+        check(await vault.secrets.get("api") === "new-token", "Shared token was deleted");
         const second = principal.getIdentity(secondRealm);
         const {revision} = await principal.getDefinition(secondRealm);
         const other = create(false, new Preferences({config, logger}));

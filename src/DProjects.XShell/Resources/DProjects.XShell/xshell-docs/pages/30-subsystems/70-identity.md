@@ -184,9 +184,9 @@ revocation is a separate server operation.
 ## Persistence
 
 Definitions and credential references live in the `x-identity:` Preferences namespace. Owned HTTP Basic and HTTP Bearer credentials live in the
-encrypted vault under `x-identity:credentials:httpBasic:` and `x-identity:credentials:httpBearer:`. Their providers can check whether
-an entry exists during restoration while the vault is locked. Creation and authentication use
-the vault's existing unlock flow. Removing an owned Vault secret requires an unlocked vault when the entry exists. The public-key provider
+encrypted vault under `x-identity:credentials:httpBasic:` and `x-identity:credentials:httpBearer:`. Their providers use `vault.secrets.has()` to check whether
+an entry exists during restoration while the vault is locked. Credential reads use `vault.secrets.get()` and its unlock flow. Creation and removal
+use `vault.secrets.set()` and `vault.secrets.remove()` after establishing access. The public-key provider
 keeps native CryptoKeys in the `keypairs` store of the application-scoped `x-identity` IndexedDB database. The private key is non-extractable
 and usable only for signing. Web Locks serialize registry operations across tabs. The module requires a secure context and browser storage.
 

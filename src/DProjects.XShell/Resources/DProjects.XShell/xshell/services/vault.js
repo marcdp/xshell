@@ -437,6 +437,32 @@ export default class Vault {
     #writeTransactions = new Set();
     #unlockPromise = null;
 
+    // Bind stable entity APIs to this vault's session-checked operations.
+    #secrets = Object.freeze({
+        set: (name, value, options) => this.#setSecret(name, value, options),
+        has: name => this.#hasSecret(name),
+        get: (name, options) => this.#getSecret(name, options),
+        getInfo: name => this.#getSecretInfo(name),
+        list: () => this.#listSecrets(),
+        rename: (oldName, newName) => this.#renameSecret(oldName, newName),
+        remove: name => this.#removeSecret(name)
+    });
+    #keys = Object.freeze({
+        create: (name, options) => this.#createKey(name, options),
+        has: name => this.#hasKey(name),
+        getInfo: name => this.#getKeyInfo(name),
+        list: () => this.#listKeys(),
+        update: (name, options) => this.#updateKey(name, options),
+        rename: (oldName, newName) => this.#renameKey(oldName, newName),
+        remove: name => this.#deleteKey(name)
+    });
+    #passkeys = Object.freeze({
+        add: options => this.#addPasskey(options),
+        list: () => this.#listPasskeys(),
+        update: (id, options) => this.#updatePasskey(id, options),
+        remove: id => this.#removePasskey(id)
+    });
+
     // ctor
     constructor({ bus, dialog, config, logger } = {}, options) {
         // Initialize services, options, and asynchronous vault recovery.
@@ -462,6 +488,9 @@ export default class Vault {
     get status() { return this.#status; }
     get options() { return this.#options; }
     get sessionExpiresAt() { return this.#sessionExpiresAt; }
+    get secrets() { return this.#secrets; }
+    get keys() { return this.#keys; }
+    get passkeys() { return this.#passkeys; }
 
     // methods
     async ready() {
@@ -636,7 +665,8 @@ export default class Vault {
         if (this.#metadata && this.#status !== "locked") this.#setStatus("locked");
     }
 
-    async setSecret(name, value, options) {
+    // methods private
+    async #setSecret(name, value, options) {
         // Encrypt and atomically create or update one named secret.
         checkName(name);
         const metadata = namedMetadata(options);
@@ -699,14 +729,14 @@ export default class Vault {
         this.#notifyChanged("secret", "saved");
     }
 
-    async hasSecret(name) {
+    async #hasSecret(name) {
         // Check the plaintext name index without decrypting or unlocking the vault.
         checkName(name);
         await this.#ready;
         return await this.#findSecret(name) !== undefined;
     }
 
-    async getSecret(name, options) {
+    async #getSecret(name, options) {
         // Retrieve and decrypt one named secret.
         checkName(name);
         await this.#ensureUnlocked(interactiveAccess(options));
@@ -728,7 +758,7 @@ export default class Vault {
         }
     }
 
-    async getSecretInfo(name) {
+    async #getSecretInfo(name) {
         // Retrieve decrypted metadata for one named secret.
         checkName(name);
         const { key, epoch } = await this.#session();
@@ -737,7 +767,7 @@ export default class Vault {
         return record ? this.#secretInfo(record, key, epoch) : undefined;
     }
 
-    async listSecrets() {
+    async #listSecrets() {
         // List decrypted metadata for every stored secret.
         const { key, epoch } = await this.#session();
         const records = await this.#request(SECRET_STORE, "readonly", store => store.getAll());
@@ -746,18 +776,18 @@ export default class Vault {
             .sort((left, right) => left.name.localeCompare(right.name));
     }
 
-    async renameSecret(oldName, newName) {
+    async #renameSecret(oldName, newName) {
         // Rename a secret while preserving its storage identity.
         checkName(oldName);
         checkName(newName);
         const { epoch } = await this.#session();
         this.#assertCurrent(epoch);
-        await this.#renameSecret(oldName, newName, epoch);
+        await this.#renameSecretRecord(oldName, newName, epoch);
         this.#assertCurrent(epoch);
         if (oldName !== newName) this.#notifyChanged("secret", "saved");
     }
 
-    async deleteSecret(name) {
+    async #removeSecret(name) {
         // Delete one named secret from the vault.
         checkName(name);
         const { epoch } = await this.#session();
@@ -767,7 +797,7 @@ export default class Vault {
         this.#notifyChanged("secret", "removed");
     }
 
-    async createKey(name, options = {}) {
+    async #createKey(name, options = {}) {
         // Check the requested identity and key parameters before generating anything.
         checkName(name, "Key");
         const { label, description } = namedMetadata(options, "Key", KEY_PARAMETER_FIELDS);
@@ -815,14 +845,14 @@ export default class Vault {
         return this.#keyInfo(record, parameters, label, description);
     }
 
-    async hasKey(name) {
+    async #hasKey(name) {
         // Check the name index without reading or decrypting a Key record.
         checkName(name, "Key");
         await this.#ready;
         return await this.#keyId(name) !== undefined;
     }
 
-    async getKeyInfo(name) {
+    async #getKeyInfo(name) {
         // Read a single Key's public and descriptive metadata in the current session.
         checkName(name, "Key");
         const { key, epoch } = await this.#keySession();
@@ -834,7 +864,7 @@ export default class Vault {
         return info;
     }
 
-    async listKeys() {
+    async #listKeys() {
         // Read metadata for all Keys and sort using the same ordering as Secrets.
         const { key, epoch } = await this.#keySession();
         const records = await this.#request(KEY_STORE, "readonly", store => store.getAll());
@@ -844,7 +874,7 @@ export default class Vault {
         return items.sort((left, right) => left.name.localeCompare(right.name));
     }
 
-    async updateKey(name, options) {
+    async #updateKey(name, options) {
         // Encrypt only the supplied fields for the selected immutable identity.
         checkName(name, "Key");
         if (options === undefined) throw new TypeError("Key metadata must be an object.");
@@ -869,7 +899,7 @@ export default class Vault {
         this.#assertCurrent(epoch);
     }
 
-    async renameKey(oldName, newName) {
+    async #renameKey(oldName, newName) {
         // Authenticate the selected identity before changing its name.
         checkName(oldName, "Key");
         checkName(newName, "Key");
@@ -889,7 +919,7 @@ export default class Vault {
         this.#assertCurrent(epoch);
     }
 
-    async deleteKey(name) {
+    async #deleteKey(name) {
         // Delete the complete record, including its encrypted PKCS#8.
         checkName(name, "Key");
         const { epoch } = await this.#keySession();
@@ -905,7 +935,7 @@ export default class Vault {
         this.#assertCurrent(epoch);
     }
 
-    async addPasskey(options) {
+    async #addPasskey(options) {
         // Register a WebAuthn passkey that wraps the vault key.
         const id = checkPasskeyId(options?.id);
         const label = checkLabel(options?.label);
@@ -1023,7 +1053,7 @@ export default class Vault {
         return { id, label, description, createdAt: record.createdAt };
     }
 
-    async listPasskeys() {
+    async #listPasskeys() {
         // List non-sensitive metadata for registered passkeys.
         await this.#ready;
         if (!this.#metadata) return [];
@@ -1034,7 +1064,7 @@ export default class Vault {
             .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     }
 
-    async updatePasskey(id, options) {
+    async #updatePasskey(id, options) {
         // Validate the editable metadata without accepting identity or cryptographic fields.
         checkPasskeyId(id);
         if (!options || typeof options !== "object" || Array.isArray(options)) {
@@ -1060,7 +1090,7 @@ export default class Vault {
         this.#notifyChanged("passkey", "saved");
     }
 
-    async removePasskey(id) {
+    async #removePasskey(id) {
         // Remove a registered passkey from the vault.
         checkPasskeyId(id);
         const { epoch } = await this.#session();
@@ -1075,7 +1105,6 @@ export default class Vault {
         this.#notifyChanged("passkey", "removed");
     }
 
-    // methods private
     #validateNamedRecord(record, kind = "Secret") {
         // Validate the UUID-backed record shape before using encrypted fields.
         if (!record || record.version !== FORMAT_VERSION) throw new Error(`${kind} uses an unsupported encrypted format.`);
@@ -1205,7 +1234,7 @@ export default class Vault {
         });
     }
 
-    async #renameSecret(oldName, newName, epoch) {
+    async #renameSecretRecord(oldName, newName, epoch) {
         // Treat an existing secret's current name as a true no-op.
         if (oldName === newName) {
             if (!await this.#findSecret(oldName)) throw new Error(`Secret '${oldName}' was not found.`);

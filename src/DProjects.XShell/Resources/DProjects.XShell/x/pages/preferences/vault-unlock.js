@@ -145,7 +145,7 @@ export default {
                     state.status = vault.status;
 
                     // Load registered vault passkeys and append the master-password alternative.
-                    const passkeys = state.status === "uninitialized" ? [] : await vault.listPasskeys();
+                    const passkeys = state.status === "uninitialized" ? [] : await vault.passkeys.list();
                     if (!alive || closing || await this.closeUnlocked()) return;
 
                     state.credentials = state.passkeySupported
@@ -269,7 +269,7 @@ export default {
                 state.message = "Registering passkey...";
 
                 try {
-                    await vault.addPasskey({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
+                    await vault.passkeys.add({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
                     if (!alive || closing) return;
 
                     state.setupPasskey = false;

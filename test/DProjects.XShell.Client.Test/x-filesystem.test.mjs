@@ -68,23 +68,25 @@ function createVault(initial = [], events = []) {
     return {
         calls,
         failGet(error) { getError = error; },
-        async hasSecret(name) {
-            calls.has.push(name);
-            events.push(`vault.hasSecret:${name}`);
-            return values.has(name);
-        },
-        async getSecret(name) {
-            calls.get.push(name);
-            events.push(`vault.getSecret:${name}`);
-            if (getError) throw getError;
-            return values.has(name) ? structuredClone(values.get(name)) : undefined;
-        },
-        async setSecret(name, value, options) {
-            calls.set.push([name, structuredClone(value), structuredClone(options)]);
-            events.push(`vault.setSecret:${name}`);
-            values.set(name, structuredClone(value));
-        },
-        async deleteSecret(name) { calls.delete.push(name); events.push(`vault.deleteSecret:${name}`); values.delete(name); }
+        secrets: {
+            async has(name) {
+                calls.has.push(name);
+                events.push(`vault.secrets.has:${name}`);
+                return values.has(name);
+            },
+            async get(name) {
+                calls.get.push(name);
+                events.push(`vault.secrets.get:${name}`);
+                if (getError) throw getError;
+                return values.has(name) ? structuredClone(values.get(name)) : undefined;
+            },
+            async set(name, value, options) {
+                calls.set.push([name, structuredClone(value), structuredClone(options)]);
+                events.push(`vault.secrets.set:${name}`);
+                values.set(name, structuredClone(value));
+            },
+            async remove(name) { calls.delete.push(name); events.push(`vault.secrets.remove:${name}`); values.delete(name); }
+        }
     };
 }
 
@@ -538,11 +540,11 @@ test("Filesystems suppresses failed-mutation events and isolates committed persi
     assert.deepEqual(notifications, []);
 
     vault.failGet(null);
-    const originalSecretSet = vault.setSecret.bind(vault);
-    vault.setSecret = async () => { throw new Error("Secret write failed."); };
+    const originalSecretSet = vault.secrets.set;
+    vault.secrets.set = async () => { throw new Error("Secret write failed."); };
     await assert.rejects(() => filesystems.saveDefinition(definition, {token:"private"}), /Secret write failed/u);
     assert.deepEqual(notifications, []);
-    vault.setSecret = originalSecretSet;
+    vault.secrets.set = originalSecretSet;
 
     const originalPreferenceSet = preferences.set.bind(preferences);
     preferences.set = async () => { throw new Error("Preferences write failed."); };
@@ -742,7 +744,7 @@ test("Filesystems authenticates before credential saves and preserves persistenc
     // Reject before either write and retain both the stored definition and named runtime instance.
     const updated = {...original, label: "Updated"};
     await assert.rejects(() => filesystems.saveDefinition(updated, {token: "replacement-token"}), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.getSecret:${credentialKey}`]);
+    assert.deepEqual(events, [`vault.secrets.get:${credentialKey}`]);
     assert.equal(preferences.calls.set, 0);
     assert.equal(vault.calls.set.length, 0);
     assert.equal(vault.calls.delete.length, 0);
@@ -753,7 +755,7 @@ test("Filesystems authenticates before credential saves and preserves persistenc
     vault.failGet(null);
     events.length = 0;
     await filesystems.saveDefinition(updated, {token: "replacement-token"});
-    assert.deepEqual(events, [`vault.getSecret:${credentialKey}`, `vault.setSecret:${credentialKey}`, `preferences.set:${definitionKey}`]);
+    assert.deepEqual(events, [`vault.secrets.get:${credentialKey}`, `vault.secrets.set:${credentialKey}`, `preferences.set:${definitionKey}`]);
     assert.notStrictEqual(await filesystems.openNamed("work"), cached);
 });
 
@@ -786,7 +788,7 @@ test("Filesystems authenticates before credential removal and skips Vault when c
     events.length = 0;
     vault.failGet(new Error("Vault access cancelled."));
     await assert.rejects(() => filesystems.saveDefinition(definition, null), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.hasSecret:${credentialKey}`, `vault.getSecret:${credentialKey}`]);
+    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `vault.secrets.get:${credentialKey}`]);
     assert.equal(preferences.calls.set, 1);
     assert.equal(vault.calls.delete.length, 0);
     assert.strictEqual(await filesystems.openNamed("work"), cached);
@@ -795,13 +797,13 @@ test("Filesystems authenticates before credential removal and skips Vault when c
     vault.failGet(null);
     events.length = 0;
     await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(events, [`vault.hasSecret:${credentialKey}`, `vault.getSecret:${credentialKey}`, `vault.deleteSecret:${credentialKey}`, `preferences.set:${definitionKey}`]);
+    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `vault.secrets.get:${credentialKey}`, `vault.secrets.remove:${credentialKey}`, `preferences.set:${definitionKey}`]);
 
     // Save normally without authentication when explicit removal finds no credential Secret.
     events.length = 0;
     vault.failGet(new Error("must not authenticate"));
     await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(events, [`vault.hasSecret:${credentialKey}`, `preferences.set:${definitionKey}`]);
+    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `preferences.set:${definitionKey}`]);
 });
 
 test("Filesystems removes stale definitions and deterministic credentials without resolving providers", async () => {
@@ -823,7 +825,7 @@ test("Filesystems removes stale definitions and deterministic credentials withou
     // Preserve the stale definition when interactive vault access is cancelled.
     vault.failGet(new Error("Vault access cancelled."));
     await assert.rejects(() => filesystems.removeDefinition("legacy"), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.hasSecret:${removedCredentialKey}`, `vault.getSecret:${removedCredentialKey}`]);
+    assert.deepEqual(events, [`vault.secrets.has:${removedCredentialKey}`, `vault.secrets.get:${removedCredentialKey}`]);
     assert.equal((await filesystems.listDefinitions()).some(definition => definition.name === "legacy"), true);
 
     // Remove the deterministic Secret before deleting the stale definition.
@@ -831,16 +833,16 @@ test("Filesystems removes stale definitions and deterministic credentials withou
     events.length = 0;
     await filesystems.removeDefinition("legacy");
     assert.deepEqual(events, [
-        `vault.hasSecret:${removedCredentialKey}`,
-        `vault.getSecret:${removedCredentialKey}`,
-        `vault.deleteSecret:${removedCredentialKey}`,
+        `vault.secrets.has:${removedCredentialKey}`,
+        `vault.secrets.get:${removedCredentialKey}`,
+        `vault.secrets.remove:${removedCredentialKey}`,
         `preferences.delete:${removedKey}`
     ]);
     assert.equal((await filesystems.listDefinitions()).some(definition => definition.name === "legacy"), false);
 
     events.length = 0;
     await filesystems.removeDefinition("broken");
-    assert.deepEqual(events, ["vault.hasSecret:x-filesystem:credentials:broken", `preferences.delete:${brokenKey}`]);
+    assert.deepEqual(events, ["vault.secrets.has:x-filesystem:credentials:broken", `preferences.delete:${brokenKey}`]);
 
     events.length = 0;
     await filesystems.removeDefinition("missing");
@@ -860,7 +862,7 @@ test("Filesystems removes an ordinary non-secret definition without authenticati
 
     await filesystems.removeDefinition("memory");
 
-    assert.deepEqual(events, [`vault.hasSecret:${credentialKey}`, `preferences.delete:${definitionKey}`]);
+    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `preferences.delete:${definitionKey}`]);
     assert.deepEqual(vault.calls.get, []);
     assert.deepEqual(vault.calls.delete, []);
     assert.deepEqual(await filesystems.listDefinitions(), []);
