@@ -1,18 +1,19 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected entity operations authenticate the exact indexed name. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
       "description": "Effective immutable Vault configuration.",
       "schema": {
         "type": "object",
-        "required": ["rememberMinutes", "maxRememberMinutes", "pageUnlock", "pageManager"],
+        "required": ["rememberMinutes", "maxRememberMinutes", "idleLockMinutes", "pageUnlock", "pageManager"],
         "additionalProperties": false,
         "properties": {
           "rememberMinutes": { "type": "integer", "minimum": 0, "maximum": 43200 },
           "maxRememberMinutes": { "type": "integer", "minimum": 0, "maximum": 43200 },
+          "idleLockMinutes": { "type": "integer", "minimum": 0, "maximum": 1440, "default": 15, "description": "Inactivity timeout for all unlocked sessions. Zero disables inactivity locking." },
           "pageUnlock": { "type": ["string", "null"], "minLength": 1 },
           "pageManager": { "type": ["string", "null"], "minLength": 1 }
         }
@@ -25,12 +26,12 @@
     },
     "credentials": {
       "type": "object",
-      "description": "Master-password credentials. Passwords are used transiently and are never persisted or logged.",
+      "description": "Initialization credentials. The master password requires at least 12 Unicode code points. Spaces and Unicode are accepted without trimming, normalization, or truncation. Passwords are used transiently and are never persisted or logged.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
         "required": ["password"],
-        "properties": { "password": { "type": "string", "minLength": 1 } }
+        "properties": { "password": { "type": "string", "minLength": 12 } }
       }
     },
     "unlockCredentials": {
@@ -257,7 +258,7 @@
           "returns": { "type": "void" }
         },
         "has": {
-          "description": "Returns whether a named Secret exists without decrypting it or requiring an unlocked vault.",
+          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
           "parameters": [
             {
               "name": "name",
@@ -322,7 +323,7 @@
           }
         },
         "rename": {
-          "description": "Atomically changes a secret's unique case-sensitive name while preserving its immutable id and encrypted fields. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
+          "description": "Atomically changes a secret's unique case-sensitive name and its authentication ciphertext while preserving the immutable id, value ciphertext, and other metadata. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
@@ -349,7 +350,7 @@
           "returns": { "ref": "keyInfo" }
         },
         "has": {
-          "description": "Checks whether the exact Key name exists without reading metadata or requiring an unlocked vault.",
+          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
           "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
           "returns": { "type": "boolean" }
         },
@@ -500,7 +501,7 @@
           "returns": { "ref": "certificateInfo" }
         },
         "has": {
-          "description": "Checks exact name existence, including while locked.",
+          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
           ],
@@ -630,13 +631,13 @@
     "options": {
       "ref": "options",
       "readonly": true,
-      "description": "Effective immutable configuration, including session durations and optional authentication and management Pages."
+      "description": "Effective immutable configuration, including remembered-session durations, the inactivity timeout, and optional authentication and management Pages."
     },
     "sessionExpiresAt": {
       "type": "any",
       "readonly": true,
       "schema": { "type": ["string", "null"], "format": "date-time" },
-      "description": "Absolute UTC expiration of the active remembered session, or null for a memory-only or locked session."
+      "description": "Absolute UTC expiration of the active remembered session, or null for a memory-only or locked session. Inactivity can lock the vault earlier."
     },
     "secrets": {
       "ref": "secretsApi",
@@ -657,11 +658,11 @@
   },
   "methods": {
     "ready": {
-      "description": "Waits for IndexedDB discovery and the automatic remembered-session restoration attempt, then returns the current status.",
+      "description": "Waits for IndexedDB discovery, remembered-session cleanup, and the automatic restoration attempt, then returns the current status.",
       "returns": { "ref": "status" }
     },
     "initialize": {
-      "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with the master password, and leaves the vault unlocked. Never overwrites existing metadata.",
+      "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with a master password of at least 12 Unicode code points, and leaves the vault unlocked in memory. Never overwrites existing metadata.",
       "parameters": [{ "name": "options", "ref": "credentials", "required": true }],
       "returns": { "type": "void" }
     },

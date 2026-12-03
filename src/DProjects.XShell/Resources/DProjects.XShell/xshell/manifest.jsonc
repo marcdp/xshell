@@ -134,8 +134,9 @@
                 "implementation": "/services/vault.js",
                 "lifetime": "singleton",
                 "options": {
-                    "rememberMinutes": 60,
-                    "maxRememberMinutes": 43200,
+                    "rememberMinutes": 0,
+                    "maxRememberMinutes": 60,
+                    "idleLockMinutes": 15,
                     "pageUnlock": null,
                     "pageManager": null
                 }

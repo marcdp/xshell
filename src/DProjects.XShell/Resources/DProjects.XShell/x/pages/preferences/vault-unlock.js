@@ -1,3 +1,4 @@
+const MIN_PASSWORD_LENGTH = 12;
 
 export default {
     meta: {
@@ -8,9 +9,10 @@ export default {
     template: `
         <x-notice x-if="!state.ready || state.busy" type="working" x-attr:label="state.message"></x-notice>
         <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
+        <p x-if="state.ready && !state.busy" x-text="state.idlePolicy"></p>
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
-            <p>Create a master password to protect your secrets.</p>
+            <p x-text="state.passwordPolicy"></p>
             <x-datafields>
                 <x-datafield type="password" label="Master password" autocomplete="new-password" required autofocus x-model="state.password"></x-datafield>
                 <x-datafield type="password" label="Confirm master password" autocomplete="new-password" required x-model="state.confirmPassword"></x-datafield>
@@ -53,6 +55,7 @@ export default {
         error: "",
         status: "locked",
         message: "Working...",
+        passwordPolicy: `Create a master password with at least ${MIN_PASSWORD_LENGTH} characters.`,
         password: "",
         confirmPassword: "",
         passkeySupported: false,
@@ -62,7 +65,8 @@ export default {
         credential: "password",
         credentials: [],
         rememberMinutes: "0",
-        rememberOptions: []
+        rememberOptions: [],
+        idlePolicy: ""
     },
 
     controller({state, page, vault, bus, events, postRender}) {
@@ -121,9 +125,10 @@ export default {
                 const maximum = vault.options.maxRememberMinutes;
                 const fallback = vault.options.rememberMinutes;
                 const durations = [
-                    {value:0, label:"Do not keep unlocked"},
+                    {value:0, label:"This tab until reload"},
                     {value:1, label:"1 minute"},
                     {value:15, label:"15 minutes"},
+                    {value:60, label:"1 hour"},
                     {value:480, label:"8 hours"},
                     {value:10080, label:"7 days"},
                     {value:43200, label:"30 days"}
@@ -133,6 +138,9 @@ export default {
                     .sort((a, b) => a.value - b.value)
                     .map(item => ({value:String(item.value), label:item.label}));
                 state.rememberMinutes = String(fallback);
+                const idle = vault.options.idleLockMinutes;
+                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity, even when access is remembered.`
+                    : "Automatic locking due to inactivity is disabled.";
 
                 // Detect browser support for WebAuthn authentication and enrollment.
                 state.passkeySupported = globalThis.isSecureContext === true && typeof globalThis.navigator?.credentials?.get === "function";
@@ -207,6 +215,9 @@ export default {
                 if (!alive || closing || state.busy) return;
                 state.error = "";
                 if (!state.password) return void (state.error = "Enter a master password.");
+                if ([...state.password].length < MIN_PASSWORD_LENGTH) {
+                    return void (state.error = `The master password must contain at least ${MIN_PASSWORD_LENGTH} characters.`);
+                }
                 if (state.password !== state.confirmPassword) return void (state.error = "Passwords do not match.");
 
                 const rememberMinutes = Number(state.rememberMinutes);

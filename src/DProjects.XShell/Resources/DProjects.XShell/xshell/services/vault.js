@@ -7,6 +7,8 @@ const DB_VERSION = 1;
 const FORMAT_VERSION = 2;
 const SESSION_FORMAT_VERSION = 1;
 const MAX_REMEMBER_MINUTES = 43_200;
+const DEFAULT_IDLE_LOCK_MINUTES = 15;
+const MAX_IDLE_LOCK_MINUTES = 1_440;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
 const CERTIFICATE_STORE = "certificates";
 const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
@@ -19,6 +21,7 @@ const SESSION_STORE = "sessions";
 const SESSION_STORAGE_KEY = "xshell-vault:session:v1";
 const VAULT_ID = "vault";
 const KDF_ITERATIONS = 600_000;
+const MIN_PASSWORD_LENGTH = 12;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -34,6 +37,16 @@ function checkPassword(options) {
         throw new TypeError("A non-empty master password is required.");
     }
     return password;
+}
+
+function checkInitializationPassword(options) {
+    // Apply the minimum only when creating a master password.
+    const password = checkPassword(options);
+    let length = 0;
+    for (const character of password) {
+        if (++length === MIN_PASSWORD_LENGTH) return password;
+    }
+    throw new TypeError(`The master password must contain at least ${MIN_PASSWORD_LENGTH} Unicode code points.`);
 }
 
 function checkPasskeyId(id) {
@@ -148,7 +161,7 @@ function checkRememberMinutes(value, fallback, maximum) {
 
 function effectiveOptions(options = {}) {
     // Accept canonical Page references and paths produced by manifest URL normalization.
-    if (Object.keys(options).some(name => !["rememberMinutes", "maxRememberMinutes", "pageUnlock", "pageManager"].includes(name))) {
+    if (Object.keys(options).some(name => !["rememberMinutes", "maxRememberMinutes", "idleLockMinutes", "pageUnlock", "pageManager"].includes(name))) {
         throw new TypeError("xshell.services.vault.options contains an unknown option.");
     }
     for (const name of ["pageUnlock", "pageManager"]) {
@@ -160,6 +173,7 @@ function effectiveOptions(options = {}) {
     }
     const maximum = options.maxRememberMinutes ?? 0;
     const fallback = options.rememberMinutes ?? 0;
+    const idleLockMinutes = options.idleLockMinutes === undefined ? DEFAULT_IDLE_LOCK_MINUTES : options.idleLockMinutes;
     if (!Number.isSafeInteger(maximum) || maximum < 0 || maximum > MAX_REMEMBER_MINUTES) {
         throw new TypeError(`xshell.services.vault.options.maxRememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
     }
@@ -167,7 +181,11 @@ function effectiveOptions(options = {}) {
         throw new TypeError(`xshell.services.vault.options.rememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
     }
     if (fallback > maximum) throw new RangeError("xshell.services.vault.options.rememberMinutes cannot exceed maxRememberMinutes.");
-    return Object.freeze({ rememberMinutes: fallback, maxRememberMinutes: maximum, pageUnlock: options.pageUnlock ?? null, pageManager: options.pageManager ?? null });
+    if (!Number.isSafeInteger(idleLockMinutes) || idleLockMinutes < 0 || idleLockMinutes > MAX_IDLE_LOCK_MINUTES) {
+        throw new TypeError(`xshell.services.vault.options.idleLockMinutes must be an integer from 0 through ${MAX_IDLE_LOCK_MINUTES}.`);
+    }
+    return Object.freeze({ rememberMinutes: fallback, maxRememberMinutes: maximum, idleLockMinutes,
+        pageUnlock: options.pageUnlock ?? null, pageManager: options.pageManager ?? null });
 }
 
 function interactiveAccess(options) {
@@ -194,6 +212,13 @@ function bytes(value, length) {
     return length === undefined || result.length === length ? result : null;
 }
 
+function sameBytes(original, current) {
+    // Compare IndexedDB clones by byte value.
+    const expected = bytes(original);
+    const actual = expected && bytes(current, expected.length);
+    return actual && expected.every((value, index) => value === actual[index]);
+}
+
 function base64Encode(value) {
     // Encode binary data using standard Base64.
     const valueBytes = bytes(value);
@@ -214,6 +239,15 @@ function keyPurpose(record, field) {
     // Keep the original ECDSA purpose and bind the effective parameters for each algorithm.
     const parameters = record.algorithm === "ECDSA" ? [record.namedCurve] : record.algorithm === "Ed25519" ? [] : [record.modulusLength, record.hash];
     return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
+}
+
+function secretNamePurpose(record) { return `secret-name:${record.id}`; }
+function keyNamePurpose(record) { return keyPurpose(record, "name"); }
+function certificateNamePurpose(record) { return certificatePurpose(record, "name"); }
+
+function encryptName(key, name, purpose) {
+    // Preserve exact JavaScript strings through UTF-8 encoding, including unpaired surrogates.
+    return encryptText(key, JSON.stringify(name), purpose);
 }
 
 function certificatePurpose({id, type, format, size, fingerprint}, field) {
@@ -275,6 +309,12 @@ function sessionBytes(value, length) {
     } catch {
         return null;
     }
+}
+
+function validSessionId(value) {
+    // Require the canonical Base64url representation of a 16-byte identifier.
+    const id = sessionBytes(value, 16);
+    return id !== null && base64urlEncode(id) === value;
 }
 
 function aad(purpose) {
@@ -362,19 +402,38 @@ function sessionPurpose(record) {
     return `session-wrapped-dek:${record.sessionId}:${record.vaultId}:${record.createdAt}:${record.expiresAt}`;
 }
 
-function validateSessionMetadata(record, metadata, maximum, now = Date.now()) {
-    // Validate remembered-session metadata and its lifetime.
+function sessionLifetime(record, maximum, now) {
+    // Accept only canonical UTC timestamps and a supported absolute lifetime.
     const createdAt = typeof record?.createdAt === "string" ? Date.parse(record.createdAt) : NaN;
     const expiresAt = typeof record?.expiresAt === "string" ? Date.parse(record.expiresAt) : NaN;
-    if (!record || record.version !== SESSION_FORMAT_VERSION || !sessionBytes(record.sessionId, 16) ||
-        record.vaultId !== metadata.vaultId || !Number.isFinite(createdAt) || !Number.isFinite(expiresAt) ||
+    if (!Number.isFinite(createdAt) || !Number.isFinite(expiresAt) ||
         new Date(createdAt).toISOString() !== record.createdAt || new Date(expiresAt).toISOString() !== record.expiresAt ||
-        createdAt > now || expiresAt <= createdAt || expiresAt <= now || maximum === 0 ||
-        expiresAt - createdAt > maximum * 60_000 || !sessionBytes(record.wrappedDek?.iv, 12) ||
+        createdAt > now || expiresAt <= createdAt || expiresAt <= now || expiresAt - createdAt > maximum * 60_000) return null;
+    return {createdAt, expiresAt};
+}
+
+function validSessionRecord(record, vaultId, now) {
+    // Validate the structured-cloned wrapping key and its database identity.
+    const key = record?.key;
+    return Boolean(typeof vaultId === "string" && vaultId && record?.vaultId === vaultId && validSessionId(record.id) &&
+        sessionLifetime(record, MAX_REMEMBER_MINUTES, now) && key instanceof CryptoKey &&
+        key.type === "secret" && key.algorithm.name === "AES-GCM" && key.algorithm.length === 256 &&
+        !key.extractable && key.usages.length === 2 && key.usages.includes("encrypt") && key.usages.includes("decrypt"));
+}
+
+function validateSessionMetadata(record, metadata, {maxRememberMinutes, idleLockMinutes}, now = Date.now()) {
+    // Check lifetime fields before using them as authenticated data, and enforce local inactivity policy.
+    const lifetime = sessionLifetime(record, maxRememberMinutes, now);
+    if (!record || record.version !== SESSION_FORMAT_VERSION || !validSessionId(record.sessionId) ||
+        record.vaultId !== metadata.vaultId || !lifetime || !sessionBytes(record.wrappedDek?.iv, 12) ||
         !sessionBytes(record.wrappedDek?.ciphertext, 48)) {
         throw new Error("Remembered Vault session metadata is invalid or expired.");
     }
-    return { createdAt, expiresAt };
+    const { lastActivityAt } = record;
+    if (idleLockMinutes && (!Number.isSafeInteger(lastActivityAt) || lastActivityAt < lifetime.createdAt ||
+        lastActivityAt > now || lastActivityAt + idleLockMinutes * 60_000 <= now)) {
+        throw new Error("Remembered Vault session activity is invalid or expired.");
+    }
 }
 
 function validateMetadata(metadata) {
@@ -391,7 +450,7 @@ function validateMetadata(metadata) {
         typeof metadata.user?.displayName !== "string" || !metadata.user.displayName ||
         !bytes(metadata.user?.id, 32) ||
         kdf?.algorithm !== "PBKDF2-SHA-256" ||
-        !Number.isSafeInteger(kdf.iterations) || kdf.iterations < 1 ||
+        kdf.iterations !== KDF_ITERATIONS ||
         !bytes(kdf.salt, 16) ||
         !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
         throw new Error("Vault version 2 metadata is damaged.");
@@ -443,6 +502,7 @@ export default class Vault {
             pageUnlock: { anyOf: [{ type: "string", pattern: "^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$" }, { type: "null" }] },
             pageManager: { anyOf: [{ type: "string", pattern: "^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$" }, { type: "null" }] },
             maxRememberMinutes: { type: "integer", minimum: 0, maximum: MAX_REMEMBER_MINUTES },
+            idleLockMinutes: { type: "integer", minimum: 0, maximum: MAX_IDLE_LOCK_MINUTES, default: DEFAULT_IDLE_LOCK_MINUTES },
             rememberMinutes: { type: "integer", minimum: 0, maximum: MAX_REMEMBER_MINUTES }
         },
         additionalProperties: false
@@ -461,6 +521,9 @@ export default class Vault {
     #key = null;
     #sessionId = null;
     #sessionExpiresAt = null;
+    #storedSessionValue = null;
+    #lastActivityAt = null;
+    #removeActivityListeners = null;
     #expirationTimer = null;
     #epoch = 0;
     #writeTransactions = new Set();
@@ -512,14 +575,18 @@ export default class Vault {
         this.#options = effectiveOptions(options);
         const epoch = this.#epoch;
         this.#ready = this.#open().then(async () => {
-            this.#metadata = await this.#request(META_STORE, "readonly", store => store.get(VAULT_ID)) || null;
+            try { this.#metadata = await this.#cleanupSessions() || null; }
+            catch {
+                this.#warn("Vault: remembered session cleanup failed");
+                this.#metadata = await this.#request(META_STORE, "readonly", store => store.get(VAULT_ID)) || null;
+            }
             this.#setStatus(this.#metadata ? "locked" : "uninitialized");
             if (this.#metadata) await this.#restore(epoch);
             else await this.#discardStoredSession(this.#readStoredSession());
         });
         void this.#ready.catch(() => {
             // Report the boundary only: vault recovery errors can contain authentication or storage details.
-            this.#logger.error("Vault: storage initialization failed");
+            try { this.#logger?.error("Vault: storage initialization failed"); } catch { /* Diagnostics cannot fail startup. */ }
         });
     }
 
@@ -536,12 +603,13 @@ export default class Vault {
     async ready() {
         // Wait for database opening and stored-session recovery.
         await this.#ready;
+        this.#lockIfExpired();
         return this.#status;
     }
 
     async initialize(options) {
         // Create the vault and wrap its initial data-encryption key.
-        const password = checkPassword(options);
+        const password = checkInitializationPassword(options);
         const epoch = this.#epoch;
         await this.#ready;
         if (this.#metadata) throw new Error("Vault is already initialized.");
@@ -587,10 +655,7 @@ export default class Vault {
             throw new Error("Vault was locked during initialization; unlock it again.");
         }
         this.#clearStoredSession();
-        this.#key = dek;
-        this.#sessionId = null;
-        this.#sessionExpiresAt = null;
-        this.#setStatus("unlocked");
+        this.#startSession(dek);
     }
 
     async unlock(options) {
@@ -679,6 +744,7 @@ export default class Vault {
         // Restore a remembered session when the vault is still locked.
         const startEpoch = this.#epoch;
         await this.#ready;
+        this.#lockIfExpired();
         if (this.#status === "unlocked") {
             return { restored: false, status: this.#status, sessionExpiresAt: this.#sessionExpiresAt, reason: "already-unlocked" };
         }
@@ -692,11 +758,13 @@ export default class Vault {
         // Invalidate active keys, sessions, and write transactions.
         this.#epoch++;
         this.#key = null;
-        const sessionId = this.#sessionId || this.#readStoredSession()?.sessionId;
+        const stored = this.#sessionId ? null : this.#readStoredSession();
+        const sessionId = this.#sessionId ?? stored?.record?.sessionId;
         this.#sessionId = null;
         this.#sessionExpiresAt = null;
-        this.#clearExpirationTimer();
-        this.#removeStoredMetadata(sessionId);
+        this.#storedSessionValue = null;
+        this.#stopSessionTracking();
+        this.#removeStoredMetadata(sessionId, stored?.value);
         for (const transaction of this.#writeTransactions) {
             try { transaction.abort(); } catch { /* The transaction might already be complete. */ }
         }
@@ -722,28 +790,37 @@ export default class Vault {
         const descriptionPlaintext = ENCODER.encode(metadata.description);
         const labelPlaintext = metadata.labelProvided && metadata.label ? ENCODER.encode(metadata.label) : null;
         try {
-            // Retry only when a concurrent name change invalidates the pre-encryption lookup.
-            while (true) {
+            // Retry a concurrent creation by authenticating the newly committed record.
+            let retry;
+            do {
                 const existing = await this.#findSecret(name);
-                const expectedId = existing?.id ?? null;
-                const id = expectedId || newRecordId();
-                const [encrypted, encryptedDescription, encryptedLabel] = await Promise.all([
+                this.#assertCurrent(epoch);
+                if (existing) {
+                    this.#validateNamedRecord(existing);
+                    await this.#authenticateName(existing, key, epoch, secretNamePurpose, "Secret");
+                }
+                const id = existing?.id ?? newRecordId();
+                const [encrypted, encryptedDescription, encryptedLabel, authenticatedName] = await Promise.all([
                     encrypt(key, plaintext, `secret:${id}`),
                     encrypt(key, descriptionPlaintext, `secret-description:${id}`),
-                    labelPlaintext ? encrypt(key, labelPlaintext, `secret-label:${id}`) : null
+                    labelPlaintext ? encrypt(key, labelPlaintext, `secret-label:${id}`) : null,
+                    existing ? existing.authenticatedName : encryptName(key, name, secretNamePurpose({id}))
                 ]);
                 this.#assertCurrent(epoch);
-                const committed = await this.#writeSecret(name, expectedId, current => {
+                retry = false;
+                await this.#writeRecord(SECRET_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
                     this.#assertCurrent(epoch);
-                    if (current) this.#validateNamedRecord(current);
-                    const record = { id, name, version: FORMAT_VERSION, ...encrypted };
+                    if (!existing && current) {
+                        retry = true;
+                        return;
+                    }
+                    const record = { id, name, version: FORMAT_VERSION, authenticatedName, ...encrypted };
                     if (current) {
-                        const revision = recordRevision(current);
-                        if (revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Secret revision cannot exceed the maximum safe integer.");
-                        record.createdAt = current.createdAt;
-                        record.modifiedAt = new Date().toISOString();
-                        record.revision = revision + 1;
+                        this.#validateNamedRecord(current);
+                        this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
+                        Object.assign(record, {createdAt:current.createdAt}, this.#nextNamedRevision(current, "Secret"));
                     } else {
+                        if (existing) this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
                         const timestamp = new Date().toISOString();
                         record.createdAt = timestamp;
                         record.modifiedAt = timestamp;
@@ -755,11 +832,10 @@ export default class Vault {
                     } else if (current?.label !== undefined) {
                         record.label = current.label;
                     }
-                    return record;
+                    return current ? store.put(record) : store.add(record);
                 });
-                if (committed) break;
                 this.#assertCurrent(epoch);
-            }
+            } while (retry);
         } finally {
             plaintext.fill(0);
             descriptionPlaintext.fill(0);
@@ -773,7 +849,7 @@ export default class Vault {
         // Check the plaintext name index without decrypting or unlocking the vault.
         checkName(name);
         await this.#ready;
-        return await this.#findSecret(name) !== undefined;
+        return await this.#request(SECRET_STORE, "readonly", store => store.index(NAME_INDEX).getKey(name)) !== undefined;
     }
 
     async #getSecret(name, options) {
@@ -785,6 +861,7 @@ export default class Vault {
         this.#assertCurrent(epoch);
         if (!record) return undefined;
         this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
         let plaintext;
         try {
             plaintext = await decrypt(key, record, `secret:${record.id}`);
@@ -804,7 +881,10 @@ export default class Vault {
         const { key, epoch } = await this.#session();
         const record = await this.#findSecret(name);
         this.#assertCurrent(epoch);
-        return record ? this.#secretInfo(record, key, epoch) : undefined;
+        if (!record) return undefined;
+        const info = await this.#secretInfo(record, key, epoch);
+        this.#assertCurrent(epoch);
+        return info;
     }
 
     async #listSecrets() {
@@ -812,27 +892,47 @@ export default class Vault {
         const { key, epoch } = await this.#session();
         const records = await this.#request(SECRET_STORE, "readonly", store => store.getAll());
         this.#assertCurrent(epoch);
-        return (await Promise.all(records.map(record => this.#secretInfo(record, key, epoch))))
-            .sort((left, right) => left.name.localeCompare(right.name));
+        const items = await Promise.all(records.map(record => this.#secretInfo(record, key, epoch)));
+        this.#assertCurrent(epoch);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async #renameSecret(oldName, newName) {
         // Rename a secret while preserving its storage identity.
         checkName(oldName);
         checkName(newName);
-        const { epoch } = await this.#session();
+        const { key, epoch } = await this.#session();
+        const record = await this.#findSecret(oldName);
         this.#assertCurrent(epoch);
-        await this.#renameSecretRecord(oldName, newName, epoch);
+        if (!record) throw new Error(`Secret '${oldName}' was not found.`);
+        this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+        if (oldName === newName) return;
+        const authenticatedName = await encryptName(key, newName, secretNamePurpose(record));
         this.#assertCurrent(epoch);
-        if (oldName !== newName) this.#notifyChanged("secret", "saved");
+
+        // Commit the new index value and its authentication field together.
+        await this.#saveIndexedName(newName, () => this.#writeRecord(SECRET_STORE, store => store.index(NAME_INDEX).get(oldName), (store, current) => {
+            this.#assertCurrent(epoch);
+            this.#assertNamedSnapshot(current, record, secretNamePurpose, "Secret");
+            this.#validateNamedRecord(current);
+            return store.put({...current, name:newName, authenticatedName, ...this.#nextNamedRevision(current, "Secret")});
+        }), "secret");
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("secret", "saved");
     }
 
     async #removeSecret(name) {
         // Delete one named secret from the vault.
         checkName(name);
-        const { epoch } = await this.#session();
+        const { key, epoch } = await this.#session();
+        const record = await this.#findSecret(name);
         this.#assertCurrent(epoch);
-        await this.#deleteSecret(name);
+        if (record) {
+            this.#validateNamedRecord(record);
+            await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+            await this.#deleteNamedRecord(SECRET_STORE, record, secretNamePurpose, epoch, "Secret");
+        }
         this.#assertCurrent(epoch);
         this.#notifyChanged("secret", "removed");
     }
@@ -873,7 +973,11 @@ export default class Vault {
         }
 
         // Commit the complete encrypted record using the unique name index.
-        Object.assign(record, await this.#encryptKeyMetadata(key, record, { label, description, labelProvided:true, descriptionProvided:true }));
+        const [fields, authenticatedName] = await Promise.all([
+            this.#encryptKeyMetadata(key, record, { label, description, labelProvided:true, descriptionProvided:true }),
+            encryptName(key, name, keyNamePurpose(record))
+        ]);
+        Object.assign(record, fields, {authenticatedName});
         this.#assertCurrent(epoch);
         if (record.label === undefined) delete record.label;
         record.createdAt = record.modifiedAt = new Date().toISOString();
@@ -922,15 +1026,18 @@ export default class Vault {
         const record = await this.#findKey(name);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${name}' was not found.`);
+        await this.#authenticateKeyName(record, key, epoch);
         if (!metadata.labelProvided && !metadata.descriptionProvided) return;
-        const identity = await this.#authenticateKeyIdentity(record, key, epoch);
+        await this.#readKeyMetadata(record, key, epoch, ["description"]);
         const fields = await this.#encryptKeyMetadata(key, record, metadata);
         this.#assertCurrent(epoch);
 
         // Merge with the current revision so independent concurrent edits are preserved.
         await this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
             this.#assertCurrent(epoch);
-            const updated = this.#reviseKey(current, name, identity, fields);
+            this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+            this.#validateKeyRecord(current);
+            const updated = {...current, ...fields, ...this.#nextNamedRevision(current, "Key")};
             if (updated.label === undefined) delete updated.label;
             return store.put(updated);
         });
@@ -946,13 +1053,18 @@ export default class Vault {
         const record = await this.#findKey(oldName);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${oldName}' was not found.`);
+        await this.#authenticateKeyName(record, key, epoch);
         if (oldName === newName) return;
-        const identity = await this.#authenticateKeyIdentity(record, key, epoch);
+        await this.#readKeyMetadata(record, key, epoch, ["description"]);
+        const authenticatedName = await encryptName(key, newName, keyNamePurpose(record));
+        this.#assertCurrent(epoch);
 
         // Preserve the key pair and reject a name collision in the write transaction.
         await this.#saveIndexedName(newName, () => this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(oldName), (store, current) => {
             this.#assertCurrent(epoch);
-            return store.put(this.#reviseKey(current, oldName, identity, { name:newName }));
+            this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+            this.#validateKeyRecord(current);
+            return store.put({...current, name:newName, authenticatedName, ...this.#nextNamedRevision(current, "Key")});
         }));
         this.#notifyChanged("key", "saved");
         this.#assertCurrent(epoch);
@@ -961,16 +1073,13 @@ export default class Vault {
     async #deleteKey(name) {
         // Delete the complete record, including its encrypted PKCS#8.
         checkName(name, "Key");
-        const { epoch } = await this.#keySession();
+        const { key, epoch } = await this.#keySession();
+        const record = await this.#findKey(name);
         this.#assertCurrent(epoch);
-        let removed = false;
-        await this.#writeRecord(KEY_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
-            this.#assertCurrent(epoch);
-            if (!current) return;
-            removed = true;
-            return store.delete(current.id);
-        });
-        if (removed) this.#notifyChanged("key", "removed");
+        if (!record) return;
+        await this.#authenticateKeyName(record, key, epoch);
+        await this.#deleteNamedRecord(KEY_STORE, record, keyNamePurpose, epoch, "Key");
+        this.#notifyChanged("key", "removed");
         this.#assertCurrent(epoch);
     }
 
@@ -1005,9 +1114,10 @@ export default class Vault {
 
         // Store the file and independently encrypted metadata in one unique-index write.
         const {label, description} = metadata;
-        [record.fileName, record.label, record.description] = await Promise.all(
-            Object.entries({fileName, label, description}).map(([field, value]) => encryptText(key, value, certificatePurpose(record, field)))
-        );
+        [record.fileName, record.label, record.description, record.authenticatedName] = await Promise.all([
+            ...Object.entries({fileName, label, description}).map(([field, value]) => encryptText(key, value, certificatePurpose(record, field))),
+            encryptName(key, name, certificateNamePurpose(record))
+        ]);
         this.#assertCurrent(epoch);
         record.createdAt = record.modifiedAt = new Date().toISOString();
         record.revision = 1;
@@ -1037,7 +1147,7 @@ export default class Vault {
         const record = await this.#findCertificate(name);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
-        const fields = await this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]);
+        const fields = await this.#readCertificateInfoFields(record, key, epoch);
         this.#assertCurrent(epoch);
         return this.#certificateInfo(record, fields);
     }
@@ -1048,7 +1158,7 @@ export default class Vault {
         const records = await this.#request(CERTIFICATE_STORE, "readonly", store => store.getAll());
         this.#assertCurrent(epoch);
         const items = await Promise.all(records.map(async record => this.#certificateInfo(record,
-            await this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]))));
+            await this.#readCertificateInfoFields(record, key, epoch))));
         this.#assertCurrent(epoch);
         return items.sort((left, right) => left.name.localeCompare(right.name));
     }
@@ -1066,26 +1176,26 @@ export default class Vault {
     }
 
     async #renameCertificate(oldName, newName) {
-        // Keep the UUID and encrypted fields when changing the indexed name.
+        // Change only the indexed name, its authentication field, and the revision.
         checkName(oldName, "Certificate");
         checkName(newName, "Certificate");
-        await this.#saveIndexedName(newName, () => this.#changeCertificate(oldName, oldName === newName, () => ({name:newName})), "certificate");
+        await this.#saveIndexedName(newName, () => this.#changeCertificate(oldName, oldName === newName, async (key, record) => ({
+            name:newName, authenticatedName:await encryptName(key, newName, certificateNamePurpose(record))
+        })), "certificate");
     }
 
     async #removeCertificate(name) {
-        // Delete the complete record without accessing encrypted material.
+        // Verify the name without opening the certificate file or other metadata.
         checkName(name, "Certificate");
-        const { epoch } = await this.#session();
+        const { key, epoch } = await this.#session();
+        const record = await this.#findCertificate(name);
         this.#assertCurrent(epoch);
-        const checkSession = () => this.#assertCurrent(epoch);
-        let removed = false;
-        await this.#writeRecord(CERTIFICATE_STORE, store => store.index(NAME_INDEX).getKey(name), (store, id) => {
-            checkSession();
-            if (id === undefined) return;
-            removed = true;
-            return store.delete(id);
-        }, checkSession);
-        if (removed) this.#notifyChanged("certificate", "removed");
+        if (!record) return;
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
+        await this.#deleteNamedRecord(CERTIFICATE_STORE, record, certificateNamePurpose, epoch, "Certificate",
+            () => this.#assertCurrent(epoch));
+        this.#notifyChanged("certificate", "removed");
         this.#assertCurrent(epoch);
     }
 
@@ -1096,6 +1206,8 @@ export default class Vault {
         const record = await this.#findCertificate(name);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
         const [fileName] = await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
         this.#assertCurrent(epoch);
         if (!bytes(record.data?.ciphertext, record.size + 16)) throw new Error("Certificate data size is damaged.");
@@ -1302,8 +1414,9 @@ export default class Vault {
     }
 
     async #secretInfo(record, key, epoch) {
-        // Decrypt and project non-secret metadata for inspection.
+        // Authenticate the index entry and decrypt metadata for inspection.
         this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
         let description;
         let customLabel = "";
         let descriptionPlaintext;
@@ -1346,138 +1459,42 @@ export default class Vault {
         return this.#request(SECRET_STORE, "readonly", store => store.index(NAME_INDEX).get(name));
     }
 
-    #writeSecret(name, expectedId, update) {
-        // Recheck name resolution inside the write transaction before committing encrypted data.
-        return new Promise((resolve, reject) => {
-            let transaction;
-            let failure;
-            let retry = false;
-            try {
-                transaction = this.#database.transaction(SECRET_STORE, "readwrite");
-                this.#writeTransactions.add(transaction);
-                const cleanup = () => this.#writeTransactions.delete(transaction);
-                transaction.oncomplete = () => { cleanup(); resolve(!retry); };
-                transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
-                transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
-                const store = transaction.objectStore(SECRET_STORE);
-                const request = store.index(NAME_INDEX).get(name);
-                request.onsuccess = () => {
-                    const current = request.result;
-                    if ((current?.id ?? null) !== expectedId) {
-                        retry = true;
-                        return;
-                    }
-                    try {
-                        const result = current ? store.put(update(current)) : store.add(update(undefined));
-                        result.onerror = () => {
-                            try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                        };
-                    } catch (error) {
-                        failure = error;
-                        try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                    }
-                };
-                request.onerror = () => {
-                    try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                };
-            } catch (error) {
-                if (transaction) this.#writeTransactions.delete(transaction);
-                try { transaction?.abort(); } catch { /* The transaction might already be inactive. */ }
-                reject(error);
-            }
-        });
-    }
-
-    #deleteSecret(name) {
-        // Resolve and delete by immutable primary key in one transaction.
-        return new Promise((resolve, reject) => {
-            let transaction;
-            try {
-                transaction = this.#database.transaction(SECRET_STORE, "readwrite");
-                this.#writeTransactions.add(transaction);
-                const cleanup = () => this.#writeTransactions.delete(transaction);
-                transaction.oncomplete = () => { cleanup(); resolve(); };
-                transaction.onabort = () => { cleanup(); reject(transaction.error || new Error("IndexedDB transaction aborted.")); };
-                transaction.onerror = () => { cleanup(); reject(transaction.error || new Error("IndexedDB transaction failed.")); };
-                const store = transaction.objectStore(SECRET_STORE);
-                const request = store.index(NAME_INDEX).get(name);
-                request.onsuccess = () => {
-                    if (!request.result) return;
-                    const result = store.delete(request.result.id);
-                    result.onerror = () => {
-                        try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                    };
-                };
-                request.onerror = () => {
-                    try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                };
-            } catch (error) {
-                if (transaction) this.#writeTransactions.delete(transaction);
-                try { transaction?.abort(); } catch { /* The transaction might already be inactive. */ }
-                reject(error);
-            }
-        });
-    }
-
-    async #renameSecretRecord(oldName, newName, epoch) {
-        // Treat an existing secret's current name as a true no-op.
-        if (oldName === newName) {
-            if (!await this.#findSecret(oldName)) throw new Error(`Secret '${oldName}' was not found.`);
-            return;
+    async #authenticateName(record, key, epoch, purpose, kind) {
+        // Authenticate the exact indexed name before relying on its identity.
+        try {
+            const name = await decryptText(key, record.authenticatedName, purpose(record));
+            if (name !== JSON.stringify(record.name)) throw new Error("Indexed name does not match.");
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw new Error(`${kind} authenticated name cannot be decrypted or is damaged.`, {cause:error});
         }
-        return new Promise((resolve, reject) => {
-            let transaction;
-            let failure;
-            try {
-                transaction = this.#database.transaction(SECRET_STORE, "readwrite");
-                this.#writeTransactions.add(transaction);
-                const cleanup = () => this.#writeTransactions.delete(transaction);
-                transaction.oncomplete = () => { cleanup(); resolve(); };
-                transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
-                transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
-                const store = transaction.objectStore(SECRET_STORE);
-                const oldRequest = store.index(NAME_INDEX).get(oldName);
-                oldRequest.onsuccess = () => {
-                    const current = oldRequest.result;
-                    if (!current) {
-                        failure = new Error(`Secret '${oldName}' was not found.`);
-                        try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                        return;
-                    }
-                    const newRequest = store.index(NAME_INDEX).get(newName);
-                    newRequest.onsuccess = () => {
-                        if (newRequest.result && newRequest.result.id !== current.id) {
-                            failure = new Error(`A secret named '${newName}' already exists.`);
-                            try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                            return;
-                        }
-                        try {
-                            this.#assertCurrent(epoch);
-                            this.#validateNamedRecord(current);
-                            const revision = recordRevision(current);
-                            if (revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Secret revision cannot exceed the maximum safe integer.");
-                            const result = store.put({ ...current, name:newName, modifiedAt:new Date().toISOString(), revision:revision + 1 });
-                            result.onerror = () => {
-                                try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                            };
-                        } catch (error) {
-                            failure = error;
-                            try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                        }
-                    };
-                    newRequest.onerror = () => {
-                        try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                    };
-                };
-                oldRequest.onerror = () => {
-                    try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
-                };
-            } catch (error) {
-                if (transaction) this.#writeTransactions.delete(transaction);
-                try { transaction?.abort(); } catch { /* The transaction might already be inactive. */ }
-                reject(error);
-            }
-        });
+        this.#assertCurrent(epoch);
+    }
+
+    #assertNamedSnapshot(current, verified, purpose, kind) {
+        // Reject replacement or rename while allowing independently committed metadata changes.
+        if (!current || current.id !== verified.id || current.name !== verified.name || current.version !== verified.version ||
+            current.createdAt !== verified.createdAt || purpose(current) !== purpose(verified) ||
+            !sameBytes(verified.authenticatedName.iv, current.authenticatedName?.iv) ||
+            !sameBytes(verified.authenticatedName.ciphertext, current.authenticatedName?.ciphertext)) {
+            throw new Error(`${kind} '${verified.name}' changed during the operation.`);
+        }
+    }
+
+    #nextNamedRevision(record, kind) {
+        // Advance the persisted revision using the current record in the transaction.
+        const revision = recordRevision(record, kind);
+        if (revision === Number.MAX_SAFE_INTEGER) throw new RangeError(`${kind} revision cannot exceed the maximum safe integer.`);
+        return {modifiedAt:new Date().toISOString(), revision:revision + 1};
+    }
+
+    #deleteNamedRecord(storeName, record, purpose, epoch, kind, checkCommit) {
+        // Delete only the identity whose name was authenticated before this transaction.
+        return this.#writeRecord(storeName, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
+            this.#assertCurrent(epoch);
+            this.#assertNamedSnapshot(current, record, purpose, kind);
+            return store.delete(current.id);
+        }, checkCommit);
     }
 
     async #keySession() {
@@ -1503,15 +1520,6 @@ export default class Vault {
             if (error?.name === "ConstraintError") throw new Error(`A ${kind} named '${name}' already exists.`, { cause:error });
             throw error;
         }
-    }
-
-    #reviseKey(record, name, identity, fields) {
-        // Advance the persisted revision using the current record in the transaction.
-        if (!record) throw new Error(`Key '${name}' changed during the operation.`);
-        this.#validateKeyRecord(record);
-        if (keyPurpose(record, "description") !== identity) throw new Error(`Key '${name}' changed during the operation.`);
-        if (record.revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Key revision cannot exceed the maximum safe integer.");
-        return { ...record, ...fields, modifiedAt:new Date().toISOString(), revision:record.revision + 1 };
     }
 
     async #encryptKeyMetadata(key, record, metadata) {
@@ -1543,12 +1551,11 @@ export default class Vault {
         catch (error) { throw new Error("Key algorithm parameters are damaged.", { cause:error }); }
     }
 
-    async #authenticateKeyIdentity(record, key, epoch) {
-        // Verify the identity against the mandatory description before encrypting any replacement fields.
-        this.#validateKeyRecord(record);
-        await this.#readKeyMetadata(record, key, epoch, ["description"]);
-        this.#assertCurrent(epoch);
-        return keyPurpose(record, "description");
+    async #authenticateKeyName(record, key, epoch) {
+        // Validate the public key identity bound to the indexed name.
+        const parameters = this.#validateKeyRecord(record);
+        await this.#authenticateName(record, key, epoch, keyNamePurpose, "Key");
+        return parameters;
     }
 
     async #readKeyMetadata(record, key, epoch, fields) {
@@ -1567,7 +1574,7 @@ export default class Vault {
 
     async #readKeyInfo(record, key, epoch) {
         // Return only public identity and descriptive metadata.
-        const parameters = this.#validateKeyRecord(record);
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
         const [label, description] = await this.#readKeyMetadata(record, key, epoch, ["label", "description"]);
         this.#assertCurrent(epoch);
         return this.#keyInfo(record, parameters, label, description);
@@ -1590,7 +1597,6 @@ export default class Vault {
 
     async #readCertificateMetadata(record, key, epoch, fields) {
         // Authenticate the selected metadata independently of the payload.
-        this.#validateCertificateRecord(record);
         try {
             const values = await Promise.all(fields.map(field => decryptText(key, record[field], certificatePurpose(record, field))));
             this.#assertCurrent(epoch);
@@ -1602,6 +1608,13 @@ export default class Vault {
         }
     }
 
+    async #readCertificateInfoFields(record, key, epoch) {
+        // Authenticate the selected name before reading the descriptive fields.
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
+        return this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]);
+    }
+
     #certificateInfo(record, [fileName, label, description]) {
         // Project metadata without exposing internal encrypted fields.
         const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, revision} = record;
@@ -1609,27 +1622,26 @@ export default class Vault {
     }
 
     async #changeCertificate(name, unchanged, change) {
-        // Verify immutable identity with the mandatory filename before editing.
+        // Verify the indexed name and mandatory filename before editing.
         const { key, epoch } = await this.#session();
         const record = await this.#findCertificate(name);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Certificate '${name}' was not found.`);
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
         if (unchanged) return;
         await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
         this.#assertCurrent(epoch);
         const fields = await change(key, record);
         this.#assertCurrent(epoch);
-        const identity = certificatePurpose(record, "fileName");
         const checkSession = () => this.#assertCurrent(epoch);
 
         // Merge with the current revision so independent concurrent edits are preserved.
         await this.#writeRecord(CERTIFICATE_STORE, store => store.index(NAME_INDEX).get(name), (store, current) => {
             checkSession();
-            if (!current) throw new Error(`Certificate '${name}' changed during the operation.`);
+            this.#assertNamedSnapshot(current, record, certificateNamePurpose, "Certificate");
             this.#validateCertificateRecord(current);
-            if (certificatePurpose(current, "fileName") !== identity) throw new Error(`Certificate '${name}' changed during the operation.`);
-            if (current.revision === Number.MAX_SAFE_INTEGER) throw new RangeError("Certificate revision cannot exceed the maximum safe integer.");
-            return store.put({...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1});
+            return store.put({...current, ...fields, ...this.#nextNamedRevision(current, "Certificate")});
         }, checkSession);
         this.#notifyChanged("certificate", "saved");
         this.#assertCurrent(epoch);
@@ -1690,66 +1702,73 @@ export default class Vault {
 
     async #activate(rawDek, metadata, rememberMinutes, epoch, operation) {
         // Install the decrypted key and optionally persist a remembered session.
-        let session = null;
+        let stored;
         const dek = await importDek(rawDek);
         if (epoch !== this.#epoch) throw new Error(`Vault was locked during ${operation}.`);
         try {
-            if (rememberMinutes > 0) session = await this.#persistSession(rawDek, metadata, rememberMinutes, epoch);
+            if (rememberMinutes > 0) stored = await this.#persistSession(rawDek, metadata, rememberMinutes, epoch);
             else await this.#revokeRememberedSession();
-            if (epoch !== this.#epoch) throw new Error(`Vault was locked during ${operation}.`);
+            this.#assertCurrent(epoch, false);
+            if (stored) {
+                this.#assertStoredSession(stored);
+                validateSessionMetadata(stored.record, metadata, this.#options);
+            }
             this.#metadata = metadata;
-            this.#key = dek;
-            this.#sessionId = session?.sessionId || null;
-            this.#sessionExpiresAt = session?.expiresAt || null;
-            this.#scheduleExpiration();
-            this.#setStatus("unlocked", true);
+            this.#startSession(dek, stored);
         } catch (error) {
-            if (session) await this.#discardStoredSession(session);
+            if (stored) {
+                if (epoch === this.#epoch && this.#key) this.lock();
+                await this.#discardStoredSession(stored);
+            }
             if (epoch !== this.#epoch) throw new Error(`Vault was locked during ${operation}.`, { cause: error });
             throw error;
         }
     }
 
     async #persistSession(rawDek, metadata, rememberMinutes, epoch) {
-        // Wrap and persist the data-encryption key for this browser session.
+        // Wrap and persist the DEK separately from the non-extractable wrapping key.
         if (!globalThis.sessionStorage) throw new Error("Remembered Vault sessions require sessionStorage.");
         const sessionId = base64urlEncode(randomBytes(16));
         const now = Date.now();
         const createdAt = new Date(now).toISOString();
         const expiresAt = new Date(now + rememberMinutes * 60_000).toISOString();
-        const record = { version: SESSION_FORMAT_VERSION, sessionId, vaultId: metadata.vaultId, createdAt, expiresAt };
+        const { vaultId } = metadata;
+        const record = { version: SESSION_FORMAT_VERSION, sessionId, vaultId, createdAt, expiresAt };
         const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
         this.#assertCurrent(epoch, false);
         const wrappedDek = await encrypt(key, rawDek, sessionPurpose(record));
         record.wrappedDek = { iv: base64urlEncode(wrappedDek.iv), ciphertext: base64urlEncode(wrappedDek.ciphertext) };
-        const previous = this.#readStoredSession();
+        let previous, stored;
         try {
-            await this.#request(SESSION_STORE, "readwrite", store => store.put({ id: sessionId, key }));
             this.#assertCurrent(epoch, false);
-            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(record));
+            await this.#request(SESSION_STORE, "readwrite", store => store.add({ id:sessionId, key, vaultId, createdAt, expiresAt }));
+            record.lastActivityAt = Date.now();
+            stored = {record, value:JSON.stringify(record)};
             this.#assertCurrent(epoch, false);
+            previous = this.#readStoredSession()?.record?.sessionId;
+            this.#storeSessionValue(stored.value);
         } catch (error) {
-            this.#removeStoredMetadata(sessionId);
-            await this.#deleteSessionRecord(sessionId).catch(() => {});
+            await this.#discardStoredSession(stored);
             throw new Error("Remembered Vault session could not be persisted.", { cause: error });
         }
-        if (previous?.sessionId && previous.sessionId !== sessionId) void this.#deleteSessionRecord(previous.sessionId).catch(() => {});
-        return record;
+        if (previous !== sessionId) this.#deleteSessionRecordWhenReady(previous);
+        return stored;
     }
 
     async #restore(epoch) {
-        // Restore and validate a previously persisted remembered session.
-        const record = this.#readStoredSession();
-        if (!record) return { restored: false, status: this.#status, sessionExpiresAt: null, reason: "not-found" };
+        // Match the database record to the authenticated tab-local wrapping context.
+        const stored = this.#readStoredSession();
+        if (!stored) return { restored: false, status: this.#status, sessionExpiresAt: null, reason: "not-found" };
+        const { record } = stored;
         try {
             validateMetadata(this.#metadata);
-            const { expiresAt } = validateSessionMetadata(record, this.#metadata, this.#options.maxRememberMinutes);
-            const stored = await this.#request(SESSION_STORE, "readonly", store => store.get(record.sessionId));
-            if (!stored?.key || stored.id !== record.sessionId || stored.key.extractable !== false ||
-                stored.key.algorithm?.name !== "AES-GCM" || !stored.key.usages?.includes("decrypt")) {
+            validateSessionMetadata(record, this.#metadata, this.#options);
+            const wrapping = await this.#request(SESSION_STORE, "readonly", store => store.get(record.sessionId));
+            if (!validSessionRecord(wrapping, record.vaultId, Date.now()) || wrapping.id !== record.sessionId ||
+                wrapping.createdAt !== record.createdAt || wrapping.expiresAt !== record.expiresAt) {
                 throw new Error("Remembered Vault session key is missing or invalid.");
             }
-            const rawDek = await decrypt(stored.key, {
+            const rawDek = await decrypt(wrapping.key, {
                 iv: sessionBytes(record.wrappedDek.iv, 12),
                 ciphertext: sessionBytes(record.wrappedDek.ciphertext, 48)
             }, sessionPurpose(record));
@@ -1759,99 +1778,197 @@ export default class Vault {
             } finally {
                 rawDek.fill(0);
             }
-            if (epoch !== this.#epoch) throw new Error("Vault was locked during session restoration.");
-            this.#key = dek;
-            this.#sessionId = record.sessionId;
-            this.#sessionExpiresAt = new Date(expiresAt).toISOString();
-            this.#scheduleExpiration();
-            this.#setStatus("unlocked", true);
+
+            // Recheck storage ownership and both deadlines after asynchronous key import.
+            this.#assertCurrent(epoch, false);
+            this.#assertStoredSession(stored);
+            validateSessionMetadata(record, this.#metadata, this.#options);
+            this.#startSession(dek, stored);
             return { restored: true, status: this.#status, sessionExpiresAt: this.#sessionExpiresAt };
         } catch (error) {
-            await this.#discardStoredSession(record);
+            await this.#discardStoredSession(stored);
             if (epoch !== this.#epoch) {
                 return { restored: false, status: this.#status, sessionExpiresAt: this.#sessionExpiresAt, reason: "interrupted" };
             }
-            this.#key = null;
-            this.#sessionId = null;
-            this.#sessionExpiresAt = null;
-            this.#clearExpirationTimer();
-            this.#setStatus(this.#metadata ? "locked" : "uninitialized");
+            if (this.#key) this.lock();
+            else this.#setStatus(this.#metadata ? "locked" : "uninitialized");
             return { restored: false, status: this.#status, sessionExpiresAt: null, reason: "invalid" };
         }
     }
 
+    #cleanupSessions() {
+        // Inspect vault identity and remove invalid keys in the same transaction.
+        return new Promise((resolve, reject) => {
+            const transaction = this.#database.transaction([META_STORE, SESSION_STORE], "readwrite");
+            const store = transaction.objectStore(SESSION_STORE);
+            let metadata;
+            transaction.oncomplete = () => resolve(metadata);
+            transaction.onabort = () => reject(transaction.error || new Error("Vault session cleanup aborted."));
+            const metadataRequest = transaction.objectStore(META_STORE).get(VAULT_ID);
+            metadataRequest.onsuccess = () => {
+                metadata = metadataRequest.result;
+                const sessionsRequest = store.getAll();
+                sessionsRequest.onsuccess = () => {
+                    const now = Date.now();
+                    for (const record of sessionsRequest.result) {
+                        if (!validSessionRecord(record, metadata?.vaultId, now)) store.delete(record.id);
+                    }
+                };
+            };
+        });
+    }
+
     #readStoredSession() {
-        // Read and parse remembered-session metadata defensively.
-        try {
-            const value = globalThis.sessionStorage?.getItem(SESSION_STORAGE_KEY);
-            return value ? JSON.parse(value) : null;
-        } catch {
-            try { globalThis.sessionStorage?.removeItem(SESSION_STORAGE_KEY); } catch { /* Storage can be unavailable or blocked. */ }
-            return null;
+        // Retain the exact stored value so cleanup can identify malformed metadata safely.
+        let value;
+        try { value = globalThis.sessionStorage?.getItem(SESSION_STORAGE_KEY); }
+        catch { return null; }
+        if (value == null) return null;
+        let record;
+        try { record = JSON.parse(value); } catch { /* Invalid metadata is discarded during restoration. */ }
+        return {value, record};
+    }
+
+    #storeSessionValue(value) {
+        // Detect blocked or ineffective storage writes.
+        sessionStorage.setItem(SESSION_STORAGE_KEY, value);
+        if (sessionStorage.getItem(SESSION_STORAGE_KEY) !== value) throw new Error("Remembered Vault session storage could not be verified.");
+    }
+
+    #assertStoredSession(stored) {
+        // Require the tab-local record that was read or written by this operation.
+        if (globalThis.sessionStorage?.getItem(SESSION_STORAGE_KEY) !== stored.value) {
+            throw new Error("Remembered Vault session metadata changed.");
         }
     }
 
-    #removeStoredMetadata(sessionId) {
-        // Remove session metadata only when it still belongs to this session.
+    #removeStoredMetadata(sessionId, value) {
+        // Remove only the tab-local metadata owned by the session being revoked.
         try {
             const current = this.#readStoredSession();
-            if (!sessionId || current?.sessionId === sessionId) globalThis.sessionStorage?.removeItem(SESSION_STORAGE_KEY);
-        } catch { /* Storage can be unavailable or blocked. */ }
+            if (current && (value !== undefined ? current.value === value : sessionId && current.record?.sessionId === sessionId)) {
+                globalThis.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+            }
+        } catch { this.#warn("Vault: remembered session metadata removal failed"); }
     }
 
     #clearStoredSession() {
-        // Clear browser session metadata and its IndexedDB key asynchronously.
-        const record = this.#readStoredSession();
-        if (!record) return;
-        this.#removeStoredMetadata(record.sessionId);
-        if (record.sessionId) this.#deleteSessionRecordWhenReady(record.sessionId);
+        // Clear this tab's session metadata and queue deletion of its wrapping key.
+        const stored = this.#readStoredSession();
+        if (!stored) return;
+        this.#removeStoredMetadata(stored.record?.sessionId, stored.value);
+        this.#deleteSessionRecordWhenReady(stored.record?.sessionId);
     }
 
     async #revokeRememberedSession() {
-        // Revoke any remembered session before switching to memory-only access.
-        const sessionId = this.#sessionId || this.#readStoredSession()?.sessionId;
-        this.#removeStoredMetadata(sessionId);
-        if (sessionId) {
-            try { await this.#deleteSessionRecord(sessionId); }
-            catch (error) { throw new Error("Existing remembered Vault session could not be revoked.", { cause: error }); }
-        }
+        // Revoke remembered access before switching to memory-only access.
+        const stored = this.#sessionId ? null : this.#readStoredSession();
+        const sessionId = this.#sessionId ?? stored?.record?.sessionId;
+        this.#removeStoredMetadata(sessionId, stored?.value);
+        try { await this.#deleteSessionRecord(sessionId); }
+        catch (error) { throw new Error("Existing remembered Vault session could not be revoked.", { cause: error }); }
     }
 
-    async #discardStoredSession(record) {
-        // Remove invalid or superseded remembered-session data.
-        if (!record) return;
-        this.#removeStoredMetadata(record.sessionId);
-        if (record.sessionId) await this.#deleteSessionRecord(record.sessionId).catch(() => {});
+    async #discardStoredSession(stored) {
+        // Revoke an invalid or superseded remembered session.
+        if (!stored) return;
+        const sessionId = stored.record?.sessionId;
+        this.#removeStoredMetadata(sessionId, stored.value);
+        await this.#deleteSessionRecord(sessionId).catch(() => {});
     }
 
     async #deleteSessionRecord(sessionId) {
-        // Delete the IndexedDB key associated with a remembered session.
-        if (!this.#database) return;
-        await this.#request(SESSION_STORE, "readwrite", store => store.delete(sessionId), false);
+        // Make failed revocation observable without disclosing the underlying storage error.
+        if (!validSessionId(sessionId)) return;
+        try { await this.#request(SESSION_STORE, "readwrite", store => store.delete(sessionId), false); }
+        catch (error) {
+            this.#warn("Vault: remembered session key deletion failed");
+            throw error;
+        }
     }
 
     #deleteSessionRecordWhenReady(sessionId) {
         // Delete a session key immediately or after database startup completes.
+        if (!sessionId) return;
         if (this.#database) void this.#deleteSessionRecord(sessionId).catch(() => {});
         else void this.#ready.then(() => this.#deleteSessionRecord(sessionId)).catch(() => {});
     }
 
+    #startSession(dek, stored) {
+        // Replace the previous tracking state and listen only for intentional document interaction.
+        this.#stopSessionTracking();
+        const record = stored?.record;
+        this.#key = dek;
+        this.#sessionId = record?.sessionId ?? null;
+        this.#sessionExpiresAt = record?.expiresAt ?? null;
+        this.#storedSessionValue = stored?.value ?? null;
+        if (this.#options.idleLockMinutes) {
+            this.#lastActivityAt = record ? record.lastActivityAt : Date.now();
+            const document = globalThis.document;
+            if (document) {
+                const types = typeof globalThis.PointerEvent === "function" ? ["keydown", "pointerdown"] : ["keydown", "mousedown", "touchstart"];
+                const onActivity = event => this.#recordActivity(event);
+                for (const type of types) document.addEventListener(type, onActivity, {capture:true, passive:true});
+                this.#removeActivityListeners = () => {
+                    for (const type of types) document.removeEventListener(type, onActivity, true);
+                };
+            }
+        }
+        this.#scheduleExpiration();
+        this.#setStatus("unlocked", true);
+    }
+
+    #recordActivity(event) {
+        // Ignore synthetic input and lock a session that expired before the interaction.
+        if (!event.isTrusted || !this.#key || this.#lockIfExpired()) return;
+        const lastActivityAt = Date.now();
+        if (lastActivityAt <= this.#lastActivityAt) return;
+        if (this.#sessionId) {
+            try {
+                // Refuse to overwrite any tab metadata that has changed since our last write.
+                this.#assertStoredSession({value:this.#storedSessionValue});
+                const value = JSON.stringify({...JSON.parse(this.#storedSessionValue), lastActivityAt});
+                this.#storeSessionValue(value);
+                this.#storedSessionValue = value;
+            } catch {
+                this.#warn("Vault: remembered session activity persistence failed");
+                this.lock();
+                return;
+            }
+        }
+        this.#lastActivityAt = lastActivityAt;
+    }
+
+    #sessionDeadline() {
+        // Keep the public absolute expiry independent of the inactivity deadline.
+        const absolute = this.#sessionExpiresAt ? Date.parse(this.#sessionExpiresAt) : Infinity;
+        const idle = this.#lastActivityAt === null ? Infinity : this.#lastActivityAt + this.#options.idleLockMinutes * 60_000;
+        return Math.min(absolute, idle);
+    }
+
+    #lockIfExpired() {
+        // Enforce deadlines even when the browser has suspended timers.
+        if (this.#sessionDeadline() > Date.now()) return false;
+        this.lock();
+        return true;
+    }
+
     #scheduleExpiration() {
-        // Schedule automatic locking at the remembered-session expiry time.
-        this.#clearExpirationTimer();
-        if (!this.#sessionExpiresAt) return;
-        const delay = Date.parse(this.#sessionExpiresAt) - Date.now();
-        if (delay <= 0) return void this.lock();
+        // Wake at the earlier deadline, rechecking activity before locking.
+        const delay = this.#sessionDeadline() - Date.now();
+        if (!Number.isFinite(delay)) return;
         this.#expirationTimer = globalThis.setTimeout(() => {
             this.#expirationTimer = null;
-            if (this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
-            else this.#scheduleExpiration();
-        }, delay);
+            if (!this.#lockIfExpired()) this.#scheduleExpiration();
+        }, Math.min(delay, 2_147_483_647));
         this.#expirationTimer?.unref?.();
     }
 
-    #clearExpirationTimer() {
-        // Cancel the active remembered-session expiry timer.
+    #stopSessionTracking() {
+        // Release document listeners and the pending deadline timer.
+        this.#removeActivityListeners?.();
+        this.#removeActivityListeners = null;
+        this.#lastActivityAt = null;
         if (this.#expirationTimer !== null) globalThis.clearTimeout(this.#expirationTimer);
         this.#expirationTimer = null;
     }
@@ -1887,7 +2004,7 @@ export default class Vault {
     async #ensureUnlocked(interactive) {
         // Ensure the vault is unlocked, opening authentication when permitted.
         await this.#ready;
-        if (this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
+        this.#lockIfExpired();
         if (this.#status === "unlocked" && this.#key) return;
         if (!interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
         if (!this.#dialog || typeof this.#dialog.open !== "function") {
@@ -1904,6 +2021,7 @@ export default class Vault {
         }
 
         await this.#unlockPromise;
+        this.#lockIfExpired();
         if (this.#status !== "unlocked" || !this.#key) {
             throw new DOMException("Vault access cancelled.", "AbortError");
         }
@@ -1923,14 +2041,14 @@ export default class Vault {
     async #session() {
         // Return the active key and epoch for a guarded operation.
         await this.#ready;
-        if (this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
+        this.#lockIfExpired();
         if (this.#status !== "unlocked" || !this.#key) throw new Error("Vault is locked.");
         return { key: this.#key, epoch: this.#epoch };
     }
 
     #assertCurrent(epoch, requireKey = true) {
         // Reject work that was invalidated by locking or a newer operation.
-        if (requireKey && epoch === this.#epoch && this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
+        if (requireKey && epoch === this.#epoch) this.#lockIfExpired();
         if (epoch !== this.#epoch || (requireKey && !this.#key)) {
             throw new Error("Vault was locked during the operation.");
         }
@@ -1955,9 +2073,12 @@ export default class Vault {
     #notifyChanged(kind, action) {
         // Keep committed vault mutations successful when a notification listener fails.
         try { this.#bus?.emit("vault:changed", {kind, action}); }
-        catch {
-            try { this.#logger?.warn("Vault: change notification failed"); } catch { /* Diagnostics cannot fail the mutation. */ }
-        }
+        catch { this.#warn("Vault: change notification failed"); }
+    }
+
+    #warn(message) {
+        // Keep diagnostics independent of the Vault operation.
+        try { this.#logger?.warn(message); } catch { /* Diagnostics cannot fail the operation. */ }
     }
 
     #request(name, mode, operation, trackWrite = true) {

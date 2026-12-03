@@ -38,8 +38,9 @@ export default {
                     <x-icon icon="x-unlock"></x-icon> 
                     Unlocked
                     <span class="description" x-if="state.sessionExpiresAt">
-                        (session expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
+                        (remembered access expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
                     </span>
+                    <span class="description" x-if="!state.sessionExpiresAt">(access ends on reload)</span>
                 </p>
             </x-datafield>
 
@@ -151,6 +152,7 @@ export default {
         error: "",
         status: "locked",
         sessionExpiresAt: null,
+        idlePolicy: "",
         items: [],
         passkeys: [],
         keys: [],
@@ -172,6 +174,8 @@ export default {
                 events.on(bus, "vault:changed", "onChanged");
                 const credentials = globalThis.navigator?.credentials;
                 state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
+                const idle = vault.options.idleLockMinutes;
+                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity.` : "Automatic locking due to inactivity is disabled.";
                 await this.refresh();
             },
 
@@ -370,7 +374,7 @@ export default {
             },
 
             async exportCertificate({event}) {
-                // Resolve the current identity before deciding whether confirmation is required.
+                // Resolve the selected identity before asking to export any certificate.
                 const item = state.certificates.find(item => item.id === event.currentTarget.dataset.id);
                 if (!item || vault.status !== "unlocked") return;
                 await this.runAction(async () => {
@@ -379,15 +383,18 @@ export default {
                         (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
                     const info = await vault.certificates.getInfo(item.name);
                     if (!current() || info?.id !== item.id) return;
-                    if (info.type === "personal") {
-                        const result = await dialog.confirm({
-                            title:"Export personal certificate",
-                            message:`Export '${info.name}'? The original container may contain private-key material.`
-                        });
-                        if (result !== "yes" || !current()) return;
-                    }
+                    const personal = info.type === "personal";
+                    const result = await dialog.confirm({
+                        title:personal ? "Export personal certificate" : "Export certificate",
+                        message:personal
+                            ? `Export '${info.name}' to a file outside the vault? The original container may contain private-key material. The downloaded copy is outside Vault encryption and retains any original PKCS#12 password protection.`
+                            : `Export '${info.name}' to a file outside the vault? Vault does not inspect certificate contents. The exported file may contain sensitive information or private-key material.`
+                    });
+                    if (result !== "yes" || !current()) return;
 
-                    // Verify the export still matches the file selected before any confirmation.
+                    // Recheck the selection before opening the payload and again before downloading.
+                    const selected = await vault.certificates.getInfo(info.name);
+                    if (!current() || selected?.id !== info.id) return;
                     const file = await vault.certificates.export(info.name);
                     if (!file) return;
                     try {

@@ -91,7 +91,8 @@ export async function withChromiumPage(profile, run) {
                 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
                 target = targets.find(item => item.type === "page");
             } catch (error) {
-                if (error.code !== "ENOENT" && !(error instanceof TypeError)) throw error;
+                // Chromium can briefly hold DevToolsActivePort open while publishing it on Windows.
+                if (!["ENOENT", "EBUSY"].includes(error.code) && !(error instanceof TypeError)) throw error;
             }
         }
         assert.ok(target, "Chromium did not expose a page");

@@ -13,13 +13,13 @@ function deferred() {
     return {promise, resolve, reject};
 }
 
-function createPage({status = "locked", rememberMinutes = 0, maxRememberMinutes = 0} = {}) {
+function createPage({status = "locked", rememberMinutes = 0, maxRememberMinutes = 0, idleLockMinutes = 15} = {}) {
     // Create lightweight service and Page doubles while retaining observable lifecycle calls.
     const state = structuredClone(VaultUnlockPage.state);
     const calls = {get:0, initialize:[], addPasskey:[], unlock:[], unlockWithPasskey:[], postRender:[], close:[], lock:0};
     const vault = {
         status,
-        options: {rememberMinutes, maxRememberMinutes, pageUnlock:null, pageManager:null},
+        options: {rememberMinutes, maxRememberMinutes, idleLockMinutes, pageUnlock:null, pageManager:null},
         async ready() { return this.status; },
         passkeys: {
             async list() {
@@ -67,33 +67,50 @@ async function withWebAuthn(callback, {create = true, get = true} = {}) {
 async function loadInitializationPage(options = {}) {
     const page = createPage({status:"uninitialized", ...options});
     await page.controller.load();
-    page.state.password = "master password";
-    page.state.confirmPassword = "master password";
+    page.state.password = "synthetic master passphrase";
+    page.state.confirmPassword = "synthetic master passphrase";
     return page;
 }
 
 test("Vault authentication Page validates initialization input and selected duration", async () => {
     const page = createPage({status:"uninitialized", rememberMinutes:30, maxRememberMinutes:480});
     await page.controller.load();
+    assert.match(page.state.idlePolicy, /15 minutes of inactivity/u);
     assert.deepEqual(page.state.rememberOptions, [
-        {value:"0", label:"Do not keep unlocked"},
+        {value:"0", label:"This tab until reload"},
         {value:"1", label:"1 minute"},
         {value:"15", label:"15 minutes"},
         {value:"30", label:"30 minutes"},
+        {value:"60", label:"1 hour"},
         {value:"480", label:"8 hours"}
     ]);
 
     await page.controller.initialize();
     assert.equal(page.state.error, "Enter a master password.");
-    page.state.password = "one";
-    page.state.confirmPassword = "two";
+    page.state.password = page.state.confirmPassword = "🔑".repeat(14);
+    await page.controller.initialize();
+    assert.match(page.state.error, /at least 15 characters/u);
+
+    page.state.password = "a sufficiently long passphrase";
+    page.state.confirmPassword = "another long synthetic passphrase";
     await page.controller.initialize();
     assert.equal(page.state.error, "Passwords do not match.");
-    page.state.confirmPassword = "one";
-    page.state.rememberMinutes = "60";
+    page.state.confirmPassword = page.state.password;
+    page.state.rememberMinutes = "61";
     await page.controller.initialize();
     assert.equal(page.state.error, "Select a valid session duration.");
     assert.deepEqual(page.calls.initialize, []);
+});
+
+test("Vault creation accepts 15 Unicode code points and keeps the submitted passphrase exact", async () => {
+    const {controller, state, calls} = await loadInitializationPage({idleLockMinutes:0});
+    const password = " " + "🔑".repeat(12) + "e\u0301";
+    state.password = state.confirmPassword = password;
+    await controller.initialize();
+    assert.match(state.idlePolicy, /inactivity is disabled/u);
+    assert.deepEqual(calls.initialize, [{password}]);
+    assert.equal(state.password, "");
+    assert.equal(state.confirmPassword, "");
 });
 
 test("Vault authentication Page initializes memory-only without a second password derivation", async () => {
@@ -102,7 +119,7 @@ test("Vault authentication Page initializes memory-only without a second passwor
         page.state.createPasskey = false;
         await page.controller.initialize();
 
-        assert.deepEqual(page.calls.initialize, [{password:"master password"}]);
+        assert.deepEqual(page.calls.initialize, [{password:"synthetic master passphrase"}]);
         assert.deepEqual(page.calls.unlock, []);
         assert.deepEqual(page.calls.addPasskey, []);
         assert.equal(page.vault.status, "unlocked");
@@ -123,8 +140,8 @@ test("Vault authentication Page establishes the selected remembered session befo
     };
     await page.controller.initialize();
 
-    assert.deepEqual(page.calls.initialize, [{password:"master password"}]);
-    assert.deepEqual(page.calls.unlock, [{password:"master password", rememberMinutes:15}]);
+    assert.deepEqual(page.calls.initialize, [{password:"synthetic master passphrase"}]);
+    assert.deepEqual(page.calls.unlock, [{password:"synthetic master passphrase", rememberMinutes:15}]);
     assert.equal(page.state.status, "unlocked");
     assert.deepEqual(page.calls.close, [{unlocked:true}], "the initialization status event must not close the dialog early");
 });
@@ -178,7 +195,7 @@ test("Vault authentication Page automatically enrolls the selected default passk
             id:"this-device",
             label:"This device",
             description:"Use this device to unlock vault",
-            password:"master password"
+            password:"synthetic master passphrase"
         }]);
         assert.equal(page.state.setupPasskey, true);
         assert.equal(page.state.busy, true);
@@ -228,7 +245,7 @@ test("Vault authentication Page preserves initialization after enrollment failur
 
         await page.controller.enrollPasskey();
         assert.deepEqual(page.calls.addPasskey[1], {
-            id:"this-device", label:"This device", description:"Use this device to unlock vault", password:"master password"
+            id:"this-device", label:"This device", description:"Use this device to unlock vault", password:"synthetic master passphrase"
         });
         assert.deepEqual(page.calls.close, [{unlocked:true}]);
     });
@@ -310,11 +327,11 @@ test("Vault authentication Page preserves password and passkey unlock flows", as
     await password.controller.authenticate();
     assert.equal(password.state.error, "Invalid master password.");
     assert.deepEqual(password.calls.close, []);
-    password.state.password = "master password";
+    password.state.password = "synthetic master passphrase";
     await password.controller.authenticate();
     assert.deepEqual(password.calls.unlock, [
         {password:"wrong", rememberMinutes:480},
-        {password:"master password", rememberMinutes:480}
+        {password:"synthetic master passphrase", rememberMinutes:480}
     ]);
     assert.deepEqual(password.calls.close, [{unlocked:true}]);
 

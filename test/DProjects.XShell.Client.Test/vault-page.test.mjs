@@ -45,7 +45,7 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
     };
     const vault = {
         status,
-        options:{pageUnlock, pageManager:"page:x:/pages/preferences/vault.js"},
+        options:{pageUnlock, idleLockMinutes:15, pageManager:"page:x:/pages/preferences/vault.js"},
         sessionExpiresAt:null,
         async ready() { return this.status; },
         secrets: {
@@ -447,6 +447,7 @@ test("management confirms personal exports and discards results from a locked or
     controller.downloadCertificate = file => downloads.push({fileName:file.fileName, bytes:new Uint8Array(file.data).slice()});
     await controller.exportCertificate(certificateButton);
     assert.match(calls.confirm[0].message, /private-key material/u);
+    assert.match(calls.confirm[0].message, /retains any original PKCS#12 password protection/u);
     assert.deepEqual(calls.exportCertificate, []);
 
     dialog.confirm = async () => "yes";
@@ -468,7 +469,7 @@ test("management confirms personal exports and discards results from a locked or
 });
 
 test("management exports a public-classified file only when the bytes match the selected file", async () => {
-    const {controller, calls, vault} = createPage({status:"unlocked"});
+    const {controller, calls, vault, dialog} = createPage({status:"unlocked", confirmResult:"no"});
     const publicCertificate = {...certificate, type:"public", format:"der"};
     vault.certificates.list = async () => [publicCertificate];
     vault.certificates.getInfo = async () => publicCertificate;
@@ -476,11 +477,40 @@ test("management exports a public-classified file only when the bytes match the 
     const downloads = [];
     controller.downloadCertificate = file => downloads.push(new Uint8Array(file.data).slice());
     await controller.exportCertificate(certificateButton);
+    assert.equal(calls.confirm[0].title, "Export certificate");
+    assert.match(calls.confirm[0].message, /private-key material/u);
+    assert.deepEqual(calls.exportCertificate, []);
+    assert.deepEqual(downloads, []);
+    dialog.confirm = async () => "yes";
+    await controller.exportCertificate(certificateButton);
     assert.deepEqual(downloads, [certificateBytes]);
-    assert.deepEqual(calls.confirm, []);
     const replaced = Uint8Array.of(4, 3, 2, 1);
     vault.certificates.export = async () => ({fileName:certificate.fileName, data:replaced.buffer});
     await controller.exportCertificate(certificateButton);
     assert.equal(downloads.length, 1);
     assert.deepEqual(replaced, new Uint8Array(certificateBytes.length));
+});
+
+test("certificate confirmation cannot export after lock, rename, or replacement of the selection", async () => {
+    for (const change of ["lock", "rename", "replace"]) {
+        const {controller, calls, vault, dialog, changeStatus} = createPage({status:"unlocked"});
+        const confirmation = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        dialog.confirm = () => { started.resolve(); return confirmation.promise; };
+        controller.downloadCertificate = () => assert.fail("A stale selection cannot be downloaded.");
+        await controller.load();
+        const exporting = controller.exportCertificate(certificateButton);
+        await started.promise;
+        if (change === "lock") {
+            await changeStatus("locked");
+            await changeStatus("unlocked");
+        } else if (change === "rename") {
+            vault.certificates.getInfo = async () => undefined;
+        } else {
+            vault.certificates.getInfo = async () => ({...certificate, id:"replacement"});
+        }
+        confirmation.resolve("yes");
+        await exporting;
+        assert.deepEqual(calls.exportCertificate, []);
+    }
 });
