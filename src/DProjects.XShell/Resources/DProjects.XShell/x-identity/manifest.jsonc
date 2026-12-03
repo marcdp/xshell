@@ -3,11 +3,33 @@
         "x-identity": {
             "label": "x-identity",
             "version": "0.9.0",
-            "tags": ["identity", "authentication"]
+            "icon": "",
+            "copyright": "",
+            "tags": ["identity", "authentication"],
+            "defaults": {
+                "component": {
+                    "renderEngine": "x",
+                    "stateEngine": "proxy"
+                },
+                "page": {
+                    "renderEngine": "x",
+                    "stateEngine": "proxy"
+                }
+            },
+            "dependencies": {"x": "module:x:latest"}
         }
     },
     "xshell": {
         "services": {
+            "menus": {
+                "options": {
+                    "definitions": {
+                        "preferences": {
+                            "items": [{"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js"}]
+                        }
+                    }
+                }
+            },
             // Applications opt in by selecting this module in repository dependency metadata.
             "principal": {
                 "contract": "principal",

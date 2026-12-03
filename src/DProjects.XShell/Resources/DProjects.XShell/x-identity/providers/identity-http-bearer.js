@@ -1,5 +1,5 @@
 import {prepareRequest} from "../utils/request.js";
-import {createOwnedSecret, removeOwnedSecret, requireOwnedSecret} from "../utils/secret-credentials.js";
+import {createOwnedSecret, isOwnedSecretName, removeOwnedSecret, requireOwnedSecret} from "../utils/secret-credentials.js";
 
 const conflictingHeaders = ["authorization", "proxy-authorization", "cookie", "cookie2", "signature", "signature-input", "content-digest", "digest"];
 const secretNamespace = "httpBearer";
@@ -9,6 +9,7 @@ function secretName(options) {
     if (typeof options.secret !== "string" || !options.secret.trim()) {
         throw new TypeError("A bearer Identity requires a named Secrets entry.");
     }
+    if (isOwnedSecretName(options.secret)) throw new TypeError("Select an independently managed Secrets entry.");
     return options.secret;
 }
 
@@ -34,6 +35,7 @@ export default class HttpBearerProvider {
 
     // credentials definition
     static credentialsDefinition = {
+        referenceOption: "secret",
         schema: {
             type: "object",
             required: ["token"],
@@ -54,19 +56,7 @@ export default class HttpBearerProvider {
 
     // methods
     async create(metadata, options, credentials) {
-        // Require exactly one source and store supplied tokens in a dedicated vault entry.
-        const referenced = Object.hasOwn(options, "secret");
-        if (referenced === (credentials !== undefined)) throw new TypeError("Bearer Identity requires exactly one credential source.");
-        const secrets = this.#services.resolve("secrets");
-        let config;
-        if (referenced) {
-            const secret = secretName(options);
-            validateToken(await secrets.get(secret));
-            config = {secret};
-        } else {
-            const secret = await createOwnedSecret(secrets, secretNamespace, validateToken(credentials.token));
-            config = {secret, owned: true};
-        }
+        const config = await this.#createConfig(options, credentials);
         return {config, identity: this.#identity(metadata, config.secret)};
     }
 
@@ -77,18 +67,46 @@ export default class HttpBearerProvider {
         return this.#identity(metadata, name);
     }
 
-    async remove(metadata, config) {
+    async remove(metadata, config, {retainedConfig} = {}) {
         // A shared reference remains independently owned.
+        if (config.secret === retainedConfig?.secret) return;
         const name = this.#reference(config);
-        if (config.owned) await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, name);
+        if (config.owned) await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, name, "bearer");
+    }
+
+    async describe(config) {
+        const name = this.#reference(config);
+        return {options: config.owned ? {} : {secret: name}, credentialSource: config.owned ? "owned" : "reference",
+            available: await this.#services.resolve("secrets").has(name)};
+    }
+
+    async prepareUpdate(metadata, config, options, credentials) {
+        const name = this.#reference(config);
+        if (credentials === undefined && (options === undefined || !config.owned && options.secret === name)) return {config};
+        // Validate the new source before retiring the previous credential.
+        return {config: await this.#createConfig(options ?? {}, credentials), replacesCredential: true};
     }
 
     // methods private
+    async #createConfig(options, credentials) {
+        // Require exactly one source and store supplied tokens in a dedicated vault entry.
+        const referenced = Object.hasOwn(options, "secret");
+        if (referenced === (credentials !== undefined)) throw new TypeError("Bearer Identity requires exactly one credential source.");
+        const secrets = this.#services.resolve("secrets");
+        if (referenced) {
+            const secret = secretName(options);
+            validateToken(await secrets.get(secret));
+            return {secret};
+        }
+        const secret = await createOwnedSecret(secrets, secretNamespace, validateToken(credentials.token));
+        return {secret, owned: true};
+    }
+
     #reference(config) {
         if (Object.keys(config).some(name => name !== "secret" && name !== "owned") || (config.owned !== undefined && typeof config.owned !== "boolean")) {
             throw new Error("Bearer Identity has invalid credential reference or ownership.");
         }
-        return config.owned ? requireOwnedSecret(secretNamespace, config.secret) : secretName(config);
+        return config.owned ? requireOwnedSecret(secretNamespace, config.secret, "bearer") : secretName(config);
     }
 
     #identity(metadata, name) {

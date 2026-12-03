@@ -65,6 +65,14 @@ async function verifyIdentityStorage() {
 
     const keys = () => keyStore("readonly", store => store.getAll());
     const byName = value => btoa(String.fromCharCode(...new Uint8Array(value)));
+    if (scenario === "templates") {
+        const {parseTemplate} = await import("/resources/xshell/render-engines/x-client.js");
+        for (const name of ["identities", "identities-detail"]) {
+            const {default: definition} = await import(`/resources/x-identity/pages/preferences/${name}.js`);
+            check(parseTemplate(definition.template).children.length > 0, "Identity template did not compile");
+        }
+        return;
+    }
     if (scenario === "wire") {
         // Enroll a public key with the local test server, then send only the Requests returned by Principal.
         const client = create(true);
@@ -106,8 +114,15 @@ async function verifyIdentityStorage() {
             await secrets.initialize({password});
             await secrets.set("shared", "shared-token");
             await principal.addIdentity({realm: bearerRealm, authenticationType: "httpBearer", options: {secret: "shared"}});
-            await principal.addIdentity(basic, {username: "Zoe\u0308", password: "pass:乡"});
-            await principal.addIdentity(ownedBearer, {token: "owned-browser-token"});
+            await principal.addIdentity(basic, {username: "old-basic-user", password: ""});
+            await principal.addIdentity(ownedBearer, {token: "old-bearer-token"});
+            const basicDefinition = await principal.getDefinition(basicRealm);
+            const bearerDefinition = await principal.getDefinition(ownedBearerRealm);
+            const oldBasic = (await preferences.get("x-identity:" + basicRealm)).config.secret;
+            const oldBearer = (await preferences.get("x-identity:" + ownedBearerRealm)).config.secret;
+            await principal.updateIdentity(basicRealm, {revision: basicDefinition.revision}, {username: "Zoe\u0308", password: "pass:乡"});
+            await principal.updateIdentity(ownedBearerRealm, {revision: bearerDefinition.revision}, {token: "owned-browser-token"});
+            check(!await secrets.has(oldBasic) && !await secrets.has(oldBearer), "Replaced credentials were not retired");
             const definitions = JSON.stringify(await preferences.list("x-identity:"));
             check(!/Zoe|pass:|owned-browser-token|shared-token/.test(definitions), "Preferences contained credential material");
             sessionStorage.setItem("identity-credentials", "created");
@@ -180,6 +195,11 @@ async function verifyIdentityStorage() {
             const definitions = JSON.stringify(await preferences.list("x-identity:"));
             check(!/stored-token|privateKey|publicKey":\s*\{/.test(definitions), "Preferences contained credential material");
             const definition = await preferences.get("x-identity:" + realm);
+            await preferences.set("x-identity:" + realm, {...definition, authenticationType: "publicKey"});
+            const management = await principal.getDefinition(realm);
+            check(management.authenticationType === "httpSignature" && management.publicKey.fingerprint === identity.fingerprint,
+                "The saved signature provider or its public key did not restore after migration");
+            await principal.updateIdentity(realm, {revision: management.revision, claims: [{type: "role", value: "edited"}]});
             sessionStorage.setItem("identity-signature-config", JSON.stringify(definition.config));
             sessionStorage.setItem("identity-fingerprint", identity.fingerprint);
             location.reload();
@@ -197,7 +217,7 @@ async function verifyIdentityStorage() {
         const before = await request.clone().arrayBuffer();
         const prepared = await principal.authenticate(request, {required: true});
         const identity = principal.getIdentity(realm);
-        check(identity.fingerprint === beforeReload && identity.claims[0].value === "reader", "Key or claims changed after reload");
+        check(identity.fingerprint === beforeReload && identity.claims[0].value === "edited", "Key or claims changed after reload");
         const definition = await preferences.get("x-identity:" + realm);
         check(identity.constructor.name === "HttpSignatureIdentity" && definition.authenticationType === "httpSignature",
             "The HTTP Message Signature provider did not restore");
@@ -302,6 +322,9 @@ test("x-identity persists native browser credentials across reload and recovers 
 
 test("Basic and owned bearer credentials survive browser reload and recover interrupted vault cleanup", chromiumOnly,
     () => runInChromium(verifyIdentityStorage, ["scenario=credentials"], {realTime: true}));
+
+test("Identity Preferences Page templates compile in Chromium", chromiumOnly,
+    () => runInChromium(verifyIdentityStorage, ["scenario=templates"], {realTime: true}));
 
 test("native Fetch sends HTTP Basic and signed requests without ambient credentials or redirects", chromiumOnly, async () => {
     let publicKey, verified = 0, basicRequests = 0, redirected = 0, followed = 0;

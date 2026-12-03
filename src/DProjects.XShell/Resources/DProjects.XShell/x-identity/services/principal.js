@@ -3,6 +3,8 @@ import {matchesRealm, normalizeRealm, requestTarget} from "../utils/realm.js";
 import {validateRequest} from "../utils/request.js";
 
 const PREFIX = "x-identity:";
+const LEGACY_TYPES = new Map([["basic", "httpBasic"], ["bearer", "httpBearer"], ["publicKey", "httpSignature"]]);
+const isConfig = value => Boolean(value && typeof value === "object" && !Array.isArray(value));
 
 function unavailable(realm) {
     return new Error(`Identity for realm '${realm}' is unavailable.`);
@@ -35,6 +37,7 @@ export default class Principal {
     // fields
     #preferences;
     #jsonValidator;
+    #bus;
     #providerContext;
     #lockName;
     #definitions = new Map();
@@ -43,13 +46,15 @@ export default class Principal {
     #entries;
 
     // ctor
-    constructor({config, preferences, services, jsonValidator}, options = {}) {
+    constructor({config, preferences, services, jsonValidator, bus}, options = {}) {
         // Resolve configured provider modules in the application asset namespace, like named Filesystems providers.
         this.#preferences = preferences;
         this.#jsonValidator = jsonValidator;
+        this.#bus = bus;
         this.#providerContext = Object.freeze({services, allowInsecureLocalhost: options.allowInsecureLocalhost ?? false});
         this.#lockName = "xshell:x-identity:" + (config.app.basePath ?? "").replace(/\/+$/, "");
         for (const [type, definition] of Object.entries(options.providers ?? {})) {
+            if (LEGACY_TYPES.has(type)) continue;
             const implementation = new URL(definition.implementation.replace(/^\/+/, ""), config.app.baseUrl).href;
             this.#definitions.set(type, {implementation, label: definition.label ?? type, description: definition.description ?? "",
                 options: structuredClone(definition.options ?? {})});
@@ -69,10 +74,13 @@ export default class Principal {
         const entries = await this.#lock(async () => {
             await this.#readRegistry();
             for (const entry of this.#entries.values()) {
-                if (!entry.removing) continue;
-                try { await this.#finishRemoval(entry); }
-                catch {
-                    // Keep the marked realm reserved for a later retry.
+                if (entry.removing) {
+                    try { await this.#finishRemoval(entry); }
+                    catch {
+                        // Keep the marked realm reserved for a later retry.
+                    }
+                } else if (entry.valid && entry.value.retiredConfigs?.length && !await this.#finishRetired(entry)) {
+                    this.#notify(entry.realm, "cleaned");
                 }
             }
             return [...this.#entries.values()];
@@ -100,13 +108,37 @@ export default class Principal {
         return request;
     }
 
-    async listProviders() {
+    async listProviders({availableOnly = false} = {}) {
         // Import static descriptions without constructing providers or accessing credential stores.
-        return Promise.all([...this.#definitions.keys()].sort().map(async id => {
-            const {label, description, options: defaults} = this.#definitions.get(id);
-            const {optionsSchema, credentialsSchema} = await this.#implementation(id);
-            return structuredClone({id, label, description, optionsSchema, credentialsSchema, defaults});
+        const providers = await Promise.all([...this.#definitions.keys()].sort().map(async id => {
+            try {
+                const {label, description, options: defaults} = this.#definitions.get(id);
+                const {optionsSchema, credentialsSchema, referenceOption, generatesPublicKey} = await this.#implementation(id);
+                return structuredClone({id, label, description, optionsSchema, credentialsSchema, defaults, referenceOption, generatesPublicKey});
+            } catch (error) {
+                if (!availableOnly) throw error;
+                return null;
+            }
         }));
+        return providers.filter(Boolean);
+    }
+
+    async listDefinitions() {
+        // Check local provider metadata outside the registry lock and without restoring credentials.
+        const entries = await this.#lock(async () => {
+            await this.#readRegistry();
+            return [...this.#entries.values()];
+        });
+        return Promise.all(entries.map(entry => this.#describe(entry, false)));
+    }
+
+    async getDefinition(realm) {
+        const normalized = normalizeRealm(realm, this.#providerContext.allowInsecureLocalhost);
+        const entry = await this.#lock(async () => {
+            await this.#readRegistry();
+            return this.#entries.get(normalized);
+        });
+        return entry ? this.#describe(entry, true) : null;
     }
 
     async addIdentity(definition, credentials) {
@@ -123,6 +155,10 @@ export default class Principal {
             if (this.#entries.has(metadata.realm)) throw new Error("An Identity already exists for this realm.");
             const {optionsSchema, credentialsSchema} = await this.#implementation(authenticationType);
             const effectiveOptions = {...structuredClone(this.#definitions.get(authenticationType).options), ...suppliedOptions};
+            // An explicitly omitted field can clear a configured default, including a default credential reference.
+            for (const key of Object.keys(effectiveOptions)) {
+                if (effectiveOptions[key] === undefined) delete effectiveOptions[key];
+            }
             this.#validateInput(effectiveOptions, optionsSchema, "options");
             if (suppliedCredentials !== undefined) {
                 if (!credentialsSchema) throw new TypeError("Identity provider does not accept supplied credentials.");
@@ -135,7 +171,7 @@ export default class Principal {
             // Commit the provider-owned reference and roll back its credential if Preferences cannot commit.
             try {
                 this.#checkIdentity(identity, metadata);
-                if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("Identity provider configuration must be an object.");
+                if (!isConfig(config)) throw new TypeError("Identity provider configuration must be an object.");
                 await this.#preferences.set(name, {...metadata, config});
             } catch (error) {
                 try { await provider.remove(metadata, config); }
@@ -151,7 +187,65 @@ export default class Principal {
                 // The commit already succeeded. Refresh the snapshot on the next registry operation.
                 this.#entries = undefined;
             }
+            this.#notify(metadata.realm, "added");
             return identity;
+        });
+    }
+
+    async updateIdentity(realm, definition, credentials) {
+        // Capture editor input before taking the write lock and preserve omitted fields.
+        const normalized = normalizeRealm(realm, this.#providerContext.allowInsecureLocalhost);
+        const {realm: incomingRealm, authenticationType, claims, options, revision} = this.#cloneInput(definition, "definition");
+        const suppliedOptions = options === undefined ? undefined : this.#cloneInput(options, "options");
+        const suppliedCredentials = credentials === undefined ? undefined : this.#cloneInput(credentials, "credentials");
+        return this.#lock(async () => {
+            await this.#readRegistry();
+            const entry = this.#entries.get(normalized);
+            if (!entry?.valid || entry.removing) throw unavailable(normalized);
+            if (!revision || revision.id !== entry.id || revision.revision !== entry.revision) {
+                throw new Error("Identity changed since it was opened. Reopen it before saving.");
+            }
+            const type = entry.metadata.authenticationType;
+            if ((incomingRealm !== undefined && normalizeRealm(incomingRealm, this.#providerContext.allowInsecureLocalhost) !== normalized) ||
+                (authenticationType !== undefined && authenticationType !== type)) {
+                throw new TypeError("Identity realm and authentication type are fixed.");
+            }
+            const metadata = identityMetadata({authenticationType: type, claims: claims === undefined ? entry.metadata.claims : claims}, normalized);
+            const previous = entry.value.config;
+            let provider, prepared = {config: previous};
+            if (suppliedOptions !== undefined || suppliedCredentials !== undefined) {
+                const {optionsSchema, credentialsSchema} = await this.#implementation(type);
+                if (suppliedOptions !== undefined) this.#validateInput(suppliedOptions, optionsSchema, "options");
+                if (suppliedCredentials !== undefined) {
+                    if (!credentialsSchema) throw new TypeError("Identity provider does not accept supplied credentials.");
+                    this.#validateInput(suppliedCredentials, credentialsSchema, "credentials");
+                }
+                provider = await this.#provider(type);
+                if (typeof provider.prepareUpdate === "function") {
+                    prepared = await provider.prepareUpdate(metadata, structuredClone(previous), suppliedOptions, suppliedCredentials);
+                } else if (suppliedCredentials !== undefined || Object.keys(suppliedOptions ?? {}).length) {
+                    throw new Error("Identity provider does not support editing its configuration.");
+                }
+            }
+
+            // Commit the new registration and its cleanup journal before retiring any prior credentials.
+            const {config, replacesCredential} = prepared;
+            const value = {...entry.value, ...metadata, config};
+            if (replacesCredential) value.retiredConfigs = [...value.retiredConfigs ?? [], previous];
+            let updated;
+            try {
+                if (!isConfig(config)) throw new TypeError("Identity provider configuration must be an object.");
+                updated = await this.#storeEntry(entry, value);
+            } catch (error) {
+                if (replacesCredential) {
+                    try { await provider.remove(metadata, config, {retainedConfig: structuredClone(previous)}); }
+                    catch { throw new Error("Identity update failed and the staged credential could not be cleaned up."); }
+                }
+                throw error;
+            }
+            const cleanupPending = await this.#finishRetired(updated);
+            this.#notify(normalized, "updated");
+            return {cleanupPending};
         });
     }
 
@@ -167,9 +261,8 @@ export default class Principal {
             // Record the intent before loading the provider, so its credential reference survives a failed cleanup.
             if (!entry.removing) {
                 const value = {...entry.value, removing: true};
-                await this.#preferences.set(entry.name, value);
-                entry = this.#readEntry({name: entry.name, value});
-                this.#entries.set(normalized, entry);
+                entry = await this.#storeEntry(entry, value);
+                this.#notify(normalized, "removing");
             }
             await this.#finishRemoval(entry);
             return true;
@@ -177,6 +270,59 @@ export default class Principal {
     }
 
     // methods private
+    async #describe(entry, detail) {
+        // Project only public management fields. Internal references remain in the provider's configuration.
+        const {realm, metadata, value} = entry;
+        const definition = {realm, authenticationType: metadata?.authenticationType ?? null, claims: metadata?.claims ?? [],
+            status: entry.removing ? "removing" : entry.migrationFailed ? "unavailable" : entry.valid ? "registered" : "invalid",
+            cleanupPending: Boolean(value?.retiredConfigs?.length)};
+        if (detail) Object.assign(definition, {revision: {id: entry.id, revision: entry.revision}, options: null, editable: entry.valid && !entry.removing});
+        if (definition.status === "registered") {
+            try {
+                const provider = await this.#provider(metadata.authenticationType);
+                const projection = await provider.describe?.(structuredClone(value.config), detail);
+                if (projection) {
+                    definition.status = projection.available ? "available" : "unavailable";
+                    if (detail) Object.assign(definition, {options: projection.options ?? null, credentialSource: projection.credentialSource,
+                        publicKey: projection.publicKey});
+                }
+            } catch {
+                definition.status = "unavailable";
+            }
+        }
+        return structuredClone(definition);
+    }
+
+    async #storeEntry(entry, value) {
+        await this.#preferences.set(entry.name, value);
+        const stored = this.#readEntry({...entry, value, revision: entry.revision + 1});
+        this.#entries.set(entry.realm, stored);
+        return stored;
+    }
+
+    async #finishRetired(entry) {
+        // Retry idempotent provider cleanup. Keep the journal if deletion or the journal write fails.
+        if (!entry.value.retiredConfigs?.length) return false;
+        try {
+            const {retiredConfigs, ...value} = entry.value;
+            const provider = await this.#provider(entry.metadata.authenticationType);
+            for (const config of retiredConfigs) {
+                await provider.remove(entry.metadata, structuredClone(config), {retainedConfig: structuredClone(value.config)});
+            }
+            await this.#storeEntry(entry, value);
+            return false;
+        } catch {
+            return true;
+        }
+    }
+
+    #notify(realm, action) {
+        try { this.#bus?.emit("identity:definitions-changed", {realm, action}); }
+        catch {
+            // Notification failures cannot roll back a committed registration.
+        }
+    }
+
     #cloneInput(value, label) {
         // Keep clone diagnostics and credential values out of the public error.
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`Identity provider ${label} must be an object.`);
@@ -223,11 +369,13 @@ export default class Principal {
                 throw new Error(`Identity provider '${type}' implementation could not be loaded.`);
             }).then(({default: Implementation}) => {
                 if (typeof Implementation !== "function") throw new TypeError(`Identity provider '${type}' must export a class.`);
-                return {
-                    Implementation,
-                    optionsSchema: this.#readProviderSchema(Implementation, type, "optionsDefinition"),
-                    credentialsSchema: this.#readProviderSchema(Implementation, type, "credentialsDefinition", true)
-                };
+                const options = this.#readProviderDefinition(Implementation, type, "optionsDefinition");
+                const credentials = this.#readProviderDefinition(Implementation, type, "credentialsDefinition", true);
+                const referenceOption = credentials?.referenceOption;
+                if (referenceOption !== undefined && (typeof referenceOption !== "string" ||
+                    !Object.hasOwn(options.schema.properties ?? {}, referenceOption))) throw new TypeError("Invalid provider credential reference option.");
+                return {Implementation, optionsSchema: options.schema, credentialsSchema: credentials?.schema ?? null,
+                    referenceOption, generatesPublicKey: options.generatesPublicKey};
             });
             this.#implementations.set(type, loading);
         }
@@ -238,7 +386,7 @@ export default class Principal {
         }
     }
 
-    #readProviderSchema(Implementation, type, name, optional = false) {
+    #readProviderDefinition(Implementation, type, name, optional = false) {
         // Check the definition shape and compile a detached schema with the shared JsonValidator.
         try {
             const definition = Implementation[name];
@@ -247,7 +395,7 @@ export default class Principal {
             const schema = structuredClone(definition.schema);
             if (!schema || typeof schema !== "object" || Array.isArray(schema)) throw new TypeError();
             this.#jsonValidator.validate({}, schema);
-            return schema;
+            return {schema, referenceOption: definition.referenceOption, generatesPublicKey: definition.generatesPublicKey === true};
         } catch {
             throw new TypeError(`Identity provider '${type}' has an invalid static ${name}.schema.`);
         }
@@ -290,8 +438,9 @@ export default class Principal {
                 // Keep the realm reserved without exposing invalid metadata.
             }
         }
-        const valid = Boolean(metadata && value.realm === realm && value.config && typeof value.config === "object" &&
-            !Array.isArray(value.config) && (value.removing === undefined || value.removing === true));
+        const valid = Boolean(metadata && value.realm === realm && isConfig(value.config) &&
+            (value.retiredConfigs === undefined || Array.isArray(value.retiredConfigs) && value.retiredConfigs.every(isConfig)) &&
+            (value.removing === undefined || value.removing === true));
         return {id, revision, name, value, realm, metadata, valid, removing: value?.removing === true};
     }
 
@@ -328,6 +477,13 @@ export default class Principal {
             throw error;
         }
         this.#entries = entries;
+        // Rewrite only provider IDs after validating realm boundaries. Failed writes leave the matching realm reserved.
+        for (const entry of entries.values()) {
+            const authenticationType = LEGACY_TYPES.get(entry.metadata?.authenticationType);
+            if (!entry.valid || !authenticationType) continue;
+            try { await this.#storeEntry(entry, {...entry.value, authenticationType}); }
+            catch { this.#entries.set(entry.realm, {...entry, valid: false, migrationFailed: true}); }
+        }
     }
 
     #expose(entry) {
@@ -375,9 +531,11 @@ export default class Principal {
         try {
             if (!entry.valid) throw unavailable(entry.realm);
             const provider = await this.#provider(entry.metadata.authenticationType);
+            for (const config of entry.value.retiredConfigs ?? []) await provider.remove(entry.metadata, structuredClone(config));
             await provider.remove(entry.metadata, structuredClone(entry.value.config));
             await this.#preferences.delete(entry.name);
             this.#entries.delete(entry.realm);
+            this.#notify(entry.realm, "removed");
         } catch {
             throw new Error(`Identity cleanup could not be completed for realm '${entry.realm}'.`);
         }

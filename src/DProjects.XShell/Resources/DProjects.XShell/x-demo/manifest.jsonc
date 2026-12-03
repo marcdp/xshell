@@ -19,6 +19,7 @@
             "dependencies": {
                 "x":                    "module:x:latest",
                 "x-filesystem":         "module:x-filesystem:latest",    
+                "x-identity":           "module:x-identity:latest",
                 "x-logs":               "module:x-logs:latest",
                 "x-store":              "module:x-store:latest",
                 "x-vault":              "module:x-vault:latest",

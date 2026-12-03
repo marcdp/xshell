@@ -29,6 +29,10 @@ owns its IndexedDB key pairs and uses non-extractable private CryptoKeys with
 RFC 9421 HTTP Message Signatures, RFC 9530 Content-Digest and RFC 7638 thumbprints. Registry modifications read stored realm definitions, and
 authentication restores only the selected Identity when needed. Principal persists initial claims. Providers may replace their read-only claims snapshots.
 
+The optional module contributes Identities to Preferences. Management uses exact realms and compares a stored record ID and revision before
+saving. Provider projections expose editable options and public material without credential values. Updates stage replacement credentials,
+commit the definition and cleanup journal, and retire old credentials afterward. The registry lock also coordinates legacy provider-ID migration.
+
 ## Consequences
 
 Applications opt in through module dependency metadata. Existing resource providers control their own transport. Client claims carry

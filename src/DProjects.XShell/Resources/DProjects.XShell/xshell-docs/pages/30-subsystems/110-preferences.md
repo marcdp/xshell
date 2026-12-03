@@ -1,5 +1,8 @@
 # Preferences
 
+Applications that include `x-identity` contribute an **Identities** item to the existing Preferences workspace. It manages local realm
+registrations and uses the selected provider's schemas for editing. [Identity Preferences](70-identity.md#identities-in-preferences)
+
 Preferences is the Core browser-local key/value service for non-secret application settings. Its implementation is
 `xshell/services/preferences.js`, its contract is `xshell/contracts/preferences.json`, and XShell registers it as `xshell.services.preferences`.
 The `x` module opens the global Preferences menu through `page:x:/pages/workspace.js?menu-name=preferences`. To open a specific section,

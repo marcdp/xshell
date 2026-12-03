@@ -5,6 +5,15 @@
     "properties": {
         "identities": {"type": "array", "readonly": true, "description": "Read-only snapshot of registered Identities with valid common metadata."}
     },
+    "events": {
+        "identity:definitions-changed": {
+            "description": "Emitted after a registration mutation commits.",
+            "detail": {
+                "realm": {"type": "string", "required": true},
+                "action": {"type": "string", "required": true, "schema": {"enum": ["added", "updated", "removing", "removed", "cleaned"]}}
+            }
+        }
+    },
     "methods": {
         "ready": {
             "description": "Loads registered realms, retries pending removals, and attempts independent Identity restoration.",
@@ -17,7 +26,17 @@
         },
         "listProviders": {
             "description": "Discovers configured authentication providers and returns defensive schema and default snapshots.",
+            "parameters": [{"name": "options", "type": "object", "description": "Set availableOnly to true to skip unavailable provider implementations."}],
             "returns": {"type": "array", "description": "Promise resolving to entries in provider ID order with id, label, description, optionsSchema, credentialsSchema, and defaults."}
+        },
+        "listDefinitions": {
+            "description": "Lists registered realms, configured claims, and local availability without reading credential values.",
+            "returns": {"type": "array", "description": "Promise resolving to defensive, credential-safe registration summaries."}
+        },
+        "getDefinition": {
+            "description": "Reads public management data for the exact normalized realm.",
+            "parameters": [{"name": "realm", "type": "string", "required": true}],
+            "returns": {"type": "any", "schema": {"type": ["object", "null"]}, "description": "Promise resolving to a safe definition with its revision, or null for an unregistered realm."}
         },
         "addIdentity": {
             "description": "Creates and persists an Identity for a unique normalized realm.",
@@ -26,6 +45,15 @@
                 {"name": "credentials", "type": "object", "description": "Optional sensitive payload validated separately against the provider credentials schema."}
             ],
             "returns": {"type": "object", "description": "Promise resolving to the registered Identity."}
+        },
+        "updateIdentity": {
+            "description": "Updates an exact registration with its current revision. Omitted settings are preserved.",
+            "parameters": [
+                {"name": "realm", "type": "string", "required": true},
+                {"name": "definition", "type": "object", "required": true, "description": "Revision from getDefinition and optional configured claims and provider options."},
+                {"name": "credentials", "type": "object", "description": "Complete replacement credentials when supplied."}
+            ],
+            "returns": {"type": "object", "description": "Promise resolving to cleanupPending after the update commits."}
         },
         "removeIdentity": {
             "description": "Removes the exact normalized realm and its provider-owned persistent credentials.",

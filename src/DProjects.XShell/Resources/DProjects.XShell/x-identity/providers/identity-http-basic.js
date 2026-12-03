@@ -38,7 +38,7 @@ export default class HttpBasicProvider {
             required: ["username", "password"],
             properties: {
                 username: {type: "string", title: "Username", minLength: 1},
-                password: {type: "string", title: "Password", writeOnly: true}
+                password: {type: "string", title: "Password", writeOnly: true, default: "", description: "An empty password is allowed."}
             },
             additionalProperties: false
         }
@@ -64,13 +64,27 @@ export default class HttpBasicProvider {
 
     async restore(metadata, config) {
         // A locked vault can confirm the credential name without decrypting its contents.
-        const secret = requireOwnedSecret(secretNamespace, config.secret);
+        const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
         if (!await this.#services.resolve("secrets").has(secret)) throw new Error("HTTP Basic credential is missing.");
         return this.#identity(metadata, secret);
     }
 
-    async remove(metadata, config) {
-        await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, config.secret);
+    async remove(metadata, config, {retainedConfig} = {}) {
+        if (config.secret === retainedConfig?.secret) return;
+        await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, config.secret, "basic");
+    }
+
+    async describe(config) {
+        const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
+        return {options: {}, credentialSource: "owned", available: await this.#services.resolve("secrets").has(secret)};
+    }
+
+    async prepareUpdate(metadata, config, options, credentials) {
+        if (credentials === undefined) return {config};
+        // Stage a replacement independently of the committed vault reference.
+        requireOwnedSecret(secretNamespace, config.secret, "basic");
+        const secret = await createOwnedSecret(this.#services.resolve("secrets"), secretNamespace, validateCredentials(credentials));
+        return {config: {secret}, replacesCredential: true};
     }
 
     // methods private

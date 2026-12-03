@@ -24,7 +24,7 @@ const builtinProviders = Object.fromEntries(Object.entries(identityManifest.xshe
 function fixture(options = {}) {
     // Model the Preferences structured-clone boundary and keep tokens in a separate Secrets double.
     const records = new Map(), tokens = new Map([["api", "first-token"]]);
-    const state = {restored: [], removed: [], constructed: 0, vaultCalls: []};
+    const state = {restored: [], removed: [], constructed: 0, vaultCalls: [], events: []};
     const preferences = {
         async list(prefix) { return structuredClone([...records.values()].filter(record => record.name.startsWith(prefix))); },
         async get(name, fallback) { return records.has(name) ? structuredClone(records.get(name).value) : fallback; },
@@ -43,6 +43,7 @@ function fixture(options = {}) {
     const create = (overrides = {}) => new Principal({
         config: {app: {baseUrl: root.href}},
         jsonValidator: new JsonValidator(),
+        bus: {emit(event, detail) { state.events.push({event, detail: structuredClone(detail)}); }},
         services: {resolve(name) { return {secrets, fixture: state}[name]; }}, preferences
     }, {providers: {...builtinProviders, fixture: fixtureProvider}, ...options, ...overrides});
     return {create, principal: create(), records, tokens, preferences, secrets, state};
@@ -52,7 +53,7 @@ test("the optional module contributes a singleton and both contracts through man
     const readJSON = path => JSON.parse(readFileSync(new URL(path, root), "utf8"));
     const declared = normalizeManifest(identityManifest, {assetsPath: modulePath}, "https://example.test/app/");
     const principalDefinition = declared.xshell.services.principal;
-    assert.deepEqual(Object.keys(declared.xshell.services), ["principal"]);
+    assert.deepEqual(Object.keys(declared.xshell.services), ["menus", "principal"]);
     assert.equal(principalDefinition.implementation, modulePath + "/services/principal.js");
     const providers = principalDefinition.options.providers;
     assert.deepEqual(Object.keys(providers).sort(), ["httpBasic", "httpBearer", "httpSignature"]);
@@ -65,7 +66,7 @@ test("the optional module contributes a singleton and both contracts through man
     const config = {
         app: {baseUrl: "https://example.test/app/"},
         modules: {"x-identity": {assets: {path: modulePath}, files}},
-        xshell: {services: declared.xshell.services, resolver: {}}
+        xshell: {services: {principal: principalDefinition}, resolver: {}}
     };
     fillResolverRules(config);
     const resolver = new Resolver({config});
@@ -87,11 +88,142 @@ test("the optional module contributes a singleton and both contracts through man
     services.register("config", config);
     services.register("preferences", fixture().preferences);
     services.register("jsonValidator", new JsonValidator());
+    services.register("bus", {emit() {}});
     await services.init();
     const principal = services.resolve("principal");
     assert.strictEqual(services.resolve("principal"), principal);
     await principal.ready();
     assert.deepEqual(principal.identities, []);
+});
+
+test("management projects exact definitions without reading credentials or exposing owned references", async () => {
+    const {principal, preferences, tokens, state} = fixture();
+    const basicRealm = "https://basic.test/";
+    await principal.addIdentity(bearer);
+    await principal.addIdentity({realm: basicRealm, authenticationType: "httpBasic"}, {username: "admin", password: "private"});
+    const owned = (await preferences.get("x-identity:" + basicRealm)).config.secret;
+    await preferences.set("x-identity:https://invalid.test/", {});
+    await preferences.set("x-identity:https://unknown.test/", {realm: "https://unknown.test/", authenticationType: "unknown", claims: [], config: {}});
+    state.vaultCalls.length = 0;
+    const definitions = await principal.listDefinitions();
+    assert.deepEqual(definitions.map(item => item.status), ["available", "available", "invalid", "unavailable"]);
+    assert.equal(await principal.getDefinition(realm + "unregistered/"), null);
+    const basic = await principal.getDefinition(basicRealm);
+    assert.deepEqual(basic.options, {});
+    assert.equal(basic.credentialSource, "owned");
+    const shared = await principal.getDefinition(realm);
+    assert.deepEqual(shared.options, {secret: "api"});
+    assert.equal(shared.credentialSource, "reference");
+    assert.ok(shared.revision.id);
+    shared.options.secret = "other";
+    assert.equal((await principal.getDefinition(realm)).options.secret, "api");
+    assert.doesNotMatch(JSON.stringify({definitions, basic, shared}), /private|first-token|x-identity:credentials/);
+    assert.ok(state.vaultCalls.every(operation => operation === "has"));
+    tokens.delete(owned);
+    assert.equal((await principal.getDefinition(basicRealm)).status, "unavailable");
+});
+
+test("claims updates preserve credentials and reject stale edits and recreated realms", async () => {
+    const {principal, create, preferences, state} = fixture();
+    await principal.addIdentity(bearer);
+    const stale = await principal.getDefinition(realm);
+    state.vaultCalls.length = 0;
+    const claims = [{type: "role", value: "read"}, {type: "role", value: "write"}];
+    assert.deepEqual(await create().updateIdentity(realm, {revision: stale.revision, claims}), {cleanupPending: false});
+    assert.equal(state.vaultCalls.length, 0);
+    assert.deepEqual(await preferences.get("x-identity:" + realm), {realm, authenticationType: "httpBearer", claims, config: {secret: "api"}});
+    assert.deepEqual((await principal.getDefinition(realm)).claims, claims);
+    assert.deepEqual(state.events.at(-1), {event: "identity:definitions-changed", detail: {realm, action: "updated"}});
+    await assert.rejects(principal.updateIdentity(realm, {revision: stale.revision, claims: []}), /changed since/);
+    const current = await principal.getDefinition(realm);
+    await assert.rejects(principal.updateIdentity(realm, {revision: current.revision, authenticationType: "httpBasic"}), /fixed/);
+    await assert.rejects(principal.updateIdentity(realm, {revision: current.revision, options: {password: "private"}}), /provider options/);
+    assert.equal(state.events.filter(item => item.detail.action === "updated").length, 1);
+    await principal.removeIdentity(realm);
+    await principal.addIdentity(bearer);
+    await assert.rejects(principal.updateIdentity(realm, {revision: current.revision, claims: []}), /changed since/);
+});
+
+test("credential updates protect owned references and keep the committed definition on write or cleanup failure", async () => {
+    const {principal, preferences, tokens, secrets, state} = fixture();
+    await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "initial"});
+    const prior = (await preferences.get("x-identity:" + realm)).config;
+    const other = {realm: "https://another.test/", authenticationType: "httpBearer", options: {secret: prior.secret}};
+    await assert.rejects(principal.addIdentity(other), /independently managed/);
+    const definition = await principal.getDefinition(realm);
+    const set = preferences.set;
+    preferences.set = async () => { throw new Error("write failed"); };
+    await assert.rejects(principal.updateIdentity(realm, {revision: definition.revision}, {token: "discard"}), /write failed/);
+    assert.equal(tokens.size, 2);
+    assert.equal((await principal.authenticate(new Request(realm))).headers.get("authorization"), "Bearer initial");
+    assert.equal(state.events.length, 1);
+
+    preferences.set = set;
+    const remove = secrets.delete;
+    secrets.delete = async () => { throw new Error("temporarily locked"); };
+    assert.deepEqual(await principal.updateIdentity(realm, {revision: definition.revision, options: {secret: "api"}}), {cleanupPending: true});
+    const pending = await principal.getDefinition(realm);
+    assert.deepEqual(pending.options, {secret: "api"});
+    assert.equal(pending.cleanupPending, true);
+    assert.doesNotMatch(JSON.stringify(pending), /x-identity:credentials/);
+    assert.equal((await principal.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
+    assert.equal(tokens.get(prior.secret), "initial");
+    secrets.delete = remove;
+    await principal.ready();
+    const cleaned = await principal.getDefinition(realm);
+    assert.equal(cleaned.cleanupPending, false);
+    assert.equal(tokens.has(prior.secret), false);
+    assert.equal(tokens.get("api"), "first-token");
+    assert.deepEqual(state.events.at(-1), {event: "identity:definitions-changed", detail: {realm, action: "cleaned"}});
+    await principal.updateIdentity(realm, {revision: cleaned.revision}, {token: "replacement"});
+    await principal.removeIdentity(realm);
+    assert.deepEqual([...tokens], [["api", "first-token"]]);
+});
+
+test("legacy Identity types migrate under the registry lock and owned namespaces remain narrowly scoped", async () => {
+    const {principal, create, preferences, records, tokens} = fixture();
+    const basicRealm = "https://basic.test/";
+    const publicRealm = "https://signature.test/";
+    const basicSecret = "x-identity:credentials:basic:" + crypto.randomUUID();
+    const bearerSecret = "x-identity:credentials:bearer:" + crypto.randomUUID();
+    const claims = [{type: "label", value: "old"}];
+    tokens.set(basicSecret, {username: "Aladdin", password: ""});
+    tokens.set(bearerSecret, "legacy-token");
+    const values = [
+        {realm: basicRealm, authenticationType: "basic", claims, config: {secret: basicSecret}},
+        {realm, authenticationType: "bearer", claims, config: {secret: bearerSecret, owned: true}, removing: true},
+        {realm: publicRealm, authenticationType: "publicKey", claims, config: {key: crypto.randomUUID(), fingerprint: "key-id"}}
+    ];
+    for (const value of values) await preferences.set("x-identity:" + value.realm, value);
+    await Promise.all([principal.listDefinitions(), create().listDefinitions()]);
+    for (const [i, authenticationType] of ["httpBasic", "httpBearer", "httpSignature"].entries()) {
+        const key = "x-identity:" + values[i].realm;
+        assert.deepEqual(await preferences.get(key), {...values[i], authenticationType});
+        assert.equal(records.get(key).revision, 2);
+    }
+    assert.equal((await principal.authenticate(new Request(basicRealm))).headers.get("authorization"), "Basic QWxhZGRpbjo=");
+    assert.equal((await principal.getDefinition(realm)).status, "removing");
+    await principal.removeIdentity(realm);
+    await principal.removeIdentity(basicRealm);
+    assert.deepEqual([...tokens], [["api", "first-token"]]);
+
+    await preferences.set("x-identity:" + realm, {realm, authenticationType: "bearer", claims, config: {secret: "api", owned: true}});
+    await assert.rejects(principal.removeIdentity(realm), /cleanup could not be completed/);
+    assert.equal(tokens.get("api"), "first-token");
+});
+
+test("failed migration reserves its realm and unrelated realms continue authenticating", async () => {
+    const {principal, preferences} = fixture();
+    await principal.addIdentity({...bearer, realm: "https://example.test/"});
+    await preferences.set("x-identity:" + realm, {...bearer, authenticationType: "bearer", claims: [], config: {secret: "api"}});
+    const set = preferences.set;
+    preferences.set = async () => { throw new Error("migration failed"); };
+    await assert.rejects(principal.authenticate(new Request(realm)), /unavailable/);
+    assert.equal((await principal.getDefinition(realm)).status, "unavailable");
+    assert.equal((await principal.authenticate(new Request("https://example.test/other"))).headers.get("authorization"), "Bearer first-token");
+    preferences.set = set;
+    assert.equal((await principal.authenticate(new Request(realm))).headers.get("authorization"), "Bearer first-token");
+    assert.equal((await preferences.get("x-identity:" + realm)).authenticationType, "httpBearer");
 });
 
 test("Principal discovers configured schemas and defaults without constructing providers or accessing credentials", async () => {

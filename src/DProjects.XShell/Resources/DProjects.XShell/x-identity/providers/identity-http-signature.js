@@ -18,6 +18,13 @@ function matchesKey(key, type, extractable, usage) {
         key.algorithm.namedCurve === algorithm.namedCurve && key.usages.length === 1 && key.usages[0] === usage;
 }
 
+async function exportPublicKey(publicKey, format) {
+    if (format === "jwk") return crypto.subtle.exportKey("jwk", publicKey);
+    if (format !== "pem") throw new TypeError("Public key format must be 'jwk' or 'pem'.");
+    const spki = base64(await crypto.subtle.exportKey("spki", publicKey));
+    return `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+}
+
 // class
 class HttpSignatureIdentity {
     // fields
@@ -43,17 +50,14 @@ class HttpSignatureIdentity {
 
     async exportPublicKey(format) {
         // Export only the public key in the caller's requested representation.
-        if (format === "jwk") return crypto.subtle.exportKey("jwk", this.#publicKey);
-        if (format !== "pem") throw new TypeError("Public key format must be 'jwk' or 'pem'.");
-        const spki = base64(await crypto.subtle.exportKey("spki", this.#publicKey));
-        return `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g).join("\n")}\n-----END PUBLIC KEY-----\n`;
+        return exportPublicKey(this.#publicKey, format);
     }
 }
 
 // class
 export default class HttpSignatureProvider {
     // options definition
-    static optionsDefinition = {schema: {type: "object", properties: {}, additionalProperties: false}};
+    static optionsDefinition = {schema: {type: "object", properties: {}, additionalProperties: false}, generatesPublicKey: true};
 
     // fields
     #database;
@@ -86,6 +90,17 @@ export default class HttpSignatureProvider {
         // Only this provider owns the pair referenced by its persisted definition.
         checkReference(config);
         await this.#database.delete(config.key);
+    }
+
+    async describe(config, detail) {
+        // Share key validation and expose formats only for the public key in the detail view.
+        checkReference(config);
+        const {publicKey} = await this.#readKeys(config);
+        const result = {options: {}, credentialSource: "generated", available: true};
+        if (detail) result.publicKey = {
+            fingerprint: config.fingerprint, pem: await exportPublicKey(publicKey, "pem"), jwk: await exportPublicKey(publicKey, "jwk")
+        };
+        return result;
     }
 
     // methods private
