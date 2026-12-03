@@ -77,11 +77,17 @@ namespace DProjects.XShell.Test {
             // Compile each Preferences Secrets Page through the module file pipeline.
             var directory = Path.Combine(GetResourceDirectory(), "x");
             var compiler = new ModuleFileCompiler();
-            foreach (var file in new[] { "secrets.js", "secrets-secret.js", "secrets-passkey.js" }) {
+            foreach (var file in new[] { "secrets.js", "secrets-secret.js", "secrets-passkey.js", "secrets-key.js" }) {
                 var result = await compiler.CompileAsync(Path.Combine(directory, "manifest.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);
                 Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
             }
+            // Confirm the stacked Key editor is discoverable in the generated x module inventory.
+            var manifest = Path.Combine(directory, "manifest.jsonc");
+            var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest, DescriptorKind.Module, TestContext.Current.CancellationToken);
+            using var document = JsonDocument.Parse(descriptor);
+            var files = document.RootElement.GetProperty("modules").GetProperty("x").GetProperty("files").EnumerateArray();
+            Assert.Contains(files, file => file.GetProperty("path").GetString() == "/pages/preferences/secrets-key.js");
         }
 
         [Theory]

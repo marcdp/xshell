@@ -1,0 +1,167 @@
+export default {
+    contract: {
+        description: "Create a signing key or edit its name and descriptive metadata.",
+        properties: {
+            keyName: {type:"string", default:"", state:true, query:true}
+        }
+    },
+
+    meta: {
+        title:"Key",
+        icon:"x-key",
+        classes:["size-narrow"]
+    },
+
+    template: `
+        <x-notice x-if="state.error" type="error" label="Key editor" x-attr:message="state.error"></x-notice>
+        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
+
+        <x-form x-if="state.ready" command="save">
+            <x-datafields columns="2">
+                <x-datafield type="slug" label="Name" description="Unique, case-sensitive key name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="text" label="Label" description="Optional friendly display name" columns="2" x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="textarea" label="Description" columns="2" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="text" label="Algorithm" value="ECDSA" readonly></x-datafield>
+                <x-datafield type="text" label="Named curve" value="P-256" readonly></x-datafield>
+            </x-datafields>
+            <x-datafields x-if="state.editing" columns="2">
+                <x-datafield label="Fingerprint (SHA-256)" columns="2"><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
+                <x-datafield label="Public key (Base64 SPKI)" columns="2"><x-code x-prop:value="state.publicKey" wrap></x-code></x-datafield>
+                <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
+                <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
+            </x-datafields>
+            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
+        </x-form>
+        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
+    `,
+
+    state: {
+        ready: false,
+        busy: false,
+        editing: false,
+        error: "",
+        name: "",
+        label: "",
+        description: "",
+        fingerprint: "",
+        publicKey: "",
+        createdDisplay: "",
+        modifiedDisplay: "",
+        revision: null
+    },
+
+    controller({state, page, secrets, bus, events}) {
+        let alive = true;
+        let closing = false;
+        let locked = false;
+        let original = null;
+
+        return {
+            async load() {
+                // Read the query identity once and require an unlocked vault.
+                const name = state.keyName;
+                state.editing = Boolean(name);
+                events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
+                try {
+                    await secrets.ready();
+                    if (!alive || closing || locked) return;
+                    if (secrets.status !== "unlocked") return this.onStatusChanged();
+
+                    // Load the public and editable metadata for an existing Key.
+                    if (state.editing) {
+                        const info = await secrets.getKeyInfo(name);
+                        if (!this.canAccessVault()) return;
+                        if (!info) throw new Error("Key not found.");
+                        original = {name:info.name, label:info.label, description:info.description};
+                        Object.assign(state, original, {
+                            fingerprint:info.fingerprint, publicKey:info.publicKey,
+                            createdDisplay:new Date(info.createdAt).toLocaleString(),
+                            modifiedDisplay:new Date(info.modifiedAt).toLocaleString(), revision:info.revision
+                        });
+                    }
+                    state.ready = true;
+                } catch (error) {
+                    if (alive && !closing && !locked) state.error = error?.message || "Unable to load the key.";
+                }
+            },
+
+            canAccessVault() {
+                return alive && !closing && !locked && secrets.status === "unlocked";
+            },
+
+            clear() {
+                // Discard the query identity, metadata, and comparison snapshot.
+                original = null;
+                Object.assign(state, {
+                    ready:false, busy:false, editing:false, error:"", keyName:"", name:"", label:"", description:"",
+                    fingerprint:"", publicKey:"", createdDisplay:"", modifiedDisplay:"", revision:null
+                });
+            },
+
+            unload() {
+                // Clear state and discard pending results when the stack Page unloads.
+                alive = false;
+                this.clear();
+            },
+
+            onStatusChanged(event) {
+                // Invalidate the editor on lock even if a load or save is pending.
+                if (!alive || closing || locked || (event?.detail?.status ?? secrets.status) === "unlocked") return;
+                locked = true;
+                this.clear();
+                state.error = "The vault is locked. Unlock it and reopen the editor.";
+            },
+
+            async save() {
+                // Validate and snapshot the submitted fields before starting a write.
+                if (!this.canAccessVault() || !state.ready || state.busy) return;
+                const {name, label, description} = state;
+                if (!name.trim()) return void (state.error = "Key name is required.");
+                state.error = "";
+                state.busy = true;
+                const originalName = original?.name;
+                let metadataSaved = false;
+                try {
+                    if (!originalName) {
+                        await secrets.createKey(name, {label, description});
+                    } else {
+                        // Save changed fields first and keep their new baseline if the rename fails.
+                        const metadata = {};
+                        if (label !== original.label) metadata.label = label;
+                        if (description !== original.description) metadata.description = description;
+                        if (Object.keys(metadata).length) {
+                            await secrets.updateKey(originalName, metadata);
+                            if (!this.canAccessVault()) return;
+                            original = {name:originalName, label, description};
+                            metadataSaved = true;
+                        }
+                        if (name !== originalName) await secrets.renameKey(originalName, name);
+                    }
+                    if (this.canAccessVault()) await this.close();
+                } catch (error) {
+                    if (!this.canAccessVault()) return;
+                    const message = error?.message || "Unable to save the key.";
+                    state.error = metadataSaved && name !== originalName
+                        ? `Key changes were saved under '${originalName}', but the rename failed: ${message}`
+                        : message;
+                } finally {
+                    if (alive && !closing && !locked) state.busy = false;
+                }
+            },
+
+            async close() {
+                // Clear the editor and close the stack entry without a result.
+                if (!alive || closing) return;
+                closing = true;
+                this.clear();
+                await page.close();
+            },
+
+            async cancel() {
+                await this.close();
+            }
+        };
+    }
+};

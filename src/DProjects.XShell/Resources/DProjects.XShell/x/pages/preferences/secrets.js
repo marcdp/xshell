@@ -1,11 +1,11 @@
 export default {
     contract: {
-        description: "Manage the vault, secrets, and passkeys."
+        description: "Manage the vault, secrets, passkeys, and keys."
     },
 
     meta: {
         title:"Secrets",
-        description:"Manage your encrypted secrets, keys, certificates and passkeys vault.",
+        description:"Manage your encrypted vault, secrets, passkeys, and keys.",
         icon:"x-key"
     },
 
@@ -25,14 +25,14 @@ export default {
 
             <x-datafield label="Vault" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
-                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser before managing secrets, credentials and passkeys.">
+                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, and keys.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
                     </x-empty>                    
                 </p>
                 <p x-if="state.status == 'locked'">
                     <x-icon icon="x-lock"></x-icon> 
                     Locked 
-                    <span class="description">(unlock the vault to manage secrets and passkeys.)</span>
+                    <span class="description">(unlock the vault to manage secrets, passkeys, and keys.)</span>
                 </p>
                 <p x-if="state.status == 'unlocked'">
                     <x-icon icon="x-unlock"></x-icon> 
@@ -87,6 +87,31 @@ export default {
                 </x-listview>
                 <x-empty x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
             </x-datafield>
+
+            <x-datafield label="Keys" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-notice x-if="state.keysError" type="error" label="Unable to load keys" x-attr:message="state.keysError"></x-notice>
+                <x-listview x-if="!state.keysError" view="details" x-on:activate="editKey">
+                    <x-listview-head>
+                        <x-listview-column label="Key"></x-listview-column>
+                        <x-listview-column label="Algorithm" width="9em"></x-listview-column>
+                        <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Actions" width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="key in state.keys" x-key="id" x-prop:value="key.name" x-attr:path="key.id" x-attr:label="key.name" x-attr:description="key.label" icon="x-key">
+                            <span x-text="key.algorithmDisplay"></span>
+                            <span x-text="key.createdDisplay"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="key.name" x-on:click="editKey" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="key.name" x-on:click="removeKey" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
+            </x-datafield>
         </x-datafields>
     `,
 
@@ -98,6 +123,8 @@ export default {
         sessionExpiresAt: null,
         items: [],
         passkeys: [],
+        keys: [],
+        keysError: "",
         passkeySupported: false
     },
 
@@ -125,6 +152,8 @@ export default {
             clearLists() {
                 state.items = [];
                 state.passkeys = [];
+                state.keys = [];
+                state.keysError = "";
             },
 
             syncStatus() {
@@ -146,7 +175,7 @@ export default {
             },
 
             async onChanged() {
-                // Refresh metadata after successful Secret or passkey mutations from any caller.
+                // Refresh metadata after successful vault mutations from any caller.
                 if (alive && secrets.status === "unlocked") await this.refresh();
             },
 
@@ -168,7 +197,10 @@ export default {
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
-                    const [items, passkeys] = await Promise.all([secrets.list(), secrets.listPasskeys()]);
+                    // Report Key loading errors without discarding the other vault lists.
+                    const [items, passkeys, [keys]] = await Promise.all([
+                        secrets.list(), secrets.listPasskeys(), Promise.allSettled([secrets.listKeys()])
+                    ]);
 
                     if (!current()) return;
                     this.syncStatus();
@@ -178,6 +210,10 @@ export default {
                         ...item, createdDisplay:this.formatDate(item.createdAt), modifiedDisplay:this.formatDate(item.modifiedAt)
                     }));
                     state.passkeys = passkeys.map(passkey => ({...passkey, createdDisplay:this.formatDate(passkey.createdAt)}));
+                    state.keys = keys.status === "fulfilled" ? keys.value.map(({id, name, label, algorithm, namedCurve, createdAt}) => ({
+                        id, name, label, algorithmDisplay:`${algorithm} ${namedCurve}`, createdDisplay:this.formatDate(createdAt)
+                    })) : [];
+                    state.keysError = keys.status === "rejected" ? keys.reason?.message || "Unable to load keys." : "";
                 } catch (error) {
                     if (!current()) return;
                     this.syncStatus();
@@ -255,6 +291,19 @@ export default {
                 if (passkeyId) await this.openEditor("page:x:/pages/preferences/secrets-passkey.js", {"passkey-id":passkeyId});
             },
 
+            async addKey() {
+                // Open the Key editor in creation mode.
+                if (state.busy || state.keysError) return;
+                await this.openEditor("page:x:/pages/preferences/secrets-key.js");
+            },
+
+            async editKey({event}) {
+                // Open the selected Key from the list or edit button.
+                if (state.busy || state.keysError) return;
+                const name = event.detail?.value ?? event.currentTarget.dataset.name;
+                if (name) await this.openEditor("page:x:/pages/preferences/secrets-key.js", {"key-name":name});
+            },
+
             async confirmRemoval(options, remove) {
                 // Recheck the session after the confirmation dialog closes.
                 if (secrets.status !== "unlocked") return;
@@ -278,6 +327,15 @@ export default {
                 if (passkey) await this.confirmRemoval({
                     title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
                 }, () => secrets.removePasskey(passkey.id));
+            },
+
+            async removeKey({event}) {
+                // Confirm permanent removal of the local private key.
+                const name = event.currentTarget.dataset.name;
+                if (name) await this.confirmRemoval({
+                    title:"Delete key",
+                    message:`Delete key '${name}'? This permanently removes its locally stored private key and may prevent future signing operations.`
+                }, () => secrets.deleteKey(name));
             }
         };
     }

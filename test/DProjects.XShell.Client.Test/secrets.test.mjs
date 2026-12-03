@@ -42,7 +42,8 @@ function createIndexedDB(seed = {}) {
             indexes: new Map((definition.indexes || []).map(index => [index.name, { keyPath:index.keyPath, unique:index.unique === true }])),
             writeActive: false,
             writeQueue: [],
-            failNextPut: false
+            failNextPut: false,
+            nextAdd: null
         });
     }
 
@@ -118,7 +119,8 @@ function createIndexedDB(seed = {}) {
                     transaction.onabort?.();
                 });
             },
-            objectStore() {
+            objectStore(storeName) {
+                if (storeName !== name) throw new DOMException("Store is outside the transaction.", "NotFoundError");
                 const operation = callback => {
                     if (finished || aborted) throw new Error("Transaction is inactive.");
                     pending++;
@@ -171,6 +173,9 @@ function createIndexedDB(seed = {}) {
                             if (definition.records.has(key)) throw new DOMException("Key already exists.", "ConstraintError");
                             checkUniqueIndexes(value, key);
                             definition.records.set(key, copy(value));
+                            const nextAdd = definition.nextAdd;
+                            definition.nextAdd = null;
+                            nextAdd?.();
                             return key;
                         });
                     },
@@ -195,6 +200,9 @@ function createIndexedDB(seed = {}) {
                         return {
                             get(value) {
                                 return operation(() => copy([...definition.records.values()].find(record => record[index.keyPath] === value)));
+                            },
+                            getKey(value) {
+                                return operation(() => [...definition.records].find(([, record]) => record[index.keyPath] === value)?.[0]);
                             }
                         };
                     }
@@ -213,7 +221,7 @@ function createIndexedDB(seed = {}) {
                     onversionchange: null,
                     objectStoreNames: { contains(name) { return stores.has(name); } },
                     createObjectStore(name, { keyPath }) {
-                        if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), writeActive: false, writeQueue: [], failNextPut: false });
+                        if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), writeActive: false, writeQueue: [], failNextPut: false, nextAdd:null });
                         return schemaStore(stores.get(name));
                     },
                     transaction(name, mode) { return createTransaction(name, mode); },
@@ -248,6 +256,9 @@ function createIndexedDB(seed = {}) {
         },
         failNextPut(name) {
             stores.get(name).failNextPut = true;
+        },
+        onNextAdd(name, callback) {
+            stores.get(name).nextAdd = callback;
         },
         hasIndex(name, index) {
             return stores.get(name)?.indexes.has(index) === true;
@@ -294,8 +305,9 @@ function installClock(initial) {
     });
     setGlobal("clearTimeout", timer => timers.delete(timer?.id ?? timer));
     return {
-        advance(milliseconds) {
+        advance(milliseconds, {runTimers = true} = {}) {
             now += milliseconds;
+            if (!runTimers) return;
             for (const timer of [...timers.values()].filter(item => item.at <= now).sort((left, right) => left.at - right.at)) {
                 timers.delete(timer.id);
                 timer.callback();
@@ -380,7 +392,7 @@ test("Secrets V2 contract validates against the service contract schema", () => 
     assert.equal(contract.types.options.schema.additionalProperties, false);
     assert.equal(contract.properties.options.readonly, true);
     assert.deepEqual(Object.keys(contract.events), ["secrets:changed", "secrets:status-changed"]);
-    assert.deepEqual(contract.events["secrets:changed"].detail.kind.schema.enum, ["secret", "passkey"]);
+    assert.deepEqual(contract.events["secrets:changed"].detail.kind.schema.enum, ["secret", "passkey", "key"]);
     assert.deepEqual(contract.events["secrets:changed"].detail.action.schema.enum, ["saved", "removed"]);
 });
 
@@ -474,7 +486,11 @@ test("Secrets mutation notifications and diagnostics cannot turn committed write
     assert.equal(await secrets.get("private secret name"), "private secret value");
     await secrets.delete("private secret name");
     assert.equal(await secrets.has("private secret name"), false);
-    assert.deepEqual(warning.mock.calls.map(call => call.arguments), Array(2).fill(["Secrets: change notification failed"]));
+    const key = await secrets.createKey("private key name");
+    assert.deepEqual(await secrets.getKeyInfo(key.name), key);
+    await secrets.deleteKey(key.name);
+    assert.equal(await secrets.hasKey(key.name), false);
+    assert.deepEqual(warning.mock.calls.map(call => call.arguments), Array(4).fill(["Secrets: change notification failed"]));
 });
 
 test("has checks exact Secret names without decrypting, unlocking, or authenticating", async () => {
@@ -1442,6 +1458,326 @@ test("an explicit unlock supersedes a concurrent restoration attempt", async () 
     assert.equal((await restoring).reason, "interrupted");
     assert.equal(target.status, "unlocked");
     assert.equal(target.sessionExpiresAt, null);
+});
+
+function interceptCrypto(overrides) {
+    // Let tests observe or suspend native cryptographic operations.
+    const native = crypto;
+    const subtle = new Proxy(native.subtle, {
+        get(target, name) {
+            const method = target[name].bind(target);
+            return Object.hasOwn(overrides, name) ? (...args) => overrides[name](method, ...args) : method;
+        }
+    });
+    setGlobal("crypto", {subtle, randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native)});
+}
+
+test("Keys use the vault DEK to store a valid native signing pair and authenticated metadata", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const secrets = new Secrets({logger});
+    const password = "master password";
+    await secrets.initialize({password});
+    let privateBuffer;
+    interceptCrypto({
+        encrypt(encrypt, algorithm, key, data) {
+            if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-secrets:v2:key-private:")) privateBuffer = data;
+            return encrypt(algorithm, key, data);
+        }
+    });
+
+    const info = await secrets.createKey("signing", {label:"Signing label", description:"Signing description"});
+    const validator = new JsonValidator();
+    assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
+    assert.equal(validator.validate(await secrets.listKeys(), contract.methods.listKeys.returns.schema).valid, true);
+    assert.deepEqual(contract.methods.listKeys.returns.schema.items, contract.types.keyInfo.schema);
+    assert.deepEqual(Object.keys(info).sort(), contract.types.keyInfo.schema.required.slice().sort());
+    assert.match(info.id, UUID_PATTERN);
+    assert.equal(info.algorithm, "ECDSA");
+    assert.equal(info.namedCurve, "P-256");
+    assert.deepEqual(info.usages, ["sign", "verify"]);
+    assert.equal(info.revision, 1);
+    assert.equal(info.createdAt, info.modifiedAt);
+    assert.ok(privateBuffer?.length > 32);
+    assert.ok(privateBuffer.every(byte => byte === 0));
+
+    // Verify the exact bytes and AAD independently of the production read API.
+    const spki = Buffer.from(info.publicKey, "base64");
+    assert.equal(spki.toString("base64"), info.publicKey);
+    assert.equal(Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"), info.fingerprint);
+    assert.equal(database.hasIndex("keys", "name"), true);
+    assert.deepEqual(database.opens, [{name:"xshell-secrets", version:1}]);
+    const [record] = database.records("keys");
+    assert.equal(record.id, info.id);
+    for (const field of ["privateKey", "description", "label"]) {
+        assert.deepEqual(Object.keys(record[field]).sort(), ["ciphertext", "iv"]);
+        assert.equal(record[field].iv.byteLength, 12);
+        assert.ok(record[field].ciphertext instanceof ArrayBuffer);
+    }
+    assert.equal(new Set(["privateKey", "description", "label"].map(field => Buffer.from(record[field].iv).toString("hex"))).size, 3);
+
+    const [vault] = database.records("metadata");
+    const {kdf, wrappedDek} = vault.password;
+    const encoder = new TextEncoder();
+    const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
+    const kek = await crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt:kdf.salt, iterations:kdf.iterations},
+        material, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+    const decryptField = (key, field, purpose) => crypto.subtle.decrypt({
+        name:"AES-GCM", iv:field.iv, additionalData:encoder.encode("xshell-secrets:v2:" + purpose)
+    }, key, field.ciphertext);
+    const rawDek = new Uint8Array(await decryptField(kek, wrappedDek, "wrapped-dek:password:" + vault.vaultId));
+    const dek = await crypto.subtle.importKey("raw", rawDek, "AES-GCM", false, ["decrypt"]);
+    rawDek.fill(0);
+    const identity = [record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":");
+    const pkcs8 = new Uint8Array(await decryptField(dek, record.privateKey, "key-private:" + identity));
+    try {
+        const algorithm = {name:"ECDSA", namedCurve:"P-256"};
+        const signingKey = await crypto.subtle.importKey("pkcs8", pkcs8, algorithm, false, ["sign"]);
+        const verificationKey = await crypto.subtle.importKey("spki", spki, algorithm, false, ["verify"]);
+        const signingAlgorithm = {name:"ECDSA", hash:"SHA-256"};
+        const data = encoder.encode("test signing pair");
+        const signature = await crypto.subtle.sign(signingAlgorithm, signingKey, data);
+        assert.equal(await crypto.subtle.verify(signingAlgorithm, verificationKey, signature, data), true);
+        assert.equal(record.privateKey.ciphertext.byteLength, pkcs8.byteLength + 16);
+        assert.equal(Buffer.from(record.privateKey.ciphertext).includes(Buffer.from(pkcs8)), false);
+    } finally { pkcs8.fill(0); }
+    const decoder = new TextDecoder();
+    assert.equal(decoder.decode(await decryptField(dek, record.label, "key-label:" + identity)), info.label);
+    assert.equal(decoder.decode(await decryptField(dek, record.description, "key-description:" + identity)), info.description);
+    for (const field of [info.label, info.description]) assert.equal(JSON.stringify(record).includes(field), false);
+    await assert.rejects(decryptField(dek, record.privateKey, "key-description:" + identity));
+    await assert.rejects(decryptField(dek, record.privateKey, "key-private:" + identity.replace(record.id, crypto.randomUUID())));
+    await assert.rejects(decryptField(dek, record.privateKey, "key-private:" + identity.replace(record.publicKey, "different-public-key")));
+});
+
+test("Keys have case-sensitive names and edit metadata without touching private key material", async () => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const changes = [];
+    const secrets = new Secrets({logger, bus:{emit(event, detail) {
+        if (event === "secrets:changed" && detail.kind === "key") changes.push(detail);
+    }}});
+    await secrets.initialize({password:"master password"});
+    await secrets.set("signing", "a Secret with the same name");
+    const original = await secrets.createKey("signing", {label:"Label", description:"Description", algorithm:"ECDSA", namedCurve:"P-256"});
+    const [stored] = database.records("keys");
+    const variant = await secrets.createKey("Signing");
+    assert.equal(variant.label, "");
+    assert.equal(variant.description, "");
+    assert.notEqual(variant.id, original.id);
+    assert.deepEqual((await secrets.listKeys()).map(key => key.name), ["signing", "Signing"].sort((left, right) => left.localeCompare(right)));
+    assert.equal(await secrets.get("signing"), "a Secret with the same name");
+    await assert.rejects(secrets.createKey("signing"), /already exists/u);
+    assert.equal(await secrets.hasKey("SIGNING"), false);
+
+    // Remove private material from the fixture record to prove metadata never needs to decrypt it.
+    database.putRecord("keys", {...stored, privateKey:{...stored.privateKey, ciphertext:new ArrayBuffer(16)}});
+    const corrupted = database.records("keys").find(record => record.id === original.id).privateKey;
+    assert.deepEqual(await secrets.getKeyInfo("signing"), original);
+    clock.advance(1000);
+    await secrets.updateKey("signing", {label:"", description:"Updated"});
+    const updated = await secrets.getKeyInfo("signing");
+    assert.deepEqual(updated, {...original, label:"", description:"Updated", modifiedAt:new Date().toISOString(), revision:2});
+    await secrets.updateKey("signing", {});
+    await secrets.renameKey("signing", "signing");
+    await assert.rejects(secrets.renameKey("signing", "Signing"), /already exists/u);
+    assert.deepEqual(await secrets.getKeyInfo("signing"), updated);
+
+    clock.advance(1000);
+    await secrets.renameKey("signing", "production");
+    assert.deepEqual(await secrets.getKeyInfo("production"), {...updated, name:"production", modifiedAt:new Date().toISOString(), revision:3});
+    assert.equal(await secrets.getKeyInfo("signing"), undefined);
+    assert.deepEqual(database.records("keys").find(record => record.id === original.id).privateKey, corrupted);
+    assert.equal(await secrets.hasKey("signing"), false);
+
+    await secrets.deleteKey("production");
+    await secrets.deleteKey("production");
+    assert.equal(await secrets.hasKey("production"), false);
+    assert.equal(database.records("keys").some(record => record.id === original.id), false);
+    assert.deepEqual(changes, ["saved", "saved", "saved", "saved", "removed"].map(action => ({kind:"key", action})));
+});
+
+test("Keys persist across password, passkey, and remembered-session authentication", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const config = secretsConfig(0, 60, "page:x:/pages/preferences/secrets-unlock.js");
+    const dependencies = {config, dialog:{open() { assert.fail("Key operations must never prompt for authentication."); }}};
+    const secrets = createSecrets(config, dependencies);
+    assert.equal(await secrets.hasKey("persisted"), false);
+    await assert.rejects(secrets.createKey("persisted"), /locked/u);
+    await secrets.initialize({password:"master password"});
+    const original = await secrets.createKey("persisted");
+    await secrets.addPasskey({id:"work-laptop", password:"master password", label:"Work laptop"});
+    secrets.lock();
+
+    assert.equal(await secrets.hasKey("persisted"), true);
+    await assert.rejects(secrets.getKeyInfo("persisted"), /locked/u);
+    await assert.rejects(secrets.listKeys(), /locked/u);
+    await assert.rejects(secrets.updateKey("persisted", {label:"Updated"}), /locked/u);
+    await assert.rejects(secrets.renameKey("persisted", "renamed"), /locked/u);
+    await assert.rejects(secrets.deleteKey("persisted"), /locked/u);
+
+    const reopened = createSecrets(config, dependencies);
+    await reopened.unlock({password:"master password"});
+    assert.deepEqual(await reopened.listKeys(), [original]);
+    reopened.lock();
+    await reopened.unlockWithPasskey({id:"work-laptop", rememberMinutes:15});
+    assert.deepEqual(await reopened.getKeyInfo("persisted"), original);
+    const restored = createSecrets(config, dependencies);
+    assert.equal(await restored.ready(), "unlocked");
+    assert.deepEqual(await restored.getKeyInfo("persisted"), original);
+    restored.lock();
+    reopened.lock();
+});
+
+test("Keys reject invalid options, immutable properties, and invalid names", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const secrets = new Secrets({logger});
+    await secrets.initialize({password:"master password"});
+    for (const options of [null, [], 42, new Date(), {algorithm:"RSA-PSS"}, {algorithm:null}, {namedCurve:"P-384"},
+        {namedCurve:false}, {label:42}, {label:undefined}, {description:null}, {privateKey:"x"}, {revision:1}, {usages:["sign"]}]) {
+        await assert.rejects(secrets.createKey("valid", options), TypeError);
+    }
+    for (const name of ["", "  ", 42, null, undefined]) {
+        await assert.rejects(secrets.createKey(name), TypeError);
+        await assert.rejects(secrets.hasKey(name), TypeError);
+        await assert.rejects(secrets.renameKey("valid", name), TypeError);
+    }
+    assert.deepEqual(database.records("keys"), []);
+    const original = await secrets.createKey("valid");
+    for (const options of [undefined, null, [], {label:null}, {description:42}, {algorithm:"ECDSA"}, {name:"other"}, {id:original.id}]) {
+        await assert.rejects(secrets.updateKey("valid", options), TypeError);
+    }
+    await assert.rejects(secrets.updateKey("missing", {label:"x"}), /not found/u);
+    await assert.rejects(secrets.renameKey("missing", "missing"), /not found/u);
+    assert.deepEqual(await secrets.getKeyInfo("valid"), original);
+});
+
+test("Concurrent Key creation and updates enforce uniqueness and preserve committed fields", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const secrets = new Secrets({logger});
+    await secrets.initialize({password:"master password"});
+    const duplicateCreates = await Promise.allSettled([secrets.createKey("name"), secrets.createKey("name")]);
+    const [winner] = duplicateCreates.filter(result => result.status === "fulfilled");
+    assert.equal(duplicateCreates.filter(result => result.status === "fulfilled").length, 1);
+    assert.match(duplicateCreates.find(result => result.status === "rejected").reason.message, /already exists/u);
+    assert.deepEqual(await secrets.getKeyInfo("name"), winner.value);
+
+    await Promise.all([
+        secrets.updateKey("name", {label:"A"}),
+        secrets.updateKey("name", {description:"B"})
+    ]);
+    const revised = await secrets.getKeyInfo("name");
+    assert.deepEqual(revised, {...winner.value, label:"A", description:"B", revision:3, modifiedAt:revised.modifiedAt});
+    await secrets.createKey("other");
+    const renames = await Promise.allSettled([secrets.renameKey("name", "target"), secrets.renameKey("other", "target")]);
+    assert.deepEqual(renames.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+    assert.equal((await secrets.listKeys()).length, 2);
+
+    const target = await secrets.getKeyInfo("target");
+    const results = await Promise.allSettled([secrets.updateKey("target", {label:"C"}), secrets.deleteKey("target")]);
+    assert.equal(results[1].status, "fulfilled");
+    assert.equal(await secrets.hasKey("target"), false);
+    assert.equal(database.records("keys").some(record => record.id === target.id), false);
+});
+
+test("Key storage failures and aborted writes leave no partial records or mutation events", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const events = [];
+    const secrets = new Secrets({logger, bus:{emit(event, detail) {
+        if (event === "secrets:changed") events.push(detail);
+    }}});
+    await secrets.initialize({password:"master password"});
+    database.onNextAdd("keys", () => { throw new Error("Injected add failure."); });
+    await assert.rejects(secrets.createKey("failed"), /Injected add failure/u);
+    assert.deepEqual(database.records("keys"), []);
+    assert.deepEqual(events, []);
+    const original = await secrets.createKey("original");
+    database.failNextPut("keys");
+    await assert.rejects(secrets.updateKey("original", {label:"failed"}), /Injected put failure/u);
+    database.failNextPut("keys");
+    await assert.rejects(secrets.renameKey("original", "failed"), /Injected put failure/u);
+    assert.deepEqual(await secrets.getKeyInfo("original"), original);
+    assert.deepEqual(events, [{kind:"key", action:"saved"}]);
+
+    database.onNextAdd("keys", () => secrets.lock());
+    await assert.rejects(secrets.createKey("aborted"), /aborted/u);
+    assert.equal(await secrets.hasKey("aborted"), false);
+    assert.deepEqual(events, [{kind:"key", action:"saved"}]);
+});
+
+test("Key operations reject late generation and metadata from a locked or expired session", async () => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const secrets = createSecrets(secretsConfig(0, 60));
+    await secrets.initialize({password:"master password"});
+    await secrets.createKey("stored", {description:"Preserved"});
+    const generating = Promise.withResolvers();
+    const resumeGeneration = Promise.withResolvers();
+    let exported = 0;
+    interceptCrypto({
+        async generateKey(generate, algorithm, ...args) {
+            if (algorithm.name === "ECDSA") {
+                generating.resolve();
+                await resumeGeneration.promise;
+            }
+            return generate(algorithm, ...args);
+        },
+        exportKey(exportKey, ...args) { exported++; return exportKey(...args); }
+    });
+    const creation = secrets.createKey("too-late");
+    await generating.promise;
+    secrets.lock();
+    await secrets.unlock({password:"master password", rememberMinutes:15});
+    resumeGeneration.resolve();
+    await assert.rejects(creation, /locked/u);
+    assert.equal(exported, 0);
+    assert.equal(await secrets.hasKey("too-late"), false);
+
+    const reading = Promise.withResolvers();
+    const resumeReading = Promise.withResolvers();
+    interceptCrypto({
+        async decrypt(decrypt, ...args) {
+            const plaintext = await decrypt(...args);
+            reading.resolve();
+            await resumeReading.promise;
+            return plaintext;
+        }
+    });
+    const read = secrets.listKeys();
+    await reading.promise;
+    clock.advance(15 * 60_000, {runTimers:false});
+    resumeReading.resolve();
+    await assert.rejects(read, /locked/u);
+    assert.equal(secrets.status, "locked");
+    assert.equal(await secrets.hasKey("stored"), true);
+});
+
+test("Existing alpha databases continue to open at version 1 without a Keys migration", async () => {
+    const current = createIndexedDB();
+    installEnvironment(current);
+    const initialized = new Secrets({logger});
+    await initialized.initialize({password:"master password"});
+    await initialized.set("retained", "existing data");
+    const alpha = createIndexedDB({version:1, stores:{
+        metadata:{records:current.records("metadata")},
+        secrets:{records:current.records("secrets"), indexes:[{name:"name", keyPath:"name", unique:true}]},
+        passkeys:{},
+        sessions:{}
+    }});
+    installEnvironment(alpha);
+    const reopened = new Secrets({logger});
+    await reopened.unlock({password:"master password"});
+    assert.equal(await reopened.get("retained"), "existing data");
+    assert.deepEqual(await reopened.listPasskeys(), []);
+    await assert.rejects(reopened.listKeys(), /current database layout/u);
+    assert.equal(alpha.hasIndex("keys", "name"), false);
+    assert.deepEqual(alpha.opens, [{name:"xshell-secrets", version:1}]);
 });
 
 test("legacy V1 metadata is rejected without deletion or replacement", async () => {

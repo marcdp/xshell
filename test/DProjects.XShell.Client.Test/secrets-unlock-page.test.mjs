@@ -172,7 +172,7 @@ test("Secrets authentication Page automatically enrolls the selected default pas
         assert.deepEqual(page.calls.addPasskey, [{
             id:"this-device",
             label:"This device",
-            description:"",
+            description:"Use this device to unlock vault",
             password:"master password"
         }]);
         assert.equal(page.state.setupPasskey, true);
@@ -222,7 +222,9 @@ test("Secrets authentication Page preserves initialization after enrollment fail
         assert.deepEqual(page.calls.close, []);
 
         await page.controller.enrollPasskey();
-        assert.deepEqual(page.calls.addPasskey[1], {id:"this-device", label:"This device", description:"", password:"master password"});
+        assert.deepEqual(page.calls.addPasskey[1], {
+            id:"this-device", label:"This device", description:"Use this device to unlock vault", password:"master password"
+        });
         assert.deepEqual(page.calls.close, [{unlocked:true}]);
     });
 });
