@@ -10,6 +10,11 @@
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.demo-prod.json"
         },
+        "DProjects.XShell x-test": {
+            "commandName": "Project",
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "server --config ../../config/server.test.jsonc"
+        },
         "DProjects.XShell pack": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",

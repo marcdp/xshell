@@ -112,6 +112,54 @@ function createRuntime(providers, services = {}, diagnostics = logger) {
     };
 }
 
+function createConnectionTestRuntime() {
+    // Record the temporary provider lifecycle separately from storage, domain events, and diagnostics.
+    const calls = [];
+    const events = [];
+    const diagnostics = [];
+    const root = {path: "/", type: "directory"};
+    const probe = {calls, getEntry: () => root};
+    const implementation = "data:text/javascript," + encodeURIComponent(`export default class {
+        static optionsDefinition = {
+            schema: {type: "object", required: ["path"], properties: {path: {type: "string", pattern: "^/"}}},
+            parseUrl(url) { return {path: url.slice(6)}; },
+            getUrl({path}) { return "probe:" + path.replace(/\\/$/, ""); }
+        };
+        static credentialsDefinition = {
+            schema: {type: "object", required: ["token"], properties: {token: {type: "string", minLength: 1}}}
+        };
+        static getCacheKey(url) { return url; }
+        constructor({probe}, options, credentials) {
+            this.probe = probe;
+            probe.calls.push(["construct", options, credentials]);
+            if (probe.constructorError) throw probe.constructorError;
+        }
+        start() {
+            this.probe.calls.push(["start"]);
+            if (this.probe.startError) throw this.probe.startError;
+        }
+        getEntry(path, {signal}) {
+            this.probe.calls.push(["getEntry", path]);
+            return this.probe.getEntry(signal);
+        }
+        dispose() {
+            this.probe.calls.push(["dispose"]);
+            if (this.probe.disposeError) throw this.probe.disposeError;
+        }
+        saveFile() { this.probe.calls.push(["saveFile"]); }
+        createDirectory() { this.probe.calls.push(["createDirectory"]); }
+        delete() { this.probe.calls.push(["delete"]); }
+    }`);
+    const preferences = createPreferences([["x-filesystem:filesystem:work", {name: "work", provider: "probe", options: {}}]]);
+    const secrets = createSecrets([["x-filesystem:credentials:work", {token: "stored"}]]);
+    const filesystems = new Filesystems({config: testConfig, jsonValidator: new JsonValidator(), preferences, secrets,
+        services: createServices({probe}), bus: {emit(...args) { events.push(args); }},
+        logger: {debug(...args) { diagnostics.push(args); }, error(...args) { diagnostics.push(args); }}
+    }, {providers: {probe: {implementation, options: {path: "/default/"}}}});
+    const testConnection = (options = {}, credentials = {token: "form-secret"}, control) => filesystems.test("probe", options, credentials, control);
+    return {filesystems, calls, events, preferences, secrets, diagnostics, probe, testConnection};
+}
+
 function createController(options = {commands, editors}) {
     // Create a focused controller harness with real editor selection and captured navigation.
     const state = structuredClone(filesystemDefinition.state);
@@ -199,17 +247,171 @@ test("Filesystems.open resolves and imports providers locally", async () => {
     await assert.rejects(() => filesystems.open("unknown:missing"), /Filesystem provider not found: unknown:missing/);
 });
 
-test("Filesystems contract exposes named management, URL projection, and opening operations", () => {
+test("Filesystems contract exposes named management, URL projection, testing, and opening operations", () => {
     // Validate the public methods through the shared Service contract vocabulary.
     const result = new JsonValidator().validate(FilesystemsContract, ContractSchema);
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     assert.deepEqual(Object.keys(FilesystemsContract.methods), [
-        "listProviders", "listDefinitions", "getDefinition", "saveDefinition", "removeDefinition", "openNamed", "getUrl", "open", "getEditor"
+        "listProviders", "listDefinitions", "getDefinition", "saveDefinition", "removeDefinition", "openNamed", "getUrl", "test", "open", "getEditor"
     ]);
     assert.equal("openEditor" in Filesystems.prototype, false);
     assert.deepEqual(Object.keys(FilesystemsContract.events), ["filesystems:definitions-changed"]);
     assert.deepEqual(Object.keys(FilesystemsContract.events["filesystems:definitions-changed"].detail), ["name", "action"]);
     assert.deepEqual(FilesystemsContract.events["filesystems:definitions-changed"].detail.action.schema.enum, ["saved", "removed"]);
+});
+
+test("Filesystems.test uses supplied credentials and an uncached instance without storage, events, or mutations", async () => {
+    // Prime both caches with the test URL and verify neither cached provider is used or replaced.
+    const {filesystems, calls, testConnection, preferences, secrets, events, diagnostics} = createConnectionTestRuntime();
+    const named = await filesystems.openNamed("work");
+    const raw = await filesystems.open("probe:/default");
+    assert.notStrictEqual(named, raw);
+    const result = await testConnection();
+    assert.deepEqual(result, {success: true, url: "probe:/default", duration: result.duration});
+    assert.equal(new JsonValidator().validate(result, FilesystemsContract.methods.test.returns.schema).valid, true);
+    assert.strictEqual(await filesystems.openNamed("work"), named);
+    assert.strictEqual(await filesystems.open("probe:/default"), raw);
+    assert.deepEqual(calls, [
+        ["construct", {path: "/default/"}, {token: "stored"}], ["construct", {path: "/default"}, null],
+        ["construct", {path: "/default/"}, {token: "form-secret"}], ["start"], ["getEntry", "/"], ["dispose"]
+    ]);
+    assert.deepEqual(preferences.calls, {set: 0, delete: 0});
+    assert.deepEqual(secrets.calls, {get: ["x-filesystem:credentials:work"], has: [], set: [], delete: []});
+    assert.deepEqual(events, []);
+    assert.doesNotMatch(JSON.stringify(diagnostics), /form-secret|stored/u);
+
+    // An uncached URL stays uncached after a test and can be opened through the normal instance path.
+    calls.length = 0;
+    assert.equal((await testConnection({path: "/fresh/"})).url, "probe:/fresh");
+    await filesystems.open("probe:/fresh");
+    assert.deepEqual(calls.map(call => call[0]), ["construct", "start", "getEntry", "dispose", "construct"]);
+});
+
+test("Filesystems.test rejects invalid providers, options, unsafe URLs, and credentials before opening", async () => {
+    const {filesystems, calls, testConnection, diagnostics} = createConnectionTestRuntime();
+    const validator = new JsonValidator();
+    for (const [result, message] of [
+        [await filesystems.test("", {}), "Select a configured filesystem provider."],
+        [await filesystems.test("named", {}), "Select a configured filesystem provider."],
+        [await filesystems.test("unknown-secret", {}), "Select a configured filesystem provider."],
+        [await testConnection(null), "Filesystem provider options are invalid."],
+        [await testConnection({path: "relative-secret"}), "Filesystem provider options are invalid."],
+        [await testConnection({path: "//user:password@example.test"}), "Filesystem provider options are invalid."],
+        [await filesystems.test("probe", {}), "Filesystem provider credentials are invalid."],
+        [await testConnection({}, {token: 12}), "Filesystem provider credentials are invalid."]
+    ]) {
+        assert.deepEqual(result, {success: false, error: message, duration: result.duration});
+        assert.equal(validator.validate(result, FilesystemsContract.methods.test.returns.schema).valid, true);
+    }
+    assert.deepEqual(calls, []);
+    assert.deepEqual(diagnostics, []);
+});
+
+test("Filesystems.test sanitizes provider failures and disposes every constructed instance", async () => {
+    const {calls, testConnection, diagnostics, probe} = createConnectionTestRuntime();
+    const privateError = new Error("server details include form-secret");
+    for (const stage of ["constructorError", "startError"]) {
+        calls.length = 0;
+        probe[stage] = privateError;
+        const result = await testConnection();
+        assert.equal(result.error, "Unable to initialize the filesystem provider.");
+        assert.deepEqual(calls.map(call => call[0]), stage === "startError" ? ["construct", "start", "dispose"] : ["construct"]);
+        delete probe[stage];
+    }
+
+    // An inaccessible root, missing entry, or non-root directory cannot pass the test.
+    for (const entry of [privateError, null, [], {}, {type: "directory"}, {path: "/other", type: "directory"}, {path: "/", type: "file"}]) {
+        calls.length = 0;
+        probe.getEntry = () => {
+            if (entry instanceof Error) throw entry;
+            return entry;
+        };
+        const result = await testConnection();
+        assert.equal(result.success, false);
+        assert.equal(result.error, "Unable to access the filesystem root directory.");
+        assert.deepEqual(calls.slice(1), [["start"], ["getEntry", "/"], ["dispose"]]);
+    }
+
+    probe.getEntry = () => ({path: "/", type: "directory"});
+    probe.disposeError = privateError;
+    assert.equal((await testConnection()).error, "Unable to dispose of the temporary filesystem.");
+    assert.deepEqual(diagnostics, []);
+});
+
+test("Filesystems.test observes caller cancellation and a bounded root timeout", async t => {
+    const {calls, testConnection, probe} = createConnectionTestRuntime();
+    const cancelled = new AbortController();
+    cancelled.abort(new Error("private abort reason"));
+    assert.equal((await testConnection({}, undefined, {signal: cancelled.signal})).error, "Filesystem test was cancelled.");
+    assert.deepEqual(calls, []);
+
+    // Drive both signals while the provider is reading the root and verify cleanup finishes before the result.
+    const timeout = new AbortController();
+    const timeoutFactory = t.mock.method(AbortSignal, "timeout", () => timeout.signal);
+    for (const [controller, name, message] of [
+        [new AbortController(), "AbortError", "Filesystem test was cancelled."],
+        [timeout, "TimeoutError", "Filesystem test timed out."]
+    ]) {
+        calls.length = 0;
+        const lookup = Promise.withResolvers();
+        probe.getEntry = signal => new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {once: true});
+            lookup.resolve();
+        });
+        const control = controller === timeout ? undefined : {signal: controller.signal};
+        const pending = testConnection({}, undefined, control);
+        await lookup.promise;
+        controller.abort(new DOMException("private abort reason", name));
+        assert.equal((await pending).error, message);
+        assert.deepEqual(calls.slice(1), [["start"], ["getEntry", "/"], ["dispose"]]);
+    }
+    assert.deepEqual(timeoutFactory.mock.calls.map(call => call.arguments), [[10000], [10000]]);
+});
+
+test("Filesystems.test reads root metadata through each bundled provider", async t => {
+    // Stub the browser APIs at their boundaries while leaving provider root lookup in place.
+    const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/", import.meta.url);
+    const {filesystems} = createRuntime({
+        http: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "http"}},
+        https: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "https"}},
+        mem: {implementation: new URL("filesystem-mem.js", root).href},
+        opfs: {implementation: new URL("filesystem-opfs.js", root).href},
+        file: {implementation: new URL("filesystem-file.js", root).href}
+    });
+    const handle = {kind: "directory"};
+    const getDirectory = t.mock.fn(async () => handle);
+    const selectDirectory = t.mock.fn(async () => handle);
+    Object.defineProperty(navigator, "storage", {configurable: true, value: {getDirectory}});
+    Object.defineProperty(globalThis, "showDirectoryPicker", {configurable: true, value: selectDirectory});
+    t.after(() => {
+        delete navigator.storage;
+        delete globalThis.showDirectoryPicker;
+    });
+    const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({path: "/files", type: "directory"}));
+
+    const cases = [
+        ["http", {host: "example.test", path: "/files"}, "http://example.test/files"],
+        ["https", {host: "example.test", path: "/files"}, "https://example.test/files"],
+        ["mem", {instance: "test"}, "mem:test"], ["opfs", {}, "opfs:"], ["file", {isReadonly: true}, "file:"]
+    ];
+    for (const [provider, options, url] of cases) {
+        const result = await filesystems.test(provider, options);
+        assert.deepEqual(result, {success: true, url, duration: result.duration});
+    }
+    assert.equal(getDirectory.mock.callCount(), 1);
+    assert.deepEqual(selectDirectory.mock.calls.map(call => call.arguments), [[{mode: "read"}]]);
+    for (const {arguments: [url, request]} of fetch.mock.calls) {
+        assert.equal(url.pathname, "/files");
+        assert.equal(request.method, "GET");
+        assert.equal(request.headers.get("Accept"), "application/vnd.dprojects.fs.entry+json");
+        assert.ok(request.signal instanceof AbortSignal);
+    }
+
+    // Neither a denied remote root nor a cancelled picker may expose its diagnostic details.
+    fetch.mock.mockImplementation(async () => new Response(null, {status: 403, statusText: "Private server response"}));
+    assert.equal((await filesystems.test("https", {host: "example.test"})).error, "Unable to access the filesystem root directory.");
+    selectDirectory.mock.mockImplementation(async () => { throw new DOMException("Private picker details", "AbortError"); });
+    assert.equal((await filesystems.test("file", {})).error, "Filesystem test was cancelled.");
 });
 
 test("Filesystems.getUrl generates canonical URLs from validated built-in provider options", async () => {

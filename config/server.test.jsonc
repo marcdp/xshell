@@ -1,0 +1,24 @@
+{
+    "server": {
+        "environment": "Development"
+    },
+    "middlewares": [
+        {
+            "path": "/_resources/DProjects.XShell",
+            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            "options": {
+                "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
+                "id": "xshell-dev",
+                "label": "XShell Development"
+            }
+        },
+        {
+            "path": "/",
+            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "options": {
+                "module": "module:x-test:0.9.0",
+                "repositories": ["/_resources/DProjects.XShell/index.json"]
+            }
+        }
+    ]
+}

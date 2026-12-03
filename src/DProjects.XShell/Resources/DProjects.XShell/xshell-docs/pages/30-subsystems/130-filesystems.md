@@ -68,6 +68,19 @@ Different named identities, such as `mem:workspace` and `mem:preview`, remain di
 not a singleton, scoped, or transient Services lifetime. Other provider URLs follow their own provider definitions; `open()` does not imply that
 every provider is cached.
 
+## Testing a Filesystem connection
+
+Use `filesystems.test(provider, options, credentials, {signal})` to check basic access with the current configuration. Filesystems overlays the supplied
+options on the provider defaults, validates options and credentials, and derives the canonical URL. It opens a temporary instance, checks that
+`getEntry("/")` returns the root directory, and disposes of the instance on success or failure. The test leaves both runtime caches, Preferences, and
+Secrets untouched, and performs no filesystem writes or definition changes.
+
+The result is `{success: true, url, duration}` or `{success: false, error, duration}`, with elapsed time in milliseconds and a sanitized failure message.
+Credentials are optional for providers that allow access without them. The optional final `{signal}` supports cancellation where the provider honors it.
+The root lookup has a 10-second timeout. For `file:`, call from a user gesture so the browser can open the directory picker in the provider's configured
+access mode. The timeout starts after the picker returns, and the returned handle is used only for that attempt. The native picker must be dismissed separately.
+`opfs:` checks the current origin's storage, and a memory test checks a fresh instance. Success verifies access to root metadata only.
+
 ## Named Filesystem definitions
 
 Filesystems persists non-secret named definitions through Preferences and keeps the private storage-key convention inside the Service. Callers use only the
@@ -113,6 +126,8 @@ The Filesystems Preferences Page lists named definitions and opens a generic pro
 operations. The detail Page renders non-secret options from `optionsSchema` and, when present, credentials from `credentialsSchema`.
 The read-only **URL** field previews the result of `getUrl()` and is blank while the provider options are incomplete or invalid.
 The **Reference** field shows `named:<name>` for a valid name. Both fields can be selected and copied. They are calculated from the form and stay out of storage.
+**Test** checks the current options and credentials before saving and works with a blank name. Changing the provider, its options, or its credentials clears
+the result. Saving is available after the test finishes regardless of its outcome.
 Pages call only Filesystems domain methods; storage access remains inside the Service:
 
 ~~~text

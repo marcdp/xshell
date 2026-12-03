@@ -44,7 +44,7 @@ export default {
             <x-datafield label="Installed modules" class="no-padding">
                 <x-listview x-if="state.modules.length > 0" view="details">
                     <x-listview-head>
-                        <x-listview-column label="Installed module" width="12em"></x-listview-column>
+                        <x-listview-column label="Module" width="12em"></x-listview-column>
                         <x-listview-column label="Version" width="4em"></x-listview-column>
                         <x-listview-column label="Label"></x-listview-column>
                         <x-listview-column label="" width="2em"></x-listview-column>

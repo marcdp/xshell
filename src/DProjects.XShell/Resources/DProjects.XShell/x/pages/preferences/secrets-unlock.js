@@ -267,7 +267,7 @@ export default {
                 state.message = "Registering passkey...";
 
                 try {
-                    await secrets.addPasskey({id:"this-device", label:"This device", description:"", password:enrollmentPassword});
+                    await secrets.addPasskey({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
                     if (!alive || closing) return;
 
                     state.setupPasskey = false;

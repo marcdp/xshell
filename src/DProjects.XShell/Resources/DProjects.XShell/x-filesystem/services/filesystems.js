@@ -1,8 +1,10 @@
 import {DEFINITION_NAME_PATTERN} from "../utils/path.js";
+import {EntryType, checkAbort} from "../providers/filesystem.js";
 
 const DEFINITION_PREFIX = "x-filesystem:filesystem:";
 const CREDENTIAL_PREFIX = "x-filesystem:credentials:";
 const NAMED_SCHEME = "named";
+const TEST_TIMEOUT = 10000;
 
 export default class Filesystems {
 
@@ -246,14 +248,69 @@ export default class Filesystems {
     }
     async getUrl(provider, options) {
         // Project non-secret provider options without opening an instance.
-        if (typeof provider !== "string" || !provider.trim()) throw new TypeError("Filesystem provider must be a non-empty string.");
-        if (!options || typeof options !== "object" || Array.isArray(options)) {
-            throw new TypeError("Filesystem provider options must be a non-null object.");
-        }
-        const {canonicalUrl} = await this.#resolveProviderOptions(provider.trim().toLowerCase(), options);
-        const url = new URL(canonicalUrl);
-        if (url.username || url.password) throw new Error("Filesystem preview URLs cannot contain credentials.");
+        const providerId = this.#normalizeProviderId(provider);
+        const resolved = await this.#resolveProviderOptions(providerId, options);
+        const canonicalUrl = this.#getCanonicalUrl(providerId, resolved.optionsDefinition, resolved.options);
+        this.#validatePreviewUrl(canonicalUrl);
         return canonicalUrl;
+    }
+    async test(provider, options, credentials, {signal} = {}) {
+        // Use fixed diagnostics so validation details, provider errors, and abort reasons stay private.
+        const started = performance.now();
+        let failure = "Select a configured filesystem provider.";
+        let timeout;
+        try {
+            checkAbort(signal);
+            const providerId = this.#normalizeProviderId(provider);
+            if (!this.#providers.has(providerId)) throw new Error(failure);
+
+            // Resolve the same effective configuration used for opening and previewing filesystems.
+            failure = "Filesystem provider options are invalid.";
+            const resolved = await this.#resolveProviderOptions(providerId, options);
+            failure = "Filesystem provider credentials are invalid.";
+            const credentialsDefinition = this.#getProviderCredentialsDefinition(providerId, resolved.Implementation);
+            const validatedCredentials = this.#validateCredentials(providerId, credentialsDefinition, credentials, true);
+            failure = "Filesystem provider options are invalid.";
+            const canonicalUrl = this.#getCanonicalUrl(providerId, resolved.optionsDefinition, resolved.options);
+            this.#validatePreviewUrl(canonicalUrl);
+            checkAbort(signal);
+
+            // Own a temporary instance directly so it never participates in runtime caching.
+            failure = "Unable to initialize the filesystem provider.";
+            const instance = this.#constructProvider(resolved.options, resolved.Implementation, validatedCredentials);
+            try {
+                await instance.start?.();
+                checkAbort(signal);
+
+                // Give local directory selection its normal interactive permission workflow before timing the root lookup.
+                if (providerId === "file" && typeof instance.selectDirectory === "function") {
+                    failure = "Unable to select a local directory. Check browser support and permissions.";
+                    await instance.selectDirectory();
+                    checkAbort(signal);
+                }
+
+                // Read root metadata through the provider's cancellable filesystem API.
+                failure = "Unable to access the filesystem root directory.";
+                timeout = AbortSignal.timeout(TEST_TIMEOUT);
+                const rootSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+                const entry = await instance.getEntry("/", {signal: rootSignal});
+                checkAbort(rootSignal);
+                timeout = undefined;
+                if (!entry || typeof entry !== "object" || Array.isArray(entry) || entry.path !== "/" || entry.type !== EntryType.Directory) {
+                    throw new Error(failure);
+                }
+                failure = "Unable to dispose of the temporary filesystem.";
+            } finally {
+                await instance.dispose();
+            }
+            checkAbort(signal);
+            return {success: true, url: canonicalUrl, duration: Math.round(performance.now() - started)};
+        } catch (error) {
+            if (signal?.aborted) failure = "Filesystem test was cancelled.";
+            else if (timeout?.aborted) failure = "Filesystem test timed out.";
+            else if (error instanceof DOMException && error.name === "AbortError") failure = "Filesystem test was cancelled.";
+            return {success: false, error: failure, duration: Math.round(performance.now() - started)};
+        }
     }
     async open(url) {
         // Resolve and materialize the provider entirely within the Filesystems domain.
@@ -309,6 +366,16 @@ export default class Filesystems {
         // Keep the storage-key suffix constrained by the public definition naming rule.
         if (typeof name !== "string" || !DEFINITION_NAME_PATTERN.test(name)) throw new TypeError("Filesystem definition name is invalid.");
     }
+    #normalizeProviderId(provider) {
+        // Use the same scheme normalization for authored provider selections.
+        if (typeof provider !== "string" || !provider.trim()) throw new TypeError("Filesystem provider must be a non-empty string.");
+        return provider.trim().toLowerCase();
+    }
+    #validatePreviewUrl(canonicalUrl) {
+        // Keep URL user information out of previews and connection test results.
+        const url = new URL(canonicalUrl);
+        if (url.username || url.password) throw new Error("Filesystem preview URLs cannot contain credentials.");
+    }
     #formatValidationFailure(errors) {
         // Select the most specific validation detail using the same conventions as Services.
         const wrappers = new Set(["$ref", "anyOf", "oneOf", "allOf", "properties", "items", "false"]);
@@ -359,14 +426,14 @@ export default class Filesystems {
         }
         return credentialsDefinition;
     }
-    #validateCredentials(url, credentialsDefinition, credentials) {
+    #validateCredentials(url, credentialsDefinition, credentials, validateMissing = false) {
         // Clone and validate supplied credentials at the internal provider-construction boundary.
-        if (credentials === null || credentials === undefined) return null;
+        if (credentials == null && (!validateMissing || credentialsDefinition === undefined)) return null;
         if (credentialsDefinition === undefined) throw new Error(`Filesystem provider '${url}' does not support credentials.`);
 
         let copy;
         try {
-            copy = structuredClone(credentials);
+            copy = structuredClone(credentials ?? {});
         } catch {
             // Do not surface clone diagnostics because they can contain credential material.
             throw new Error(`Filesystem provider '${url}' credentials cannot be cloned.`);
@@ -381,7 +448,7 @@ export default class Filesystems {
         if (!result.valid) {
             throw new Error(`Invalid Filesystem provider credentials for '${url}'${this.#formatValidationFailure(result.errors)}.`, {cause: result.errors});
         }
-        return copy;
+        return credentials == null ? null : copy;
     }
     async #importProvider(providerId, definition, url = providerId) {
         // Import the implementation class before asking it to deserialize provider configuration.
@@ -497,7 +564,18 @@ export default class Filesystems {
         // Validate credentials separately before resolving dependencies or constructing the provider.
         const validatedCredentials = this.#validateCredentials(url, credentialsDefinition, credentials);
 
-        // Resolve provider dependencies lazily and construct from cloned options plus cloned credentials.
+        // Log instance materialization with the scheme only. Provider errors can contain paths or credentials.
+        try {
+            const provider = this.#constructProvider(options, Implementation, validatedCredentials);
+            this.#logger.debug("Filesystems: provider initialized", {providerId});
+            return provider;
+        } catch (error) {
+            this.#logger.error("Filesystems: provider initialization failed", {providerId});
+            throw error;
+        }
+    }
+    #constructProvider(options, Implementation, credentials) {
+        // Resolve provider dependencies lazily and construct from private configuration snapshots.
         const services = this.#services;
         const dependencies = new Proxy({}, {
             get(target, property) {
@@ -505,15 +583,7 @@ export default class Filesystems {
                 return typeof property === "string" ? services.resolve(property) : undefined;
             }
         });
-        // Log instance materialization with the scheme only. Provider errors can contain paths or credentials.
-        try {
-            const provider = new Implementation(dependencies, structuredClone(options), validatedCredentials);
-            this.#logger.debug("Filesystems: provider initialized", {providerId});
-            return provider;
-        } catch (error) {
-            this.#logger.error("Filesystems: provider initialization failed", {providerId});
-            throw error;
-        }
+        return new Implementation(dependencies, structuredClone(options), credentials);
     }
     #getScheme(url) {
         // Treat provider identity as a domain URL and dispatch only by its normalized scheme.
@@ -584,22 +654,31 @@ export default class Filesystems {
             provider,
             options: ownOptions
         };
-        const resolved = await this.#resolveProviderOptions(provider, ownOptions);
-        return {definition: normalized, ...resolved};
+        const {Implementation, options, optionsDefinition} = await this.#resolveProviderOptions(provider, ownOptions);
+        const canonicalUrl = this.#getCanonicalUrl(provider, optionsDefinition, options);
+        return {definition: normalized, Implementation, options, canonicalUrl};
     }
 
     async #resolveProviderOptions(provider, ownOptions) {
-        // Validate effective options and require the canonical URL to dispatch back to the selected provider.
+        // Resolve the selected provider and validate its effective options.
+        if (!ownOptions || typeof ownOptions !== "object" || Array.isArray(ownOptions)) {
+            throw new TypeError("Filesystem provider options must be a non-null object.");
+        }
         const providerDefinition = this.#providers.get(provider);
         if (!providerDefinition) throw new Error(`Filesystem provider not found: ${provider}`);
         const options = this.#mergeProviderOptions(providerDefinition, ownOptions);
         const Implementation = await this.#importProvider(provider, providerDefinition);
         const optionsDefinition = this.#getProviderOptionsDefinition(provider, Implementation);
         this.#validateProviderOptions(provider, optionsDefinition, options);
+        return {Implementation, options, optionsDefinition};
+    }
+
+    #getCanonicalUrl(provider, optionsDefinition, options) {
+        // Require the canonical URL to dispatch back to the selected provider.
         const canonicalUrl = this.#getProviderUrl(provider, optionsDefinition, options);
         if (this.#getScheme(canonicalUrl) !== provider) {
             throw new Error(`Filesystem provider '${provider}' generated a URL for a different provider: ${canonicalUrl}`);
         }
-        return {Implementation, options, canonicalUrl};
+        return canonicalUrl;
     }
 }

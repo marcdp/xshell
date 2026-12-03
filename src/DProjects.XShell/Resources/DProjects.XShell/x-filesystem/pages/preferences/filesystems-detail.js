@@ -42,7 +42,11 @@ export default {
                 </x-datafields>
             </x-details>
 
-            <x-button slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy"></x-button>
+            <x-notice x-if="state.testing" type="working" label="Testing filesystem connection"></x-notice>
+            <x-notice x-if="state.testResult" label="Connection test" x-attr:type="state.testResult.success ? 'success' : 'error'" x-attr:message="state.testResult.success ? 'Connection successful. Filesystem root is accessible.' : state.testResult.error"></x-notice>
+
+            <x-button slot="footer" label="Test" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing"></x-button>
+            <x-button slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy || state.testing"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
     `,
@@ -51,6 +55,8 @@ export default {
         filesystemName: "",
         ready: false,
         busy: false,
+        testing: false,
+        testResult: null,
         editing: false,
         error: "",
         providers: [],
@@ -67,9 +73,10 @@ export default {
         credentials: {}
     },
 
-    controller({state, filesystems, page}) {
+    controller({state, filesystems, page, events}) {
         let alive = true;
         let urlRevision = 0;
+        let activeTest = null;
 
         return {
             async load() {
@@ -105,9 +112,17 @@ export default {
                 }
             },
 
+            mount() {
+                // Cancel on the owning Page's close event before stack teardown runs.
+                events.on(page.host, "close", event => {
+                    if (event.composedPath()[0] === page.host) this.stopTest();
+                });
+            },
+
             unload() {
                 // Discard the previews and provider form values when the editor closes.
                 alive = false;
+                this.stopTest();
                 state.description = "";
                 state.credentials = {};
                 state.options = {};
@@ -117,6 +132,7 @@ export default {
 
             selectProvider(providerId, options = {}, credentials = null) {
                 // Apply provider schemas and merge authored values over its configured defaults.
+                this.invalidateTest();
                 const provider = state.providers.find(value => value.id === providerId);
                 if (!provider) throw new Error(`Filesystem provider not found: ${providerId}`);
 
@@ -149,6 +165,7 @@ export default {
 
             optionsChanged({event}) {
                 // Keep a detached JSON representation and omit undefined optional fields.
+                this.invalidateTest();
                 state.options = JSON.parse(JSON.stringify(event.detail.newValue));
                 state.error = "";
                 return this.refreshUrl();
@@ -169,6 +186,7 @@ export default {
 
             credentialsChanged({event}) {
                 // Keep sensitive form state detached from the generated editor.
+                this.invalidateTest();
                 state.credentials = JSON.parse(JSON.stringify(event.detail.newValue));
                 state.error = "";
             },
@@ -180,17 +198,61 @@ export default {
                 return editor.validate(true).map(error => ({...error, label:error.label || label}));
             },
 
+            configurationErrors() {
+                // Validate the same generated editors for both Test and Save.
+                const errors = this.schemaErrors("optionsEditor", "Options");
+                if (state.credentialsSchema) errors.push(...this.schemaErrors("credentialsEditor", "Credentials"));
+                return errors;
+            },
+
+            invalidateTest() {
+                // Retire results for the previous configuration while its temporary instance is being cleaned up.
+                state.testResult = null;
+                activeTest?.abort();
+            },
+
+            stopTest() {
+                // Clear connection test state synchronously when the editor closes.
+                this.invalidateTest();
+                state.testing = false;
+            },
+
+            async testConnection() {
+                // Validate the provider fields independently of the registration name.
+                if (!alive || !state.ready || state.busy || activeTest) return;
+                if (!state.provider || this.configurationErrors().length) {
+                    state.testResult = {success: false, error: "Correct the provider options and credentials before testing."};
+                    return;
+                }
+
+                // Test detached form values and publish only results for the current configuration.
+                activeTest = new AbortController();
+                const {signal} = activeTest;
+                state.testing = true;
+                state.testResult = null;
+                try {
+                    const options = JSON.parse(JSON.stringify(state.options));
+                    const credentials = state.credentialsSchema ? JSON.parse(JSON.stringify(state.credentials)) : undefined;
+                    const result = await filesystems.test(state.provider, options, credentials, {signal});
+                    if (alive && !signal.aborted) state.testResult = result;
+                } catch {
+                    if (alive && !signal.aborted) state.testResult = {success: false, error: "Unable to test the filesystem connection."};
+                } finally {
+                    activeTest = null;
+                    if (alive && state.testing) state.testing = false;
+                }
+            },
+
             async save() {
                 // Validate basic identity and both generated schemas before calling the Service.
-                if (state.busy) return;
+                if (state.busy || activeTest) return;
 
                 if (state.editing && !state.filesystemName) return void (state.error = "Filesystem registration identity is missing.");
                 const name = state.editing ? state.filesystemName : state.name.trim();
                 if (!name) return void (state.error = "Name is required.");
                 if (!state.provider) return void (state.error = "Provider is required.");
 
-                const errors = this.schemaErrors("optionsEditor", "Options");
-                if (state.credentialsSchema) errors.push(...this.schemaErrors("credentialsEditor", "Credentials"));
+                const errors = this.configurationErrors();
                 if (errors.length) {
                     state.error = errors.map(error => `${error.label || error.path || "Field"}: ${error.message}`).join("; ");
                     return;
@@ -224,6 +286,7 @@ export default {
 
             async cancel() {
                 // Clear sensitive state before closing without saving.
+                this.stopTest();
                 state.credentials = {};
                 await page.close();
             }

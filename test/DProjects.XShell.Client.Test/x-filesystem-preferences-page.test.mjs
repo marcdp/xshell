@@ -6,6 +6,7 @@ import FilesystemDetailPage from "../../src/DProjects.XShell/Resources/DProjects
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 
 const definition = {name: "work", label: "Work Files", description: "Company documents", provider: "secure", options: {path: "/documents"}, credentials: {token: "private"}};
 const providers = [
@@ -52,26 +53,32 @@ function createManager({confirmResult = null, navigationError = null} = {}) {
     return {state, calls, controller, emit, page};
 }
 
-function createDetail({filesystemName = "", validationErrors = [], getUrl = async provider => `${provider}:`} = {}) {
+function createDetail({filesystemName = "", validationErrors = [], credentialsErrors = validationErrors,
+    getUrl = async provider => `${provider}:`, testConnection = async () => ({success: true, url: "secure:", duration: 1}), saveDefinition
+} = {}) {
     // Provide generated-schema validators and capture the generic Filesystems editor calls.
     const state = {...structuredClone(FilesystemDetailPage.state), filesystemName};
-    const calls = {listProviders: 0, getDefinition: [], getUrl: [], saveDefinition: [], close: []};
+    const calls = {listProviders: 0, getDefinition: [], getUrl: [], test: [], saveDefinition: [], close: []};
     const filesystems = {
         async listProviders() { calls.listProviders++; return structuredClone(providers); },
         async getDefinition(name) { calls.getDefinition.push(name); return name === definition.name ? structuredClone(definition) : null; },
         getUrl(...args) { calls.getUrl.push(structuredClone(args)); return getUrl(...args); },
-        async saveDefinition(...args) { calls.saveDefinition.push(structuredClone(args)); }
+        test(...args) { calls.test.push(args); return testConnection(...args); },
+        async saveDefinition(...args) { calls.saveDefinition.push(structuredClone(args)); await saveDefinition?.(...args); }
     };
     const editors = {
         optionsEditor: {validate() { return structuredClone(validationErrors); }},
-        credentialsEditor: {validate() { return structuredClone(validationErrors); }}
+        credentialsEditor: {validate() { return structuredClone(credentialsErrors); }}
     };
+    const host = new EventTarget();
+    host.querySelector = selector => editors[selector.match(/ref="([^"]+)"/)?.[1]] ?? null;
     const page = {
-        host: {querySelector(selector) { return editors[selector.match(/ref="([^"]+)"/)?.[1]] ?? null; }},
+        host,
         async close(result) { calls.close.push(result); }
     };
-    const controller = FilesystemDetailPage.controller({state, filesystems, page});
-    return {state, calls, controller};
+    const events = {on(target, type, listener) { target.addEventListener(type, listener); }};
+    const controller = FilesystemDetailPage.controller({state, filesystems, page, events});
+    return {state, calls, controller, host};
 }
 
 test("Filesystem preference Pages satisfy the Page schema and keep storage Services private", () => {
@@ -85,7 +92,7 @@ test("Filesystem preference Pages satisfy the Page schema and keep storage Servi
     assert.equal(FilesystemDetailPage.contract.properties.filesystemName.query, true);
     assert.equal(Object.hasOwn(FilesystemDetailPage.contract.properties.filesystemName, "context"), false);
     assert.match(FilesystemsPage.controller.toString(), /^controller\(\{state, filesystems, dialog, bus, events, navigation, page\}\)/u);
-    assert.match(FilesystemDetailPage.controller.toString(), /^controller\(\{state, filesystems, page\}\)/u);
+    assert.match(FilesystemDetailPage.controller.toString(), /^controller\(\{state, filesystems, page, events\}\)/u);
 });
 
 test("Filesystem manager opens stacked editors and refreshes from the Filesystems domain event", async () => {
@@ -152,7 +159,7 @@ test("Filesystem detail selects Memory for new definitions and switches provider
     assert.match(FilesystemDetailPage.template, /type="slug" label="Name"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     assert.match(FilesystemDetailPage.template, /type="textarea" label="Description" x-model="state\.description"/u);
     assert.match(FilesystemDetailPage.template, /x-prop:schema="state\.optionsSchema"/u);
-    assert.match(FilesystemDetailPage.template, /ref="optionsEditor"[\s\S]*label="URL" readonly x-prop:value="state\.url"[\s\S]*ref="credentialsEditor"/u);
+    assert.match(FilesystemDetailPage.template, /label="URL" readonly x-prop:value="state\.url"/u);
     assert.match(FilesystemDetailPage.template, /label="Reference" readonly x-prop:value="state\.reference"/u);
     assert.match(FilesystemDetailPage.template, /x-if="state\.credentialsSchema"[\s\S]*x-prop:schema="state\.credentialsSchema"/u);
 });
@@ -245,6 +252,169 @@ test("Filesystem detail validates generated schemas before saving", async () => 
     await controller.save();
     assert.deepEqual(calls.saveDefinition, []);
     assert.match(state.error, /Token is required/u);
+});
+
+test("Filesystem detail tests detached unsaved values with or without a registration name", async () => {
+    // Both modes use the generated configuration fields and leave the save flow alone.
+    for (const filesystemName of ["", "work"]) {
+        const {state, calls, controller} = createDetail({filesystemName});
+        await controller.load();
+        if (!filesystemName) await controller.providerChanged({event: {detail: {newValue: "secure"}}});
+        await controller.optionsChanged({event: {detail: {newValue: {path: "/unsaved"}}}});
+        controller.credentialsChanged({event: {detail: {newValue: {token: "unsaved"}}}});
+        state.error = "Previous save error.";
+        await controller.testConnection();
+        assert.equal(state.name, filesystemName);
+        const [[provider, options, credentials, {signal}]] = calls.test;
+        assert.equal(provider, "secure");
+        assert.deepEqual(options, {path: "/unsaved"});
+        assert.deepEqual(credentials, {token: "unsaved"});
+        assert.notStrictEqual(options, state.options);
+        assert.notStrictEqual(credentials, state.credentials);
+        assert.equal(signal.aborted, false);
+        assert.equal(state.testResult.success, true);
+        assert.equal(state.testing, false);
+        assert.equal(state.error, "Previous save error.");
+        assert.deepEqual(calls.saveDefinition, []);
+        assert.deepEqual(calls.close, []);
+    }
+    assert.match(FilesystemDetailPage.template, /<x-button slot="footer" label="Test" x-on:click="testConnection" x-attr:disabled="state\.busy \|\| state\.testing">/u);
+    assert.match(FilesystemDetailPage.template, /<x-button slot="footer" class="submit" label="Save"[^>]+state\.busy \|\| state\.testing/u);
+    assert.match(FilesystemDetailPage.template, /<x-notice x-if="state\.testing" type="working"/u);
+});
+
+test("Filesystem detail validates both generated editors before testing without exposing validation details", async () => {
+    const invalid = [{label: "Credentials", message: "Detail contains an unsaved secret."}];
+    for (const errors of [{validationErrors: invalid, credentialsErrors: []}, {credentialsErrors: invalid}]) {
+        const {state, calls, controller} = createDetail({filesystemName: "work", ...errors});
+        await controller.load();
+        await controller.testConnection();
+        assert.deepEqual(calls.test, []);
+        assert.equal(state.testResult.success, false);
+        assert.doesNotMatch(state.testResult.error, /secret/u);
+        assert.equal(state.error, "");
+    }
+});
+
+test("Filesystem detail invalidates results on provider field changes and discards stale completions", async () => {
+    const change = newValue => ({event: {detail: {newValue}}});
+    for (const update of [
+        controller => controller.optionsChanged(change({instance: "updated"})),
+        controller => controller.credentialsChanged(change({token: "updated"})),
+        controller => controller.providerChanged(change("secure"))
+    ]) {
+        let next = Promise.withResolvers();
+        const {state, calls, controller} = createDetail({testConnection: () => next.promise});
+        await controller.load();
+        const result = {success: true, url: "mem:", duration: 1};
+        const first = controller.testConnection();
+        next.resolve(result);
+        await first;
+        controller.nameChanged(change("new-name"));
+        Object.assign(state, {label: "New label", description: "New description"});
+        assert.deepEqual(state.testResult, result);
+        await update(controller);
+        assert.equal(state.testResult, null);
+
+        // A provider that completes after cancellation must not restore an obsolete result.
+        next = Promise.withResolvers();
+        const second = controller.testConnection();
+        await update(controller);
+        assert.equal(calls.test.at(-1)[3].signal.aborted, true);
+        assert.equal(state.testing, true);
+        next.resolve(result);
+        await second;
+        assert.equal(state.testResult, null);
+        assert.equal(state.testing, false);
+    }
+});
+
+test("Filesystem detail prevents concurrent tests and still saves after a failed test", async () => {
+    const pending = Promise.withResolvers();
+    const saving = Promise.withResolvers();
+    const {state, calls, controller} = createDetail({filesystemName: "work", testConnection: () => pending.promise, saveDefinition: () => saving.promise});
+    await controller.load();
+    const testing = controller.testConnection();
+    assert.equal(state.testing, true);
+    assert.equal(state.busy, false);
+    await controller.testConnection();
+    await controller.save();
+    assert.equal(calls.test.length, 1);
+    assert.deepEqual(calls.saveDefinition, []);
+
+    pending.resolve({success: false, error: "Unable to access the filesystem root directory.", duration: 2});
+    await testing;
+    assert.equal(state.testResult.success, false);
+    assert.equal(state.error, "");
+    const save = controller.save();
+    assert.equal(state.busy, true);
+    await controller.testConnection();
+    assert.equal(calls.test.length, 1);
+    saving.resolve();
+    await save;
+    assert.deepEqual(calls.close, [undefined]);
+});
+
+test("Filesystem detail cancels pending tests on Cancel, host close, and unload", async () => {
+    for (const close of ["cancel", "host close", "unload"]) {
+        const pending = Promise.withResolvers();
+        const {state, calls, controller, host} = createDetail({filesystemName: "work", testConnection: () => pending.promise});
+        await controller.load();
+        controller.mount();
+        const testing = controller.testConnection();
+        if (close === "host close") host.dispatchEvent(new Event("close"));
+        else await controller[close]();
+        assert.equal(calls.test[0][3].signal.aborted, true);
+        assert.equal(state.testing, false);
+        assert.deepEqual(calls.close, close === "cancel" ? [undefined] : []);
+        const closedState = structuredClone(state);
+        pending.reject(new Error("Unexpected private provider failure."));
+        await testing;
+        assert.deepEqual(state, closedState);
+    }
+});
+
+test("Filesystem detail renders the Test action, working notice, and connection result in Chromium", chromiumOnly, async () => {
+    await runInChromium(async () => {
+        // Exercise the real XTemplate event bindings and rendered attributes with controlled Service completion.
+        const [{default: detail}, {default: createRenderEngine}] = await Promise.all([
+            import("/resources/x-filesystem/pages/preferences/filesystems-detail.js"),
+            import("/resources/xshell/render-engines/x-client.js")
+        ]);
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const host = document.body.appendChild(document.createElement("section"));
+        const state = structuredClone(detail.state);
+        const response = Promise.withResolvers();
+        let operation;
+        const controller = detail.controller({state, page: {host}, filesystems: {
+            async listProviders() { return [{id: "mem", label: "Memory", optionsSchema: {type: "object"}}]; },
+            async getUrl() { return "mem:"; },
+            test: () => response.promise
+        }});
+        await controller.load();
+        const factory = createRenderEngine(detail.template, {});
+        factory.init();
+        const renderer = factory.create({host, state, handler(name, args) { operation = controller[name](args); }});
+        renderer.mount();
+        renderer.render();
+
+        // Follow the footer click and check that the form stays mounted throughout the test.
+        const form = host.querySelector("x-form");
+        form.querySelector('x-schema[ref="optionsEditor"]').validate = () => [];
+        const testButton = form.querySelector('x-button[label="Test"][slot="footer"]');
+        const saveButton = form.querySelector('x-button[label="Save"][slot="footer"]');
+        check(testButton && saveButton, "The footer actions did not render");
+        testButton.click();
+        renderer.render();
+        check(testButton.hasAttribute("disabled") && saveButton.hasAttribute("disabled"), "The test did not disable both actions");
+        check(host.querySelector('x-notice[type="working"]'), "The working notice did not render");
+        response.resolve({success: true, url: "mem:", duration: 1});
+        await operation;
+        renderer.render();
+        const notice = host.querySelector('x-notice[type="success"]');
+        check(notice?.getAttribute("message") === "Connection successful. Filesystem root is accessible.", "The result notice did not render");
+        check(form === host.querySelector("x-form") && !testButton.hasAttribute("disabled") && !saveButton.hasAttribute("disabled"), "The editor did not resume");
+    }, [""]);
 });
 
 test("Filesystem detail saves through Filesystems and clears credentials on every close path", async () => {

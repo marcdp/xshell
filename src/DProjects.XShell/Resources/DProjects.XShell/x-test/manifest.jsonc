@@ -1,0 +1,38 @@
+// x-test is a separate application root for local development and manual testing.
+{
+    "modules": {
+        "x-test": {
+            "label": "XShell Test",
+            "version": "0.9.0",
+            "copyright": "",
+            "icon": "",
+            "defaults": {
+                "component": { "renderEngine": "x", "stateEngine": "proxy" },
+                "page": { "renderEngine": "x", "stateEngine": "proxy" }
+            },
+            "dependencies": {
+                "x": "module:x:latest",
+                "xshell": "module:xshell:latest"
+            }
+        }
+    },
+    "xshell": {
+        "services": {
+            "areas": {
+                "options": {
+                    "default": "test",
+                    "definitions": {
+                        "test": { "prefix": "test", "label": "XShell Test", "menus": { "navigation": "test" } }
+                    }
+                }
+            },
+            "menus": {
+                "options": {
+                    "definitions": {
+                        "test": { "items": [{ "label": "Home", "path": "home", "href": "/pages/index.js", "default": true }] }
+                    }
+                }
+            }
+        }
+    }
+}
