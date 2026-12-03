@@ -20,11 +20,11 @@ The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 - a root `module:<id>:<requirement>` reference;
 - an application base path and parameters;
 - an application environment;
-- ordered repository index URLs; and
+- ordered repository index URLs through repeatable `xshell:app.repository` metadata; and
 - the Temp service URL.
 
-Repository indexes locate module version indexes. Version entries locate immutable or development manifests and declare direct dependencies.
-Bootstrap recursively resolves those version-index references, selects the highest compatible stable generation from the first suitable repository,
+Repository indexes locate module indexes. Version entries locate immutable or development manifests and declare direct dependencies.
+Bootstrap recursively resolves those dependencies, selects the highest compatible stable generation from the first suitable repository,
 downloads selected manifests, rejects conflicting generations and cycles, and merges framework and module configuration dependency-first with the
 root last.
 
@@ -46,19 +46,19 @@ version syntax; index production and browser selectability are intentionally doc
 
 ## Consequences
 
-Repository order is an application host policy. Unavailable sources can be skipped when later sources satisfy resolution, while the normalized
-configured source list remains visible in `config.app.sources`. The module version index is part of the resolution contract and must contain direct
-dependencies.
+Repository order is an application host policy. Unavailable repositories can be skipped when later repositories satisfy resolution.
+`config.app.repositories` retains all configured repositories in order. Each entry contains the index URL and any metadata available from that index.
+The module index is part of the resolution contract and must contain direct dependencies in each version entry.
 
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware generates repository and version indexes on demand. Pack installs immutable packages, then atomically replaces affected
-module indexes and derives the root catalog from the complete set of module indexes. Dependency order is preserved. The root catalog in both
-environments contains each module's URL. Bootstrap selects versions directly from the module index, so the former `latest` catalog field is removed.
+Development middleware generates repository and module indexes on demand. Pack installs immutable packages, then atomically replaces affected
+module indexes and derives the repository index from the complete set of module indexes. Dependency order is preserved. The repository index in both
+environments contains each module index URL. Bootstrap selects versions directly from the module index, so the former `latest` catalog field is removed.
 
 Repository publication uses a stable local lock and atomic replacement for individual indexes. Completed module updates can become visible before
-the root catalog update. The developer supplies hosting and application startup files.
+the repository index update. The developer supplies hosting and application startup files.
 
 ## Related documentation
 

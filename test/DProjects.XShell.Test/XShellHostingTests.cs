@@ -151,18 +151,18 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("")]
         [InlineData("/prefix")]
-        public async Task PackageSource_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
+        public async Task Repository_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
             // Read the configured repository URL from the generated bootstrap HTML.
             var cancellationToken = TestContext.Current.CancellationToken;
             var repositoryPath = appBasePath + "/_resources/DProjects.XShell/index.json";
-            await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, sources: [repositoryPath]);
+            await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, repositories: [repositoryPath]);
             using var html = await host.Client.GetAsync(appBasePath + "/index.html", cancellationToken);
             var body = await html.Content.ReadAsStringAsync(cancellationToken);
-            var source = WebUtility.HtmlDecode(Regex.Match(body, "<meta name=\"xshell:app.source\" content=\"(?<source>[^\"]+)\"").Groups["source"].Value);
-            Assert.Equal(repositoryPath, source);
+            var configuredUrl = WebUtility.HtmlDecode(Regex.Match(body, "<meta name=\"xshell:app.repository\" content=\"(?<url>[^\"]+)\"").Groups["url"].Value);
+            Assert.Equal(repositoryPath, configuredUrl);
 
             // Follow the repository's module index URL to the development generation.
-            var repositoryUrl = new Uri(host.Client.BaseAddress!, source);
+            var repositoryUrl = new Uri(host.Client.BaseAddress!, configuredUrl);
             using var catalog = await host.Client.GetAsync(repositoryUrl, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, catalog.StatusCode);
             using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
@@ -184,12 +184,12 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.OK, resource.StatusCode);
         }
         [Fact]
-        public async Task PackageSource_InvalidRouteIsNotRewritten() {
-            const string source = "/prefix/_resources/Other/index.json";
-            await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", sources: [source]);
+        public async Task Repository_InvalidRouteIsNotRewritten() {
+            const string repositoryUrl = "/prefix/_resources/Other/index.json";
+            await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", repositories: [repositoryUrl]);
             using var html = await host.Client.GetAsync("/prefix/index.html", TestContext.Current.CancellationToken);
-            Assert.Contains(source, await html.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            using var index = await host.Client.GetAsync(source, TestContext.Current.CancellationToken);
+            Assert.Contains(repositoryUrl, await html.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            using var index = await host.Client.GetAsync(repositoryUrl, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NotFound, index.StatusCode);
         }
         [Theory]
@@ -351,7 +351,7 @@ namespace DProjects.XShell.Test {
             }
 
             // methods
-            public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? sources = null,
+            public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
                 Action<WebApplication>? configureEndpoints = null, bool enableTemp = false) {
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -374,7 +374,7 @@ namespace DProjects.XShell.Test {
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
                         module = "module:x-demo:0.9.0",
-                        sources = sources ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
+                        repositories = repositories ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
                         unhandledPrefixes = unhandledPrefixes ?? new XShellWebMiddleware.Options().UnhandledPrefixes
                     })
                 });

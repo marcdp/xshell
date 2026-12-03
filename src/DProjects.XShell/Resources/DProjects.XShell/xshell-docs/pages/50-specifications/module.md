@@ -41,7 +41,7 @@ Do not duplicate identity in `name`, `id`, or `moduleId`; the `modules` property
 }
 ```
 
-`ModuleIndexBuilder` identifies the local definition, validates its version, and copies `dependencies` into the generated module version index.
+`ModuleIndexBuilder` identifies the local definition, validates its version, and copies `dependencies` into the generated module index.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
 `module:<id>:<requirement>` reference.
 
@@ -49,8 +49,8 @@ The browser supports exact stable versions, `latest`, and fully specified caret 
 version grammar for manifest versions, including prerelease and build metadata, but the browser selector only selects plain stable
 `major.minor.patch` version keys.
 
-Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location, and the
-active browser discovers dependencies from repository indexes.
+Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location. The browser
+discovers dependencies from version entries in module indexes.
 
 ## Normalized effective module
 

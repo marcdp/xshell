@@ -17,15 +17,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
 const readManifest = id => JSON.parse(readFileSync(new URL(id + "/manifest.jsonc", resources), "utf8")
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
 
-function repository(modules, source = repositoryUrl) {
+function repository(modules, repositoryIndexUrl = repositoryUrl) {
     // Serve the same three documents emitted by the repository publisher.
     const catalog = { modules: {} };
-    const documents = new Map([[source, catalog]]);
+    const documents = new Map([[repositoryIndexUrl, catalog]]);
     for (const [id, versions] of Object.entries(modules)) {
         const index = { module: id, versions: {} };
         const indexPath = id + "/index.json";
         catalog.modules[id] = { url: indexPath };
-        const indexUrl = new URL(indexPath, source);
+        const indexUrl = new URL(indexPath, repositoryIndexUrl);
         documents.set(indexUrl.href, index);
         for (const [version, { manifest, hash, dependencies = {} }] of Object.entries(versions)) {
             const url = version + "/manifest.json";
@@ -51,7 +51,7 @@ function application(root = {}, modules = {}) {
     });
 }
 
-async function start(documents, { sources = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
+async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered" } } = {}) {
     const calls = [], errors = [], worker = { reloads: 0 };
     const metadata = {
@@ -70,7 +70,7 @@ async function start(documents, { sources = [repositoryUrl], root = "module:app:
                 return Object.hasOwn(metadata, name) ? { content: metadata[name] } : null;
             },
             querySelectorAll(selector) {
-                if (selector === 'meta[name="xshell:app.source"]') return sources.map(content => ({ content }));
+                if (selector === 'meta[name="xshell:app.repository"]') return repositories.map(content => ({ content }));
                 assert.equal(selector, 'meta[name^="xshell:"]');
                 return Object.entries(metadata).map(([name, content]) => ({ name, content }));
             },
@@ -132,7 +132,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
-        params: { mode: "host", theme: "dark" }, sources: [repositoryUrl], sourceMetadata: [{ url: repositoryUrl }], environment: "Development"
+        params: { mode: "host", theme: "dark" }, repositories: [{ url: repositoryUrl }], environment: "Development"
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
@@ -152,38 +152,38 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
 });
 
-test("repository priority wins when an earlier source satisfies a requested version", async () => {
+test("repository priority wins when an earlier repository satisfies a requested version", async () => {
     const fallbackUrl = "https://fallback.test/index.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
-    const metadata = { label: "Primary modules", description: "Preferred source.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
+    const metadata = { label: "Primary modules", description: "Preferred repository.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
     Object.assign(docs.get(repositoryUrl), metadata);
-    Object.assign(docs.get(fallbackUrl), { label: 123, description: "Alternate source." });
+    Object.assign(docs.get(fallbackUrl), { label: 123, description: "Alternate repository." });
     const unavailable = origin + "/unavailable/index.json";
-    const sources = ["/unavailable/index.json", repositoryUrl, fallbackUrl, repositoryUrl];
-    const first = await start(docs, { sources });
+    const repositories = ["/unavailable/index.json", repositoryUrl, fallbackUrl, repositoryUrl];
+    const first = await start(docs, { repositories });
     assert.deepEqual(first.errors, []);
     assert.equal(first.config.app.label, "First");
-    assert.deepEqual([...first.config.app.sources], [unavailable, repositoryUrl, fallbackUrl, repositoryUrl]);
-    assert.deepEqual(plain(first.config.app.sourceMetadata), [
+    assert.deepEqual(plain(first.config.app.repositories), [
         { url: unavailable },
         { url: repositoryUrl, ...metadata },
-        { url: fallbackUrl, description: "Alternate source." },
+        { url: fallbackUrl, description: "Alternate repository." },
         { url: repositoryUrl, ...metadata }
     ]);
-    assert.deepEqual(first.calls.filter(url => first.config.app.sources.includes(url)), [unavailable, repositoryUrl, fallbackUrl]);
+    assert.deepEqual(first.calls.filter(url => first.config.app.repositories.some(repository => repository.url === url)),
+        [unavailable, repositoryUrl, fallbackUrl]);
 
-    // The Sources section keeps unavailable and duplicate entries in their configured positions.
+    // The Repositories section keeps unavailable and duplicate entries in their configured positions.
     const state = {};
     modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
-    assert.deepEqual(plain(state.sources), [
+    assert.deepEqual(plain(state.repositories), [
         { id: 0, url: unavailable, label: unavailable, description: "" },
-        { id: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred source." },
-        { id: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate source." },
-        { id: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred source." }
+        { id: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." },
+        { id: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository." },
+        { id: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." }
     ]);
 
-    const later = await start(docs, { sources, root: "module:app:2.0.0" });
+    const later = await start(docs, { repositories, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
     assert.equal(later.config.modules.app.configUrl, "https://fallback.test/app/2.0.0/manifest.json");

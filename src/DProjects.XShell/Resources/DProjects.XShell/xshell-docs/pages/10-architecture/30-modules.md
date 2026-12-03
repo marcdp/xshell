@@ -8,7 +8,7 @@ then supplies its recursive dependency graph. The root is the dependency-resolut
 
 | Concept | Meaning |
 | --- | --- |
-| Module reference | `module:<id>:<requirement>` in host metadata or a version-index dependency value. |
+| Module reference | `module:<id>:<requirement>` in host metadata or a dependency value in a module index. |
 | Authored module definition | The local `modules.<id>` object in that module's `manifest.jsonc`. |
 | Resolved module definition | Final normalized `config.modules.<id>` selected through repository metadata. |
 | Runtime module instance | The one instance created by the Modules subsystem for that effective id. |
@@ -44,7 +44,7 @@ A module manifest contains its local definition under its canonical id:
 The key is the module identity. Valid ids match `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`; `xshell` is reserved for the framework. A normal module's id
 must also match its immediate directory name when the server builds its index.
 
-`ModuleIndexBuilder` copies the local definition's direct `dependencies` into the module version index. Browser bootstrap recursively follows those
+`ModuleIndexBuilder` copies the local definition's direct `dependencies` into the module index. Browser bootstrap recursively follows those
 index entries. It does not discover packages from `configUrl` entries inside the downloaded manifest. Dependencies are resolved before dependents,
 cycles are rejected during merge, and selecting incompatible generations for one module id is an error.
 
@@ -88,7 +88,7 @@ The host chooses the root using `xshell:app.module`, for example `module:x-demo:
 in the manifest. The root contributes last, but it remains a module definition in `config.modules`.
 
 Bootstrap separately derives `config.app` from root metadata and host values. `config.app.id` is the root id, while base path, base URL, parameters,
-repository sources, and environment describe the composed application's hosting context.
+repositories, and environment describe the composed application's hosting context.
 
 ## Runtime module instances
 

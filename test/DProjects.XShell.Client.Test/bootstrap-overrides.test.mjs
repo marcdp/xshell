@@ -18,7 +18,7 @@ const context = vm.createContext({
     document: {
         querySelector() { return null; },
         querySelectorAll(selector) {
-            if (selector === 'meta[name="xshell:app.source"]') return [];
+            if (selector === 'meta[name="xshell:app.repository"]') return [];
             if (selector === 'meta[name^="xshell:"]') return metadata;
             throw new Error(`Unexpected selector: ${selector}`);
         }

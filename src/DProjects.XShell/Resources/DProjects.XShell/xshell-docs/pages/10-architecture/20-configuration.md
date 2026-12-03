@@ -12,7 +12,7 @@ config = {
 
 The sections have different responsibilities:
 
-- `config.app` is effective application identity, metadata, parameters, repository sources, and hosting context;
+- `config.app` is effective application identity, metadata, parameters, repositories, and hosting context;
 - `config.modules` contains the selected, merged, and normalized module definitions; and
 - `config.xshell` contains the selected framework configuration and XShell subsystems.
 
@@ -57,7 +57,7 @@ Module specifications are normally authored as `manifest.jsonc`. A representativ
 ```
 
 A module manifest may contribute its local module definition and other effective sections such as `xshell`. `ModuleIndexBuilder` copies the local
-definition's `dependencies` into that version's repository index entry. Browser discovery follows the version-index dependencies; it does not scan
+definition's `dependencies` into the version entry in the module index. Browser discovery follows those dependencies; it does not scan
 downloaded manifests for `configUrl` references.
 
 Modules contribute service configuration under `xshell.services.<service-name>.options`. Declare named application menus under
@@ -66,7 +66,7 @@ available throughout the application. Declare routes under `xshell.services.area
 Page target values before merging contributions to the same Area. The literal route keys follow [generic precedence](#merge-and-precedence),
 so a later value replaces the same key in place. See [Areas and Menus](../30-subsystems/10-areas.md#menus-and-home).
 
-The selected module manifest is the `manifest.json` URL recorded by its chosen version-index entry. Development middleware can generate that strict
+The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the module index. Development middleware can generate that strict
 JSON response from either an authored `manifest.json` or `manifest.jsonc` file.
 
 ## Framework descriptor metadata
@@ -100,8 +100,8 @@ Identity and descriptive fields come from the effective root module. `basePath`,
 inputs. `sources` preserves configured order and includes normalized URLs that were unavailable during bootstrap. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
-Each ASP.NET application handler requires at least one explicit repository source. List local or independently hosted repository indexes in
-`XShellWebMiddleware`’s `options.sources` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevelopmentMiddleware` for dynamic repositories
+Each ASP.NET application handler requires at least one repository index URL. List local or independently hosted repository indexes in
+`XShellWebMiddleware`’s `options.repositories` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevelopmentMiddleware` for dynamic repositories
 or `StaticFilesMiddleware` for prebuilt files. Both handlers take a physical `directory` resolved relative to the configuration file.
 
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,
@@ -138,7 +138,7 @@ For example:
 }
 ```
 
-Development generation names are `<version>.dev`. Other environments require a version-index `hash` and use `<version>.<hash>`. The active host
+Development generation names are `<version>.dev`. Other environments require a `hash` from the module index and use `<version>.<hash>`. The active host
 sets `xshell.assets.basePath` to `/_assets` explicitly. The framework manifest still authors `app:/_assets`, but the current host does not use that
 value to select a different virtual namespace.
 

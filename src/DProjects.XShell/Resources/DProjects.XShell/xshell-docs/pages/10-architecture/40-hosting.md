@@ -18,7 +18,7 @@ var configuration = new ServerConfiguration {
             Handler = "DProjects.XShell.Middlewares.XShellWebMiddleware",
             Path = "/prefix",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new {
-                module = "module:x-demo:latest", sources = new[] { "/repository/index.json" }
+                module = "module:x-demo:latest", repositories = new[] { "/repository/index.json" }
             })
         }
     ]
@@ -38,7 +38,7 @@ The application handler uses its public request path base, including any upstrea
 `BootstrapFilesBuilder` reads every file under the bundled `bootstrap/` directory. It substitutes host values only in `index.html`, and the host
 serves the generated set at the application base. The checked-in set is:
 
-- `index.html`, containing application module, base path, parameters, environment, repository sources, configuration overrides, CSP, and the module
+- `index.html`, containing application module, base path, parameters, environment, repository index URLs, configuration overrides, CSP, and the module
   script;
 - `index.js`, containing the complete repository-driven browser bootstrap; and
 - `sw.js`, the application Service Worker.
@@ -50,12 +50,12 @@ The generated HTML uses these current interfaces:
 <meta name="xshell:app.basePath" content="/prefix">
 <meta name="xshell:app.params" content="tenant=acme">
 <meta name="xshell:app.environment" content="Development">
-<meta name="xshell:app.source" content="/prefix/_resources/DProjects.XShell/index.json">
+<meta name="xshell:app.repository" content="/prefix/_resources/DProjects.XShell/index.json">
 <meta name="xshell:services.temp.options.url" content="&quot;/prefix/api/temp&quot;">
 <script type="module" src="/prefix/index.js"></script>
 ```
 
-There is one `xshell:app.source` element per configured source. The current host does not use `xshell:source`,
+There is one `xshell:app.repository` element per configured repository. The current host does not use `xshell:source`,
 `xshell:app.configPath`, or `xshell:xshell.environment`.
 
 The application handler combines the contribution snapshot with its own `options.client`. Each effective entry becomes a
@@ -77,10 +77,10 @@ cp src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/{index.js,sw.js,fav
 Use `BootstrapFilesBuilder` from the existing host integration to supply the startup values. For a minimal static setup, edit the copied
 `index.html` template with the same values. Replace `{description}` with the application description and `{basePath}` and `{params}` with empty strings.
 Use `module:x-demo:<version>` for `{module}` using the version in `www/repository/x-demo/index.json`, and use `Production` for `{environment}`.
-Replace `{sources}` with the repository metadata below and `{client}` with client settings such as the Temp URL if you host that endpoint.
+Replace `{repositories}` with the repository index URL metadata below and `{client}` with client settings such as the Temp URL if you host that endpoint.
 
 ```html
-<meta name="xshell:app.source" content="/repository/index.json">
+<meta name="xshell:app.repository" content="/repository/index.json">
 <meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
 ```
 
@@ -98,7 +98,7 @@ the Service Worker. Package resource files are served from ZIPs through that wor
 For a base path such as `/apps/demo`, put the startup files under that path and use the same path in the HTML base-path metadata,
 startup script URL, favicon URL, and application fallback. Bootstrap registers `/apps/demo/sw.js` with scope `/apps/demo/`. The effective
 `/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
-outside the application base path. Set its source URL to its actual location.
+outside the application base path. Set the repository index URL to its actual location.
 
 For a separate repository origin, use its absolute catalog URL, allow that origin in the application's CSP `connect-src`, and serve the
 catalog, module indexes, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
@@ -130,19 +130,19 @@ Declare `DProjects.XShell.Middlewares.DevelopmentMiddleware` to expose a reposit
 `directory` must be an existing, readable physical directory. Relative paths resolve beside the server configuration file or, for programmatic
 hosting, from the host content root. Keep the private server configuration outside every resource directory. Both modes reject resource paths
 that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
-and directories. Add each repository index you want the application to use to the application middleware’s `options.sources`.
+and directories. Add each repository index URL you want the application to use to the application middleware’s `options.repositories`.
 
 The optional string options `label`, `description`, `author`, `website`, and `icon` supply display metadata for the generated
 [repository index](50-packaging.md#production-index-documents). Each field defaults to an empty string.
 
 The dynamic handler generates:
 
-- the repository catalog at `index.json` relative to the mount;
-- each module's version index at `<module-id>/index.json`;
+- the repository index at `index.json` relative to the mount;
+- each module index at `<module-id>/index.json`;
 - strict-JSON `manifest.json` or `manifest.jsonc` responses enriched with generated file inventories; and
 - versioned resource URLs under `<module-id>/<version>.dev/...`, translated to the current physical module directory.
 
-The repository index contains relative module-index URLs. A version index contains the local manifest version, a relative
+The repository index contains relative URLs to module indexes. A development module index contains the local manifest version, a relative
 `<version>.dev/manifest.json` URL, and direct dependencies copied from the local definition. The browser always requests selected manifest URLs
 ending in `/manifest.json`; middleware may generate that response from an authored JSONC file.
 
@@ -161,11 +161,11 @@ Declare `DProjects.XShell.Middlewares.StaticFilesMiddleware` for prebuilt reposi
 ```
 
 The static handler serves files as authored and uses ASP.NET Core static file caching and conditional requests. Both handlers support default
-documents and share the same directory resolution and containment checks. For a prebuilt repository, set the application source to
-`/repository/index.json` in this example. XShell continues to generate its application bootstrap from bundled files.
+documents and share the same directory resolution and containment checks. For a prebuilt repository, include `/repository/index.json` in the
+application's `options.repositories` in this example. XShell continues to generate its application bootstrap from bundled files.
 
-Change the former `ResourcesMiddleware` handler to `DevelopmentMiddleware` for source repositories. Keep the existing mount and directory.
-Use `StaticFilesMiddleware` for prebuilt files. Both handlers take only `directory` and reject the obsolete `options.development` flag.
+Change the former `ResourcesMiddleware` handler to `DevelopmentMiddleware` for development repositories. Keep the existing mount and directory.
+Use `StaticFilesMiddleware` for prebuilt files. Both handlers reject the obsolete `options.development` flag.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
 scripts together with the current manifests.
@@ -194,7 +194,7 @@ The CLI registers standalone filesystem providers. The `fs:` wrapper requires an
 xshell server --config config/server.demo.jsonc
 ```
 
-The demo serves the application at `/`, the source catalog at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
+The demo serves the application at `/`, the development repository at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
 filesystem at `/api/filesystems/documents`. Temp middleware publishes its configured URL to the browser.
 
 The server configuration has two optional sections. `server` contains the host `environment`. `middlewares` lists handlers in declaration
@@ -214,7 +214,7 @@ order and defaults to empty. Include `XShellWebMiddleware` only when the server 
             "path": "/prefix",
             "options": {
                 "module": "module:x-demo:0.9.0",
-                "sources": ["/repository/index.json"],
+                "repositories": ["/repository/index.json"],
                 "params": { "tenant": "acme" },
                 "client": { "services.navigation.options.mode": "hash" }
             }
@@ -228,7 +228,7 @@ order and defaults to empty. Include `XShellWebMiddleware` only when the server 
 | Option | Meaning |
 | --- | --- |
 | `module` | Required root module reference. |
-| `sources` | Required ordered repository index URLs. Supports relative URLs and HTTP(S) sources. |
+| `repositories` | Required ordered repository index URLs. Supports relative and absolute HTTP(S) URLs. |
 | `description` | Optional HTML description, empty by default. |
 | `params` | String map of application parameters, empty by default. |
 | `client` | Typed JSON values keyed by paths relative to `config.xshell`, empty by default. |
@@ -239,7 +239,12 @@ For multiple applications, declare a handler per mount with its own options. Put
 whose fallback could otherwise handle their URLs. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
 `./wwwroot`, or only `DevelopmentMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
 
-To migrate the former server file, move `app.module`, `app.sources`, `app.description`, and `app.params` into the application handler’s options.
+For existing middleware configurations, rename `options.sources` to `options.repositories`. Custom bootstrap HTML must use
+`xshell:app.repository` in place of `xshell:app.source`. Runtime consumers now read repository URLs and metadata from the same
+[array of objects](../50-specifications/application.md#effective-configapp) in `config.app.repositories`.
+
+To migrate the former server file, move `app.module`, `app.description`, and `app.params` into the application handler’s options. Move the former
+`app.sources` list to `options.repositories`.
 Use the declaration’s `path` for the former `app.basePath`. Move root-level `overrides` to `options.client` using real JSON values. Move
 `server.contentSecurityPolicy` and `server.unhandledPrefixes` into the handler’s options. The strict loader rejects the old fields.
 

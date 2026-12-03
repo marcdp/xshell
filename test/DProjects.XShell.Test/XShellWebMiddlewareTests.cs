@@ -11,13 +11,14 @@ namespace DProjects.XShell.Test {
     public sealed class XShellWebMiddlewareTests {
 
         [Theory]
-        [InlineData("basePath")]
-        [InlineData("unknown")]
-        public void AddXShell_RejectsUnknownApplicationOptions(string property) {
+        [InlineData("basePath", "\"sensitive\"")]
+        [InlineData("sources", """["/sensitive/index.json"]""")]
+        [InlineData("unknown", "\"sensitive\"")]
+        public void AddXShell_RejectsUnknownApplicationOptions(string property, string json) {
             var builder = WebApplication.CreateBuilder();
             var declaration = new ServerConfiguration.Middleware {
                 Handler = typeof(XShellWebMiddleware).FullName!,
-                Options = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [property] = "sensitive" })
+                Options = JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement> { [property] = JsonSerializer.Deserialize<JsonElement>(json) })
             };
 
             var exception = Assert.Throws<ServerConfigurationException>(() =>
@@ -28,16 +29,16 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("""{"sources":["/repository/index.json"]}""", "options.module")]
-        [InlineData("""{"module":"sensitive","sources":["/repository/index.json"]}""", "options.module")]
-        [InlineData("""{"module":"module:x-demo:0.9.0"}""", "options.sources")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":[]}""", "options.sources")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":[" "]}""", "options.sources")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":["file:///sensitive/index.json"]}""", "options.sources[0]")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":["/repository/index.json"],"client":{"app.environment":"sensitive"}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":["/repository/index.json"],"client":{"app.params.mode":"sensitive"}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":["/repository/index.json"],"client":{"services.temp.options.url":{"constructor":"sensitive"}}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","sources":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.url":"/other"}}""", "overlaps")]
+        [InlineData("""{"repositories":["/repository/index.json"]}""", "options.module")]
+        [InlineData("""{"module":"sensitive","repositories":["/repository/index.json"]}""", "options.module")]
+        [InlineData("""{"module":"module:x-demo:0.9.0"}""", "options.repositories")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[]}""", "options.repositories")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[" "]}""", "options.repositories")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.environment":"sensitive"}}""", "options.client")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.params.mode":"sensitive"}}""", "options.client")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options.url":{"constructor":"sensitive"}}}""", "options.client")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.url":"/other"}}""", "overlaps")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
@@ -165,10 +166,10 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain(path, error.Message);
         }
 
-        private static ServerConfiguration.Middleware Declaration(string path, string module, string source, Dictionary<string, JsonElement> client) => new() {
+        private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) => new() {
             Handler = typeof(XShellWebMiddleware).FullName!,
             Path = path,
-            Options = JsonSerializer.SerializeToElement(new { module, sources = new[] { source }, client })
+            Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, client })
         };
     }
 }

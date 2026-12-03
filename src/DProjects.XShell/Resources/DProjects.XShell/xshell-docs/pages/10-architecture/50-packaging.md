@@ -1,14 +1,15 @@
 # Packaging
 
-Pack builds reusable module packages and incrementally publishes them with their indexes to a local production repository. The developer hosts
-or uploads the resulting repository. Host-owned application startup is a separate step.
+A **Module Repository** makes modules and their versions available through a repository index and per-module indexes. Pack builds reusable module
+packages from authored source files and incrementally publishes them with their indexes to a local production repository. The developer hosts or
+uploads the resulting repository. Host-owned application startup is a separate step.
 
 ## Implemented development representation
 
-`DevelopmentMiddleware` [serves source repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
+`DevelopmentMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
 - a repository index at `index.json` relative to the configured mount;
-- one module version index at `/<module-id>/index.json`;
+- one module index at `/<module-id>/index.json`;
 - generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and
 - strict-JSON descriptors with generated physical file inventories.
 
@@ -26,7 +27,7 @@ to resources. Markdown Pages may use their first ATX heading as a title; other M
 ## Implemented reusable package mechanisms
 
 Run Pack with a source directory and a destination local package repository. Serve the resulting files with
-`StaticFilesMiddleware` or another static host, and point `XShellWebMiddleware`’s `options.sources` at the published index.
+`StaticFilesMiddleware` or another static host, and point `XShellWebMiddleware`’s `options.repositories` at the published index.
 
 ```bash
 xshell pack ./resources/x-demo ./repository
@@ -60,7 +61,7 @@ and configuration contributions. Pack builds only the discovered sources, so inc
 staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and indexes.
 
-Development version indexes emit dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
+Development module indexes emit dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
 for the same authored source. The earlier generation stays in the repository.
@@ -115,9 +116,9 @@ HTTP(S) URLs supported by its repository contract.
 
 ## Incremental publication and recovery
 
-Immutable directories are authoritative for package content. Module version indexes select the generation for each version, and the root catalog is
+Immutable directories are authoritative for package content. Module indexes select the generation for each version, and the repository index is
 derived from those indexes. Pack preserves unrelated indexes and historical packages. Package directories from an older repository without module
-indexes stay unadvertised until their sources are explicitly packed. A later successful Pack can reconstruct a missing or stale root catalog.
+indexes stay unadvertised until their sources are explicitly packed. A later successful Pack can reconstruct a missing or stale repository index.
 Legacy files such as `release.json` stay in place.
 
 Pack exclusively opens a stable sibling file such as `.repository.pack.lock` for the complete read-modify-write operation. Concurrent writers
@@ -128,7 +129,7 @@ generation, it also verifies the archive contents and the published manifest aga
 the original package files and skips index writes when the serialized contents match.
 
 The publisher installs immutable generations first. It writes each changed module index through a same-directory temporary file and atomic rename,
-then updates the root catalog last. Each index replacement is atomic. Readers can observe a mixture of completed module updates during publication.
+then updates the repository index last. Each index replacement is atomic. Readers can observe a mixture of completed module updates during publication.
 If the operation fails or is cancelled, completed updates and unreferenced packages may remain. Run Pack again after resolving the error to finish
 publication.
 

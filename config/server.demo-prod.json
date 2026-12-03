@@ -31,7 +31,7 @@
             "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
             "options": {
                 "module": "module:x-demo:0.9.0",
-                "sources": ["/_resources/DProjects.XShell/index.json"]
+                "repositories": ["/_resources/DProjects.XShell/index.json"]
             }
         }
     ]

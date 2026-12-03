@@ -15,16 +15,16 @@ namespace DProjects.XShell.Test {
             // Authored markup and token-like text must survive as encoded data.
             var index = BuildIndex(new XShellWebMiddleware.Options {
                 Description = "{module} \"<demo>\" &", Module = "module:x-demo:0.9.0",
-                Sources = ["/first/index.json", "/second/index.json"],
+                Repositories = ["/first/index.json", "/second/index.json"],
                 Client = new() { ["example.value"] = JsonSerializer.SerializeToElement("{environment}") }
             }, "/app");
 
             Assert.Contains("name=\"description\" content=\"{module} &quot;&lt;demo&gt;&quot; &amp;\"", index);
             Assert.Equal(["\"{environment}\""], GetOverrideValues(index, "example.value"));
-            Assert.All(new[] { "{description}", "{basePath}", "{params}", "{sources}", "{contentSecurityPolicy}", "{client}", "{config." },
+            Assert.All(new[] { "{description}", "{basePath}", "{params}", "{repositories}", "{contentSecurityPolicy}", "{client}", "{config." },
                 token => Assert.DoesNotContain(token, index));
             Assert.Equal(["{module}", "{environment}"], Regex.Matches(index, @"\{[a-zA-Z]+\}").Select(match => match.Value));
-            Assert.Equal(["/first/index.json", "/second/index.json"], Regex.Matches(index, "name=\"xshell:app.source\" content=\"([^\"]+)\"")
+            Assert.Equal(["/first/index.json", "/second/index.json"], Regex.Matches(index, "name=\"xshell:app.repository\" content=\"([^\"]+)\"")
                 .Select(match => match.Groups[1].Value));
         }
 
@@ -185,12 +185,12 @@ namespace DProjects.XShell.Test {
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.0", xshell.GetProperty("version").GetString());
             Assert.False(xshell.TryGetProperty("hash", out _));
-            Assert.Equal(0, xshell.GetProperty("sourceIndex").GetInt32());
+            Assert.Equal(0, xshell.GetProperty("repositoryPosition").GetInt32());
             Assert.Contains("/first/xshell/published-old/", xshell.GetProperty("baseUrl").GetString());
             Assert.Contains("/first/xshell/published-old/manifest.json", xshell.GetProperty("manifestUrl").GetString());
         }
         [Fact]
-        public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableSource() {
+        public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
             using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json","dependencies":{"x":"module:x:latest"}},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
                 """{"9.0.0":{"url":"later/manifest.json"}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
@@ -198,24 +198,24 @@ namespace DProjects.XShell.Test {
             var xshell = started.GetProperty("xshell");
             Assert.Equal("0.9.10", xshell.GetProperty("version").GetString());
             Assert.False(xshell.TryGetProperty("hash", out _));
-            Assert.Equal(0, xshell.GetProperty("sourceIndex").GetInt32());
+            Assert.Equal(0, xshell.GetProperty("repositoryPosition").GetInt32());
             Assert.Equal("module:x:latest", xshell.GetProperty("dependencies").GetProperty("x").GetString());
             var app = started.GetProperty("app");
-            Assert.Equal(0, app.GetProperty("sourceIndex").GetInt32());
+            Assert.Equal(0, app.GetProperty("repositoryPosition").GetInt32());
             Assert.Equal("1.0.0", app.GetProperty("version").GetString());
             Assert.False(app.TryGetProperty("hash", out _));
             Assert.Equal("module:xshell:latest", app.GetProperty("dependencies").GetProperty("xshell").GetString());
             Assert.Contains("/first/app/app-package/", app.GetProperty("baseUrl").GetString());
-            Assert.Equal(2, started.GetProperty("sources").GetArrayLength());
+            Assert.Equal(2, started.GetProperty("repositoryUrls").GetArrayLength());
         }
         [Fact]
-        public async Task GeneratedIndex_FallsBackToNextSource() {
+        public async Task GeneratedIndex_FallsBackToNextRepository() {
             using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"url":"preview/manifest.json"}}""",
                 """{"0.9.9":{"url":"fallback/manifest.json"}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.9", xshell.GetProperty("version").GetString());
-            Assert.Equal(1, xshell.GetProperty("sourceIndex").GetInt32());
+            Assert.Equal(1, xshell.GetProperty("repositoryPosition").GetInt32());
             Assert.Contains("/second/xshell/fallback/", xshell.GetProperty("baseUrl").GetString());
         }
         [Fact]
@@ -248,12 +248,12 @@ namespace DProjects.XShell.Test {
         public void GeneratedIndex_UsesEntryUrlForRelativeAndAbsoluteHttpsManifests() {
             var index = BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.js"];
 
-            Assert.Contains("new URL(entry.url, indexUrl)", index);
+            Assert.Contains("new URL(entry.url, moduleIndexUrl)", index);
             Assert.Contains("new URL(\".\", manifestUrl)", index);
             Assert.DoesNotContain("entry.path", index);
-            var indexUrl = new Uri("https://index.example.test/xshell/index.json");
-            Assert.Equal("https://index.example.test/xshell/0.9.0.dev/manifest.json", new Uri(indexUrl, "0.9.0.dev/manifest.json").ToString());
-            Assert.Equal("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", new Uri(indexUrl, "https://cdn.example.test/xshell/0.9.0.dev/manifest.json").ToString());
+            var moduleIndexUrl = new Uri("https://index.example.test/xshell/index.json");
+            Assert.Equal("https://index.example.test/xshell/0.9.0.dev/manifest.json", new Uri(moduleIndexUrl, "0.9.0.dev/manifest.json").ToString());
+            Assert.Equal("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", new Uri(moduleIndexUrl, "https://cdn.example.test/xshell/0.9.0.dev/manifest.json").ToString());
         }
 
         [Fact]
@@ -367,7 +367,7 @@ namespace DProjects.XShell.Test {
                     const load = name => readFileSync(new URL(name, import.meta.url), 'utf8');
                     const { indexes } = JSON.parse(load('input.json'));
                     const origin = 'https://example.test/';
-                    const sources = ['/first/index.json', '/second/index.json'].filter(path => path in indexes);
+                    const repositoryUrls = ['/first/index.json', '/second/index.json'].filter(path => path in indexes);
                     const manifests = new Map();
                     for (const [path, { module, versions }] of Object.entries(indexes)) {
                         const base = new URL(path, origin);
@@ -390,7 +390,7 @@ namespace DProjects.XShell.Test {
                             document: {
                                 baseURI: origin,
                                 querySelector: () => ({ content: 'module:app:1.0.0' }),
-                                querySelectorAll: () => sources.map(content => ({ content })),
+                                querySelectorAll: () => repositoryUrls.map(content => ({ content })),
                                 addEventListener() {}
                             },
                             async fetch(url) {
@@ -399,7 +399,7 @@ namespace DProjects.XShell.Test {
                             }
                         });
                         const started = Object.fromEntries(modules.map(module => [module.name, module]));
-                        console.log(JSON.stringify({ ok: true, started: { ...started, sources } }));
+                        console.log(JSON.stringify({ ok: true, started: { ...started, repositoryUrls } }));
                     } catch (error) {
                         console.log(JSON.stringify({ ok: false, error: String(error) }));
                     }

@@ -47,7 +47,7 @@ The root uses an ordinary module manifest:
 }
 ```
 
-The server copies direct dependencies into the root generation's module version index. Browser bootstrap uses those version-index entries for
+The server copies direct dependencies into the root generation's module index entry. Browser bootstrap uses those entries for
 recursive discovery. It does not follow `configUrl` fields inside this manifest.
 
 ## Effective `config.app`
@@ -65,8 +65,7 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "basePath": "/demo",
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
-    "sources": ["https://example.test/demo/_resources/DProjects.XShell/index.json"],
-    "sourceMetadata": [
+    "repositories": [
       { "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "label": "XShell Development" }
     ],
     "environment": "Development"
@@ -84,23 +83,21 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `basePath` | Host application request-path prefix with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
-| `sources` | All configured repository index URLs, normalized to absolute URLs in configured order. |
-| `sourceMetadata` | Repository metadata in the same order as `sources`. Each entry has the corresponding absolute `url` and optional `label`, `description`, `author`, `website`, and `icon` strings. |
+| `repositories` | Repository objects in configured precedence order. Each entry has an absolute index `url` and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |
 
-`sources` includes configured repositories that failed to load during this startup. Bootstrap builds `sourceMetadata` from the same indexes
-used for resolution, including empty metadata strings in generated indexes. Unavailable repositories and indexes that omit all metadata fields have
-URL-only entries.
+Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. The array
+includes repositories that failed to load during startup. Unavailable repositories and indexes that omit all metadata fields have URL-only entries.
 
 The current `config.schema.json` declares every property above and describes the object as a generated runtime projection. Its current required list
-omits `id`, `sources`, `sourceMetadata`, and `environment`, even though bootstrap always emits them.
+omits `id`, `repositories`, and `environment`, even though bootstrap always emits them.
 
 `config.app` does not contain module definitions or XShell subsystem configuration. Those remain in `config.modules` and `config.xshell`.
 
 ## Hosting inputs
 
 The current application host inputs are `xshell:app.module`, `xshell:app.basePath`, `xshell:app.params`, `xshell:app.environment`, and repeatable
-`xshell:app.source` values. `xshell:app.configPath`, `xshell:source`, and `xshell:xshell.environment` belong to the superseded bootstrap model.
+`xshell:app.repository` values. `xshell:app.configPath`, `xshell:source`, and `xshell:xshell.environment` belong to the superseded bootstrap model.
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.
 

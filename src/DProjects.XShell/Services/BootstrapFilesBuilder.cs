@@ -30,15 +30,15 @@ namespace DProjects.XShell.Services {
                 "{params}" => WebUtility.HtmlEncode(string.Join("&", options.Params.Select(item =>
                     Uri.EscapeDataString(item.Key) + "=" + Uri.EscapeDataString(item.Value)))),
                 "{environment}" => WebUtility.HtmlEncode(environment),
-                "{sources}" => string.Join("\n", options.Sources.Select(source =>
-                    $"<meta name=\"xshell:app.source\" content=\"{WebUtility.HtmlEncode(source)}\">")),
+                "{repositories}" => string.Join("\n", options.Repositories.Select(repositoryUrl =>
+                    $"<meta name=\"xshell:app.repository\" content=\"{WebUtility.HtmlEncode(repositoryUrl)}\">")),
                 "{client}" => string.Join("\n", client.Select(item =>
                     $"<meta name=\"xshell:{WebUtility.HtmlEncode(item.Key)}\" content=\"{WebUtility.HtmlEncode(item.Value.GetRawText())}\">")),
                 _ => match.Value
             });
         }
 
-        [GeneratedRegex(@"\{(?:description|basePath|module|params|sources|contentSecurityPolicy|client|environment)\}")]
+        [GeneratedRegex(@"\{(?:description|basePath|module|params|repositories|contentSecurityPolicy|client|environment)\}")]
         private static partial Regex Placeholder();
     }
 }

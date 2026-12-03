@@ -12,12 +12,12 @@ The host supplies these meta values:
 <meta name="xshell:app.basePath" content="">
 <meta name="xshell:app.params" content="">
 <meta name="xshell:app.environment" content="Development">
-<meta name="xshell:app.source" content="/_resources/DProjects.XShell/index.json">
+<meta name="xshell:app.repository" content="/_resources/DProjects.XShell/index.json">
 <meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
 ```
 
-`xshell:app.source` is repeatable. Source order is repository precedence. The bootstrap normalizes every configured source against
-`document.baseURI` and requires its URL to end in `index.json`.
+`xshell:app.repository` is repeatable. The order of these elements determines repository precedence. Bootstrap resolves each repository index URL
+against `document.baseURI` and requires the configured URL to end in `index.json`.
 
 The `xshell:app.*` elements are dedicated host inputs and are not generic configuration overrides. Other generated `xshell:<path>` elements use a
 dotted path relative to `config.xshell`; the Temp element above therefore targets `config.xshell.services.temp.options.url`. See
@@ -28,7 +28,7 @@ dotted path relative to `config.xshell`; the Temp element above therefore target
 ```mermaid
 flowchart TD
     H[Host index.html and meta values] --> R[Ordered repository indexes]
-    R --> V[Module version indexes]
+    R --> V[Module indexes]
     V --> G[Root and recursive dependency generations]
     G --> M[Selected manifests]
     M --> C[Normalized and merged config.app, config.modules, config.xshell]
@@ -41,10 +41,10 @@ flowchart TD
 
 ```text
 host index.html
-    -> read host metadata and ordered repository sources
+    -> read host metadata and ordered repository URLs
     -> load available repository indexes
     -> resolve the root module reference
-    -> load module version indexes and schedule recursive dependencies
+    -> load module indexes and schedule recursive dependencies
     -> validate that each module id selects one generation
     -> download selected manifests
     -> generate asset paths and normalize manifest values
@@ -58,7 +58,7 @@ host index.html
 
 The implementation records a performance checkpoint after each major phase and prints a timing table in `finally`. It shows a delayed spinner while
 startup is running. A failure is logged, removes the spinner, and replaces the document body with an application-startup error. Individual
-repository and module-index failures are warnings when another source can satisfy the request; a manifest failure after selection is fatal.
+repository and module index failures are warnings when another repository can satisfy the request. A manifest failure after selection is fatal.
 
 ## Repository and version resolution
 
@@ -79,10 +79,15 @@ It does not implement `*`, shortened ranges such as `^1.2`, prerelease selection
 For each reference, bootstrap examines repositories in configured order and selects the highest compatible stable version from the first repository
 with a valid module index and compatible entry.
 
-Repository index:
+The repository index is the root `index.json` and contains repository metadata and available modules:
 
 ```json
 {
+  "label": "XShell Development",
+  "description": "Local development modules.",
+  "author": "",
+  "website": "",
+  "icon": "x-xshell",
   "modules": {
     "xshell": { "url": "xshell/index.json" },
     "x": { "url": "x/index.json" }
@@ -90,7 +95,7 @@ Repository index:
 }
 ```
 
-Module version index:
+The module index is the module-specific `index.json` and lists available versions:
 
 ```json
 {
@@ -106,11 +111,11 @@ Module version index:
 }
 ```
 
-Repository-index and version-index requests are deduplicated by URL. Module-resolution requests are deduplicated by the complete reference string,
+Repository index and module index requests are deduplicated by URL. Module-resolution requests are deduplicated by the complete reference string,
 and selected generations are cached by `<name>@<version>`. After recursion finishes, bootstrap rejects two selected versions or manifest URLs for
 the same module id. Dependency graph traversal rejects cycles and missing dependency ids.
 
-The dependency information used for discovery comes from the selected version-index entry. Downloaded manifests contribute configuration, but the
+The dependency information used for discovery comes from the selected version entry in the module index. Downloaded manifests contribute configuration, but the
 browser does not discover additional packages by following `modules.<id>.configUrl` values inside them.
 
 `ModuleIndexBuilder` accepts full semantic versions, including prerelease and build metadata, when generating indexes. The browser selector is
@@ -129,7 +134,7 @@ For each selected generation, bootstrap adds effective metadata:
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
 The host currently fixes the effective virtual base to `/_assets`; it does not derive a selectable base from authored configuration. Production
-generations require the version-index hash.
+generations require the hash from the selected version entry in the module index.
 
 Manifest values are normalized recursively. `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL,
 absolute schemes remain unchanged, `/` starts at the owning generation's virtual root, and `./` or `../` resolve from the declaring logical path
@@ -150,8 +155,9 @@ The selected framework merges first, then dependencies before their dependents, 
 
 Bootstrap constructs `config.app` from the root module and host values. `config.app` is application metadata and hosting context, not the whole
 effective configuration and not a runtime module instance. It contains `id`, `label`, `version`, `copyright`, `icon`, `basePath`, `baseUrl`,
-`params`, `sources`, and `environment`. `sources` contains all configured repository URLs in normalized absolute form, including sources that were
-unavailable during this startup. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
+`params`, `repositories`, and `environment`. Each entry in `repositories` contains the normalized absolute index URL and any metadata available
+from that repository. The entries retain the configured order, including unavailable repositories. Host parameters replace the effective root
+module's `params` and are also exposed as `config.app.params`.
 
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the

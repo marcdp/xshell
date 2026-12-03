@@ -24,7 +24,7 @@ Deeply freeze the result before handing it to XShell.
 ## Superseded discovery decision
 
 The earlier browser design identified a document's local definition as the `modules.<id>` object without `configUrl` and recursively followed other
-`modules.<id>.configUrl` entries. The active browser instead selects manifests through repository and module version indexes. Version-index
+`modules.<id>.configUrl` entries. The active browser instead selects manifests through repository and module indexes. Module index
 dependency entries drive recursive discovery; downloaded manifests contribute configuration but do not introduce new packages through
 `configUrl`.
 

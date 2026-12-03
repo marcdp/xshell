@@ -1,7 +1,7 @@
 
 // App entry point
 const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
-const repositoryUrls = [...document.querySelectorAll('meta[name="xshell:app.source"]')].map(element => element.content);
+const configuredRepositoryUrls = [...document.querySelectorAll('meta[name="xshell:app.repository"]')].map(element => element.content);
 
 // timings
 const started = performance.now();
@@ -133,17 +133,17 @@ async function main() {
 
 
         // Caches
-        const repositoryIndexes = new Map();
+        const repositoriesByPosition = new Map();
         const indexRequests = new Map();
         const resolvedModules = new Map();
         const moduleRequests = new Map();
 
 
         // Repository indexes
-        function normalizeRepositoryUrl(source) {
+        function normalizeRepositoryUrl(repositoryUrl) {
             const suffix = "index.json";
-            if (!source.endsWith(suffix)) throw new Error(`Invalid repository source: ${source}`);
-            return new URL(source.slice(0, -suffix.length) + "index.json", document.baseURI).href;
+            if (!repositoryUrl.endsWith(suffix)) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
+            return new URL(repositoryUrl.slice(0, -suffix.length) + "index.json", document.baseURI).href;
         }
         async function fetchIndex(url) {
             if (!indexRequests.has(url)) indexRequests.set(url, (async () => {
@@ -154,17 +154,19 @@ async function main() {
             return indexRequests.get(url);
         }
         async function loadRepositories() {
-            const results = await Promise.allSettled(repositoryUrls.map(async source => {
-                const url = normalizeRepositoryUrl(source);
-                const index = await fetchIndex(url);
-                if (!index || !index.modules || typeof index.modules !== "object" || Array.isArray(index.modules)) throw new Error(`Invalid repository index: ${url}`);
-                return { url, index };
+            const results = await Promise.allSettled(configuredRepositoryUrls.map(async repositoryUrl => {
+                const url = normalizeRepositoryUrl(repositoryUrl);
+                const repositoryIndex = await fetchIndex(url);
+                if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
+                    throw new Error(`Invalid repository index: ${url}`);
+                }
+                return { url, repositoryIndex };
             }));
-            results.forEach((result, i) => {
-                if (result.status === "fulfilled") repositoryIndexes.set(i, result.value);
-                else console.warn(`Repository unavailable: ${repositoryUrls[i]}`, result.reason);
+            results.forEach((result, position) => {
+                if (result.status === "fulfilled") repositoriesByPosition.set(position, result.value);
+                else console.warn(`Repository unavailable: ${configuredRepositoryUrls[position]}`, result.reason);
             });
-            if (!repositoryIndexes.size) throw new Error("No XShell repositories available.");
+            if (!repositoriesByPosition.size) throw new Error("No XShell repositories available.");
         }
 
 
@@ -187,8 +189,8 @@ async function main() {
             if (operator === "~") return v[0] === b[0] && v[1] === b[1];
             return b[0] > 0n ? v[0] === b[0] : b[1] > 0n ? v[0] === 0n && v[1] === b[1] : v[0] === 0n && v[1] === 0n && v[2] === b[2];
         }
-        function selectVersion(index, requirement) {
-            return Object.keys(index.versions ?? {}).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+        function selectVersion(moduleIndex, requirement) {
+            return Object.keys(moduleIndex.versions ?? {}).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
         }
 
 
@@ -197,31 +199,32 @@ async function main() {
             const match = /^module:([a-z][a-z0-9]*(?:-[a-z0-9]+)*):(.+)$/.exec(reference ?? "");
             if (!match) throw new Error(`Invalid module reference: ${reference}`);
             const [, name, requirement] = match;
-            for (const [sourceIndex, repository] of repositoryIndexes) {
-                const descriptor = repository.index.modules[name];
+            for (const [repositoryPosition, repository] of repositoriesByPosition) {
+                const descriptor = repository.repositoryIndex.modules[name];
                 if (!descriptor?.url) continue;
-                const indexUrl = new URL(descriptor.url, repository.url).href;
-                let index;
+                const moduleIndexUrl = new URL(descriptor.url, repository.url).href;
+                let moduleIndex;
                 try {
-                    index = await fetchIndex(indexUrl);
+                    moduleIndex = await fetchIndex(moduleIndexUrl);
                 } catch (error) {
-                    console.warn(`Module index unavailable: ${indexUrl}`, error);
+                    console.warn(`Module index unavailable: ${moduleIndexUrl}`, error);
                     continue;
                 }
-                if (index.module !== name) continue;
-                const version = selectVersion(index, requirement);
+                if (moduleIndex.module !== name) continue;
+                const version = selectVersion(moduleIndex, requirement);
                 if (!version) continue;
 
                 const key = `${name}@${version}`;
                 if (resolvedModules.has(key)) return resolvedModules.get(key);
 
-                const entry = index.versions[version];
+                const entry = moduleIndex.versions[version];
                 if (!entry || typeof entry.url !== "string") throw new Error(`Missing manifest URL: ${key}`);
 
-                const manifestUrl = new URL(entry.url, indexUrl);
+                const manifestUrl = new URL(entry.url, moduleIndexUrl);
                 if (!["http:", "https:"].includes(manifestUrl.protocol) || !manifestUrl.pathname.endsWith("/manifest.json") || manifestUrl.search || manifestUrl.hash) throw new Error(`Invalid manifest URL: ${entry.url}`);
 
-                const module = { name, hash: entry.hash, version, sourceIndex, dependencies: entry.dependencies ?? {}, manifestUrl: manifestUrl.href, baseUrl: new URL(".", manifestUrl).href };
+                const module = { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies ?? {},
+                    manifestUrl: manifestUrl.href, baseUrl: new URL(".", manifestUrl).href };
                 resolvedModules.set(key, module);
 
                 for (const dependency of Object.values(module.dependencies)) schedule(dependency);
@@ -238,7 +241,7 @@ async function main() {
 
 
         // Load repositories and resolve modules
-        console.log("bootstrap: loading repositories indexes ...");
+        console.log("bootstrap: loading repository indexes ...");
         await loadRepositories();
         timings.record("repositories loaded");
         const app = await schedule(meta("xshell:app.module"));
@@ -449,15 +452,14 @@ async function main() {
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
 
-        // Project metadata from the loaded indexes, keeping a URL entry for every configured source.
-        const sources = repositoryUrls.map(normalizeRepositoryUrl);
-        const sourceMetadata = sources.map((url, position) => {
-            const index = repositoryIndexes.get(position)?.index;
-            const metadata = { url };
+        // Project metadata from the loaded indexes, keeping a URL entry for every configured repository.
+        const repositories = configuredRepositoryUrls.map((repositoryUrl, position) => {
+            const repository = { url: normalizeRepositoryUrl(repositoryUrl) };
+            const repositoryIndex = repositoriesByPosition.get(position)?.repositoryIndex;
             for (const key of ["label", "description", "author", "website", "icon"]) {
-                if (typeof index?.[key] === "string") metadata[key] = index[key];
+                if (typeof repositoryIndex?.[key] === "string") repository[key] = repositoryIndex[key];
             }
-            return metadata;
+            return repository;
         });
         config.app = {
             id: app.name,
@@ -468,8 +470,7 @@ async function main() {
             basePath: appBasePath,
             baseUrl: appBaseUrl,
             params: effectiveRoot.params,
-            sources,
-            sourceMetadata,
+            repositories,
             environment: environment
         };
         timings.record("app config filled");

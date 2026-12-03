@@ -29,7 +29,7 @@ namespace DProjects.XShell.Test {
                         "options": {
                             "module": "module:x-demo:^0.9.0", "description": "Demo",
                             "params": { "tenant": "North", "mode": "a=b", },
-                            "sources": ["./catalog/index.json", "https://example.test/index.json"],
+                            "repositories": ["./catalog/index.json", "https://example.test/index.json"],
                             "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"],
                             "client": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" }
                         }
@@ -52,7 +52,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Demo", app.Description);
             Assert.Equal("North", app.Params["tenant"]);
             Assert.Equal("a=b", app.Params["mode"]);
-            Assert.Equal(["./catalog/index.json", "https://example.test/index.json"], app.Sources);
+            Assert.Equal(["./catalog/index.json", "https://example.test/index.json"], app.Repositories);
             Assert.Equal("Custom", config.Server.Environment);
             Assert.Equal("default-src 'none'", app.ContentSecurityPolicy);
             Assert.Equal(["/external/"], app.UnhandledPrefixes);

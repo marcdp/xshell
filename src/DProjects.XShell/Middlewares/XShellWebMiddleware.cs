@@ -17,7 +17,7 @@ namespace DProjects.XShell.Middlewares {
         public sealed class Options {
             public string Module { get; init; } = "";
             public string Description { get; init; } = "";
-            public string[] Sources { get; init; } = [];
+            public string[] Repositories { get; init; } = [];
             public Dictionary<string, string> Params { get; init; } = new();
             public Dictionary<string, JsonElement> Client { get; init; } = new();
             public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
@@ -134,14 +134,14 @@ namespace DProjects.XShell.Middlewares {
             if (!ModuleReference().IsMatch(options.Module ?? "")) {
                 throw new ServerConfigurationException("XShellWebMiddleware options.module is required and must be a module reference, for example module:x-demo:0.9.0.");
             }
-            if (options.Sources == null || options.Sources.Length == 0 || options.Sources.All(string.IsNullOrWhiteSpace)) {
-                throw new ServerConfigurationException("XShellWebMiddleware options.sources must list at least one repository index URL, for example /repository/index.json.");
+            if (options.Repositories == null || options.Repositories.Length == 0 || options.Repositories.All(string.IsNullOrWhiteSpace)) {
+                throw new ServerConfigurationException("XShellWebMiddleware options.repositories must list at least one repository index URL, for example /repository/index.json.");
             }
-            for (var index = 0; index < options.Sources.Length; index++) {
-                var source = options.Sources[index];
-                if (string.IsNullOrWhiteSpace(source) || !source.EndsWith("index.json", StringComparison.Ordinal) ||
-                    !Uri.TryCreate(new Uri("http://localhost/"), source, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
-                    throw new ServerConfigurationException($"XShellWebMiddleware options.sources[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
+            for (var index = 0; index < options.Repositories.Length; index++) {
+                var repositoryUrl = options.Repositories[index];
+                if (string.IsNullOrWhiteSpace(repositoryUrl) || !repositoryUrl.EndsWith("index.json", StringComparison.Ordinal) ||
+                    !Uri.TryCreate(new Uri("http://localhost/"), repositoryUrl, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
+                    throw new ServerConfigurationException($"XShellWebMiddleware options.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
                 }
             }
             if (options.Params == null || options.Params.ContainsValue(null!)) {

@@ -24,7 +24,7 @@ export default {
         <p><code>x-demo</code> is the root Module. Its <code>dependencies</code> declare the Modules it needs.</p>
 
         <h2>Reference resolution</h2>
-        <p>During bootstrap, XShell follows dependencies from the repository indexes and loads the selected manifests. The effective <code>configUrl</code> records the selected manifest URL for each Module.</p>
+        <p>During bootstrap, XShell uses repository indexes to find module indexes, follows the dependencies in the selected version entries, and loads their manifests. The effective <code>configUrl</code> records the selected manifest URL for each Module.</p>
 
         <h2>Referenced Modules in this application</h2>
         <p>The following values come from the effective configuration and runtime Module registry.</p>

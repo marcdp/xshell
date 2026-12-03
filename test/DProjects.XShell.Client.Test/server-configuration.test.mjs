@@ -96,7 +96,7 @@ test("server requires one explicit configuration path and retains command help",
     }
 });
 
-test("the checked-in demo starts with its repository source and API mounts", async () => {
+test("the checked-in demo starts with its repository and API mounts", async () => {
     const config = fileURLToPath(new URL("../../config/server.demo.jsonc", import.meta.url));
     const { child, url } = await startServer(config);
     try {
@@ -111,7 +111,7 @@ test("the checked-in demo starts with its repository source and API mounts", asy
             icon: "x-xshell"
         });
         const html = await (await fetch(url + "/")).text();
-        assert.match(html, /name="xshell:app.source" content="\/_resources\/DProjects.XShell\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const filesystemUrl = url + "/api/filesystems/documents";
@@ -172,7 +172,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         }, {
             handler: webHandler, path: "/demo",
             options: {
-                module: "module:x-demo:0.9.0", sources: ["/demo/_resources/DProjects.XShell/index.json"],
+                module: "module:x-demo:0.9.0", repositories: ["/demo/_resources/DProjects.XShell/index.json"],
                 description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
                 unhandledPrefixes: ["/private-api", "/_", "/api"], client: { "services.navigation.options.mode": "hash" }
             }
@@ -193,7 +193,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="xshell:app.params" content="tenant=north"/);
         assert.match(html, /name="xshell:app.environment" content="Development"/);
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
-        assert.match(html, /name="xshell:app.source" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
@@ -289,19 +289,19 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     }
 });
 
-test("server preserves explicit sources and starts without a local repository in Production", async () => {
+test("server preserves explicit repositories and starts without a local repository in Production", async () => {
     const config = writeConfig("production.jsonc", {
         middlewares: [{
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json", "https://example.test/other/index.json"] }
+            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json", "https://example.test/other/index.json"] }
         }]
     });
     const { child, url } = await startServer(config);
     try {
         const html = await (await fetch(url + "/")).text();
         assert.match(html, /name="xshell:app.environment" content="Production"/);
-        assert.match(html, /name="xshell:app.source" content="\/repository\/index.json"/);
-        assert.match(html, /name="xshell:app.source" content="https:\/\/example.test\/other\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="\/repository\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="https:\/\/example.test\/other\/index.json"/);
         assert.doesNotMatch(html, /xshell:services.temp.options.url/);
         assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
@@ -384,7 +384,7 @@ test("an explicit override cannot hide conflicting Temp publications", () => {
             options: { directory: "./private-storage-marker" }
         })).concat({
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", sources: ["/repository/index.json"], client: { "services.temp.options.url": "/override" } }
+            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: { "services.temp.options.url": "/override" } }
         })
     });
     const result = command(["--config", config]);

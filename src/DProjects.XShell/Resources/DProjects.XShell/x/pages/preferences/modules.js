@@ -1,6 +1,6 @@
 export default {
     contract: {
-        description: "View configured repository sources, the XShell framework and installed modules.",
+        description: "View configured repositories, the XShell framework and installed modules.",
         events: {},
         properties: {},
         methods: {}
@@ -8,14 +8,14 @@ export default {
 
     meta: {
         title: "Modules",
-        description: "View configured repository sources, the XShell framework and installed modules.",
+        description: "View configured repositories, the XShell framework and installed modules.",
         icon: "x-module"
     },
 
     template: `
         <x-datafields>
-            <x-datafield label="Sources" class="no-padding">
-                <x-listview x-if="state.sources.length > 0" view="details">
+            <x-datafield label="Repositories" class="no-padding">
+                <x-listview x-if="state.repositories.length > 0" view="details">
                     <x-listview-head>
                         <x-listview-column label="Label"></x-listview-column>
                         <x-listview-column label="Description"></x-listview-column>
@@ -23,11 +23,11 @@ export default {
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item
-                            x-for="source in state.sources"
-                            x-attr:key="source.id"
-                            x-attr:label="source.label">
-                            <span x-text="source.description"></span>
-                            <span x-text="source.url"></span>
+                            x-for="repository in state.repositories"
+                            x-attr:key="repository.id"
+                            x-attr:label="repository.label">
+                            <span x-text="repository.description"></span>
+                            <span x-text="repository.url"></span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
@@ -56,18 +56,17 @@ export default {
     `,
 
     state: {
-        sources: [],
+        repositories: [],
         modules: []
     },
 
     controller({ state, config, modules }) {
         return {
             load() {
-                // Load configured repository sources in their precedence order.
-                state.sources = (config.app.sources || []).map((url, index) => {
-                    const metadata = config.app.sourceMetadata?.[index];
-                    return { id: index, url, label: metadata?.label || url, description: metadata?.description ?? "" };
-                });
+                // Load configured repositories in their precedence order.
+                state.repositories = (config.app.repositories || []).map(({ url, label, description }, position) => ({
+                    id: position, url, label: label || url, description: description ?? ""
+                }));
 
                 // Include the framework alongside installed application modules.
                 const framework = { ...config.xshell, id: "xshell", label: config.xshell.label || "XShell" };

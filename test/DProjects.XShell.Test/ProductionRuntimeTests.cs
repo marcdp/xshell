@@ -44,7 +44,7 @@ namespace DProjects.XShell.Test {
                     var origin = await process.StandardOutput.ReadLineAsync(token);
                     Assert.True(origin?.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) == true,
                         origin ?? await stderr);
-                    foreach (var (name, basePath, source) in new[] {
+                    foreach (var (name, basePath, repositoryUrl) in new[] {
                         ("root", "", "/repository/index.json"),
                         ("prefix", "/apps/demo", "/repository/index.json"),
                         ("cross", "", origin + "/repository/index.json")
@@ -52,7 +52,7 @@ namespace DProjects.XShell.Test {
                         var csp = new XShellWebMiddleware.Options().ContentSecurityPolicy;
                         if (name == "cross") csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal);
                         var options = new XShellWebMiddleware.Options {
-                            Module = $"module:{app.Module}:{app.Version}", Sources = [source], ContentSecurityPolicy = csp,
+                            Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
                             Client = new() { ["services.temp.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp") }
                         };
