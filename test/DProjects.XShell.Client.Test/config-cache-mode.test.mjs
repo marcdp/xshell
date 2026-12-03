@@ -17,11 +17,11 @@ function effectiveConfig() {
             resolver: {},
             services: {
                 navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } },
-                secrets: {
-                    contract: "secrets", implementation: "/services/secrets.js", lifetime: "singleton",
+                vault: {
+                    contract: "vault", implementation: "/services/vault.js", lifetime: "singleton",
                     options: {
                         rememberMinutes: 15, maxRememberMinutes: 60,
-                        pageUnlock: "page:x:/pages/preferences/secrets-unlock.js", pageManager: "page:x:/pages/preferences/secrets.js"
+                        pageUnlock: "page:x:/pages/preferences/vault-unlock.js", pageManager: "page:x:/pages/preferences/vault.js"
                     }
                 }
             },
@@ -65,10 +65,10 @@ test("resolver schema requires src and rejects the former url field", () => {
     assert.equal(invalid.valid, false);
 });
 
-test("effective configuration treats Secrets options like other service options", () => {
+test("effective configuration treats Vault options like other service options", () => {
     const config = effectiveConfig();
     assert.equal(configValidator.validate(config).valid, true, JSON.stringify(configValidator.validate(config).errors));
 
-    config.xshell.secrets = config.xshell.services.secrets.options;
+    config.xshell.vault = config.xshell.services.vault.options;
     assert.equal(configValidator.validate(config).valid, false);
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/secrets-secret.js";
+import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-secret.js";
 
 const metadata = {
     id:"secret-id", name:"token", label:"API token", description:"API credential",
@@ -12,28 +12,28 @@ function createPage({secretName = "", value = "decrypted value", status = "unloc
     // Record service calls and deliver status events to the Page's subscription.
     const state = {...structuredClone(SecretPage.state), secretName};
     const calls = {get:[], getInfo:[], set:[], rename:[], close:[]};
-    const secrets = {
+    const vault = {
         status,
         async ready() { return this.status; },
-        async get(...args) { calls.get.push(args); return value; },
-        async getInfo(name) {
+        async getSecret(...args) { calls.get.push(args); return value; },
+        async getSecretInfo(name) {
             calls.getInfo.push(name);
             return name === metadata.name ? metadata : undefined;
         },
-        async set(...args) { calls.set.push(args); },
-        async rename(...args) { calls.rename.push(args); }
+        async setSecret(...args) { calls.set.push(args); },
+        async renameSecret(...args) { calls.rename.push(args); }
     };
     let onStatusChanged;
     const controller = SecretPage.controller({
-        state, secrets,
+        state, vault,
         page:{async close(result) { calls.close.push(result); }},
         bus:{},
         events:{on(target, event, listener) { onStatusChanged = listener; }}
     });
     return {
-        state, secrets, calls, controller,
+        state, vault, calls, controller,
         changeStatus(status) {
-            secrets.status = status;
+            vault.status = status;
             onStatusChanged({detail:{status}});
         }
     };
@@ -124,10 +124,10 @@ test("secret editor rejects blank names, empty Text, invalid JSON, and duplicate
 });
 
 test("secret editor reports partial save failures and retries only the rename", async () => {
-    const {state, secrets, calls, controller} = createPage({secretName:"token"});
+    const {state, vault, calls, controller} = createPage({secretName:"token"});
     await controller.load();
-    const rename = secrets.rename;
-    secrets.rename = async (...args) => {
+    const rename = vault.renameSecret;
+    vault.renameSecret = async (...args) => {
         await rename(...args);
         throw new Error("duplicate name");
     };
@@ -138,7 +138,7 @@ test("secret editor reports partial save failures and retries only the rename", 
     assert.match(state.error, /changes were saved under 'token'.*rename failed.*duplicate name/u);
     assert.deepEqual(calls.close, []);
 
-    secrets.rename = rename;
+    vault.renameSecret = rename;
     state.name = "available";
     await controller.save();
     assert.equal(calls.set.length, 1);
@@ -153,10 +153,10 @@ test("secret editor requires an unlocked session and ignores a read finishing af
     assert.equal(locked.state.ready, false);
     assert.match(locked.state.error, /vault is locked/u);
 
-    const {state, secrets, calls, controller, changeStatus} = createPage({secretName:"token"});
+    const {state, vault, calls, controller, changeStatus} = createPage({secretName:"token"});
     const started = Promise.withResolvers();
     const reading = Promise.withResolvers();
-    secrets.get = () => { started.resolve(); return reading.promise; };
+    vault.getSecret = () => { started.resolve(); return reading.promise; };
     const load = controller.load();
     await started.promise;
     changeStatus("locked");
@@ -173,11 +173,11 @@ test("secret editor requires an unlocked session and ignores a read finishing af
 });
 
 test("secret editor suppresses duplicate submissions and skips rename after a lock", async () => {
-    const {state, secrets, calls, controller, changeStatus} = createPage({secretName:"token"});
+    const {state, vault, calls, controller, changeStatus} = createPage({secretName:"token"});
     await controller.load();
     const writing = Promise.withResolvers();
-    const set = secrets.set;
-    secrets.set = (...args) => { set(...args); return writing.promise; };
+    const set = vault.setSecret;
+    vault.setSecret = (...args) => { set(...args); return writing.promise; };
     Object.assign(state, {name:"replacement", editorValue:"replacement value"});
     const save = controller.save();
     await controller.save();
@@ -213,10 +213,10 @@ test("secret editor clears decrypted values and metadata on cancel or unload", a
 });
 
 test("secret editor does not write when cancelled during the duplicate check", async () => {
-    const {state, secrets, calls, controller} = createPage();
+    const {state, vault, calls, controller} = createPage();
     await controller.load();
     const lookup = Promise.withResolvers();
-    secrets.getInfo = () => lookup.promise;
+    vault.getSecretInfo = () => lookup.promise;
     Object.assign(state, {name:"new-secret", editorValue:"secret value"});
     const save = controller.save();
     await controller.cancel();

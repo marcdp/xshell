@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/secrets-passkey.js";
+import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
 
 const registration = {id:"passkey-id", label:"Laptop", description:"Work computer", createdAt:"2026-01-01T00:00:00.000Z"};
 
@@ -9,7 +9,7 @@ function createPage({passkeyId = "", status = "unlocked"} = {}) {
     // Record enrollment, metadata edits, and dialog closure independently.
     const state = {...structuredClone(PasskeyPage.state), passkeyId};
     const calls = {listPasskeys:0, addPasskey:[], updatePasskey:[], close:[]};
-    const secrets = {
+    const vault = {
         status,
         async ready() { return this.status; },
         async listPasskeys() { calls.listPasskeys++; return [registration]; },
@@ -18,15 +18,15 @@ function createPage({passkeyId = "", status = "unlocked"} = {}) {
     };
     let onStatusChanged;
     const controller = PasskeyPage.controller({
-        state, secrets,
+        state, vault,
         page:{async close(result) { calls.close.push(result); }},
         bus:{},
         events:{on(target, event, listener) { onStatusChanged = listener; }}
     });
     return {
-        state, secrets, calls, controller,
+        state, vault, calls, controller,
         changeStatus(status) {
-            secrets.status = status;
+            vault.status = status;
             onStatusChanged({detail:{status}});
         }
     };
@@ -49,7 +49,7 @@ function mockWebAuthn(t, {secure = true, create = true, get = true} = {}) {
 
 test("passkey editor keeps the master password populated during enrollment and clears it on success", async t => {
     mockWebAuthn(t);
-    const {state, secrets, calls, controller} = createPage();
+    const {state, vault, calls, controller} = createPage();
     await controller.load();
     assert.match(PasskeyPage.template, /descriptions are stored as plaintext local metadata/u);
     assert.match(PasskeyPage.template, /type="slug" label="ID"[^>]*x-attr:required="!state\.editing"/u);
@@ -64,8 +64,8 @@ test("passkey editor keeps the master password populated during enrollment and c
     state.password = "master password";
 
     const pending = Promise.withResolvers();
-    const addPasskey = secrets.addPasskey;
-    secrets.addPasskey = options => { addPasskey(options); return pending.promise; };
+    const addPasskey = vault.addPasskey;
+    vault.addPasskey = options => { addPasskey(options); return pending.promise; };
     const save = controller.save();
     assert.equal(state.busy, true);
     assert.equal(state.password, "master password");
@@ -114,11 +114,11 @@ for (const capabilities of [{secure:false}, {create:false}, {get:false}]) {
 
 test("passkey editor reports enrollment failure and keeps nonsensitive input available for retry", async t => {
     mockWebAuthn(t);
-    const {state, secrets, calls, controller} = createPage();
+    const {state, vault, calls, controller} = createPage();
     await controller.load();
     Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"mistyped password"});
     const pending = Promise.withResolvers();
-    secrets.addPasskey = () => pending.promise;
+    vault.addPasskey = () => pending.promise;
     const save = controller.save();
     assert.equal(state.password, "mistyped password");
     pending.reject(new Error("The master password is incorrect."));
@@ -142,10 +142,10 @@ test("passkey editor requires an unlocked vault before reading a registration", 
 
 test("passkey editor clears the form on lock and ignores a late enrollment result", async t => {
     mockWebAuthn(t);
-    const {state, secrets, calls, controller, changeStatus} = createPage();
+    const {state, vault, calls, controller, changeStatus} = createPage();
     await controller.load();
     const enrollment = Promise.withResolvers();
-    secrets.addPasskey = () => enrollment.promise;
+    vault.addPasskey = () => enrollment.promise;
     Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"master password"});
     const save = controller.save();
 
@@ -166,10 +166,10 @@ test("passkey editor clears the form on lock and ignores a late enrollment resul
 });
 
 test("passkey editor ignores a metadata update finishing after an external lock", async () => {
-    const {state, secrets, calls, controller, changeStatus} = createPage({passkeyId:registration.id});
+    const {state, vault, calls, controller, changeStatus} = createPage({passkeyId:registration.id});
     await controller.load();
     const update = Promise.withResolvers();
-    secrets.updatePasskey = () => update.promise;
+    vault.updatePasskey = () => update.promise;
     state.description = "Updated description";
     const save = controller.save();
     changeStatus("locked");
@@ -185,10 +185,10 @@ test("passkey editor ignores a metadata update finishing after an external lock"
 test("passkey editor clears the password on cancel or unload and ignores late completion", async t => {
     mockWebAuthn(t);
     for (const cancel of [false, true]) {
-        const {state, secrets, calls, controller} = createPage();
+        const {state, vault, calls, controller} = createPage();
         await controller.load();
         const enrollment = Promise.withResolvers();
-        secrets.addPasskey = () => enrollment.promise;
+        vault.addPasskey = () => enrollment.promise;
         Object.assign(state, {id:"tablet", label:"Tablet", password:"master password"});
         const save = controller.save();
         if (cancel) await controller.cancel();

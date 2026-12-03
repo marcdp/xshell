@@ -73,11 +73,12 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
-        public async Task SecretsPageTemplatesCompile() {
-            // Compile each Preferences Secrets Page through the module file pipeline.
+        public async Task VaultPageTemplatesCompile() {
+            // Compile each Preferences Vault Page through the module file pipeline.
             var directory = Path.Combine(GetResourceDirectory(), "x");
             var compiler = new ModuleFileCompiler();
-            foreach (var file in new[] { "secrets.js", "secrets-secret.js", "secrets-passkey.js", "secrets-key.js" }) {
+            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-unlock.js" };
+            foreach (var file in pages) {
                 var result = await compiler.CompileAsync(Path.Combine(directory, "manifest.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);
                 Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
@@ -87,7 +88,8 @@ namespace DProjects.XShell.Test {
             var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest, DescriptorKind.Module, TestContext.Current.CancellationToken);
             using var document = JsonDocument.Parse(descriptor);
             var files = document.RootElement.GetProperty("modules").GetProperty("x").GetProperty("files").EnumerateArray();
-            Assert.Contains(files, file => file.GetProperty("path").GetString() == "/pages/preferences/secrets-key.js");
+            var paths = files.Select(file => file.GetProperty("path").GetString()).ToHashSet();
+            foreach (var page in pages) Assert.Contains($"/pages/preferences/{page}", paths);
         }
 
         [Theory]

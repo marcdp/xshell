@@ -45,7 +45,7 @@ export default {
             <x-datafields x-if="state.modeDomain.length > 1 || state.referenceName" columns="1">
                 <x-datafield x-if="state.modeDomain.length > 1" type="select" label="Credentials"
                     x-model="state.mode" x-prop:domain="state.modeDomain" x-on:change="modeChanged" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="state.referenceName && state.mode == 'keep'" type="text" label="Current Secrets entry"
+                <x-datafield x-if="state.referenceName && state.mode == 'keep'" type="text" label="Current Vault secret"
                     x-prop:value="state.referenceName" readonly></x-datafield>
             </x-datafields>
             <x-schema x-if="state.optionsSchema" ref="optionsEditor" x-prop:schema="state.optionsSchema"
@@ -85,7 +85,7 @@ export default {
         return {
             async load() {
                 // Discard sensitive input when the existing vault signals a lock.
-                events.on(bus, "secrets:status-changed", event => this.onVaultStatusChanged(event));
+                events.on(bus, "vault:status-changed", event => this.onVaultStatusChanged(event));
                 const revision = ++loadRevision;
                 const realm = state.identityRealm;
                 try {
@@ -135,7 +135,7 @@ export default {
                 state.modeDomain = [];
                 if (state.credentialsSchema) {
                     if (state.editing) state.modeDomain.push({value: "keep", label: "Keep current credential"});
-                    if (reference) state.modeDomain.push({value: "reference", label: "Reference a Secrets entry"});
+                    if (reference) state.modeDomain.push({value: "reference", label: "Reference a Vault secret"});
                     state.modeDomain.push({value: "replace", label: state.editing ? "Replace credential" : "Supply credential"});
                     state.mode = state.editing ? "keep" : state.referenceName ? "reference" : "replace";
                 }

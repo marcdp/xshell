@@ -19,9 +19,9 @@ availability. Open a row or choose **Edit** to inspect it. Use **Add identity** 
 keeps its original realm and provider. Create a separate Identity when either changes.
 
 The editor uses the provider schemas for configuration and credentials. It edits configured claims, including repeated claim types. For Basic
-or Bearer credentials, choose a replacement explicitly. For Bearer, you can also switch to an independently managed Secrets entry. A shared
-Secrets entry survives replacement and removal of the Identity. Opening the editor works with the vault locked and leaves stored credential
-values in the vault. When Secrets locks or resets while the editor is open, it clears pending credential input and keeps provider settings and claims.
+or Bearer credentials, choose a replacement explicitly. For Bearer, you can also switch to an independently managed Vault secret. A shared
+Vault secret survives replacement and removal of the Identity. Opening the editor works with the vault locked and leaves stored credential
+values in the vault. When Vault locks or resets while the editor is open, it clears pending credential input and keeps provider settings and claims.
 
 For HTTP Message Signature, copy the public key as PEM or JWK and use the fingerprint to identify it at the destination. Ordinary edits preserve
 the key pair. Removing the Identity deletes its local private key, and revoking the enrolled public key remains a separate server action.
@@ -116,7 +116,7 @@ The destination server makes authorization decisions based on its own policy and
 
 ### HTTP Bearer Identity
 
-Reference an existing [Secrets](100-secrets.md) entry that contains a bearer token, or supply a token when creating the Identity.
+Reference an existing secret in [Vault](100-vault.md) that contains a bearer token, or supply a token when creating the Identity.
 
 ```js
 const principal = services.resolve("principal");
@@ -136,8 +136,8 @@ const request = new Request("https://api.example.com/reports/today");
 const response = await fetch(await principal.authenticate(request, {required: true}));
 ```
 
-A token supplied directly is stored in a dedicated Secrets entry owned by that Identity. A reference, including one in configured provider
-defaults, and a directly supplied token are mutually exclusive. Replacing a token in Secrets takes effect on the next request.
+A token supplied directly is stored in a dedicated Vault secret owned by that Identity. A reference, including one in configured provider
+defaults, and a directly supplied token are mutually exclusive. Replacing a token in Vault takes effect on the next request.
 Removing the Identity deletes its owned entry and preserves independently owned entries. Creation with `httpBearer` accepts `secret` either under
 `options` or as a flat field in the definition.
 
@@ -155,7 +155,7 @@ const request = new Request("https://admin.example.com/reports/today");
 const response = await fetch(await principal.authenticate(request, {required: true}));
 ```
 
-The provider stores the username and password together in an owned Secrets entry. It reads the current values when preparing a request.
+The provider stores the username and password together in an owned Vault secret. It reads the current values when preparing a request.
 The [HTTP Basic request profile](60-authentication.md#http-basic-requests) describes encoding and protection of credentials in transit.
 
 ### HTTP Message Signature Identity
@@ -184,9 +184,9 @@ revocation is a separate server operation.
 ## Persistence
 
 Definitions and credential references live in the `x-identity:` Preferences namespace. Owned HTTP Basic and HTTP Bearer credentials live in the
-encrypted Secrets vault under `x-identity:credentials:httpBasic:` and `x-identity:credentials:httpBearer:`. Their providers can check whether
+encrypted vault under `x-identity:credentials:httpBasic:` and `x-identity:credentials:httpBearer:`. Their providers can check whether
 an entry exists during restoration while the vault is locked. Creation and authentication use
-the vault's existing unlock flow. Removing an owned Secrets entry requires an unlocked vault when the entry exists. The public-key provider
+the vault's existing unlock flow. Removing an owned Vault secret requires an unlocked vault when the entry exists. The public-key provider
 keeps native CryptoKeys in the `keypairs` store of the application-scoped `x-identity` IndexedDB database. The private key is non-extractable
 and usable only for signing. Web Locks serialize registry operations across tabs. The module requires a secure context and browser storage.
 
@@ -229,7 +229,7 @@ automatically generated credentials, such as `httpSignature`, return `credential
 for masked inputs such as passwords and tokens. Schema `default` values describe form defaults. Principal merges the configured provider
 defaults with the explicitly supplied options and validates the result separately from any supplied credentials.
 Set an option explicitly to `undefined` during creation to clear its configured default. This is useful when supplying a bearer token in an
-application with a default Secrets reference.
+application with a default reference to a Vault secret.
 
 A provider module default-exports a class constructed with `{services, allowInsecureLocalhost}`. Its `create(metadata, options, credentials)`
 enforces provider-specific rules, commits credentials and returns `{identity, config}`. Principal persists `config` as non-secret provider
@@ -268,5 +268,5 @@ authorization flows, use `identity-{mechanism}.js`. Possible future names includ
 
 - [Authentication](60-authentication.md)
 - [Preferences](110-preferences.md)
-- [Secrets](100-secrets.md)
+- [Vault](100-vault.md)
 - [ADR-0007](../60-adr/0007-client-realm-identity.md)

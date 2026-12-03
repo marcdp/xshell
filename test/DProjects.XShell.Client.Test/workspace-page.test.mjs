@@ -178,7 +178,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
     assert.equal(menu.items[0].href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     assert.deepEqual(menu.items.filter(item => item.href).map(item => item.id).sort(),
-        ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "modules", "secrets"]);
+        ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "modules", "vault"]);
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
     const identityHref = "/_assets/x-identity/0.9.0.dev/pages/preferences/identities.js";
     assert.equal(createPage("preferences", "identities", menus).navigations[0].href, identityHref);

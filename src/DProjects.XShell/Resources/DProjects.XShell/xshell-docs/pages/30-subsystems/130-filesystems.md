@@ -73,7 +73,7 @@ every provider is cached.
 Use `filesystems.test(provider, options, credentials, {signal})` to check basic access with the current configuration. Filesystems overlays the supplied
 options on the provider defaults, validates options and credentials, and derives the canonical URL. It opens a temporary instance, checks that
 `getEntry("/")` returns the root directory, and disposes of the instance on success or failure. The test leaves both runtime caches, Preferences, and
-Secrets untouched, and performs no filesystem writes or definition changes.
+Vault credentials untouched, and performs no filesystem writes or definition changes.
 
 The result is `{success: true, url, duration}` or `{success: false, error, duration}`, with elapsed time in milliseconds and a sanitized failure message.
 Credentials are optional for providers that allow access without them. The optional final `{signal}` supports cancellation where the provider honors it.
@@ -135,17 +135,17 @@ Filesystems Preferences Page
     ↓
 Filesystems Service
     ├── Preferences → named non-secret definitions
-    └── Secrets     → provider credential payload
+    └── Vault       → provider credential payload
 ~~~
 
 `getDefinition(name)` returns one defensive definition plus its optional credentials for editing. `saveDefinition(definition, credentials)` preserves existing
 credentials when the second argument is omitted, replaces them when it is an object, and removes them when it is `null`. Named opening through either
 `openNamed(name)` or `open("named:" + name)` retrieves and validates
-stored credentials before passing them separately to the provider constructor. Credential-bearing saves establish Secrets access before changing either
+stored credentials before passing them separately to the provider constructor. Credential-bearing saves establish Vault access before changing either
 persistence boundary, so cancelled or failed vault access leaves the definition unchanged. Removal derives the credential key from the definition name and does
 not require the provider to remain installed; stale named definitions and any associated Secret therefore remain removable. Removing a definition first checks
 for that deterministic Secret without unlocking the vault and requests authentication only when the Secret exists. Removing a non-secret filesystem therefore
-does not require Secrets authentication. Credential payloads never enter provider URLs or cache keys.
+does not require Vault authentication. Credential payloads never enter provider URLs or cache keys.
 
 Stack navigation is not a request/response dialog: the manager does not wait for a child close result. After `saveDefinition()` or `removeDefinition()` commits,
 Filesystems emits `filesystems:definitions-changed`; the manager refreshes from that domain event. Save and Cancel close the detail Page normally, revealing the

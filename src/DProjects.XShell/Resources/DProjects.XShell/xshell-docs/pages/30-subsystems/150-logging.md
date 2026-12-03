@@ -131,7 +131,7 @@ arbitrary JavaScript values, including arrays and errors, and returns `undefined
 and objects retain their identity. Calls are silently ignored when `provider` is omitted or null.
 
 Injected loggers automatically use the [immediate consumer's logical ID](../10-architecture/100-services.md#consumer-aware-resolution) as
-their category, for example `secrets`, `x-listview`, or `x-logs:/pages/logs.js`. The logger returns a small object with the five public methods
+their category, for example `vault`, `x-listview`, or `x-logs:/pages/logs.js`. The logger returns a small object with the five public methods
 bound to that category and delegates every call to the same singleton's provider. Direct `services.resolve("logger")` calls use a null category.
 Categories are arbitrary nonempty, case-sensitive strings. Null marks an uncategorized record.
 
@@ -309,7 +309,7 @@ could occur before registration or make a provider log its own load. Bus listene
 Bus events and trigger the same listener failure path. The renderer's Component cleanup utility also retains its console fallback because it has no
 service context. Definition-based Page and Component classes log through their loader context and the native Page host uses its injected services.
 
-Preferences reports storage opening failures, write transaction aborts, and notification failures. Secrets limits logging to storage initialization
+Preferences reports storage opening failures, write transaction aborts, and notification failures. Vault limits logging to storage initialization
 and committed-change notification failures using fixed messages. Filesystems reports provider import and construction failures using only the registered
 scheme, and records notification failures after committing changes. Provider file operations own their errors and keep file-level details within their
 existing operation paths.

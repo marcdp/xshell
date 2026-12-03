@@ -28,7 +28,7 @@ most specific registered realm. Preparation failures propagate to the caller. Fi
 
 ## Bearer requests
 
-The `httpBearer` provider reads the current token from its named [Secrets](100-secrets.md) entry and sets `Authorization: Bearer <token>`. The token must use
+The `httpBearer` provider reads the current token from its named secret in [Vault](100-vault.md) and sets `Authorization: Bearer <token>`. The token must use
 [RFC 6750 bearer syntax](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1). HTTPS protects the bearer token in transit.
 
 ## HTTP Basic requests
@@ -36,7 +36,7 @@ The `httpBearer` provider reads the current token from its named [Secrets](100-s
 The `httpBasic` provider sends `Authorization: Basic <base64>` preemptively for the configured XShell URL realm. That URL defines credential scope
 independently of any `realm` value advertised by a server in `WWW-Authenticate`. There is no challenge negotiation or automatic retry.
 
-The provider validates the current username and password from Secrets, joins them with a colon, normalizes to Unicode NFC, and encodes the UTF-8
+The provider validates the current username and password from Vault, joins them with a colon, normalizes to Unicode NFC, and encodes the UTF-8
 bytes using standard Base64. Usernames cannot contain colons. Passwords may contain colons and may be explicitly empty. Both fields preserve
 whitespace and reject ASCII control characters and malformed Unicode. Servers that expect a legacy non-UTF-8 encoding would require a future
 provider option. Base64 provides no confidentiality. Use HTTPS for real credentials. [RFC 7617](https://www.rfc-editor.org/rfc/rfc7617.html)

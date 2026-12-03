@@ -4,7 +4,7 @@ export default {
     },
 
     meta: {
-        title:"Secrets",
+        title:"Vault",
         description:"Manage your encrypted vault, secrets, passkeys, and keys.",
         icon:"x-key"
     },
@@ -128,7 +128,7 @@ export default {
         passkeySupported: false
     },
 
-    controller({state, secrets, dialog, bus, events, navigation, page}) {
+    controller({state, vault, dialog, bus, events, navigation, page}) {
         let alive = true;
         let refreshRevision = 0;
         let lockRevision = 0;
@@ -136,8 +136,8 @@ export default {
         return {
             async load() {
                 // Observe lifecycle changes and detect support for new registrations.
-                events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
-                events.on(bus, "secrets:changed", "onChanged");
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "vault:changed", "onChanged");
                 const credentials = globalThis.navigator?.credentials;
                 state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
                 await this.refresh();
@@ -158,15 +158,15 @@ export default {
 
             syncStatus() {
                 // Reflect session changes before waiting for any list requests.
-                state.status = secrets.status;
-                state.sessionExpiresAt = secrets.sessionExpiresAt;
+                state.status = vault.status;
+                state.sessionExpiresAt = vault.sessionExpiresAt;
                 if (state.status !== "unlocked") this.clearLists();
             },
 
             async onStatusChanged(event) {
                 // A lock invalidates pending confirmations and clears the old session's lists.
                 if (!alive) return;
-                if ((event?.detail?.status ?? secrets.status) !== "unlocked") {
+                if ((event?.detail?.status ?? vault.status) !== "unlocked") {
                     lockRevision++;
                     this.clearLists();
                 }
@@ -176,7 +176,7 @@ export default {
 
             async onChanged() {
                 // Refresh metadata after successful vault mutations from any caller.
-                if (alive && secrets.status === "unlocked") await this.refresh();
+                if (alive && vault.status === "unlocked") await this.refresh();
             },
 
             formatDate(value) {
@@ -200,14 +200,14 @@ export default {
                 const current = () => alive && revision === refreshRevision;
                 state.error = "";
                 try {
-                    await secrets.ready();
+                    await vault.ready();
                     if (!current()) return;
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
                     // Report Key loading errors without discarding the other vault lists.
                     const [items, passkeys, [keys]] = await Promise.all([
-                        secrets.list(), secrets.listPasskeys(), Promise.allSettled([secrets.listKeys()])
+                        vault.listSecrets(), vault.listPasskeys(), Promise.allSettled([vault.listKeys()])
                     ]);
 
                     if (!current()) return;
@@ -249,77 +249,77 @@ export default {
 
             async openUnlock() {
                 // Delegate creation and authentication to the configured Page.
-                if (secrets.status === "unlocked") return;
+                if (vault.status === "unlocked") return;
                 await this.runAction(async () => {
-                    const href = secrets.options.pageUnlock;
-                    if (!href) throw new Error("Secrets unlock Page is not configured.");
+                    const href = vault.options.pageUnlock;
+                    if (!href) throw new Error("Vault unlock Page is not configured.");
                     const result = await dialog.open({href, context:{}});
-                    if (alive && result?.unlocked === true && secrets.status === "unlocked") await this.refresh();
+                    if (alive && result?.unlocked === true && vault.status === "unlocked") await this.refresh();
                 });
             },
 
             async lock() {
                 // Reflect the explicit lock immediately, before the Bus delivers its event.
-                if (!alive || state.busy || secrets.status !== "unlocked") return;
-                secrets.lock();
+                if (!alive || state.busy || vault.status !== "unlocked") return;
+                vault.lock();
                 state.error = "";
                 await this.onStatusChanged();
             },
 
             async openEditor(href, params = {}) {
                 // Open management editors as stacked Pages without waiting for close results.
-                if (!alive || secrets.status !== "unlocked") return void (state.error = "Unlock the vault first.");
+                if (!alive || vault.status !== "unlocked") return void (state.error = "Unlock the vault first.");
                 state.error = "";
                 try {
                     await navigation.navigate({href, page, open:"stack", params});
                 } catch (error) {
-                    if (alive) state.error = error?.message || "Unable to open the Secrets editor.";
+                    if (alive) state.error = error?.message || "Unable to open the Vault editor.";
                 }
             },
 
             async add() {
                 // Omit the query identity when creating a Secret.
-                await this.openEditor("page:x:/pages/preferences/secrets-secret.js");
+                await this.openEditor("page:x:/pages/preferences/vault-secret.js");
             },
 
             async edit({event}) {
                 // Accept activation from the list or the edit button.
                 const secretName = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (secretName) await this.openEditor("page:x:/pages/preferences/secrets-secret.js", {"secret-name":secretName});
+                if (secretName) await this.openEditor("page:x:/pages/preferences/vault-secret.js", {"secret-name":secretName});
             },
 
             async addPasskey() {
                 // Enrollment requires both WebAuthn credential operations.
                 if (!state.passkeySupported) return;
-                await this.openEditor("page:x:/pages/preferences/secrets-passkey.js");
+                await this.openEditor("page:x:/pages/preferences/vault-passkey.js");
             },
 
             async editPasskey({event}) {
                 // Pass the registration id through its canonical query parameter.
                 const passkeyId = event.detail?.value ?? event.currentTarget.dataset.id;
-                if (passkeyId) await this.openEditor("page:x:/pages/preferences/secrets-passkey.js", {"passkey-id":passkeyId});
+                if (passkeyId) await this.openEditor("page:x:/pages/preferences/vault-passkey.js", {"passkey-id":passkeyId});
             },
 
             async addKey() {
                 // Open the Key editor in creation mode.
                 if (state.busy || state.keysError) return;
-                await this.openEditor("page:x:/pages/preferences/secrets-key.js");
+                await this.openEditor("page:x:/pages/preferences/vault-key.js");
             },
 
             async editKey({event}) {
                 // Open the selected Key from the list or edit button.
                 if (state.busy || state.keysError) return;
                 const name = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (name) await this.openEditor("page:x:/pages/preferences/secrets-key.js", {"key-name":name});
+                if (name) await this.openEditor("page:x:/pages/preferences/vault-key.js", {"key-name":name});
             },
 
             async confirmRemoval(options, remove) {
                 // Recheck the session after the confirmation dialog closes.
-                if (secrets.status !== "unlocked") return;
+                if (vault.status !== "unlocked") return;
                 await this.runAction(async () => {
                     const revision = lockRevision;
                     const result = await dialog.confirm(options);
-                    if (result !== "yes" || !alive || revision !== lockRevision || secrets.status !== "unlocked") return;
+                    if (result !== "yes" || !alive || revision !== lockRevision || vault.status !== "unlocked") return;
                     await remove();
                 });
             },
@@ -327,7 +327,7 @@ export default {
             async remove({event}) {
                 // Delete by the secret's current name after confirmation.
                 const name = event.currentTarget.dataset.name;
-                if (name) await this.confirmRemoval({title:"Delete secret", message:`Delete secret '${name}'?`}, () => secrets.delete(name));
+                if (name) await this.confirmRemoval({title:"Delete secret", message:`Delete secret '${name}'?`}, () => vault.deleteSecret(name));
             },
 
             async removePasskey({event}) {
@@ -335,7 +335,7 @@ export default {
                 const passkey = state.passkeys.find(item => item.id === event.currentTarget.dataset.id);
                 if (passkey) await this.confirmRemoval({
                     title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
-                }, () => secrets.removePasskey(passkey.id));
+                }, () => vault.removePasskey(passkey.id));
             },
 
             async removeKey({event}) {
@@ -344,7 +344,7 @@ export default {
                 if (name) await this.confirmRemoval({
                     title:"Delete key",
                     message:`Delete key '${name}'? This permanently removes its locally stored private key and may prevent future signing operations.`
-                }, () => secrets.deleteKey(name));
+                }, () => vault.deleteKey(name));
             }
         };
     }

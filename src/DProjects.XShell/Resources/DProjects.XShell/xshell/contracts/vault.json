@@ -1,11 +1,11 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
-  "label": "Secrets",
-  "description": "Browser-local named secrets encrypted by a random data encryption key. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent get() authentication; null disables prompting. pageManager is for explicit management navigation.",
+  "label": "Vault",
+  "description": "Browser-local encrypted storage for Secrets and Keys, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. The pageUnlock option configures transparent getSecret() authentication; null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
-      "description": "Effective immutable Secrets configuration.",
+      "description": "Effective immutable Vault configuration.",
       "schema": {
         "type": "object",
         "required": ["rememberMinutes", "maxRememberMinutes", "pageUnlock", "pageManager"],
@@ -267,10 +267,6 @@
       "description": "Waits for IndexedDB discovery and the automatic remembered-session restoration attempt, then returns the current status.",
       "returns": { "ref": "status" }
     },
-    "restoreSession": {
-      "description": "Safely attempts to restore the current tab's remembered session without requesting a password, deriving a password key, or invoking WebAuthn.",
-      "returns": { "ref": "sessionRestoreResult" }
-    },
     "initialize": {
       "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with the master password, and leaves the vault unlocked. Never overwrites existing metadata.",
       "parameters": [{ "name": "options", "ref": "credentials", "required": true }],
@@ -286,11 +282,54 @@
       "parameters": [{ "name": "options", "ref": "passkeySelection", "required": false, "default": {} }],
       "returns": { "type": "void" }
     },
+    "restoreSession": {
+      "description": "Safely attempts to restore the current tab's remembered session without requesting a password, deriving a password key, or invoking WebAuthn.",
+      "returns": { "ref": "sessionRestoreResult" }
+    },
     "lock": {
       "description": "Immediately invalidates the active session, revokes remembered access for the current tab, aborts active storage writes, and discards the in-memory data encryption key reference.",
       "returns": { "type": "void" }
     },
-    "list": {
+    "setSecret": {
+      "description": "Creates or updates a secret by unique case-sensitive name. Values, descriptions, and custom labels use fresh IVs and UUID-bound authenticated encryption. Omitting label or description preserves it. An empty label clears it. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked vault.",
+      "parameters": [
+        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+        { "name": "value", "ref": "secret", "required": true },
+        { "name": "options", "ref": "secretMetadata", "required": false }
+      ],
+      "returns": { "type": "void" }
+    },
+    "hasSecret": {
+      "description": "Returns whether a named Secret exists without decrypting it or requiring an unlocked vault.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "schema": {
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      ],
+      "returns": {
+        "type": "boolean"
+      }
+    },
+    "getSecret": {
+      "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked.",
+      "parameters": [
+        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+        { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
+      ],
+      "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
+    },
+    "getSecretInfo": {
+      "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked vault.",
+      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+      "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
+    },
+    "listSecrets": {
       "description": "Lists immutable ids, names, labels, timestamps, and current revisions without exposing values. Requires an unlocked vault.",
       "returns": {
         "type": "array",
@@ -325,46 +364,7 @@
         }
       }
     },
-    "has": {
-      "description": "Returns whether a named Secret exists without decrypting it or requiring an unlocked vault.",
-      "parameters": [
-        {
-          "name": "name",
-          "type": "string",
-          "required": true,
-          "schema": {
-            "minLength": 1,
-            "pattern": "\\S"
-          }
-        }
-      ],
-      "returns": {
-        "type": "boolean"
-      }
-    },
-    "get": {
-      "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
-      ],
-      "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
-    },
-    "getInfo": {
-      "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked vault.",
-      "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
-      "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
-    },
-    "set": {
-      "description": "Creates or updates a secret by unique case-sensitive name. Values, descriptions, and custom labels use fresh IVs and UUID-bound authenticated encryption. Omitting label or description preserves it. An empty label clears it. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked vault.",
-      "parameters": [
-        { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-        { "name": "value", "ref": "secret", "required": true },
-        { "name": "options", "ref": "secretMetadata", "required": false }
-      ],
-      "returns": { "type": "void" }
-    },
-    "rename": {
+    "renameSecret": {
       "description": "Atomically changes a secret's unique case-sensitive name while preserving its immutable id and encrypted fields. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
       "parameters": [
         { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
@@ -372,7 +372,7 @@
       ],
       "returns": { "type": "void" }
     },
-    "delete": {
+    "deleteSecret": {
       "description": "Removes the secret with the supplied name if present. Requires an unlocked vault.",
       "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
       "returns": { "type": "void" }
@@ -494,14 +494,14 @@
     }
   },
   "events": {
-    "secrets:changed": {
+    "vault:changed": {
       "description": "Emitted after a Secret, passkey, or Key is successfully saved or removed.",
       "detail": {
         "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
       }
     },
-    "secrets:status-changed": {
+    "vault:status-changed": {
       "description": "Emitted after the vault lifecycle state or active remembered-session expiration changes.",
       "detail": {
         "status": { "ref": "status", "required": true },

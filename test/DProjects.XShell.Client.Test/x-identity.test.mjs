@@ -22,7 +22,7 @@ const builtinProviders = Object.fromEntries(Object.entries(identityManifest.xshe
 ]));
 
 function fixture(options = {}) {
-    // Model the Preferences structured-clone boundary and keep tokens in a separate Secrets double.
+    // Model the Preferences structured-clone boundary and keep tokens in a separate Vault double.
     const records = new Map(), tokens = new Map([["api", "first-token"]]);
     const state = {restored: [], removed: [], constructed: 0, vaultCalls: [], events: []};
     const preferences = {
@@ -34,19 +34,19 @@ function fixture(options = {}) {
         },
         async delete(name) { records.delete(name); }
     };
-    const secrets = {
-        async get(name) { state.vaultCalls.push("get"); return tokens.get(name); },
-        async has(name) { state.vaultCalls.push("has"); return tokens.has(name); },
-        async set(name, value) { state.vaultCalls.push("set"); tokens.set(name, structuredClone(value)); },
-        async delete(name) { state.vaultCalls.push("delete"); tokens.delete(name); }
+    const vault = {
+        async getSecret(name) { state.vaultCalls.push("get"); return tokens.get(name); },
+        async hasSecret(name) { state.vaultCalls.push("has"); return tokens.has(name); },
+        async setSecret(name, value) { state.vaultCalls.push("set"); tokens.set(name, structuredClone(value)); },
+        async deleteSecret(name) { state.vaultCalls.push("delete"); tokens.delete(name); }
     };
     const create = (overrides = {}) => new Principal({
         config: {app: {baseUrl: root.href}},
         jsonValidator: new JsonValidator(),
         bus: {emit(event, detail) { state.events.push({event, detail: structuredClone(detail)}); }},
-        services: {resolve(name) { return {secrets, fixture: state}[name]; }}, preferences
+        services: {resolve(name) { return {vault, fixture: state}[name]; }}, preferences
     }, {providers: {...builtinProviders, fixture: fixtureProvider}, ...options, ...overrides});
-    return {create, principal: create(), records, tokens, preferences, secrets, state};
+    return {create, principal: create(), records, tokens, preferences, vault, state};
 }
 
 test("the optional module contributes a singleton and both contracts through manifest composition", async () => {
@@ -177,17 +177,17 @@ test("revision-protected removal rejects changed, removed, and recreated registr
 });
 
 test("revision-protected removal can retry an interrupted cleanup using the marked revision", async () => {
-    const {principal, create, preferences, tokens, secrets, state} = fixture();
+    const {principal, create, preferences, tokens, vault, state} = fixture();
     await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "owned"});
     const [{revision}] = await principal.listDefinitions();
     const {config} = await preferences.get("x-identity:" + realm);
-    const remove = secrets.delete;
-    secrets.delete = async () => { throw new Error("locked"); };
+    const remove = vault.deleteSecret;
+    vault.deleteSecret = async () => { throw new Error("locked"); };
     await assert.rejects(principal.removeIdentity(realm, {revision}), /cleanup could not be completed/);
     const [marked] = await create().listDefinitions();
     assert.equal(marked.status, "removing");
     assert.ok(tokens.has(config.secret));
-    secrets.delete = remove;
+    vault.deleteSecret = remove;
     await assert.rejects(principal.removeIdentity(realm, {revision}), {code: "IDENTITY_REMOVAL_CONFLICT"});
     assert.ok(tokens.has(config.secret));
     assert.equal(await create().removeIdentity(realm, {revision: marked.revision}), true);
@@ -196,7 +196,7 @@ test("revision-protected removal can retry an interrupted cleanup using the mark
 });
 
 test("credential updates protect owned references and keep the committed definition on write or cleanup failure", async () => {
-    const {principal, preferences, tokens, secrets, state} = fixture();
+    const {principal, preferences, tokens, vault, state} = fixture();
     const original = await principal.addIdentity({realm, authenticationType: "httpBearer"}, {token: "initial"});
     const prior = (await preferences.get("x-identity:" + realm)).config;
     const other = {realm: "https://another.test/", authenticationType: "httpBearer", options: {secret: prior.secret}};
@@ -211,8 +211,8 @@ test("credential updates protect owned references and keep the committed definit
     assert.equal(state.events.length, 1);
 
     preferences.set = set;
-    const remove = secrets.delete;
-    secrets.delete = async () => { throw new Error("temporarily locked"); };
+    const remove = vault.deleteSecret;
+    vault.deleteSecret = async () => { throw new Error("temporarily locked"); };
     assert.deepEqual(await principal.updateIdentity(realm, {revision: definition.revision, options: {secret: "api"}}), {cleanupPending: true});
     const pending = await principal.getDefinition(realm);
     assert.deepEqual(pending.options, {secret: "api"});
@@ -222,7 +222,7 @@ test("credential updates protect owned references and keep the committed definit
     assert.equal(tokens.get(prior.secret), "initial");
     await assert.rejects(original.authenticate(new Request(realm)), /registration has changed or been removed/);
     const beforeRecovery = principal.getIdentity(realm);
-    secrets.delete = remove;
+    vault.deleteSecret = remove;
     await principal.ready();
     const cleaned = await principal.getDefinition(realm);
     assert.equal(cleaned.cleanupPending, false);
@@ -416,7 +416,7 @@ test("Basic prepares a scoped Request with NFC UTF-8 credentials and preserves F
 });
 
 test("credential validation and failed registration never publish or delete shared credentials", async () => {
-    const {principal, preferences, secrets, tokens} = fixture();
+    const {principal, preferences, vault, tokens} = fixture();
     const basic = {realm, authenticationType: "httpBasic"};
     for (const credentials of [{username: "x:secret", password: "hidden"}, {username: "x\r", password: "hidden"},
         {username: "x", password: "hidden\x7f"}, {username: "x", password: "hidden\ud800"}, {username: "x", password: null}]) {
@@ -429,8 +429,8 @@ test("credential validation and failed registration never publish or delete shar
         await assert.rejects(principal.addIdentity(definition, credentials), /write failed/);
         assert.deepEqual([...tokens], [["api", "first-token"]]);
     }
-    const set = secrets.set;
-    secrets.set = async (...args) => { await set(...args); throw new Error("storage detail"); };
+    const set = vault.setSecret;
+    vault.setSecret = async (...args) => { await set(...args); throw new Error("storage detail"); };
     await assert.rejects(principal.addIdentity(basic, {username: "user", password: ""}), /credential could not be stored/);
     assert.deepEqual([...tokens], [["api", "first-token"]]);
     assert.deepEqual(principal.identities, []);
@@ -503,15 +503,15 @@ test("all exposed Identity handles reject shared credential changes, removal, an
 
 test("concurrent credential preparation discards obsolete Requests through both authentication paths", async () => {
     for (const throughPrincipal of [false, true]) {
-        const {principal, create, secrets, tokens} = fixture();
+        const {principal, create, vault, tokens} = fixture();
         const other = create();
         const handle = await principal.addIdentity(bearer);
         tokens.set("sibling", "other-token");
         tokens.set("api-b", "second-token");
         const sibling = await principal.addIdentity({...bearer, realm: "https://other.example.test/", secret: "sibling"});
         const started = Promise.withResolvers(), resume = Promise.withResolvers();
-        const get = secrets.get;
-        secrets.get = async name => {
+        const get = vault.getSecret;
+        vault.getSecret = async name => {
             const value = await get(name);
             if (name === "api") {
                 started.resolve();
@@ -601,7 +601,7 @@ test("loopback HTTP requires explicit opt-in", async () => {
 });
 
 test("bearer credentials use the current vault value and preserve applicable Request options", async () => {
-    const {create, principal, tokens, secrets, records} = fixture();
+    const {create, principal, tokens, vault, records} = fixture();
     const identity = await principal.addIdentity(bearer);
     assert.deepEqual(Object.keys(identity).sort(), ["authenticate", "authenticationType", "claims", "realm"]);
     assert.doesNotMatch(JSON.stringify([...records.values()]), /first-token/);
@@ -624,7 +624,7 @@ test("bearer credentials use the current vault value and preserve applicable Req
         await assert.rejects(identity.authenticate(new Request(realm)), /missing or invalid/);
         await assert.rejects(principal.addIdentity({...bearer, realm: "https://other.test/"}), /missing or invalid/);
     }
-    secrets.get = async () => { throw new Error("Vault locked"); };
+    vault.getSecret = async () => { throw new Error("Vault locked"); };
     await assert.rejects(principal.authenticate(new Request(realm)), /Vault locked/);
     tokens.delete("api");
     const reloaded = create();

@@ -1,5 +1,5 @@
-// Browser-local encrypted vault for Secrets and Keys.
-// Secrets V2 encrypts values and private keys with a random DEK wrapped by password- or passkey-derived KEKs.
+// Browser-local Vault for Secrets, Passkeys, and Keys.
+// A random DEK encrypts values and private keys and is wrapped by password- or passkey-derived KEKs.
 
 import {indexedDBName} from "../utils/urls.js";
 
@@ -13,7 +13,7 @@ const PASSKEY_STORE = "passkeys";
 const SECRET_STORE = "secrets";
 const NAME_INDEX = "name";
 const SESSION_STORE = "sessions";
-const SESSION_STORAGE_KEY = "xshell-secrets:session:v1";
+const SESSION_STORAGE_KEY = "xshell-vault:session:v1";
 const VAULT_ID = "vault";
 const KDF_ITERATIONS = 600_000;
 const ENCODER = new TextEncoder();
@@ -129,7 +129,7 @@ function recordRevision(record, kind = "Secret") {
 
 function newRecordId() {
     // Generate the stable storage identity with the browser's secure UUID API.
-    if (typeof crypto.randomUUID !== "function") throw new Error("Secrets requires crypto.randomUUID().");
+    if (typeof crypto.randomUUID !== "function") throw new Error("Vault requires crypto.randomUUID().");
     const id = crypto.randomUUID();
     if (typeof id !== "string" || !UUID_PATTERN.test(id)) throw new Error("crypto.randomUUID() returned an invalid UUID.");
     return id;
@@ -146,24 +146,24 @@ function checkRememberMinutes(value, fallback, maximum) {
 function effectiveOptions(options = {}) {
     // Accept canonical Page references and paths produced by manifest URL normalization.
     if (Object.keys(options).some(name => !["rememberMinutes", "maxRememberMinutes", "pageUnlock", "pageManager"].includes(name))) {
-        throw new TypeError("xshell.services.secrets.options contains an unknown option.");
+        throw new TypeError("xshell.services.vault.options contains an unknown option.");
     }
     for (const name of ["pageUnlock", "pageManager"]) {
         const page = options[name] ?? null;
         if (page !== null && (typeof page !== "string" || !page.trim() ||
             !(/^(?:page:[^:\s]+:\/\S+|\/\S+|https?:\/\/\S+)$/u).test(page))) {
-            throw new TypeError(`xshell.services.secrets.options.${name} must be a non-empty Page resource reference or null.`);
+            throw new TypeError(`xshell.services.vault.options.${name} must be a non-empty Page resource reference or null.`);
         }
     }
     const maximum = options.maxRememberMinutes ?? 0;
     const fallback = options.rememberMinutes ?? 0;
     if (!Number.isSafeInteger(maximum) || maximum < 0 || maximum > MAX_REMEMBER_MINUTES) {
-        throw new TypeError(`xshell.services.secrets.options.maxRememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
+        throw new TypeError(`xshell.services.vault.options.maxRememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
     }
     if (!Number.isSafeInteger(fallback) || fallback < 0 || fallback > MAX_REMEMBER_MINUTES) {
-        throw new TypeError(`xshell.services.secrets.options.rememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
+        throw new TypeError(`xshell.services.vault.options.rememberMinutes must be an integer from 0 through ${MAX_REMEMBER_MINUTES}.`);
     }
-    if (fallback > maximum) throw new RangeError("xshell.services.secrets.options.rememberMinutes cannot exceed maxRememberMinutes.");
+    if (fallback > maximum) throw new RangeError("xshell.services.vault.options.rememberMinutes cannot exceed maxRememberMinutes.");
     return Object.freeze({ rememberMinutes: fallback, maxRememberMinutes: maximum, pageUnlock: options.pageUnlock ?? null, pageManager: options.pageManager ?? null });
 }
 
@@ -250,7 +250,7 @@ function sessionBytes(value, length) {
 
 function aad(purpose) {
     // Build authenticated encryption context for a purpose.
-    return ENCODER.encode(`xshell-secrets:v2:${purpose}`);
+    return ENCODER.encode(`xshell-vault:v2:${purpose}`);
 }
 
 function randomBytes(length) {
@@ -301,7 +301,7 @@ async function derivePasskeyKey(prfOutput, metadata, credentialId) {
 async function importDek(rawDek) {
     // Import the vault data-encryption key for AES-GCM use.
     const raw = bytes(rawDek, 32);
-    if (!raw) throw new Error("The Secrets vault contains an invalid data encryption key.");
+    if (!raw) throw new Error("The Vault contains an invalid data encryption key.");
     return crypto.subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
@@ -343,17 +343,17 @@ function validateSessionMetadata(record, metadata, maximum, now = Date.now()) {
         createdAt > now || expiresAt <= createdAt || expiresAt <= now || maximum === 0 ||
         expiresAt - createdAt > maximum * 60_000 || !sessionBytes(record.wrappedDek?.iv, 12) ||
         !sessionBytes(record.wrappedDek?.ciphertext, 48)) {
-        throw new Error("Remembered Secrets session metadata is invalid or expired.");
+        throw new Error("Remembered Vault session metadata is invalid or expired.");
     }
     return { createdAt, expiresAt };
 }
 
 function validateMetadata(metadata) {
     // Validate the persisted vault metadata shape and cryptographic fields.
-    if (!metadata || metadata.id !== VAULT_ID) throw new Error("Secrets vault is not initialized.");
+    if (!metadata || metadata.id !== VAULT_ID) throw new Error("Vault is not initialized.");
     if (metadata.version !== FORMAT_VERSION) {
         const version = Number.isSafeInteger(metadata.version) ? metadata.version : "unknown";
-        throw new Error(`Unsupported Secrets vault format version ${version}; only version 2 is supported.`);
+        throw new Error(`Unsupported Vault format version ${version}; only version 2 is supported.`);
     }
     const kdf = metadata.password?.kdf;
     const wrappedDek = metadata.password?.wrappedDek;
@@ -365,7 +365,7 @@ function validateMetadata(metadata) {
         !Number.isSafeInteger(kdf.iterations) || kdf.iterations < 1 ||
         !bytes(kdf.salt, 16) ||
         !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
-        throw new Error("Secrets vault version 2 metadata is damaged.");
+        throw new Error("Vault version 2 metadata is damaged.");
     }
     return metadata;
 }
@@ -375,7 +375,7 @@ function validatePasskey(record) {
     if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
         typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
         typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" ||
-        (record.description !== undefined && typeof record.description !== "string") ||
+        typeof record.description !== "string" ||
         !bytes(record.prfSalt, 32) || !bytes(record.wrappedDek?.iv, 12) || !bytes(record.wrappedDek?.ciphertext, 48)) {
         throw new Error("A passkey registration is damaged.");
     }
@@ -405,7 +405,7 @@ function passkeyError(error, operation) {
 }
 
 // class
-export default class Secrets {
+export default class Vault {
 
     // options schema
     static optionsSchema = {
@@ -443,10 +443,10 @@ export default class Secrets {
         this.#bus = bus;
         this.#dialog = dialog;
         this.#logger = logger;
-        this.#databaseName = indexedDBName("secrets", config?.app?.basePath ?? "");
+        this.#databaseName = indexedDBName("vault", config?.app?.basePath ?? "");
         this.#options = effectiveOptions(options);
         const epoch = this.#epoch;
-        this.#ready = this.#open().then(async db => {
+        this.#ready = this.#open().then(async () => {
             this.#metadata = await this.#request(META_STORE, "readonly", store => store.get(VAULT_ID)) || null;
             this.#setStatus(this.#metadata ? "locked" : "uninitialized");
             if (this.#metadata) await this.#restore(epoch);
@@ -454,7 +454,7 @@ export default class Secrets {
         });
         void this.#ready.catch(() => {
             // Report the boundary only: vault recovery errors can contain authentication or storage details.
-            this.#logger.error("Secrets: storage initialization failed");
+            this.#logger.error("Vault: storage initialization failed");
         });
     }
 
@@ -470,25 +470,12 @@ export default class Secrets {
         return this.#status;
     }
 
-    async restoreSession() {
-        // Restore a remembered session when the vault is still locked.
-        const startEpoch = this.#epoch;
-        await this.#ready;
-        if (this.#status === "unlocked") {
-            return { restored: false, status: this.#status, sessionExpiresAt: this.#sessionExpiresAt, reason: "already-unlocked" };
-        }
-        if (startEpoch !== this.#epoch) {
-            return { restored: false, status: this.#status, sessionExpiresAt: null, reason: "interrupted" };
-        }
-        return this.#restore(++this.#epoch);
-    }
-
     async initialize(options) {
         // Create the vault and wrap its initial data-encryption key.
         const password = checkPassword(options);
         const epoch = this.#epoch;
         await this.#ready;
-        if (this.#metadata) throw new Error("Secrets vault is already initialized.");
+        if (this.#metadata) throw new Error("Vault is already initialized.");
 
         const rawDek = randomBytes(32);
         const salt = randomBytes(16);
@@ -514,8 +501,8 @@ export default class Secrets {
             vaultId,
             user: {
                 id: randomBytes(32),
-                name: "xshell-secrets-vault",
-                displayName: "XShell Secrets Vault"
+                name: "xshell-vault",
+                displayName: "XShell Vault"
             },
             password: {
                 kdf: { algorithm: "PBKDF2-SHA-256", iterations: KDF_ITERATIONS, salt },
@@ -563,7 +550,7 @@ export default class Secrets {
         let registrations;
         if (id !== undefined) {
             const record = await this.#request(PASSKEY_STORE, "readonly", store => store.get(id));
-            if (record?.credentialId === undefined) throw new Error("The selected passkey is not registered in this local vault.");
+            if (!record) throw new Error("The selected passkey is not registered in this local vault.");
             registrations = [validatePasskey(record)];
         } else {
             registrations = await this.#loadPasskeys();
@@ -619,6 +606,19 @@ export default class Secrets {
         }
     }
 
+    async restoreSession() {
+        // Restore a remembered session when the vault is still locked.
+        const startEpoch = this.#epoch;
+        await this.#ready;
+        if (this.#status === "unlocked") {
+            return { restored: false, status: this.#status, sessionExpiresAt: this.#sessionExpiresAt, reason: "already-unlocked" };
+        }
+        if (startEpoch !== this.#epoch) {
+            return { restored: false, status: this.#status, sessionExpiresAt: null, reason: "interrupted" };
+        }
+        return this.#restore(++this.#epoch);
+    }
+
     lock() {
         // Invalidate active keys, sessions, and write transactions.
         this.#epoch++;
@@ -636,54 +636,7 @@ export default class Secrets {
         if (this.#metadata && this.#status !== "locked") this.#setStatus("locked");
     }
 
-    async list() {
-        // List decrypted metadata for every stored secret.
-        const { key, epoch } = await this.#session();
-        const records = await this.#request(SECRET_STORE, "readonly", store => store.getAll());
-        this.#assertCurrent(epoch);
-        return (await Promise.all(records.map(record => this.#secretInfo(record, key, epoch))))
-            .sort((left, right) => left.name.localeCompare(right.name));
-    }
-
-    async has(name) {
-        // Check the plaintext name index without decrypting or unlocking the vault.
-        checkName(name);
-        await this.#ready;
-        return await this.#findSecret(name) !== undefined;
-    }
-
-    async get(name, options) {
-        // Retrieve and decrypt one named secret.
-        checkName(name);
-        await this.#ensureUnlocked(interactiveAccess(options));
-        const { key, epoch } = await this.#session();
-        const record = await this.#findSecret(name);
-        this.#assertCurrent(epoch);
-        if (!record) return undefined;
-        this.#validateNamedRecord(record);
-        let plaintext;
-        try {
-            plaintext = await decrypt(key, record, `secret:${record.id}`);
-            this.#assertCurrent(epoch);
-            return JSON.parse(DECODER.decode(plaintext));
-        } catch (error) {
-            if (epoch !== this.#epoch) throw error;
-            throw new Error("Secret cannot be decrypted or is damaged.", { cause: error });
-        } finally {
-            plaintext?.fill(0);
-        }
-    }
-
-    async getInfo(name) {
-        // Retrieve decrypted metadata for one named secret.
-        checkName(name);
-        const { key, epoch } = await this.#session();
-        const record = await this.#findSecret(name);
-        this.#assertCurrent(epoch);
-        return record ? this.#secretInfo(record, key, epoch) : undefined;
-    }
-
-    async set(name, value, options) {
+    async setSecret(name, value, options) {
         // Encrypt and atomically create or update one named secret.
         checkName(name);
         const metadata = namedMetadata(options);
@@ -726,7 +679,7 @@ export default class Secrets {
                         record.modifiedAt = timestamp;
                         record.revision = 1;
                     }
-                    record.description = metadata.descriptionProvided ? encryptedDescription : current?.description ?? encryptedDescription;
+                    record.description = !current || metadata.descriptionProvided ? encryptedDescription : current.description;
                     if (metadata.labelProvided) {
                         if (encryptedLabel) record.label = encryptedLabel;
                     } else if (current?.label !== undefined) {
@@ -746,17 +699,54 @@ export default class Secrets {
         this.#notifyChanged("secret", "saved");
     }
 
-    async delete(name) {
-        // Delete one named secret from the vault.
+    async hasSecret(name) {
+        // Check the plaintext name index without decrypting or unlocking the vault.
         checkName(name);
-        const { epoch } = await this.#session();
-        this.#assertCurrent(epoch);
-        await this.#deleteSecret(name);
-        this.#assertCurrent(epoch);
-        this.#notifyChanged("secret", "removed");
+        await this.#ready;
+        return await this.#findSecret(name) !== undefined;
     }
 
-    async rename(oldName, newName) {
+    async getSecret(name, options) {
+        // Retrieve and decrypt one named secret.
+        checkName(name);
+        await this.#ensureUnlocked(interactiveAccess(options));
+        const { key, epoch } = await this.#session();
+        const record = await this.#findSecret(name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        this.#validateNamedRecord(record);
+        let plaintext;
+        try {
+            plaintext = await decrypt(key, record, `secret:${record.id}`);
+            this.#assertCurrent(epoch);
+            return JSON.parse(DECODER.decode(plaintext));
+        } catch (error) {
+            if (epoch !== this.#epoch) throw error;
+            throw new Error("Secret cannot be decrypted or is damaged.", { cause: error });
+        } finally {
+            plaintext?.fill(0);
+        }
+    }
+
+    async getSecretInfo(name) {
+        // Retrieve decrypted metadata for one named secret.
+        checkName(name);
+        const { key, epoch } = await this.#session();
+        const record = await this.#findSecret(name);
+        this.#assertCurrent(epoch);
+        return record ? this.#secretInfo(record, key, epoch) : undefined;
+    }
+
+    async listSecrets() {
+        // List decrypted metadata for every stored secret.
+        const { key, epoch } = await this.#session();
+        const records = await this.#request(SECRET_STORE, "readonly", store => store.getAll());
+        this.#assertCurrent(epoch);
+        return (await Promise.all(records.map(record => this.#secretInfo(record, key, epoch))))
+            .sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async renameSecret(oldName, newName) {
         // Rename a secret while preserving its storage identity.
         checkName(oldName);
         checkName(newName);
@@ -765,6 +755,16 @@ export default class Secrets {
         await this.#renameSecret(oldName, newName, epoch);
         this.#assertCurrent(epoch);
         if (oldName !== newName) this.#notifyChanged("secret", "saved");
+    }
+
+    async deleteSecret(name) {
+        // Delete one named secret from the vault.
+        checkName(name);
+        const { epoch } = await this.#session();
+        this.#assertCurrent(epoch);
+        await this.#deleteSecret(name);
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("secret", "removed");
     }
 
     async createKey(name, options = {}) {
@@ -819,7 +819,6 @@ export default class Secrets {
         // Check the name index without reading or decrypting a Key record.
         checkName(name, "Key");
         await this.#ready;
-        this.#requireKeyStore();
         return await this.#keyId(name) !== undefined;
     }
 
@@ -924,7 +923,7 @@ export default class Secrets {
         const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
         this.#assertCurrent(epoch);
         if (records.some(record => record.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
-        const existing = records.filter(record => record.credentialId !== undefined).map(validatePasskey);
+        const existing = records.map(validatePasskey);
         const prfSalt = randomBytes(32);
         let credential;
         try {
@@ -1031,7 +1030,7 @@ export default class Secrets {
         validateMetadata(this.#metadata);
         const records = await this.#loadPasskeys();
         return records
-            .map(({ id, label, description = "", createdAt }) => ({ id, label, description, createdAt }))
+            .map(({ id, label, description, createdAt }) => ({ id, label, description, createdAt }))
             .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     }
 
@@ -1054,7 +1053,7 @@ export default class Secrets {
         this.#assertCurrent(epoch);
         await this.#writeRecord(PASSKEY_STORE, store => store.get(id), (store, existing) => {
             this.#assertCurrent(epoch);
-            if (existing?.credentialId === undefined) throw new Error("The selected passkey is not registered in this local vault.");
+            if (!existing) throw new Error("The selected passkey is not registered in this local vault.");
             return store.put({ ...validatePasskey(existing), ...metadata });
         });
         this.#assertCurrent(epoch);
@@ -1068,7 +1067,9 @@ export default class Secrets {
         this.#assertCurrent(epoch);
         await this.#writeRecord(PASSKEY_STORE, store => store.get(id), (store, existing) => {
             this.#assertCurrent(epoch);
-            if (existing?.credentialId !== undefined) return store.delete(id);
+            if (!existing) return;
+            validatePasskey(existing);
+            return store.delete(id);
         });
         this.#assertCurrent(epoch);
         this.#notifyChanged("passkey", "removed");
@@ -1079,7 +1080,7 @@ export default class Secrets {
         // Validate the UUID-backed record shape before using encrypted fields.
         if (!record || record.version !== FORMAT_VERSION) throw new Error(`${kind} uses an unsupported encrypted format.`);
         if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
-            typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string") {
+            typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string" || !record.description) {
             throw new Error(`${kind} identity metadata is damaged.`);
         }
         recordRevision(record, kind);
@@ -1089,21 +1090,19 @@ export default class Secrets {
     async #secretInfo(record, key, epoch) {
         // Decrypt and project non-secret metadata for inspection.
         this.#validateNamedRecord(record);
-        let description = "";
+        let description;
         let customLabel = "";
         let descriptionPlaintext;
         let labelPlaintext;
-        if (record.description !== undefined) {
-            try {
-                descriptionPlaintext = await decrypt(key, record.description, `secret-description:${record.id}`);
-                this.#assertCurrent(epoch);
-                description = DECODER.decode(descriptionPlaintext);
-            } catch (error) {
-                if (epoch !== this.#epoch) throw error;
-                throw new Error("Secret description cannot be decrypted or is damaged.", { cause: error });
-            } finally {
-                descriptionPlaintext?.fill(0);
-            }
+        try {
+            descriptionPlaintext = await decrypt(key, record.description, `secret-description:${record.id}`);
+            this.#assertCurrent(epoch);
+            description = DECODER.decode(descriptionPlaintext);
+        } catch (error) {
+            if (epoch !== this.#epoch) throw error;
+            throw new Error("Secret description cannot be decrypted or is damaged.", { cause: error });
+        } finally {
+            descriptionPlaintext?.fill(0);
         }
         if (record.label !== undefined) {
             try {
@@ -1267,16 +1266,10 @@ export default class Secrets {
         });
     }
 
-    #requireKeyStore() {
-        // Version 1 databases created before Keys keep their original layout.
-        if (!this.#database.objectStoreNames.contains(KEY_STORE)) throw new Error("Keys require a vault created with the current database layout.");
-    }
-
     async #keySession() {
         // Apply the shared vault session policy before accessing the Keys collection.
         const session = await this.#session();
         this.#assertCurrent(session.epoch);
-        this.#requireKeyStore();
         return session;
     }
 
@@ -1366,9 +1359,9 @@ export default class Secrets {
     }
 
     async #loadPasskeys() {
-        // List registrations with separate credential identities, leaving earlier records in storage.
+        // Validate registrations before exposing metadata or using credentials.
         const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
-        return records.filter(record => record.credentialId !== undefined).map(validatePasskey);
+        return records.map(validatePasskey);
     }
 
     #writeRecord(name, read, write) {
@@ -1434,7 +1427,7 @@ export default class Secrets {
 
     async #persistSession(rawDek, metadata, rememberMinutes, epoch) {
         // Wrap and persist the data-encryption key for this browser session.
-        if (!globalThis.sessionStorage) throw new Error("Remembered Secrets sessions require sessionStorage.");
+        if (!globalThis.sessionStorage) throw new Error("Remembered Vault sessions require sessionStorage.");
         const sessionId = base64urlEncode(randomBytes(16));
         const now = Date.now();
         const createdAt = new Date(now).toISOString();
@@ -1453,7 +1446,7 @@ export default class Secrets {
         } catch (error) {
             this.#removeStoredMetadata(sessionId);
             await this.#deleteSessionRecord(sessionId).catch(() => {});
-            throw new Error("Remembered Secrets session could not be persisted.", { cause: error });
+            throw new Error("Remembered Vault session could not be persisted.", { cause: error });
         }
         if (previous?.sessionId && previous.sessionId !== sessionId) void this.#deleteSessionRecord(previous.sessionId).catch(() => {});
         return record;
@@ -1469,7 +1462,7 @@ export default class Secrets {
             const stored = await this.#request(SESSION_STORE, "readonly", store => store.get(record.sessionId));
             if (!stored?.key || stored.id !== record.sessionId || stored.key.extractable !== false ||
                 stored.key.algorithm?.name !== "AES-GCM" || !stored.key.usages?.includes("decrypt")) {
-                throw new Error("Remembered Secrets session key is missing or invalid.");
+                throw new Error("Remembered Vault session key is missing or invalid.");
             }
             const rawDek = await decrypt(stored.key, {
                 iv: sessionBytes(record.wrappedDek.iv, 12),
@@ -1535,7 +1528,7 @@ export default class Secrets {
         this.#removeStoredMetadata(sessionId);
         if (sessionId) {
             try { await this.#deleteSessionRecord(sessionId); }
-            catch (error) { throw new Error("Existing remembered Secrets session could not be revoked.", { cause: error }); }
+            catch (error) { throw new Error("Existing remembered Vault session could not be revoked.", { cause: error }); }
         }
     }
 
@@ -1589,7 +1582,7 @@ export default class Secrets {
             return rawDek;
         } catch (error) {
             rawDek?.fill(0);
-            throw new Error("Invalid master password or damaged Secrets vault.", { cause: error });
+            throw new Error("Invalid master password or damaged Vault.", { cause: error });
         }
     }
 
@@ -1599,7 +1592,7 @@ export default class Secrets {
         if (!metadata) {
             this.#metadata = null;
             this.#setStatus("uninitialized");
-            throw new Error("Secrets vault is not initialized.");
+            throw new Error("Vault is not initialized.");
         }
         validateMetadata(metadata);
         this.#metadata = metadata;
@@ -1611,9 +1604,9 @@ export default class Secrets {
         await this.#ready;
         if (this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
         if (this.#status === "unlocked" && this.#key) return;
-        if (!interactive || this.#options.pageUnlock === null) throw new Error("Secrets vault is locked.");
+        if (!interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
         if (!this.#dialog || typeof this.#dialog.open !== "function") {
-            throw new Error("Secrets vault authentication requires the Dialog service.");
+            throw new Error("Vault authentication requires the Dialog service.");
         }
 
         if (!this.#unlockPromise) {
@@ -1627,7 +1620,7 @@ export default class Secrets {
 
         await this.#unlockPromise;
         if (this.#status !== "unlocked" || !this.#key) {
-            throw new DOMException("Secrets access cancelled.", "AbortError");
+            throw new DOMException("Vault access cancelled.", "AbortError");
         }
     }
 
@@ -1638,7 +1631,7 @@ export default class Secrets {
             context: {}
         });
         if (this.#status !== "unlocked" || !this.#key) {
-            throw new DOMException("Secrets access cancelled.", "AbortError");
+            throw new DOMException("Vault access cancelled.", "AbortError");
         }
     }
 
@@ -1646,7 +1639,7 @@ export default class Secrets {
         // Return the active key and epoch for a guarded operation.
         await this.#ready;
         if (this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
-        if (this.#status !== "unlocked" || !this.#key) throw new Error("Secrets vault is locked.");
+        if (this.#status !== "unlocked" || !this.#key) throw new Error("Vault is locked.");
         return { key: this.#key, epoch: this.#epoch };
     }
 
@@ -1654,7 +1647,7 @@ export default class Secrets {
         // Reject work that was invalidated by locking or a newer operation.
         if (requireKey && epoch === this.#epoch && this.#sessionExpiresAt && Date.parse(this.#sessionExpiresAt) <= Date.now()) this.lock();
         if (epoch !== this.#epoch || (requireKey && !this.#key)) {
-            throw new Error("Secrets vault was locked during the operation.");
+            throw new Error("Vault was locked during the operation.");
         }
     }
 
@@ -1671,14 +1664,14 @@ export default class Secrets {
         // Update status and publish the corresponding service event.
         if (this.#status === status && !force) return;
         this.#status = status;
-        this.#bus?.emit("secrets:status-changed", { status, sessionExpiresAt: this.#sessionExpiresAt });
+        this.#bus?.emit("vault:status-changed", { status, sessionExpiresAt: this.#sessionExpiresAt });
     }
 
     #notifyChanged(kind, action) {
         // Keep committed vault mutations successful when a notification listener fails.
-        try { this.#bus?.emit("secrets:changed", {kind, action}); }
+        try { this.#bus?.emit("vault:changed", {kind, action}); }
         catch {
-            try { this.#logger?.warn("Secrets: change notification failed"); } catch { /* Diagnostics cannot fail the mutation. */ }
+            try { this.#logger?.warn("Vault: change notification failed"); } catch { /* Diagnostics cannot fail the mutation. */ }
         }
     }
 
@@ -1722,7 +1715,7 @@ export default class Secrets {
         // Open the vault database and create its stores on first use.
         return new Promise((resolve, reject) => {
             if (!globalThis.indexedDB || !globalThis.crypto?.subtle) {
-                reject(new Error("Secrets requires IndexedDB and Web Crypto."));
+                reject(new Error("Vault requires IndexedDB and Web Crypto."));
                 return;
             }
             const request = indexedDB.open(this.#databaseName, DB_VERSION);
@@ -1730,16 +1723,23 @@ export default class Secrets {
                 const database = request.result;
                 database.createObjectStore(META_STORE, { keyPath: "id" });
                 database.createObjectStore(PASSKEY_STORE, { keyPath: "id" });
-                const secrets = database.createObjectStore(SECRET_STORE, { keyPath: "id" });
-                secrets.createIndex(NAME_INDEX, "name", { unique:true });
+                const secretStore = database.createObjectStore(SECRET_STORE, { keyPath: "id" });
+                secretStore.createIndex(NAME_INDEX, "name", { unique:true });
                 database.createObjectStore(SESSION_STORE, { keyPath: "id" });
                 const keys = database.createObjectStore(KEY_STORE, { keyPath: "id" });
                 keys.createIndex(NAME_INDEX, "name", { unique:true });
             };
-            request.onerror = () => reject(request.error || new Error("Secrets database could not be opened."));
-            request.onblocked = () => reject(new Error("Opening the Secrets database is blocked by another tab."));
+            request.onerror = () => reject(request.error || new Error("Vault database could not be opened."));
+            request.onblocked = () => reject(new Error("Opening the Vault database is blocked by another tab."));
             request.onsuccess = () => {
-                this.#database = request.result;
+                // Reject damaged databases before opening a vault session.
+                const database = request.result;
+                if (![META_STORE, SECRET_STORE, PASSKEY_STORE, KEY_STORE, SESSION_STORE].every(name => database.objectStoreNames.contains(name))) {
+                    database.close();
+                    reject(new Error("Vault database is missing a required store."));
+                    return;
+                }
+                this.#database = database;
                 this.#database.onversionchange = () => {
                     this.lock();
                     this.#database.close();

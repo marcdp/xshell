@@ -129,9 +129,9 @@
                     "page": null
                 }
             },
-            "secrets": {
-                "contract": "secrets",
-                "implementation": "/services/secrets.js",
+            "vault": {
+                "contract": "vault",
+                "implementation": "/services/vault.js",
                 "lifetime": "singleton",
                 "options": {
                     "rememberMinutes": 60,

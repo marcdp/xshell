@@ -54,7 +54,7 @@ export default {
         valueTypes: [{value:"text", label:"Text"}, {value:"json", label:"JSON"}]
     },
 
-    controller({state, page, secrets, bus, events}) {
+    controller({state, page, vault, bus, events}) {
         let alive = true;
         let closing = false;
         let locked = false;
@@ -65,15 +65,15 @@ export default {
                 // Read the query identity once and require an existing unlocked session.
                 const name = state.secretName;
                 state.editing = Boolean(name);
-                events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
-                    await secrets.ready();
+                    await vault.ready();
                     if (!alive || closing || locked) return;
-                    if (secrets.status !== "unlocked") return this.onStatusChanged();
+                    if (vault.status !== "unlocked") return this.onStatusChanged();
 
                     // Load the selected value without opening an authentication dialog.
                     if (state.editing) {
-                        const [value, info] = await Promise.all([secrets.get(name, {interactive:false}), secrets.getInfo(name)]);
+                        const [value, info] = await Promise.all([vault.getSecret(name, {interactive:false}), vault.getSecretInfo(name)]);
                         if (!this.canAccessVault()) return;
                         if (value === undefined || !info) throw new Error("Secret not found.");
 
@@ -93,7 +93,7 @@ export default {
             },
 
             canAccessVault() {
-                return alive && !closing && !locked && secrets.status === "unlocked";
+                return alive && !closing && !locked && vault.status === "unlocked";
             },
 
             clear() {
@@ -113,7 +113,7 @@ export default {
 
             onStatusChanged(event) {
                 // Invalidate this editor on lock, including while the Page is still loading.
-                if (!alive || closing || locked || (event?.detail?.status ?? secrets.status) === "unlocked") return;
+                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
                 locked = true;
                 this.clear();
                 state.error = "The vault is locked. Unlock it and reopen the editor.";
@@ -140,22 +140,22 @@ export default {
                 try {
                     if (!originalName) {
                         // Check for a duplicate before calling the upsert API.
-                        const duplicate = await secrets.getInfo(name);
+                        const duplicate = await vault.getSecretInfo(name);
                         if (!this.canAccessVault()) return;
                         if (duplicate) throw new Error("A secret with this name already exists.");
-                        await secrets.set(name, value, {label, description});
+                        await vault.setSecret(name, value, {label, description});
                     } else {
                         // Write edited fields first, then rename the original entry if requested.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (valueType !== original.valueType || editorValue !== original.editorValue || Object.keys(metadata).length) {
-                            await secrets.set(originalName, value, metadata);
+                            await vault.setSecret(originalName, value, metadata);
                             if (!this.canAccessVault()) return;
                             changesSaved = true;
                             original = {name:originalName, label, description, valueType, editorValue};
                         }
-                        if (name !== originalName) await secrets.rename(originalName, name);
+                        if (name !== originalName) await vault.renameSecret(originalName, name);
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

@@ -65,7 +65,7 @@ export default {
         rememberOptions: []
     },
 
-    controller({state, page, secrets, bus, events}) {
+    controller({state, page, vault, bus, events}) {
         let alive = true;
         let closing = false;
         let initializing = false;
@@ -84,8 +84,8 @@ export default {
             },
 
             async closeUnlocked() {
-                // Close the dialog only when the Secrets service confirms an unlocked vault.
-                if (!alive || closing || initializing || state.setupPasskey || secrets.status !== "unlocked") return false;
+                // Close the dialog only when the Vault Service confirms an unlocked vault.
+                if (!alive || closing || initializing || state.setupPasskey || vault.status !== "unlocked") return false;
                 closing = true;
                 this.clearPasswords();
                 this.clearEnrollmentPassword();
@@ -108,18 +108,18 @@ export default {
                     this.clearPasswords();
                     if (alive) {
                         state.busy = false;
-                        if (!closing && secrets.status === "unlocked") await this.closeUnlocked();
+                        if (!closing && vault.status === "unlocked") await this.closeUnlocked();
                     }
                 }
             },
 
             async load() {
                 // Observe vault lifecycle changes.
-                events.on(bus, "secrets:status-changed", "onStatusChanged");
+                events.on(bus, "vault:status-changed", "onStatusChanged");
 
                 // Build session-duration choices and respect the configured service maximum.
-                const maximum = secrets.options.maxRememberMinutes;
-                const fallback = secrets.options.rememberMinutes;
+                const maximum = vault.options.maxRememberMinutes;
+                const fallback = vault.options.rememberMinutes;
                 const durations = [
                     {value:0, label:"Do not keep unlocked"},
                     {value:1, label:"1 minute"},
@@ -140,12 +140,12 @@ export default {
 
                 try {
                     // Restore an eligible session or discover the vault state.
-                    await secrets.ready();
+                    await vault.ready();
                     if (!alive || closing || await this.closeUnlocked()) return;
-                    state.status = secrets.status;
+                    state.status = vault.status;
 
                     // Load registered vault passkeys and append the master-password alternative.
-                    const passkeys = state.status === "uninitialized" ? [] : await secrets.listPasskeys();
+                    const passkeys = state.status === "uninitialized" ? [] : await vault.listPasskeys();
                     if (!alive || closing || await this.closeUnlocked()) return;
 
                     state.credentials = state.passkeySupported
@@ -159,7 +159,7 @@ export default {
                     state.credentials.push({value:"password", label:"Master password", description:"Lorem ipsum", icon:"x-password"});
                     state.credential = state.credentials[0].value;
 
-                    state.status = secrets.status;
+                    state.status = vault.status;
                     state.ready = true;
                     state.error = "";
                     if (state.status == "uninitialized") {
@@ -167,7 +167,7 @@ export default {
                     }
                 } catch (error) {
                     if (!alive || closing) return;
-                    state.status = secrets.status;
+                    state.status = vault.status;
                     state.credentials = [{value:"password", label:"Master password", description:"Lorem ipsum", "icon":"x-password"}];
                     state.credential = "password";
                     state.error = error?.message || "Unable to load the vault.";
@@ -187,7 +187,7 @@ export default {
             async onStatusChanged() {
                 // Handle external unlocking without interrupting an active operation.
                 if (!alive || closing) return;
-                if (secrets.status === "unlocked") {
+                if (vault.status === "unlocked") {
                     if (!initializing && !state.setupPasskey && !state.busy) await this.closeUnlocked();
                 } else {
                     // Terminate optional enrollment if the initialized vault becomes locked.
@@ -196,7 +196,7 @@ export default {
                         this.clearEnrollmentPassword();
                         state.error = "The vault was locked before passkey setup completed. Unlock it to continue.";
                     }
-                    state.status = secrets.status;
+                    state.status = vault.status;
                 }
             },
 
@@ -224,12 +224,12 @@ export default {
 
                 try {
                     // Initialize the vault and establish the requested remembered session.
-                    await secrets.initialize({password});
+                    await vault.initialize({password});
                     vaultCreated = true;
                     if (!alive || closing) return;
-                    if (rememberMinutes > 0) await secrets.unlock({password, rememberMinutes});
-                    if (secrets.status !== "unlocked") throw new Error("The vault was locked during initialization.");
-                    state.status = secrets.status;
+                    if (rememberMinutes > 0) await vault.unlock({password, rememberMinutes});
+                    if (vault.status !== "unlocked") throw new Error("The vault was locked during initialization.");
+                    state.status = vault.status;
 
                     // Prepare optional passkey enrollment.
                     state.setupPasskey = createPasskey;
@@ -237,8 +237,8 @@ export default {
                     this.clearEnrollmentPassword();
                     if (alive && !closing) {
                         // Keep a created vault retryable when remembered-session establishment fails.
-                        if (vaultCreated && secrets.status === "unlocked") secrets.lock();
-                        state.status = secrets.status;
+                        if (vaultCreated && vault.status === "unlocked") vault.lock();
+                        state.status = vault.status;
                         state.error = vaultCreated
                             ? `Vault created, but the requested session could not be established: ${error?.message || error}`
                             : error?.message || "Vault initialization failed.";
@@ -249,9 +249,9 @@ export default {
                         state.busy = false;
 
                         // Continue passkey enrollment or complete initialization.
-                        if (!closing && state.setupPasskey && secrets.status === "unlocked") {
+                        if (!closing && state.setupPasskey && vault.status === "unlocked") {
                             await this.enrollPasskey();
-                        } else if (!closing && secrets.status === "unlocked") {
+                        } else if (!closing && vault.status === "unlocked") {
                             await this.closeUnlocked();
                         }
                     }
@@ -267,7 +267,7 @@ export default {
                 state.message = "Registering passkey...";
 
                 try {
-                    await secrets.addPasskey({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
+                    await vault.addPasskey({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
                     if (!alive || closing) return;
 
                     state.setupPasskey = false;
@@ -285,9 +285,9 @@ export default {
                 if (!alive || closing || state.busy || !state.setupPasskey) return;
                 state.setupPasskey = false;
                 this.clearEnrollmentPassword();
-                if (secrets.status === "unlocked") await this.closeUnlocked();
+                if (vault.status === "unlocked") await this.closeUnlocked();
                 else {
-                    state.status = secrets.status;
+                    state.status = vault.status;
                     state.error = "The vault was locked before setup completed. Unlock it to continue.";
                 }
             },
@@ -311,7 +311,7 @@ export default {
                 if (credential.value === "password") {
                     if (!state.password) return void (state.error = "Enter your master password.");
                     const password = state.password;
-                    await this.execute(() => secrets.unlock({password, rememberMinutes}));
+                    await this.execute(() => vault.unlock({password, rememberMinutes}));
                     return;
                 }
 
@@ -322,7 +322,7 @@ export default {
                 }
 
                 const id = credential.value.substring("passkey:".length);
-                await this.execute(() => secrets.unlockWithPasskey({id, rememberMinutes}));
+                await this.execute(() => vault.unlockWithPasskey({id, rememberMinutes}));
             },
 
             async cancel() {

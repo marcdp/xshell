@@ -137,7 +137,7 @@ async function verifyLogReader() {
         add(1, "error", category, "x".repeat(250) + unicode);
         add(2, "error", category, new TypeError(unicode));
         add(3, "info", "Filesystems", unicode);
-        add(4, "error", "SECRETS", unicode);
+        add(4, "error", "VAULT", unicode);
         add(5, "error", null, unicode);
         add(6, "error", "Uncategorized", unicode);
         add(7, "error", category, 42n);

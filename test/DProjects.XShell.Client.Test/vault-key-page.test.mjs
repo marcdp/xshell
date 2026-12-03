@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/secrets-key.js";
+import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
 
 const key = {
     id:"key-id", name:"Signing", label:"Document signing", description:"Document signing key", algorithm:"ECDSA", namedCurve:"P-256",
@@ -13,7 +13,7 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
     // Capture service and navigation calls and simulate vault status changes.
     const state = {...structuredClone(KeyPage.state), keyName};
     const calls = {get:[], create:[], update:[], rename:[], close:[]};
-    const secrets = {
+    const vault = {
         status,
         async ready() { return this.status; },
         async getKeyInfo(name) { calls.get.push(name); return name === keyInfo.name ? keyInfo : undefined; },
@@ -23,17 +23,17 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
     };
     let onStatusChanged;
     const controller = KeyPage.controller({
-        state, secrets, bus:{},
+        state, vault, bus:{},
         page:{async close(...args) { calls.close.push(args); }},
         events:{on(target, event, listener) {
-            assert.equal(event, "secrets:status-changed");
+            assert.equal(event, "vault:status-changed");
             onStatusChanged = listener;
         }}
     });
     return {
-        state, secrets, calls, controller,
+        state, vault, calls, controller,
         changeStatus(status) {
-            secrets.status = status;
+            vault.status = status;
             onStatusChanged({detail:{status}});
         }
     };
@@ -92,7 +92,7 @@ test("Key editor submits only the selected algorithm and applicable parameters",
 });
 
 test("Key editor validates applicable selectors and preserves the form when a browser lacks support", async () => {
-    const {state, secrets, calls, controller} = createPage();
+    const {state, vault, calls, controller} = createPage();
     await controller.load();
     Object.assign(state, {name:"signing", algorithm:"RSA-PSS", modulusLength:"", hash:""});
     await controller.save();
@@ -103,7 +103,7 @@ test("Key editor validates applicable selectors and preserves the form when a br
     assert.deepEqual(calls.create, []);
 
     state.algorithm = "Ed25519";
-    secrets.createKey = async () => { throw new Error("This browser does not support generating Ed25519 keys."); };
+    vault.createKey = async () => { throw new Error("This browser does not support generating Ed25519 keys."); };
     await controller.save();
     assert.match(state.error, /does not support generating Ed25519/u);
     assert.equal(state.algorithm, "Ed25519");
@@ -175,10 +175,10 @@ test("Key editor renames without rewriting unchanged metadata", async () => {
 });
 
 test("Key editor reports duplicate names and retries a partial save without rewriting metadata", async () => {
-    const {state, secrets, calls, controller} = createPage({keyName:key.name});
+    const {state, vault, calls, controller} = createPage({keyName:key.name});
     await controller.load();
-    const renameKey = secrets.renameKey;
-    secrets.renameKey = async (...args) => { await renameKey(...args); throw new Error("A key with that name already exists."); };
+    const renameKey = vault.renameKey;
+    vault.renameKey = async (...args) => { await renameKey(...args); throw new Error("A key with that name already exists."); };
     Object.assign(state, {name:"duplicate", description:"Saved description"});
     await controller.save();
     assert.match(state.error, /changes were saved under 'Signing'.*rename failed.*already exists/u);
@@ -187,7 +187,7 @@ test("Key editor reports duplicate names and retries a partial save without rewr
     assert.deepEqual(calls.close, []);
     assert.equal(state.busy, false);
 
-    secrets.renameKey = renameKey;
+    vault.renameKey = renameKey;
     state.name = "available";
     await controller.save();
     assert.equal(calls.update.length, 1);
@@ -197,7 +197,7 @@ test("Key editor reports duplicate names and retries a partial save without rewr
     const creation = createPage();
     await creation.controller.load();
     creation.state.name = key.name;
-    creation.secrets.createKey = async () => { throw new Error("A key with that name already exists."); };
+    creation.vault.createKey = async () => { throw new Error("A key with that name already exists."); };
     await creation.controller.save();
     assert.match(creation.state.error, /already exists/u);
     assert.equal(creation.state.ready, true);
@@ -238,10 +238,10 @@ test("Key editor requires an unlocked vault and reports missing records", async 
 
 test("Key editor discards late loads after lock, close, or unload", async () => {
     for (const invalidate of ["lock", "close", "unload"]) {
-        const {state, secrets, calls, controller, changeStatus} = createPage({keyName:key.name});
+        const {state, vault, calls, controller, changeStatus} = createPage({keyName:key.name});
         const started = Promise.withResolvers();
         const pending = Promise.withResolvers();
-        secrets.getKeyInfo = () => { started.resolve(); return pending.promise; };
+        vault.getKeyInfo = () => { started.resolve(); return pending.promise; };
         const load = controller.load();
         await started.promise;
         if (invalidate === "lock") {
@@ -263,11 +263,11 @@ test("Key editor discards late loads after lock, close, or unload", async () => 
 });
 
 test("Key editor suppresses duplicate submissions and skips rename after locking mid-save", async () => {
-    const {state, secrets, calls, controller, changeStatus} = createPage({keyName:key.name});
+    const {state, vault, calls, controller, changeStatus} = createPage({keyName:key.name});
     await controller.load();
     const pending = Promise.withResolvers();
-    const updateKey = secrets.updateKey;
-    secrets.updateKey = (...args) => { void updateKey(...args); return pending.promise; };
+    const updateKey = vault.updateKey;
+    vault.updateKey = (...args) => { void updateKey(...args); return pending.promise; };
     Object.assign(state, {name:"new-name", label:"Updated label"});
     const save = controller.save();
     await controller.save();
@@ -285,10 +285,10 @@ test("Key editor suppresses duplicate submissions and skips rename after locking
 });
 
 test("Key editor discards an in-flight create result after unload and permits retry after storage failure", async () => {
-    const {state, secrets, calls, controller} = createPage();
+    const {state, vault, calls, controller} = createPage();
     await controller.load();
     state.name = "New key";
-    secrets.createKey = async () => { throw new Error("Storage unavailable."); };
+    vault.createKey = async () => { throw new Error("Storage unavailable."); };
     await controller.save();
     assert.match(state.error, /Storage unavailable/u);
     assert.equal(state.busy, false);
@@ -296,7 +296,7 @@ test("Key editor discards an in-flight create result after unload and permits re
 
     const pending = Promise.withResolvers();
     Object.assign(state, {algorithm:"RSA-PSS", modulusLength:"3072", hash:"SHA-256"});
-    secrets.createKey = (...args) => { calls.create.push(args); return pending.promise; };
+    vault.createKey = (...args) => { calls.create.push(args); return pending.promise; };
     const save = controller.save();
     assert.equal(state.busy, true);
     Object.assign(state, {algorithm:"Ed25519", modulusLength:"4096", hash:"SHA-512"});

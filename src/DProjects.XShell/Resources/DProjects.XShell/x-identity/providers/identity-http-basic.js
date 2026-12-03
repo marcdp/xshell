@@ -58,32 +58,32 @@ export default class HttpBasicProvider {
     async create(metadata, options, credentials) {
         // Commit only the vault reference to Preferences through Principal.
         const value = validateCredentials(credentials);
-        const secret = await createOwnedSecret(this.#services.resolve("secrets"), secretNamespace, value);
+        const secret = await createOwnedSecret(this.#services.resolve("vault"), secretNamespace, value);
         return {config: {secret}, identity: this.#identity(metadata, secret)};
     }
 
     async restore(metadata, config) {
         // A locked vault can confirm the credential name without decrypting its contents.
         const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
-        if (!await this.#services.resolve("secrets").has(secret)) throw new Error("HTTP Basic credential is missing.");
+        if (!await this.#services.resolve("vault").hasSecret(secret)) throw new Error("HTTP Basic credential is missing.");
         return this.#identity(metadata, secret);
     }
 
     async remove(metadata, config, {retainedConfig} = {}) {
         if (config.secret === retainedConfig?.secret) return;
-        await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, config.secret, "basic");
+        await removeOwnedSecret(this.#services.resolve("vault"), secretNamespace, config.secret, "basic");
     }
 
     async describe(config) {
         const secret = requireOwnedSecret(secretNamespace, config.secret, "basic");
-        return {options: {}, credentialSource: "owned", available: await this.#services.resolve("secrets").has(secret)};
+        return {options: {}, credentialSource: "owned", available: await this.#services.resolve("vault").hasSecret(secret)};
     }
 
     async prepareUpdate(metadata, config, options, credentials) {
         if (credentials === undefined) return {config};
         // Stage a replacement independently of the committed vault reference.
         requireOwnedSecret(secretNamespace, config.secret, "basic");
-        const secret = await createOwnedSecret(this.#services.resolve("secrets"), secretNamespace, validateCredentials(credentials));
+        const secret = await createOwnedSecret(this.#services.resolve("vault"), secretNamespace, validateCredentials(credentials));
         return {config: {secret}, replacesCredential: true};
     }
 
@@ -96,7 +96,7 @@ export default class HttpBasicProvider {
             ...metadata,
             async authenticate(request) {
                 const prepared = prepareRequest(request, metadata.realm, allowInsecureLocalhost, {conflictingHeaders});
-                const credentials = validateCredentials(await services.resolve("secrets").get(secret));
+                const credentials = validateCredentials(await services.resolve("vault").getSecret(secret));
                 prepared.signal.throwIfAborted();
                 prepared.headers.set("Authorization", `Basic ${encodeCredentials(credentials)}`);
                 return prepared;

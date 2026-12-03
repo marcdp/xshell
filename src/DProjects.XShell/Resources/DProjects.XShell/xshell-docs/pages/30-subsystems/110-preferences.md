@@ -12,7 +12,7 @@ add its item ID to the [Workspace](10-areas.md#workspace) URL. For example:
 page:x:/pages/workspace.js?menu-name=preferences&item=appearance
 page:x:/pages/workspace.js?menu-name=preferences&item=i18n
 page:x:/pages/workspace.js?menu-name=preferences&item=filesystems
-page:x:/pages/workspace.js?menu-name=preferences&item=secrets
+page:x:/pages/workspace.js?menu-name=preferences&item=vault
 page:x:/pages/workspace.js?menu-name=preferences&item=modules
 ```
 
@@ -105,6 +105,6 @@ IndexedDB data belongs to the browser origin and profile. It is not automaticall
 service does not request persistent-storage status, and browsers may evict site data under their storage policies or when the user clears it.
 There is no synchronization, deletion tombstone, history, or automatic backup.
 
-Preferences data is **not encrypted**. Use [Secrets](100-secrets.md) for sensitive values requiring encrypted-at-rest storage and explicit vault
-authentication. Secrets currently stores JSON values; Preferences is intended for non-sensitive settings and supports native structured-clone
+Preferences data is **not encrypted**. Use [Vault](100-vault.md) for sensitive values requiring encrypted-at-rest storage and explicit vault
+authentication. Vault stores Secrets as JSON values; Preferences is intended for non-sensitive settings and supports native structured-clone
 values.

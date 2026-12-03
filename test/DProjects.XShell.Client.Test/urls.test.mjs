@@ -13,10 +13,10 @@ test("URL prefixes normalize and encode with hyphen path separators", () => {
     assert.equal(indexedDBName("preferences", "/"), "xshell-preferences");
     assert.equal(indexedDBName("preferences", "/company/admin"), "company-admin-xshell-preferences");
     assert.equal(indexedDBName("preferences", "/company-admin"), "company%2Dadmin-xshell-preferences");
-    assert.equal(indexedDBName("secrets", "/encoded%20path"), "encoded%2520path-xshell-secrets");
-    assert.equal(indexedDBName("secrets", "/company//admin"), "company-%2F-admin-xshell-secrets");
+    assert.equal(indexedDBName("vault", "/encoded%20path"), "encoded%2520path-xshell-vault");
+    assert.equal(indexedDBName("vault", "/company//admin"), "company-%2F-admin-xshell-vault");
     for (const prefix of ["", "/", "/admin/", "/company//admin/"]) {
-        const name = indexedDBName("secrets", prefix);
+        const name = indexedDBName("vault", prefix);
         assert.equal(name.startsWith("-"), false);
         assert.equal(name.includes("--"), false);
     }

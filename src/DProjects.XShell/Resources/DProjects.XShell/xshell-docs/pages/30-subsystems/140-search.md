@@ -160,7 +160,7 @@ destinations, and empty or whitespace-only labels while continuing to traverse v
 hierarchical ancestor identities, with length-prefixed components preventing ambiguous concatenation when sibling-scoped item IDs are reused.
 
 The `x-filesystem` module contributes the Filesystems provider. It returns `filesystem` results from `filesystems.listDefinitions()` and builds
-Explorer links with `named:<name>` references. It does not open Filesystem instances, connect to providers, read credential storage, or unlock Secrets.
+Explorer links with `named:<name>` references. It does not open Filesystem instances, connect to providers, read credential storage, or unlock Vault.
 The `x-store` module returns `collection` results from configured [Store sources](120-stores.md#search).
 
 An empty field shows providers that declare prefixes. Choosing a prefix inserts it followed by a space and focuses the input. Press Enter after

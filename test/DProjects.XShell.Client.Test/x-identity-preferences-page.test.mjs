@@ -66,7 +66,7 @@ function controller(pageDefinition, input, overrides, confirm = async () => "yes
         // Synchronize with actual MessageChannel delivery, including Page unload before delivery.
         bus._channel.port1.ref();
         return new Promise(resolve => {
-            const type = "secrets:status-changed";
+            const type = "vault:status-changed";
             const done = event => {
                 bus.removeEventListener(type, done);
                 bus._channel.port1.unref();
@@ -210,7 +210,7 @@ test("Identity editor clears rendered credentials on Bus lock or reset and ignor
     assert.equal(state.error, "Check the supplied credentials.");
     assert.deepEqual(state.credentials, pending);
     const event = await vaultStatus("locked");
-    assert.equal(event.type, "secrets:status-changed");
+    assert.equal(event.type, "vault:status-changed");
     assert.equal(event.detail.status, "locked");
     assert.deepEqual(editor.value, {});
     assert.deepEqual(state.credentials, {});

@@ -54,7 +54,7 @@ export default {
         password: ""
     },
 
-    controller({state, page, secrets, bus, events}) {
+    controller({state, page, vault, bus, events}) {
         let alive = true;
         let closing = false;
         let locked = false;
@@ -64,15 +64,15 @@ export default {
                 // Require an unlocked vault and use the query identity to select a registration.
                 const id = state.passkeyId;
                 state.editing = Boolean(id);
-                events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
-                    await secrets.ready();
+                    await vault.ready();
                     if (!alive || closing || locked) return;
-                    if (secrets.status !== "unlocked") return this.onStatusChanged();
+                    if (vault.status !== "unlocked") return this.onStatusChanged();
 
                     if (state.editing) {
                         // Load editable metadata and display the immutable registration ID.
-                        const passkey = (await secrets.listPasskeys()).find(item => item.id === id);
+                        const passkey = (await vault.listPasskeys()).find(item => item.id === id);
                         if (!this.canAccessVault()) return;
                         if (!passkey) throw new Error("Passkey not found.");
                         state.id = passkey.id;
@@ -86,7 +86,7 @@ export default {
                             typeof credentials?.create !== "function") {
                             throw new Error("Adding a passkey requires a secure origin and WebAuthn credential support.");
                         }
-                        const passkeys = await secrets.listPasskeys();
+                        const passkeys = await vault.listPasskeys();
                         if (!this.canAccessVault()) return;
                         state.warning = passkeys.length > 0;
                     }
@@ -97,7 +97,7 @@ export default {
             },
 
             canAccessVault() {
-                return alive && !closing && !locked && secrets.status === "unlocked";
+                return alive && !closing && !locked && vault.status === "unlocked";
             },
 
             clear() {
@@ -113,7 +113,7 @@ export default {
 
             onStatusChanged(event) {
                 // Prevent late enrollment or metadata results from completing a locked editor.
-                if (!alive || closing || locked || (event?.detail?.status ?? secrets.status) === "unlocked") return;
+                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
                 locked = true;
                 this.clear();
                 state.error = "The vault is locked. Unlock it and reopen the editor.";
@@ -123,7 +123,7 @@ export default {
                 // Validate the form and prevent simultaneous submissions.
                 if (!this.canAccessVault() || !state.ready || state.busy) return;
                 const {id, description, passkeyId} = state;
-                const label = state.label.trim();
+                const label = state.label.trim() || id;
                 if (!label) return void (state.error = "Passkey label is required.");
                 if (!state.editing) {
                     if (!id) return void (state.error = "Passkey ID is required.");
@@ -134,10 +134,10 @@ export default {
                 state.busy = true;
                 try {
                     if (state.editing) {
-                        await secrets.updatePasskey(passkeyId, {label, description});
+                        await vault.updatePasskey(passkeyId, {label, description});
                     } else {
                         // Keep the disabled password field populated while enrollment is pending.
-                        await secrets.addPasskey({id, label, description, password:state.password});
+                        await vault.addPasskey({id, label, description, password:state.password});
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

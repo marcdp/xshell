@@ -1,7 +1,7 @@
 
-const SAMPLE_ID = "x-demo:secrets-example";
+const SAMPLE_ID = "x-demo:vault-example";
 const SAMPLE_VALUE = {
-    demo: "xshell-secrets-example",
+    demo: "xshell-vault-example",
     message: "Hello from XShell"
 };
 
@@ -14,14 +14,14 @@ const isSample = value =>
 
 export default {
     meta: {
-        title: "Secrets",
-        description: "Demonstrates interactive access to encrypted secrets."
+        title: "Vault",
+        description: "Demonstrates interactive access to encrypted Secrets."
     },
 
     template: `
-        <p>The <code>secrets</code> service provides encrypted browser-local
+        <p>The <code>vault</code> service provides encrypted browser-local
         storage. When the vault is locked or uninitialized, calling
-        <code>secrets.get()</code> automatically opens the authentication Page.</p>
+        <code>vault.getSecret()</code> automatically opens the authentication Page.</p>
 
         <h2>Vault status</h2>
         <x-datafields columns="2">
@@ -31,7 +31,7 @@ export default {
         <p>
             <x-button label="Unlock / Initialize" command="authenticate" x-attr:disabled="state.busy || state.status == 'unlocked'"></x-button>
             <x-button label="Lock vault" command="lock" x-attr:disabled="state.busy || state.status != 'unlocked'"></x-button>
-            <x-button label="Open Secrets Manager" command="openManager"></x-button>
+            <x-button label="Open Vault Manager" command="openManager"></x-button>
         </p>
 
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
@@ -56,7 +56,7 @@ export default {
         </p>
 
         <x-datafields columns="2">
-            <x-datafield label="Identifier">x-demo:secrets-example</x-datafield>
+            <x-datafield label="Identifier">x-demo:vault-example</x-datafield>
             <x-datafield label="Exists">{{ state.exists }}</x-datafield>
         </x-datafields>
 
@@ -68,20 +68,20 @@ export default {
         unlocking if necessary. The other operations then use the unlocked vault.</p>
 
         <x-code language="javascript" x-pre>// Automatically authenticate when needed
-const value = await secrets.get("x-demo:secrets-example");
+const value = await vault.getSecret("x-demo:vault-example");
 
 // These methods require an unlocked vault
-await secrets.set("x-demo:secrets-example", {
+await vault.setSecret("x-demo:vault-example", {
     message: "Hello from XShell"
 }, {
     label: "XShell demo secret"
 });
 
-const entries = await secrets.list();
-await secrets.delete("x-demo:secrets-example");</x-code>
+const entries = await vault.listSecrets();
+await vault.deleteSecret("x-demo:vault-example");</x-code>
 
         <h2>Lifecycle events</h2>
-        <p>The <code>secrets:status-changed</code> Bus event reports vault
+        <p>The <code>vault:status-changed</code> Bus event reports vault
         lifecycle changes and session expiration updates.</p>
 
         <x-datafields columns="2">
@@ -94,8 +94,8 @@ await secrets.delete("x-demo:secrets-example");</x-code>
         unrelated secret values or modifies an existing record that does not
         match its sample marker.</p>
 
-        <p>Locking the vault affects other Pages using the same Secrets service.
-        Secrets Manager handles passwords, vault administration, and passkeys. Each passkey has a unique ID and an editable display label.</p>
+        <p>Locking the vault affects other Pages using the same Vault Service.
+        Vault Manager handles passwords, vault administration, and passkeys. Each passkey has a unique ID and an editable display label.</p>
     `,
 
     state: {
@@ -110,15 +110,15 @@ await secrets.delete("x-demo:secrets-example");</x-code>
         lastEvent: "None"
     },
 
-    controller({secrets, bus, events, navigation, page, state}) {
+    controller({vault, bus, events, navigation, page, state}) {
         let alive = true;
 
         const sync = () => {
             if (!alive) return;
-            state.status = secrets.status;
-            state.expires = secrets.sessionExpiresAt || "None";
+            state.status = vault.status;
+            state.expires = vault.sessionExpiresAt || "None";
 
-            if (secrets.status !== "unlocked") {
+            if (vault.status !== "unlocked") {
                 state.exists = "Unknown";
                 state.value = "Not available while locked";
             }
@@ -133,13 +133,13 @@ await secrets.delete("x-demo:secrets-example");</x-code>
 
             try {
                 // Automatically opens initialization/unlock dialog.
-                const existing = await secrets.get(SAMPLE_ID);
+                const existing = await vault.getSecret(SAMPLE_ID);
                 if (!alive) return;
 
                 await action(existing);
                 if (!alive) return;
 
-                const entries = await secrets.list();
+                const entries = await vault.listSecrets();
                 if (!alive) return;
 
                 state.exists = entries.some(item => item.name === SAMPLE_ID)
@@ -175,10 +175,10 @@ await secrets.delete("x-demo:secrets-example");</x-code>
 
         return {
             async load() {
-                events.on(bus, "secrets:status-changed", "onStatusChanged");
+                events.on(bus, "vault:status-changed", "onStatusChanged");
 
                 try {
-                    await secrets.ready();
+                    await vault.ready();
                     sync();
                 } catch (error) {
                     if (alive) state.error = error?.message || String(error);
@@ -195,7 +195,7 @@ await secrets.delete("x-demo:secrets-example");</x-code>
             onStatusChanged() {
                 if (!alive) return;
                 state.eventCount++;
-                state.lastEvent = secrets.status;
+                state.lastEvent = vault.status;
                 sync();
             },
 
@@ -207,7 +207,7 @@ await secrets.delete("x-demo:secrets-example");</x-code>
                 await run(async existing => {
                     checkSample(existing);
 
-                    await secrets.set(SAMPLE_ID, SAMPLE_VALUE, {
+                    await vault.setSecret(SAMPLE_ID, SAMPLE_VALUE, {
                         label: "XShell demo secret",
                         description: "XShell Cookbook example"
                     });
@@ -237,7 +237,7 @@ await secrets.delete("x-demo:secrets-example");</x-code>
                     checkSample(existing);
 
                     if (existing !== undefined) {
-                        await secrets.delete(SAMPLE_ID);
+                        await vault.deleteSecret(SAMPLE_ID);
                     }
 
                     if (alive) state.value = "Not read";
@@ -247,17 +247,17 @@ await secrets.delete("x-demo:secrets-example");</x-code>
             lock() {
                 if (!alive || state.busy) return;
 
-                secrets.lock();
+                vault.lock();
                 sync();
                 state.error = "";
                 state.message = "Vault locked.";
             },
 
             async openManager() {
-                if (!secrets.options.pageManager) return void (state.error = "Secrets Manager Page is not configured.");
+                if (!vault.options.pageManager) return void (state.error = "Vault Manager Page is not configured.");
                 try {
                     await navigation.navigate({
-                        href: secrets.options.pageManager,
+                        href: vault.options.pageManager,
                         page,
                         open: "stack"
                     });

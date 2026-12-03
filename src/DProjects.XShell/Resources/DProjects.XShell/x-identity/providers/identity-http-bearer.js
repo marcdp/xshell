@@ -5,11 +5,11 @@ const conflictingHeaders = ["authorization", "proxy-authorization", "cookie", "c
 const secretNamespace = "httpBearer";
 
 function secretName(options) {
-    // Accept a reference only. The Secrets entry owns the token.
+    // Accept a reference only. The Vault secret owns the token.
     if (typeof options.secret !== "string" || !options.secret.trim()) {
-        throw new TypeError("A bearer Identity requires a named Secrets entry.");
+        throw new TypeError("A bearer Identity requires a named Vault secret.");
     }
-    if (isOwnedSecretName(options.secret)) throw new TypeError("Select an independently managed Secrets entry.");
+    if (isOwnedSecretName(options.secret)) throw new TypeError("Select an independently managed Vault secret.");
     return options.secret;
 }
 
@@ -27,7 +27,7 @@ export default class HttpBearerProvider {
     static optionsDefinition = {
         schema: {
             type: "object",
-            properties: {secret: {type: "string", title: "Secret", description: "Name of an existing Secrets entry containing a bearer token.",
+            properties: {secret: {type: "string", title: "Secret", description: "Name of an existing Vault secret containing a bearer token.",
                 minLength: 1, pattern: "\\S"}},
             additionalProperties: false
         }
@@ -63,7 +63,7 @@ export default class HttpBearerProvider {
     async restore(metadata, config) {
         // Check the reference without unlocking or decrypting the vault during restoration.
         const name = this.#reference(config);
-        if (!await this.#services.resolve("secrets").has(name)) throw new Error("Bearer credential is missing.");
+        if (!await this.#services.resolve("vault").hasSecret(name)) throw new Error("Bearer credential is missing.");
         return this.#identity(metadata, name);
     }
 
@@ -71,13 +71,13 @@ export default class HttpBearerProvider {
         // A shared reference remains independently owned.
         if (config.secret === retainedConfig?.secret) return;
         const name = this.#reference(config);
-        if (config.owned) await removeOwnedSecret(this.#services.resolve("secrets"), secretNamespace, name, "bearer");
+        if (config.owned) await removeOwnedSecret(this.#services.resolve("vault"), secretNamespace, name, "bearer");
     }
 
     async describe(config) {
         const name = this.#reference(config);
         return {options: config.owned ? {} : {secret: name}, credentialSource: config.owned ? "owned" : "reference",
-            available: await this.#services.resolve("secrets").has(name)};
+            available: await this.#services.resolve("vault").hasSecret(name)};
     }
 
     async prepareUpdate(metadata, config, options, credentials) {
@@ -92,13 +92,13 @@ export default class HttpBearerProvider {
         // Require exactly one source and store supplied tokens in a dedicated vault entry.
         const referenced = Object.hasOwn(options, "secret");
         if (referenced === (credentials !== undefined)) throw new TypeError("Bearer Identity requires exactly one credential source.");
-        const secrets = this.#services.resolve("secrets");
+        const vault = this.#services.resolve("vault");
         if (referenced) {
             const secret = secretName(options);
-            validateToken(await secrets.get(secret));
+            validateToken(await vault.getSecret(secret));
             return {secret};
         }
-        const secret = await createOwnedSecret(secrets, secretNamespace, validateToken(credentials.token));
+        const secret = await createOwnedSecret(vault, secretNamespace, validateToken(credentials.token));
         return {secret, owned: true};
     }
 
@@ -117,7 +117,7 @@ export default class HttpBearerProvider {
             ...metadata,
             async authenticate(request) {
                 const prepared = prepareRequest(request, metadata.realm, allowInsecureLocalhost, {conflictingHeaders});
-                const token = validateToken(await services.resolve("secrets").get(name));
+                const token = validateToken(await services.resolve("vault").getSecret(name));
                 prepared.signal.throwIfAborted();
                 prepared.headers.set("Authorization", `Bearer ${token}`);
                 return prepared;

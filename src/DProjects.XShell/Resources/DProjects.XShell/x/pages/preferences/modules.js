@@ -92,7 +92,7 @@ export default {
                         <x-listview-item x-for="module in state.availableModules" x-attr:key="module.id" x-attr:label="module.id" icon="x-module">
                             <span x-text="module.repository"></span>
                             <span style="text-align:right; gap:1em;">
-                                <x-button class="menuitem" label="install" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="install" x-if="!state.safeMode" icon="x-install" tooltip="Install module"></x-button>
+                                <x-button class="round light small" tooltip="Install module" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="install" x-if="!state.safeMode" icon="x-add"></x-button>
                                 <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open module index in a new tab" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
                             </span>
                         </x-listview-item>
@@ -187,7 +187,7 @@ export default {
                 if (!installing && !row?.uninstallable) return;
                 state.busy = true;
                 state.operationError = "";
-                state.operationMessage = installing ? `Looking up ${id}…` : "";
+                state.operationMessage = "";
                 let reloading = false;
                 try {
                     let reference, title, message;

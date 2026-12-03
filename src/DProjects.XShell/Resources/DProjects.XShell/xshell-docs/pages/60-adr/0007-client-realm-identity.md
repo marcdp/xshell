@@ -21,10 +21,10 @@ Principal discovers provider options and credentials schemas independently of th
 options and caller-supplied credentials separately. The Preferences editor uses these schemas.
 
 Built-in provider IDs name their HTTP mechanisms: `httpBasic`, `httpBearer`, and `httpSignature`. Protocol-specific modules use
-`identity-{protocol}-{mechanism}.js`, while broader flows use `identity-{mechanism}.js`. Owned Secrets references use the provider ID in their namespace.
+`identity-{protocol}-{mechanism}.js`, while broader flows use `identity-{mechanism}.js`. References to owned Vault secrets use the provider ID in their namespace.
 
 Principal uses application-scoped Preferences for definitions and native Web Locks to coordinate registry operations. Bearer can reference a shared
-Secrets entry or create an owned entry. Basic uses an owned Secrets entry and sends UTF-8 credentials under RFC 7617. The public-key provider
+Vault secret or create an owned entry. Basic uses an owned Vault secret and sends UTF-8 credentials under RFC 7617. The public-key provider
 owns its IndexedDB key pairs and uses non-extractable private CryptoKeys with
 RFC 9421 HTTP Message Signatures, RFC 9530 Content-Digest and RFC 7638 thumbprints. Registry modifications read stored realm definitions, and
 authentication restores only the selected Identity when needed. Principal persists initial claims. Providers may replace their read-only claims snapshots.

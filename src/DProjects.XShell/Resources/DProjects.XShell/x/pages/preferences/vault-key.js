@@ -70,7 +70,7 @@ export default {
         revision: null
     },
 
-    controller({state, page, secrets, bus, events}) {
+    controller({state, page, vault, bus, events}) {
         let alive = true;
         let closing = false;
         let locked = false;
@@ -81,15 +81,15 @@ export default {
                 // Read the query identity once and require an unlocked vault.
                 const name = state.keyName;
                 state.editing = Boolean(name);
-                events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
-                    await secrets.ready();
+                    await vault.ready();
                     if (!alive || closing || locked) return;
-                    if (secrets.status !== "unlocked") return this.onStatusChanged();
+                    if (vault.status !== "unlocked") return this.onStatusChanged();
 
                     // Load the public and editable metadata for an existing Key.
                     if (state.editing) {
-                        const info = await secrets.getKeyInfo(name);
+                        const info = await vault.getKeyInfo(name);
                         if (!this.canAccessVault()) return;
                         if (!info) throw new Error("Key not found.");
                         original = {name:info.name, label:info.label, description:info.description};
@@ -107,7 +107,7 @@ export default {
             },
 
             canAccessVault() {
-                return alive && !closing && !locked && secrets.status === "unlocked";
+                return alive && !closing && !locked && vault.status === "unlocked";
             },
 
             clear() {
@@ -128,7 +128,7 @@ export default {
 
             onStatusChanged(event) {
                 // Invalidate the editor on lock even if a load or save is pending.
-                if (!alive || closing || locked || (event?.detail?.status ?? secrets.status) === "unlocked") return;
+                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
                 locked = true;
                 this.clear();
                 state.error = "The vault is locked. Unlock it and reopen the editor.";
@@ -160,19 +160,19 @@ export default {
                 try {
                     if (!originalName) {
                         const parameters = this.creationParameters();
-                        await secrets.createKey(name, {label, description, ...parameters});
+                        await vault.createKey(name, {label, description, ...parameters});
                     } else {
                         // Save changed fields first and keep their new baseline if the rename fails.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (Object.keys(metadata).length) {
-                            await secrets.updateKey(originalName, metadata);
+                            await vault.updateKey(originalName, metadata);
                             if (!this.canAccessVault()) return;
                             original = {name:originalName, label, description};
                             metadataSaved = true;
                         }
-                        if (name !== originalName) await secrets.renameKey(originalName, name);
+                        if (name !== originalName) await vault.renameKey(originalName, name);
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {
