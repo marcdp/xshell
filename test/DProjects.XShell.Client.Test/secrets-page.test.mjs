@@ -126,6 +126,7 @@ test("management displays session expiration, secret metadata, and passkey metad
         modifiedDisplay:new Date(secret.modifiedAt).toLocaleDateString()
     }]);
     assert.deepEqual(state.passkeys, [{...passkey, createdDisplay:new Date(passkey.createdAt).toLocaleDateString()}]);
+    assert.match(SecretsPage.template, /x-attr:label="passkey\.id" x-attr:description="[^"]*passkey\.label[^"]*"/u);
     assert.equal(calls.get, 0);
     for (const field of ["editorValue", "password", "originalEditorValue"]) assert.equal(Object.hasOwn(state, field), false);
     for (const label of ["Vault", "Secrets", "Passkeys"]) {
@@ -182,7 +183,7 @@ test("management deletes secrets and removes passkeys only after confirmation", 
 
         assert.deepEqual(calls.confirm, [
             {title:"Delete secret", message:"Delete secret 'token'?"},
-            {title:"Remove passkey", message:"Remove passkey 'Laptop' from this local vault?"}
+            {title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`}
         ]);
         assert.deepEqual(calls.delete, confirmed ? [secret.name] : []);
         assert.deepEqual(calls.removePasskey, confirmed ? [passkey.id] : []);

@@ -53,7 +53,7 @@ export default {
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password">
+                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password" x-attr:description="(item.id != item.label ? item.label : '')">
                             <span x-text="item.createdDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
@@ -76,7 +76,7 @@ export default {
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.label" icon="x-key">
+                        <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
                             <span x-text="passkey.createdDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
@@ -112,8 +112,7 @@ export default {
                 events.on(bus, "secrets:status-changed", event => this.onStatusChanged(event));
                 events.on(bus, "secrets:changed", "onChanged");
                 const credentials = globalThis.navigator?.credentials;
-                state.passkeySupported = globalThis.isSecureContext === true &&
-                    typeof credentials?.get === "function" && typeof credentials?.create === "function";
+                state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
                 await this.refresh();
             },
 
@@ -170,6 +169,7 @@ export default {
                     if (state.status !== "unlocked") return;
 
                     const [items, passkeys] = await Promise.all([secrets.list(), secrets.listPasskeys()]);
+
                     if (!current()) return;
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
@@ -276,7 +276,7 @@ export default {
                 // Remove the selected local registration after confirmation.
                 const passkey = state.passkeys.find(item => item.id === event.currentTarget.dataset.id);
                 if (passkey) await this.confirmRemoval({
-                    title:"Remove passkey", message:`Remove passkey '${passkey.label}' from this local vault?`
+                    title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
                 }, () => secrets.removePasskey(passkey.id));
             }
         };

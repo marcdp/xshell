@@ -1,6 +1,6 @@
 export default {
     contract: {
-        description: "Add a passkey or edit its description.",
+        description: "Add a passkey or edit its label and description.",
         properties: {
             passkeyId: {type:"string", default:"", state:true, query:true}
         }
@@ -17,14 +17,24 @@ export default {
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-form x-if="state.ready" command="save">
-            <x-datafields columns="1">
-                <x-datafield type="text" label="Label" x-model="state.label" x-attr:readonly="state.editing" x-attr:required="!state.editing" x-attr:autofocus="!state.editing" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:autofocus="state.editing" x-attr:disabled="state.busy"
-                    description="Passkey descriptions are stored as plaintext local metadata. Do not put secrets in this field."></x-datafield>
-                <x-datafield x-if="state.editing" type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
-                <x-datafield x-if="!state.editing" type="password" label="Master password" autocomplete="current-password" required x-model="state.password"
-                    description="The master password reauthenticates enrollment and remains the recovery method." x-attr:disabled="state.busy"></x-datafield>
+
+            <x-notice type="warning" x-if="state.warning">
+                Register a passkey using another device, security key or passkey provider. Previously registered credentials cannot be registered again.
+            </x-notice>
+
+            <x-datafields>
+                <x-datafield type="slug" label="ID" x-model="state.id" x-attr:required="!state.editing" x-attr:autofocus="!state.editing" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="text" label="Label" required x-model="state.label" x-attr:autofocus="state.editing" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="!state.editing" type="password" label="Master password" autocomplete="current-password" required x-model="state.password" description="The master password reauthenticates enrollment and remains the recovery method." x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
+
+            <x-details label="Metadata">
+                <x-datafields>
+                    <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy" description="Passkey descriptions are stored as plaintext local metadata. Do not put secrets in this field."></x-datafield>
+                    <x-datafield x-if="state.editing" type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
+                </x-datafields>
+            </x-details>
+
             <x-button slot="footer" class="submit" x-attr:label="state.editing ? 'Save' : 'Add passkey'" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
@@ -36,9 +46,11 @@ export default {
         busy: false,
         editing: false,
         error: "",
+        id: "",
         label: "",
         description: "",
         createdDisplay: "",
+        warning: false,
         password: ""
     },
 
@@ -59,19 +71,24 @@ export default {
                     if (secrets.status !== "unlocked") return this.onStatusChanged();
 
                     if (state.editing) {
-                        // Display registration metadata while leaving the label read-only.
+                        // Load editable metadata and display the immutable registration ID.
                         const passkey = (await secrets.listPasskeys()).find(item => item.id === id);
                         if (!this.canAccessVault()) return;
                         if (!passkey) throw new Error("Passkey not found.");
+                        state.id = passkey.id;
                         state.label = passkey.label;
                         state.description = passkey.description;
                         state.createdDisplay = new Date(passkey.createdAt).toLocaleString();
                     } else {
+                        // Require WebAuthn and show the enrollment guidance when passkeys already exist.
                         const credentials = globalThis.navigator?.credentials;
                         if (globalThis.isSecureContext !== true || typeof credentials?.get !== "function" ||
                             typeof credentials?.create !== "function") {
                             throw new Error("Adding a passkey requires a secure origin and WebAuthn credential support.");
                         }
+                        const passkeys = await secrets.listPasskeys();
+                        if (!this.canAccessVault()) return;
+                        state.warning = passkeys.length > 0;
                     }
                     state.ready = true;
                 } catch (error) {
@@ -85,7 +102,7 @@ export default {
 
             clear() {
                 // Discard credentials and form fields when the editor is invalidated or closed.
-                Object.assign(state, {ready:false, busy:false, error:"", passkeyId:"", label:"", description:"", createdDisplay:"", password:""});
+                Object.assign(state, {ready:false, busy:false, error:"", passkeyId:"", id:"", label:"", description:"", createdDisplay:"", warning:false, password:""});
             },
 
             unload() {
@@ -103,12 +120,13 @@ export default {
             },
 
             async save() {
-                // Validate enrollment fields and prevent simultaneous submissions.
+                // Validate the form and prevent simultaneous submissions.
                 if (!this.canAccessVault() || !state.ready || state.busy) return;
-                const {description, passkeyId} = state;
+                const {id, description, passkeyId} = state;
                 const label = state.label.trim();
+                if (!label) return void (state.error = "Passkey label is required.");
                 if (!state.editing) {
-                    if (!label) return void (state.error = "Passkey label is required.");
+                    if (!id) return void (state.error = "Passkey ID is required.");
                     if (!state.password) return void (state.error = "Enter the master password.");
                 }
 
@@ -116,12 +134,10 @@ export default {
                 state.busy = true;
                 try {
                     if (state.editing) {
-                        await secrets.updatePasskey(passkeyId, {description});
+                        await secrets.updatePasskey(passkeyId, {label, description});
                     } else {
-                        // Hand off the reauthentication password and remove it from reactive state immediately.
-                        const options = {label, password:state.password, description};
-                        state.password = "";
-                        await secrets.addPasskey(options);
+                        // Keep the disabled password field populated while enrollment is pending.
+                        await secrets.addPasskey({id, label, description, password:state.password});
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {
@@ -129,7 +145,11 @@ export default {
                         state.error = error?.message || (state.editing ? "Unable to update the passkey." : "Passkey enrollment failed.");
                     }
                 } finally {
-                    if (alive && !closing && !locked) state.busy = false;
+                    // Clear the password before making an open editor available for retry.
+                    if (alive && !closing && !locked) {
+                        state.password = "";
+                        state.busy = false;
+                    }
                 }
             },
 

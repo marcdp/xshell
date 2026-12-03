@@ -416,12 +416,15 @@ test("Secrets V2 initializes a random-DEK vault and preserves JSON CRUD across p
     assert.deepEqual(Object.keys(metadata).sort(), ["id", "password", "user", "vaultId", "version"]);
 
     await secrets.set("text", "sensitive value");
-    await secrets.set("structured", { enabled: true, values: [1, "two", null] });
+    await secrets.set("structured", { enabled: true, values: [1, "two", null] }, { label: "" });
     const listed = await secrets.list();
     assert.deepEqual(listed.map(item => ({ name:item.name, label:item.label, description:item.description })), [
-        { name: "structured", label:"structured", description: "" },
-        { name: "text", label:"text", description: "" }
+        { name: "structured", label:"", description: "" },
+        { name: "text", label:"", description: "" }
     ]);
+    const validator = new JsonValidator();
+    assert.equal(validator.validate(listed, contract.methods.list.returns.schema).valid, true);
+    assert.equal(validator.validate(await secrets.getInfo("text"), contract.types.secretInfo.schema).valid, true);
     assert.ok(listed.every(item => UUID_PATTERN.test(item.id)));
     assert.equal(new Set(listed.map(item => item.id)).size, 2);
     assert.ok(listed.every(item => typeof item.createdAt === "string"));
@@ -433,6 +436,7 @@ test("Secrets V2 initializes a random-DEK vault and preserves JSON CRUD across p
     const storedSecrets = database.records("secrets");
     assert.equal(storedSecrets.length, 2);
     assert.ok(storedSecrets.every(record => record.version === 2 && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
+    assert.ok(storedSecrets.every(record => !Object.hasOwn(record, "label")));
     assert.equal(storedSecrets.some(record => JSON.stringify(record).includes("sensitive value")), false);
     assert.notDeepEqual([...storedSecrets[0].iv], [...storedSecrets[1].iv]);
 
@@ -667,7 +671,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     assert.deepEqual(recreated, {
         id:recreated.id,
         name:"api-token",
-        label:"api-token",
+        label:"",
         description:"",
         createdAt:"2026-11-17T10:20:00.000Z",
         modifiedAt:"2026-11-17T10:20:00.000Z",
@@ -713,7 +717,7 @@ test("secret names, labels, and renaming preserve immutable encrypted identities
     await secrets.set("token", "value", {description:"Primary token"});
     const created = await secrets.getInfo("token");
     assert.match(created.id, UUID_PATTERN);
-    assert.equal(created.label, "token");
+    assert.equal(created.label, "");
 
     now += 60_000;
     await secrets.set("token", "value", {label:"Readable token"});
@@ -723,7 +727,7 @@ test("secret names, labels, and renaming preserve immutable encrypted identities
     assert.equal((await secrets.getInfo("token")).label, "Readable token");
     now += 60_000;
     await secrets.set("token", "value", {label:""});
-    assert.equal((await secrets.getInfo("token")).label, "token");
+    assert.equal((await secrets.getInfo("token")).label, "");
 
     const beforeRename = database.records("secrets").find(record => record.id === created.id);
     now += 60_000;
@@ -732,7 +736,7 @@ test("secret names, labels, and renaming preserve immutable encrypted identities
     const afterRename = database.records("secrets").find(record => record.id === created.id);
     assert.equal(renamed.id, created.id);
     assert.equal(renamed.name, "Token");
-    assert.equal(renamed.label, "Token");
+    assert.equal(renamed.label, "");
     assert.equal(renamed.createdAt, created.createdAt);
     assert.equal(renamed.modifiedAt, "2026-11-17T11:04:00.000Z");
     assert.equal(renamed.revision, 5);
@@ -795,8 +799,10 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     await secrets.set("token", { value: "unchanged" });
     const encryptedSecret = database.records("secrets")[0];
 
-    const laptop = await secrets.addPasskey({ label: "Laptop", password: "master password", description: "Work computer" });
-    const phone = await secrets.addPasskey({ label: "Phone", password: "master password" });
+    const laptop = await secrets.addPasskey({ id: "work-laptop", label: "Laptop", password: "master password", description: "Work computer" });
+    const phone = await secrets.addPasskey({ id: "phone-2", label: "Phone", password: "master password" });
+    assert.equal(laptop.id, "work-laptop");
+    assert.equal(phone.id, "phone-2");
     assert.equal(webauthn.calls.create.length, 2);
     assert.equal(webauthn.calls.get.length, 2, "registration without PRF output must obtain an assertion");
     assert.deepEqual(await secrets.listPasskeys(), [
@@ -805,36 +811,65 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     ]);
     assert.deepEqual(database.records("secrets")[0], encryptedSecret);
 
-    const registrations = database.records("passkeys");
-    assert.equal(registrations.length, 2);
-    assert.notDeepEqual([...registrations[0].prfSalt], [...registrations[1].prfSalt]);
-    assert.notDeepEqual([...new Uint8Array(registrations[0].wrappedDek.ciphertext)],
-        [...new Uint8Array(registrations[1].wrappedDek.ciphertext)]);
-    assert.deepEqual(Object.keys(registrations[0]).sort(), ["createdAt", "description", "id", "label", "prfSalt", "version", "wrappedDek"]);
+    const [laptopRegistration, phoneRegistration] = database.records("passkeys");
+    assert.deepEqual(Object.keys(laptopRegistration).sort(),
+        ["createdAt", "credentialId", "description", "id", "label", "prfSalt", "version", "wrappedDek"]);
+    const credentialIds = [...webauthn.credentials.keys()];
+    assert.deepEqual([laptopRegistration.credentialId, phoneRegistration.credentialId], credentialIds);
+    assert.deepEqual(webauthn.calls.create[0].publicKey.excludeCredentials, []);
+    assert.deepEqual(webauthn.calls.create[1].publicKey.excludeCredentials.map(item => base64url(item.id)), [credentialIds[0]]);
+    assert.deepEqual(webauthn.calls.get.map(({publicKey}) => publicKey.allowCredentials.map(item => base64url(item.id))),
+        credentialIds.map(id => [id]));
+    assert.equal(webauthn.calls.create[0].publicKey.authenticatorSelection.userVerification, "required");
+    assert.deepEqual(webauthn.calls.create[0].publicKey.user, webauthn.calls.create[1].publicKey.user);
+    assert.notDeepEqual(laptopRegistration.prfSalt, phoneRegistration.prfSalt);
+    assert.notDeepEqual(laptopRegistration.wrappedDek.ciphertext, phoneRegistration.wrappedDek.ciphertext);
 
-    const laptopRegistration = registrations[0];
+    // Verify that the persisted wrappings use the credential ID for HKDF and AES-GCM.
+    const vault = database.records("metadata")[0];
+    const encoder = new TextEncoder();
+    const rawKeys = [];
+    for (const {credentialId, wrappedDek} of [laptopRegistration, phoneRegistration]) {
+        const material = await crypto.subtle.importKey("raw", webauthn.credentials.get(credentialId), "HKDF", false, ["deriveKey"]);
+        const key = await crypto.subtle.deriveKey({
+            name:"HKDF", hash:"SHA-256", salt:vault.user.id, info:encoder.encode(`xshell-secrets:v2:passkey-kek:${credentialId}`)
+        }, material, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+        rawKeys.push(await crypto.subtle.decrypt({
+            name:"AES-GCM", iv:wrappedDek.iv, additionalData:encoder.encode(`xshell-secrets:v2:wrapped-dek:passkey:${vault.vaultId}:${credentialId}`)
+        }, key, wrappedDek.ciphertext));
+    }
+    assert.deepEqual(rawKeys[0], rawKeys[1]);
+
+    await assert.rejects(secrets.updatePasskey(laptop.id, { id: "new-id", label: "Renamed" }), /metadata/u);
+    await secrets.updatePasskey(laptop.id, { label: "Workstation" });
+    assert.deepEqual((await secrets.listPasskeys()).find(item => item.id === laptop.id), { ...laptop, label:"Workstation" });
     await secrets.updatePasskey(laptop.id, { description: "Primary workstation" });
     const updatedLaptop = database.records("passkeys").find(item => item.id === laptop.id);
-    assert.deepEqual(updatedLaptop, { ...laptopRegistration, description:"Primary workstation" });
-    assert.equal((await secrets.listPasskeys()).find(item => item.id === laptop.id).description, "Primary workstation");
-    const legacyPhone = database.records("passkeys").find(item => item.id === phone.id);
-    delete legacyPhone.description;
-    database.putRecord("passkeys", legacyPhone);
-    assert.equal((await secrets.listPasskeys()).find(item => item.id === phone.id).description, "");
+    assert.deepEqual(updatedLaptop, { ...laptopRegistration, label:"Workstation", description:"Primary workstation" });
+    assert.deepEqual((await secrets.listPasskeys()).find(item => item.id === laptop.id),
+        { ...laptop, label:"Workstation", description:"Primary workstation" });
 
     secrets.lock();
     await secrets.unlockWithPasskey({ id: laptop.id });
+    const laptopRequest = webauthn.calls.get.at(-1).publicKey;
+    assert.deepEqual(laptopRequest.allowCredentials.map(item => base64url(item.id)), [laptopRegistration.credentialId]);
+    assert.deepEqual(laptopRequest.extensions.prf.eval.first, laptopRegistration.prfSalt);
     assert.deepEqual(await secrets.get("token"), { value: "unchanged" });
     secrets.lock();
-    webauthn.selectedId = phone.id;
+    webauthn.selectedId = phoneRegistration.credentialId;
     await secrets.unlockWithPasskey();
     assert.deepEqual(await secrets.get("token"), { value: "unchanged" });
     const lastRequest = webauthn.calls.get.at(-1).publicKey;
-    assert.ok(lastRequest.extensions.prf.evalByCredential);
+    assert.deepEqual(lastRequest.allowCredentials.map(item => base64url(item.id)), credentialIds);
+    assert.deepEqual(lastRequest.extensions.prf.evalByCredential, {
+        [laptopRegistration.credentialId]: {first:laptopRegistration.prfSalt},
+        [phoneRegistration.credentialId]: {first:phoneRegistration.prfSalt}
+    });
     assert.equal(lastRequest.userVerification, "required");
 
     await secrets.removePasskey(laptop.id);
     assert.deepEqual(events.filter(event => event.name === "secrets:changed" && event.detail.kind === "passkey"), [
+        {name:"secrets:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"secrets:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"secrets:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"secrets:changed", detail:{kind:"passkey", action:"saved"}},
@@ -846,7 +881,66 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     await assert.rejects(secrets.unlockWithPasskey({ id: laptop.id }), /not registered/u);
     await secrets.unlockWithPasskey({ id: phone.id });
     assert.deepEqual(await secrets.get("token"), { value: "unchanged" });
+    secrets.lock();
+    await secrets.unlock({ password: "master password" });
+    assert.deepEqual(await secrets.get("token"), { value: "unchanged" });
 });
+
+test("passkey enrollment validates application IDs and passwords before prompting", async () => {
+    const database = createIndexedDB();
+    const webauthn = installEnvironment(database, createWebAuthn({ registrationResult: true }));
+    const secrets = new Secrets({logger});
+    const options = {id:"security-key-2", label:"Security key", password:"master password"};
+    await secrets.initialize({ password: options.password });
+
+    for (const id of [undefined, "", " ", "Upper-case", "under_score", "two words", "café", "-leading", "trailing-", "two--hyphens", "line\n", 23]) {
+        await assert.rejects(secrets.addPasskey({ ...options, id }), /non-empty slug/u);
+    }
+    await assert.rejects(secrets.addPasskey({ ...options, password:"wrong password" }), /Invalid master password/u);
+    assert.equal(webauthn.calls.create.length, 0);
+
+    await secrets.addPasskey(options);
+    await assert.rejects(secrets.addPasskey({ ...options, label:"Duplicate" }), /ID 'security-key-2' is already in use/u);
+    assert.equal(webauthn.calls.create.length, 1);
+    assert.equal(database.records("passkeys").length, 1);
+});
+
+for (const duplicate of ["id", "credentialId"]) {
+    test(`passkey enrollment checks duplicate ${duplicate} when concurrent registrations commit`, async () => {
+        const database = createIndexedDB();
+        const webauthn = installEnvironment(database, createWebAuthn({ registrationResult: true }));
+        const secrets = new Secrets({logger});
+        const otherTab = new Secrets({logger});
+        const options = {id:"security-key", label:"First tab", password:"master password"};
+        await secrets.initialize({ password: options.password });
+        await otherTab.unlock({ password: options.password });
+
+        // Let the second registration commit while the first is still awaiting WebAuthn.
+        const started = Promise.withResolvers();
+        const resume = Promise.withResolvers();
+        const create = webauthn.credentialsContainer.create;
+        let first = true;
+        let credential;
+        webauthn.credentialsContainer.create = async request => {
+            if (first) {
+                first = false;
+                started.resolve();
+                await resume.promise;
+                return duplicate === "credentialId" ? credential : create(request);
+            }
+            credential = await create(request);
+            return credential;
+        };
+        const pending = secrets.addPasskey(options);
+        const rejected = assert.rejects(pending, duplicate === "id" ? /ID 'security-key' is already in use/u : /already registered/u);
+        await started.promise;
+        const winner = await otherTab.addPasskey({ ...options, id:duplicate === "id" ? options.id : "backup-key", label:"Second tab" });
+        resume.resolve();
+        await rejected;
+        assert.deepEqual(await secrets.listPasskeys(), [winner]);
+        assert.equal(database.records("passkeys").length, 1);
+    });
+}
 
 test("passkey enrollment rejects missing passwords, unsupported PRF, missing PRF output, and cancellation", async () => {
     const database = createIndexedDB();
@@ -855,20 +949,20 @@ test("passkey enrollment rejects missing passwords, unsupported PRF, missing PRF
     await secrets.ready();
     await secrets.initialize({ password: "master password" });
 
-    await assert.rejects(secrets.addPasskey({ label: "No password" }), /master password/u);
+    await assert.rejects(secrets.addPasskey({ id: "no-password", label: "No password" }), /master password/u);
     assert.equal(unsupported.calls.create.length, 0);
-    await assert.rejects(secrets.addPasskey({ label: "Unsupported", password: "master password" }), /does not support.*PRF/u);
+    await assert.rejects(secrets.addPasskey({ id: "unsupported", label: "Unsupported", password: "master password" }), /does not support.*PRF/u);
     assert.deepEqual(await secrets.listPasskeys(), []);
 
     const missing = createWebAuthn({ registrationEnabled: true, assertionResult: false });
     setGlobal("navigator", { credentials: missing.credentialsContainer });
-    await assert.rejects(secrets.addPasskey({ label: "Missing result", password: "master password" }), /did not return.*PRF/u);
+    await assert.rejects(secrets.addPasskey({ id: "missing-result", label: "Missing result", password: "master password" }), /did not return.*PRF/u);
     assert.deepEqual(await secrets.listPasskeys(), []);
 
     const cancelled = createWebAuthn();
     cancelled.createError = new DOMException("Cancelled", "NotAllowedError");
     setGlobal("navigator", { credentials: cancelled.credentialsContainer });
-    await assert.rejects(secrets.addPasskey({ label: "Cancelled", password: "master password" }), /cancelled, timed out/u);
+    await assert.rejects(secrets.addPasskey({ id: "cancelled", label: "Cancelled", password: "master password" }), /cancelled, timed out/u);
     assert.deepEqual(await secrets.listPasskeys(), []);
 });
 
@@ -879,7 +973,8 @@ test("passkey unlocking rejects cancellation, unexpected credentials, missing ou
     await secrets.ready();
     await secrets.initialize({ password: "master password" });
     await secrets.set("token", "value");
-    const registration = await secrets.addPasskey({ label: "Laptop", password: "master password" });
+    const registration = await secrets.addPasskey({ id: "laptop", label: "Laptop", password: "master password" });
+    const [{credentialId}] = database.records("passkeys");
     secrets.lock();
 
     webauthn.getError = new DOMException("Cancelled", "NotAllowedError");
@@ -891,16 +986,44 @@ test("passkey unlocking rejects cancellation, unexpected credentials, missing ou
     await assert.rejects(secrets.unlockWithPasskey({ id: registration.id }), /not registered/u);
     webauthn.selectedId = null;
 
-    const originalOutput = webauthn.credentials.get(registration.id);
-    webauthn.credentials.set(registration.id, new Uint8Array(32).fill(255));
+    const originalOutput = webauthn.credentials.get(credentialId);
+    webauthn.credentials.set(credentialId, new Uint8Array(32).fill(255));
     await assert.rejects(secrets.unlockWithPasskey({ id: registration.id }), /could not unlock/u);
-    webauthn.credentials.set(registration.id, originalOutput);
+    webauthn.credentials.set(credentialId, originalOutput);
 
     const missing = createWebAuthn({ assertionResult: false });
-    missing.credentials.set(registration.id, originalOutput);
+    missing.credentials.set(credentialId, originalOutput);
     setGlobal("navigator", { credentials: missing.credentialsContainer });
     await assert.rejects(secrets.unlockWithPasskey({ id: registration.id }), /did not return.*PRF/u);
     assert.equal(secrets.status, "locked");
+});
+
+test("previous passkey records stay untouched while the vault can recover and enroll again", async () => {
+    const database = createIndexedDB();
+    const webauthn = installEnvironment(database, createWebAuthn({ registrationResult: true }));
+    const secrets = new Secrets({logger});
+    const password = "master password";
+    await secrets.initialize({ password });
+    await secrets.set("token", "value");
+    const encryptedSecret = database.records("secrets")[0];
+    const previous = {
+        id: "old0", version: 2, label: "Previous passkey", description: "", createdAt: new Date().toISOString(),
+        prfSalt: new Uint8Array(32), wrappedDek: {iv:new Uint8Array(12), ciphertext:new Uint8Array(48)}
+    };
+    database.putRecord("passkeys", previous);
+
+    secrets.lock();
+    assert.deepEqual(await secrets.listPasskeys(), []);
+    await assert.rejects(secrets.unlockWithPasskey(), /No passkeys are registered/u);
+    await assert.rejects(secrets.unlockWithPasskey({ id:previous.id }), /not registered/u);
+    assert.equal(webauthn.calls.get.length, 0);
+    await secrets.unlock({ password });
+    await secrets.removePasskey(previous.id);
+    const passkey = await secrets.addPasskey({ id:"replacement", label:"Replacement", password });
+    assert.deepEqual(await secrets.listPasskeys(), [passkey]);
+    assert.deepEqual(database.records("passkeys").find(record => record.id === previous.id), previous);
+    assert.deepEqual(database.records("secrets")[0], encryptedSecret);
+    assert.equal(await secrets.get("token"), "value");
 });
 
 test("locking invalidates in-flight password unlock and encrypted writes", async () => {
@@ -1002,7 +1125,7 @@ test("locking during passkey registration does not persist a registration", asyn
     await secrets.ready();
     await secrets.initialize({ password: "master password" });
 
-    const enrollment = secrets.addPasskey({ label: "Interrupted", password: "master password" });
+    const enrollment = secrets.addPasskey({ id: "interrupted", label: "Interrupted", password: "master password" });
     await started;
     secrets.lock();
     releaseCreation();
@@ -1106,7 +1229,7 @@ test("passkey unlock can create a remembered session", async () => {
     const secrets = createSecrets(config);
     await secrets.ready();
     await secrets.initialize({ password: "master password" });
-    const registration = await secrets.addPasskey({ label: "Laptop", password: "master password" });
+    const registration = await secrets.addPasskey({ id: "laptop", label: "Laptop", password: "master password" });
     secrets.lock();
     await secrets.unlockWithPasskey({ id: registration.id, rememberMinutes: 60 });
     assert.match(secrets.sessionExpiresAt, /Z$/u);

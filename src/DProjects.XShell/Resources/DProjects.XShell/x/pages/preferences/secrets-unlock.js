@@ -28,9 +28,6 @@ export default {
         <x-form x-if="state.ready && state.setupPasskey && !state.busy" command="enrollPasskey">
             <h2>Vault created successfully</h2>
             <p>You can add a passkey to unlock your vault more easily next time. Your master password will remain available for recovery.</p>
-            <x-datafields>
-                <x-datafield type="text" label="Passkey name" required autofocus x-model="state.passkeyLabel"></x-datafield>
-            </x-datafields>
             <x-button slot="footer" class="submit" label="Create passkey" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Not now" command="skipPasskey" x-attr:disabled="state.busy"></x-button>
         </x-form>
@@ -61,8 +58,6 @@ export default {
         passkeySupported: false,
         passkeyEnrollmentSupported: false,
         setupPasskey: false,
-        passkeyLabel: null,
-        passkeyDescription: null,
         createPasskey: true,
         credential: "password",
         credentials: [],
@@ -154,8 +149,8 @@ export default {
                     if (!alive || closing || await this.closeUnlocked()) return;
 
                     state.credentials = state.passkeySupported
-                        ? passkeys.map(item => ({                            
-                            value:`passkey:${item.id}`, 
+                        ? passkeys.map(item => ({
+                            value:`passkey:${item.id}`,
                             label:item.label,
                             description:item.description,
                             icon:"x-passkey"
@@ -238,10 +233,6 @@ export default {
 
                     // Prepare optional passkey enrollment.
                     state.setupPasskey = createPasskey;
-                    if (createPasskey) {
-                        state.passkeyLabel = "This device";
-                        state.passkeyDescription = "Use this device to unlock the vault.";
-                    }
                 } catch (error) {
                     this.clearEnrollmentPassword();
                     if (alive && !closing) {
@@ -268,20 +259,15 @@ export default {
             },
 
             async enrollPasskey() {
-                // Register the passkey after explicit user confirmation.
+                // Register the default passkey automatically or retry from the setup form.
                 if (!alive || closing || state.busy || !state.setupPasskey) return;
-
-                const label = state.passkeyLabel.trim();
-                const description = state.passkeyDescription?.trim();
-                if (!label) return void (state.error = "Passkey name is required.");
-                if (!description) return void (state.error = "Passkey description is required.");
 
                 state.busy = true;
                 state.error = "";
                 state.message = "Registering passkey...";
 
                 try {
-                    await secrets.addPasskey({label, description, password:enrollmentPassword});
+                    await secrets.addPasskey({id:"this-device", label:"This device", description:"", password:enrollmentPassword});
                     if (!alive || closing) return;
 
                     state.setupPasskey = false;

@@ -170,8 +170,9 @@ test("Secrets authentication Page automatically enrolls the selected default pas
         await new Promise(resolve => setImmediate(resolve));
 
         assert.deepEqual(page.calls.addPasskey, [{
+            id:"this-device",
             label:"This device",
-            description:"Use this device to unlock the vault.",
+            description:"",
             password:"master password"
         }]);
         assert.equal(page.state.setupPasskey, true);
@@ -220,10 +221,8 @@ test("Secrets authentication Page preserves initialization after enrollment fail
         assert.equal(page.state.error, "Passkey registration was cancelled.");
         assert.deepEqual(page.calls.close, []);
 
-        page.state.passkeyLabel = "  Work laptop  ";
-        page.state.passkeyDescription = "  Primary device  ";
         await page.controller.enrollPasskey();
-        assert.deepEqual(page.calls.addPasskey[1], {label:"Work laptop", description:"Primary device", password:"master password"});
+        assert.deepEqual(page.calls.addPasskey[1], {id:"this-device", label:"This device", description:"", password:"master password"});
         assert.deepEqual(page.calls.close, [{unlocked:true}]);
     });
 });

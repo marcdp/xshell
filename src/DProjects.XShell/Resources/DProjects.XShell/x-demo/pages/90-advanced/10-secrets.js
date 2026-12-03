@@ -95,7 +95,7 @@ await secrets.delete("x-demo:secrets-example");</x-code>
         match its sample marker.</p>
 
         <p>Locking the vault affects other Pages using the same Secrets service.
-        Passwords, passkeys, and vault administration are handled by Secrets Manager.</p>
+        Secrets Manager handles passwords, vault administration, and passkeys. Each passkey has a unique ID and an editable display label.</p>
     `,
 
     state: {

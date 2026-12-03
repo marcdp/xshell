@@ -15,8 +15,8 @@ as the vault recovery path when passkeys are added or removed.
 
 During first-time vault creation, the authentication Page offers **Set up a default passkey** when the secure browser context exposes both WebAuthn
 credential creation and retrieval. The checkbox is selected by default. After the master-password vault is initialized and the selected **Keep
-unlocked** policy is established, the Page automatically attempts enrollment with the label **This device** and description **Use this device to
-unlock the vault.** The Page retains the initialization password in private controller closure state only for this optional step because
+unlocked** policy is established, the Page automatically attempts enrollment with ID `this-device`, label **This device**, and an empty description.
+The Page retains the initialization password in private controller closure state only for this optional step because
 `addPasskey()` reauthenticates against the master password; it does not expose the password through reactive Page state or the dialog result.
 
 The checkbox can be cleared to finish without enrollment. If automatic registration is cancelled or fails, the initialized vault remains intact
@@ -35,8 +35,8 @@ await secrets.ready();
 await secrets.initialize({ password });
 await secrets.unlock({ password });
 await secrets.unlock({ password, rememberMinutes: 60 });
-await secrets.unlockWithPasskey({ id }); // id may be omitted for browser selection
-await secrets.unlockWithPasskey({ id, rememberMinutes: 60 });
+await secrets.unlockWithPasskey(); // browser selection
+await secrets.unlockWithPasskey({ id: "work-laptop", rememberMinutes: 60 });
 const expiration = secrets.sessionExpiresAt; // ISO 8601 UTC string or null
 const { rememberMinutes, maxRememberMinutes, pageUnlock, pageManager } = secrets.options;
 
@@ -44,14 +44,14 @@ await secrets.set("api-token", "secret", { label: "Production token", descriptio
 const exists = await secrets.has("api-token");
 const token = await secrets.get("api-token");
 const tokenWithoutPrompt = await secrets.get("api-token", { interactive: false });
-const info = await secrets.getInfo("api-token"); // includes immutable id, name, effective label, timestamps, and revision
+const info = await secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
 const entries = await secrets.list(); // the same metadata for every secret
 await secrets.rename("api-token", "api-token-production");
 await secrets.delete("api-token-production");
 
-const registration = await secrets.addPasskey({ label: "Laptop", password, description: "Work computer" });
+const registration = await secrets.addPasskey({ id: "work-laptop", label: "Laptop", password, description: "Work computer" });
 const registrations = await secrets.listPasskeys();
-await secrets.updatePasskey(registration.id, { description: "Primary workstation" });
+await secrets.updatePasskey(registration.id, { label: "Workstation", description: "Primary workstation" });
 await secrets.removePasskey(registration.id);
 secrets.lock();
 ```
@@ -73,25 +73,28 @@ and during decryption, so authentication success cannot make a later lock or exp
 
 Each secret has three distinct identity fields. `id` is an immutable UUID generated with `crypto.randomUUID()` and used as the IndexedDB primary
 key and encryption identity. `name` is the required, unique, case-sensitive identifier used by `set()`, `get()`, `getInfo()`, `rename()`, and
-`delete()`. `label` is a non-unique display value. A missing or cleared custom label falls back to the current name; a custom label survives a
-rename. Labels cannot retrieve secrets. Renaming removes the old name without creating an alias, so application references to it must be updated.
+`delete()`. `label` is an optional, non-unique display value. An unset label is reported as an empty string. A custom label survives a rename.
+Labels cannot retrieve secrets. Renaming removes the old name without creating an alias, so application references to it must be updated.
 
-`getInfo()` and `list()` return `id`, `name`, the effective decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
+`getInfo()` and `list()` return `id`, `name`, decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
 and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
 Every successful `set()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
 unchanged. A successful `rename()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
 name owned by another secret fails atomically without changing either record.
 
 Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `set()` changes that encrypted field; omitting a field
-preserves it. An empty description clears the description, while an empty label removes the custom label and restores name fallback.
+preserves it. An empty string clears the corresponding field.
 
 Revisions are current metadata, not stored historical versions. The Secrets service provides no revision history, rollback, or optimistic-
 concurrency guarantee. Callers cannot supply ids, timestamps, or revisions through `set()` options.
 
-`listPasskeys()` is safe while locked and returns only `id`, `label`, `description`, and `createdAt`. `addPasskey()` intentionally requires the
-master password as well as an unlocked session. It reauthenticates the password-wrapped DEK and creates another wrapping without exporting the
-active non-extractable DEK. A wrong password fails before registration. `updatePasskey()` changes only the description; it does not invoke WebAuthn
-or alter the label, creation time, PRF salt, or wrapped DEK.
+Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
+optional single hyphens between groups. `listPasskeys()` is safe while locked and returns only `id`, `label`, `description`, and `createdAt`.
+Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
+
+`addPasskey()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
+the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `updatePasskey()` accepts a label,
+a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
 
 `lock()` immediately invalidates the session epoch, clears the active DEK reference, revokes the current tab's remembered material, and aborts
 active IndexedDB writes. Operations verify the epoch after asynchronous cryptographic, WebAuthn, and storage work so a late completion cannot
@@ -103,7 +106,7 @@ restore an unlocked session. `secrets:status-changed` reports lifecycle changes 
 | --- | --- |
 | `x/pages/preferences/secrets.js` | The Secrets entry in Preferences shows vault status, session expiration, and secret and passkey metadata. It opens authentication and confirmation dialogs, opens management editors as stacked Pages, and provides the explicit Lock action. |
 | `x/pages/preferences/secrets-secret.js` | An empty or omitted `secretName` adds a Text or JSON secret. A nonempty `secretName` opens the existing value and metadata for editing. The Page reads the value with `get(name, { interactive: false })`. |
-| `x/pages/preferences/secrets-passkey.js` | An empty or omitted `passkeyId` enrolls a passkey with master-password reauthentication. A nonempty `passkeyId` opens the registration for description editing and shows its read-only label and creation date. |
+| `x/pages/preferences/secrets-passkey.js` | An empty or omitted `passkeyId` enrolls a passkey with a user-entered ID and master-password reauthentication. A nonempty `passkeyId` opens the registration for label and description editing, with a disabled ID field and a read-only creation date. |
 | `x/pages/preferences/secrets-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
 
 The management Page opens Secret and passkey editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
@@ -185,9 +188,10 @@ creation, not that the selected authenticator supports PRF or registration will 
 that enrollment completed locally, but later authentication can still be cancelled, return an unexpected credential, or omit a usable PRF output.
 An assertion without a usable PRF result cannot unlock the vault.
 
-Each local registration stores a random 256-bit PRF input salt. The credential-specific PRF output is passed through HKDF-SHA-256 with the stable
-local vault user id as salt and credential-specific, domain-separated context. The resulting AES-256-GCM KEK authenticates and decrypts that
-credential's independently wrapped copy of the same DEK. A successful WebAuthn assertion alone is insufficient.
+Each local registration stores a random 256-bit PRF input salt. The internal `credentialId` identifies the WebAuthn credential for filtering,
+assertion matching, and PRF inputs keyed by credential. HKDF-SHA-256 derives the KEK from the credential-specific PRF output, the stable local
+vault user ID as salt, and the credential ID in the domain-separated context. The same credential ID binds the AES-256-GCM authenticated
+additional data for that credential's independent wrapping of the DEK.
 
 Multiple passkeys do not duplicate or re-encrypt secret records. Removing a registration deletes only its local wrapped DEK. It does not remove the
 credential from an authenticator, alter other registrations, or change master-password recovery.
@@ -203,7 +207,7 @@ creates all four stores and the unique `name` index on `secrets`:
 | Store | Contents |
 | --- | --- |
 | `metadata` | Format version, non-sensitive vault/WebAuthn user identity, PBKDF2 parameters, and the password-wrapped DEK with its IV. |
-| `passkeys` | Base64url credential id, label, plaintext description, creation time, PRF salt, and that credential's wrapped DEK with its IV. |
+| `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, label, plaintext description, creation time, PRF salt, and that credential's wrapped DEK with its IV. |
 | `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the JSON value, description, and optional custom label. |
 | `sessions` | Random session id and its structured-cloned, non-extractable AES-256-GCM session-wrapping `CryptoKey`. |
 
@@ -217,6 +221,9 @@ creation time, and expiration. Persistence publishes tab metadata only after the
 IndexedDB remains origin-scoped. Prefix-based names prevent accidental storage collisions between XShell applications at different paths on the
 same origin; they are not a security boundary between same-origin code. Changing `config.app.basePath` selects a different database. This
 development schema has no upgrade or encrypted-record migration path from earlier experimental layouts or database names.
+
+Passkey records from before the XShell ID change remain in storage and are unavailable for listing and passkey unlock. Recover access with the
+master password and enroll replacement passkeys in the existing vault. If an earlier record occupies the chosen ID, use a different ID.
 
 ## Browser-local boundary
 
@@ -257,7 +264,7 @@ compatibility. Before release, serve XShell from its normal secure origin and co
 supported browser:
 
 - Create a fresh vault with **Set up a default passkey** enabled and a positive **Keep unlocked** duration. Complete automatic registration, confirm
-  that the dialog closes only after registration, and verify **This device** appears in the Manager.
+  that the dialog closes only after registration, and verify `this-device` appears in the Manager with the label **This device**.
 - Repeat after cancelling the browser ceremony and after reproducing a missing-user-activation rejection. Confirm the vault remains initialized,
   **Create passkey** retries from a fresh click, and **Not now** finishes without a passkey.
 - Clear **Set up a default passkey** and verify that vault creation completes without a WebAuthn prompt. Repeat where credential creation is
@@ -267,7 +274,7 @@ supported browser:
   `sessionExpiresAt`. Verify expiration and explicit Lock require authentication again in that tab.
 - Create text and structured secrets; edit values, labels, and descriptions; rename and delete them; and verify revision and `modifiedAt` changes
   while immutable ids and `createdAt` remain stable.
-- Add, edit, and remove a passkey through the Manager and verify its list refreshes after every successful mutation.
+- Add a passkey with a unique ID through the Manager, edit its label and description, and remove it by ID. Verify the list refreshes after each change.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.
 - Reload the application and verify vault discovery, remembered restoration when eligible, and locked password/passkey authentication otherwise.
 - Inspect IndexedDB and `sessionStorage`. Confirm they contain only the documented records and wrapping material—not passwords, plaintext secret

@@ -18,6 +18,7 @@ const KDF_ITERATIONS = 600_000;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 function checkPassword(options) {
     // Validate the master password input.
@@ -28,11 +29,12 @@ function checkPassword(options) {
     return password;
 }
 
-function checkId(id, kind = "Secret") {
-    // Validate a stored secret or passkey identifier.
-    if (typeof id !== "string" || !id.trim()) {
-        throw new TypeError(`${kind} id must be a non-empty string.`);
+function checkPasskeyId(id) {
+    // Validate the application-level passkey identifier.
+    if (typeof id !== "string" || !PASSKEY_ID_PATTERN.test(id)) {
+        throw new TypeError("Passkey ID must be a non-empty slug with lowercase ASCII letters or digits separated by single hyphens.");
     }
+    return id;
 }
 
 function checkName(name) {
@@ -303,7 +305,8 @@ function validateMetadata(metadata) {
 
 function validatePasskey(record) {
     // Validate a persisted passkey registration.
-    if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !record.id ||
+    if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
+        typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
         typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" ||
         (record.description !== undefined && typeof record.description !== "string") ||
         !bytes(record.prfSalt, 32) || !bytes(record.wrappedDek?.iv, 12) || !bytes(record.wrappedDek?.ciphertext, 48)) {
@@ -312,7 +315,7 @@ function validatePasskey(record) {
     return record;
 }
 
-function credentialId(credential) {
+function getCredentialId(credential) {
     // Extract a stable URL-safe credential identifier.
     if (bytes(credential?.rawId)) return base64urlEncode(credential.rawId);
     if (typeof credential?.id === "string" && credential.id) return credential.id;
@@ -480,29 +483,30 @@ export default class Secrets {
 
     async unlockWithPasskey(options = {}) {
         // Unlock the vault through a registered WebAuthn passkey.
+        const id = options?.id === undefined ? undefined : checkPasskeyId(options.id);
         const rememberMinutes = checkRememberMinutes(options?.rememberMinutes, this.#options.rememberMinutes, this.#options.maxRememberMinutes);
         const epoch = ++this.#epoch;
         await this.#ready;
         this.#requirePasskeys();
         const metadata = await this.#loadMetadata();
         let registrations;
-        if (options?.id !== undefined) {
-            checkId(options.id, "Passkey");
-            const record = await this.#request(PASSKEY_STORE, "readonly", store => store.get(options.id));
-            if (!record) throw new Error("The selected passkey is not registered in this local vault.");
+        if (id !== undefined) {
+            const record = await this.#request(PASSKEY_STORE, "readonly", store => store.get(id));
+            if (record?.credentialId === undefined) throw new Error("The selected passkey is not registered in this local vault.");
             registrations = [validatePasskey(record)];
         } else {
-            registrations = (await this.#request(PASSKEY_STORE, "readonly", store => store.getAll())).map(validatePasskey);
+            registrations = await this.#loadPasskeys();
             if (!registrations.length) throw new Error("No passkeys are registered in this local vault.");
         }
         this.#assertCurrent(epoch, false);
 
-        const registrationsById = new Map(registrations.map(record => [record.id, record]));
-        const allowCredentials = registrations.map(record => ({ type: "public-key", id: base64urlDecode(record.id) }));
+        // Build WebAuthn requests from the internal credential identities.
+        const registrationsByCredentialId = new Map(registrations.map(record => [record.credentialId, record]));
+        const allowCredentials = registrations.map(record => ({ type: "public-key", id: base64urlDecode(record.credentialId) }));
         const extensions = registrations.length === 1
             ? { prf: { eval: { first: bytes(registrations[0].prfSalt, 32) } } }
             : { prf: { evalByCredential: Object.fromEntries(registrations.map(record => [
-                record.id,
+                record.credentialId,
                 { first: bytes(record.prfSalt, 32) }
             ])) } };
 
@@ -522,17 +526,18 @@ export default class Secrets {
         }
         this.#assertCurrent(epoch, false);
 
-        const id = credentialId(credential);
-        const registration = registrationsById.get(id);
+        // Match the assertion and unwrap the DEK in the credential's cryptographic context.
+        const credentialId = getCredentialId(credential);
+        const registration = registrationsByCredentialId.get(credentialId);
         if (!registration) throw new Error("WebAuthn returned a credential that is not registered in this local vault.");
         const prfOutput = credential.getClientExtensionResults?.()?.prf?.results?.first;
         if (!prfOutput) throw new Error("The passkey assertion did not return a WebAuthn PRF result.");
 
-        const passkeyKey = await derivePasskeyKey(prfOutput, metadata, id);
+        const passkeyKey = await derivePasskeyKey(prfOutput, metadata, credentialId);
         let rawDek;
         try {
             rawDek = await decrypt(passkeyKey, registration.wrappedDek,
-                `wrapped-dek:passkey:${metadata.vaultId}:${id}`);
+                `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
         } catch (error) {
             throw new Error("The passkey could not unlock this vault or its wrapped key is damaged.", { cause: error });
         }
@@ -693,6 +698,7 @@ export default class Secrets {
 
     async addPasskey(options) {
         // Register a WebAuthn passkey that wraps the vault key.
+        const id = checkPasskeyId(options?.id);
         const label = checkLabel(options?.label);
         const description = options?.description === undefined ? "" : checkDescription(options.description);
         const password = checkPassword(options);
@@ -704,7 +710,11 @@ export default class Secrets {
         authenticatedDek.fill(0);
         this.#assertCurrent(epoch);
 
-        const existing = (await this.#request(PASSKEY_STORE, "readonly", store => store.getAll())).map(validatePasskey);
+        // Reject an occupied ID before prompting and exclude enrolled credentials.
+        const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
+        this.#assertCurrent(epoch);
+        if (records.some(record => record.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
+        const existing = records.filter(record => record.credentialId !== undefined).map(validatePasskey);
         const prfSalt = randomBytes(32);
         let credential;
         try {
@@ -724,7 +734,7 @@ export default class Secrets {
                     timeout: 60_000,
                     attestation: "none",
                     authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
-                    excludeCredentials: existing.map(record => ({ type: "public-key", id: base64urlDecode(record.id) })),
+                    excludeCredentials: existing.map(record => ({ type: "public-key", id: base64urlDecode(record.credentialId) })),
                     extensions: { prf: { eval: { first: prfSalt } } }
                 }
             });
@@ -733,7 +743,11 @@ export default class Secrets {
         }
         this.#assertCurrent(epoch);
 
-        const id = credentialId(credential);
+        // Confirm PRF support and obtain an evaluation from the newly created credential.
+        const credentialId = getCredentialId(credential);
+        if (existing.some(record => record.credentialId === credentialId)) {
+            throw new Error("This passkey is already registered for the local vault.");
+        }
         const registrationPrf = credential.getClientExtensionResults?.()?.prf;
         if (registrationPrf?.enabled !== true) {
             throw new Error("The new passkey does not support the WebAuthn PRF extension.");
@@ -746,7 +760,7 @@ export default class Secrets {
                 assertion = await navigator.credentials.get({
                     publicKey: {
                         challenge: randomBytes(32),
-                        allowCredentials: [{ type: "public-key", id: base64urlDecode(id) }],
+                        allowCredentials: [{ type: "public-key", id: base64urlDecode(credentialId) }],
                         userVerification: "required",
                         timeout: 60_000,
                         extensions: { prf: { eval: { first: prfSalt } } }
@@ -756,20 +770,21 @@ export default class Secrets {
                 throw passkeyError(error, "authentication");
             }
             this.#assertCurrent(epoch);
-            if (credentialId(assertion) !== id) {
+            if (getCredentialId(assertion) !== credentialId) {
                 throw new Error("WebAuthn returned a different credential while confirming PRF support.");
             }
             prfOutput = assertion.getClientExtensionResults?.()?.prf?.results?.first;
         }
         if (!prfOutput) throw new Error("The new passkey did not return a WebAuthn PRF result.");
 
-        const passkeyKey = await derivePasskeyKey(prfOutput, metadata, id);
+        // Wrap the DEK using the same credential identity for key derivation and authentication.
+        const passkeyKey = await derivePasskeyKey(prfOutput, metadata, credentialId);
         this.#assertCurrent(epoch);
         const rawDek = await this.#unwrapWithPassword(password, metadata);
         let wrappedDek;
         try {
             this.#assertCurrent(epoch);
-            wrappedDek = await encrypt(passkeyKey, rawDek, `wrapped-dek:passkey:${metadata.vaultId}:${id}`);
+            wrappedDek = await encrypt(passkeyKey, rawDek, `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
         } finally {
             rawDek.fill(0);
         }
@@ -777,6 +792,7 @@ export default class Secrets {
 
         const record = {
             id,
+            credentialId,
             version: FORMAT_VERSION,
             label,
             description,
@@ -784,7 +800,15 @@ export default class Secrets {
             wrappedDek,
             createdAt: new Date().toISOString()
         };
-        await this.#request(PASSKEY_STORE, "readwrite", store => store.add(record));
+        // Check both identities and insert atomically across concurrent registrations.
+        await this.#writePasskey(store => store.getAll(), (store, current) => {
+            this.#assertCurrent(epoch);
+            if (current.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
+            if (current.some(item => item.credentialId === credentialId)) {
+                throw new Error("This passkey is already registered for the local vault.");
+            }
+            return store.add(record);
+        });
         this.#assertCurrent(epoch);
         this.#notifyChanged("passkey", "saved");
         return { id, label, description, createdAt: record.createdAt };
@@ -795,26 +819,33 @@ export default class Secrets {
         await this.#ready;
         if (!this.#metadata) return [];
         validateMetadata(this.#metadata);
-        const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
-        return records.map(validatePasskey)
+        const records = await this.#loadPasskeys();
+        return records
             .map(({ id, label, description = "", createdAt }) => ({ id, label, description, createdAt }))
             .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     }
 
     async updatePasskey(id, options) {
-        // Update the description of a registered passkey.
-        checkId(id, "Passkey");
-        if (!options || typeof options !== "object" || Array.isArray(options) || !Object.hasOwn(options, "description")) {
-            throw new TypeError("Passkey metadata with a description is required.");
+        // Validate the editable metadata without accepting identity or cryptographic fields.
+        checkPasskeyId(id);
+        if (!options || typeof options !== "object" || Array.isArray(options)) {
+            throw new TypeError("Passkey metadata must be an object.");
         }
-        const description = checkDescription(options.description);
+        const fields = Object.keys(options);
+        if (!fields.length || fields.some(key => key !== "label" && key !== "description")) {
+            throw new TypeError("Passkey metadata must contain only a label, a description, or both.");
+        }
+        const metadata = {};
+        if (Object.hasOwn(options, "label")) metadata.label = checkLabel(options.label);
+        if (Object.hasOwn(options, "description")) metadata.description = checkDescription(options.description);
+
+        // Keep omitted metadata and immutable fields from the current registration.
         const { epoch } = await this.#session();
         this.#assertCurrent(epoch);
-        await this.#updateRecord(PASSKEY_STORE, id, existing => {
+        await this.#writePasskey(store => store.get(id), (store, existing) => {
             this.#assertCurrent(epoch);
-            if (!existing) throw new Error("The selected passkey is not registered in this local vault.");
-            validatePasskey(existing);
-            return { ...existing, description };
+            if (existing?.credentialId === undefined) throw new Error("The selected passkey is not registered in this local vault.");
+            return store.put({ ...validatePasskey(existing), ...metadata });
         });
         this.#assertCurrent(epoch);
         this.#notifyChanged("passkey", "saved");
@@ -822,10 +853,13 @@ export default class Secrets {
 
     async removePasskey(id) {
         // Remove a registered passkey from the vault.
-        checkId(id, "Passkey");
+        checkPasskeyId(id);
         const { epoch } = await this.#session();
         this.#assertCurrent(epoch);
-        await this.#request(PASSKEY_STORE, "readwrite", store => store.delete(id));
+        await this.#writePasskey(store => store.get(id), (store, existing) => {
+            this.#assertCurrent(epoch);
+            if (existing?.credentialId !== undefined) return store.delete(id);
+        });
         this.#assertCurrent(epoch);
         this.#notifyChanged("passkey", "removed");
     }
@@ -875,7 +909,7 @@ export default class Secrets {
         return {
             id: record.id,
             name: record.name,
-            label: customLabel || record.name,
+            label: customLabel,
             description,
             createdAt: record.createdAt,
             modifiedAt: record.modifiedAt,
@@ -1022,23 +1056,30 @@ export default class Secrets {
         });
     }
 
-    #updateRecord(name, id, update) {
-        // Update one IndexedDB record while tracking cancellation-sensitive writes.
+    async #loadPasskeys() {
+        // List registrations with separate credential identities, leaving earlier records in storage.
+        const records = await this.#request(PASSKEY_STORE, "readonly", store => store.getAll());
+        return records.filter(record => record.credentialId !== undefined).map(validatePasskey);
+    }
+
+    #writePasskey(read, write) {
+        // Read and write registrations in a single transaction that can be aborted when the vault locks.
         return new Promise((resolve, reject) => {
             let transaction;
             let failure;
             try {
-                transaction = this.#database.transaction(name, "readwrite");
+                transaction = this.#database.transaction(PASSKEY_STORE, "readwrite");
                 this.#writeTransactions.add(transaction);
                 const cleanup = () => this.#writeTransactions.delete(transaction);
                 transaction.oncomplete = () => { cleanup(); resolve(); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
                 transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
-                const store = transaction.objectStore(name);
-                const request = store.get(id);
+                const store = transaction.objectStore(PASSKEY_STORE);
+                const request = read(store);
                 request.onsuccess = () => {
                     try {
-                        const result = store.put(update(request.result));
+                        const result = write(store, request.result);
+                        if (!result) return;
                         result.onerror = () => {
                             try { transaction.abort(); } catch { /* The transaction might already be inactive. */ }
                         };

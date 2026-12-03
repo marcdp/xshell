@@ -47,14 +47,18 @@ function mockWebAuthn(t, {secure = true, create = true, get = true} = {}) {
     }
 }
 
-test("passkey editor enrolls with master-password reauthentication and clears the password during submission", async t => {
+test("passkey editor keeps the master password populated during enrollment and clears it on success", async t => {
     mockWebAuthn(t);
     const {state, secrets, calls, controller} = createPage();
     await controller.load();
     assert.match(PasskeyPage.template, /descriptions are stored as plaintext local metadata/u);
+    assert.match(PasskeyPage.template, /type="slug" label="ID"[^>]*x-attr:required="!state\.editing"/u);
 
     state.label = "  Tablet  ";
     state.description = "Travel device";
+    await controller.save();
+    assert.match(state.error, /Passkey ID is required/u);
+    state.id = "travel-tablet";
     await controller.save();
     assert.match(state.error, /master password/u);
     state.password = "master password";
@@ -63,9 +67,10 @@ test("passkey editor enrolls with master-password reauthentication and clears th
     const addPasskey = secrets.addPasskey;
     secrets.addPasskey = options => { addPasskey(options); return pending.promise; };
     const save = controller.save();
-    assert.equal(state.password, "");
+    assert.equal(state.busy, true);
+    assert.equal(state.password, "master password");
     await controller.save();
-    assert.deepEqual(calls.addPasskey, [{label:"Tablet", description:"Travel device", password:"master password"}]);
+    assert.deepEqual(calls.addPasskey, [{id:"travel-tablet", label:"Tablet", description:"Travel device", password:"master password"}]);
     pending.resolve();
     await save;
 
@@ -73,20 +78,23 @@ test("passkey editor enrolls with master-password reauthentication and clears th
     assert.deepEqual(calls.close, [undefined]);
 });
 
-test("passkey editor loads registration metadata and updates only the description", async () => {
+test("passkey editor loads the immutable ID and updates the label and description", async () => {
     const {state, calls, controller} = createPage({passkeyId:registration.id});
     await controller.load();
     assert.equal(calls.listPasskeys, 1);
+    assert.equal(state.id, registration.id);
     assert.equal(state.label, "Laptop");
     assert.equal(state.description, "Work computer");
     assert.equal(state.createdDisplay, new Date(registration.createdAt).toLocaleString());
-    assert.match(PasskeyPage.template, /label="Label"[^>]*x-attr:readonly="state\.editing"/u);
+    assert.match(PasskeyPage.template, /label="ID"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
+    state.id = "different-id";
+    state.label = "Workstation";
     state.description = "Primary workstation";
 
     await controller.save();
 
     assert.deepEqual(calls.addPasskey, []);
-    assert.deepEqual(calls.updatePasskey, [[registration.id, {description:"Primary workstation"}]]);
+    assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"Workstation", description:"Primary workstation"}]]);
     assert.deepEqual(calls.close, [undefined]);
 });
 
@@ -108,10 +116,13 @@ test("passkey editor reports enrollment failure and keeps nonsensitive input ava
     mockWebAuthn(t);
     const {state, secrets, calls, controller} = createPage();
     await controller.load();
-    Object.assign(state, {label:"Tablet", description:"Travel device", password:"mistyped password"});
-    secrets.addPasskey = async () => { throw new Error("The master password is incorrect."); };
-
-    await controller.save();
+    Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"mistyped password"});
+    const pending = Promise.withResolvers();
+    secrets.addPasskey = () => pending.promise;
+    const save = controller.save();
+    assert.equal(state.password, "mistyped password");
+    pending.reject(new Error("The master password is incorrect."));
+    await save;
 
     assert.match(state.error, /master password is incorrect/u);
     assert.equal(state.password, "");
@@ -135,15 +146,17 @@ test("passkey editor clears the form on lock and ignores a late enrollment resul
     await controller.load();
     const enrollment = Promise.withResolvers();
     secrets.addPasskey = () => enrollment.promise;
-    Object.assign(state, {label:"Tablet", description:"Travel device", password:"master password"});
+    Object.assign(state, {id:"tablet", label:"Tablet", description:"Travel device", password:"master password"});
     const save = controller.save();
 
     changeStatus("locked");
+    assert.equal(state.password, "");
     changeStatus("unlocked");
     enrollment.resolve();
     await save;
 
     assert.equal(state.password, "");
+    assert.equal(state.id, "");
     assert.equal(state.description, "");
     assert.equal(state.ready, false);
     assert.match(state.error, /reopen the editor/u);
@@ -176,10 +189,11 @@ test("passkey editor clears the password on cancel or unload and ignores late co
         await controller.load();
         const enrollment = Promise.withResolvers();
         secrets.addPasskey = () => enrollment.promise;
-        Object.assign(state, {label:"Tablet", password:"master password"});
+        Object.assign(state, {id:"tablet", label:"Tablet", password:"master password"});
         const save = controller.save();
         if (cancel) await controller.cancel();
         else controller.unload();
+        assert.equal(state.password, "");
         enrollment.resolve();
         await save;
 
