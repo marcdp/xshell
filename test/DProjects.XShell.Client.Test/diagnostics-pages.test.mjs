@@ -522,7 +522,7 @@ test("Contract Detail composes accordion tabs, chips, and semantic field lists",
     assert.match(template, /<x-tabs class="sidebar" x-if="state\.detail">/);
     assert.match(template, /<x-tab x-for="section in state\.detail\.sections" x-key="title" x-attr:label="section\.title">/);
     assert.match(template, /<x-tab x-if="state\.detail\.examples\.length" label="Examples">/);
-    assert.match(template, /<x-accordion-panel x-for="entry in section\.entries" x-key="name"/);
+    assert.match(template, /<x-accordion-panel x-for="entry in section\.entries" x-key="methodId,name"/);
     assert.match(template, /<ul>\s*<li x-for="field in group\.fields" x-key="name">/);
     for (const descriptor of ["entry", "field"]) {
         assert.ok(template.includes(`<x-chip x-if="${descriptor}.typeLabel" x-attr:label="${descriptor}.typeLabel">`));

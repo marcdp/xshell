@@ -97,8 +97,9 @@ export default class Contracts {
     }
 
 
-    // process a single contract file
+    // methods private
     async #processContractFile(id, url, file, moduleId, size) {
+        // Load, validate, and freeze the contract before registering it.
         const start = performance.now();
         const contract = await this.#loader.load("contract:" + id);
         await this.#validateServiceContract(url, contract);
@@ -126,22 +127,30 @@ export default class Contracts {
         }
         // resolve contract-local named type references after structural validation
         const references = [];
+        const collectMethodReferences = (methods, path) => {
+            // Record parameter and return locations for each declared method.
+            for (const [name, method] of Object.entries(methods || {})) {
+                for (const [index, parameter] of (method.parameters || []).entries()) {
+                    references.push([parameter, `${path}.${name}.parameters[${index}].ref`]);
+                }
+                if (method.returns) references.push([method.returns, `${path}.${name}.returns.ref`]);
+            }
+        };
         for (const [name, descriptor] of Object.entries(definitionObject.properties || {})) {
             references.push([descriptor, `properties.${name}.ref`]);
         }
-        for (const [methodName, method] of Object.entries(definitionObject.methods || {})) {
-            for (const [index, parameter] of (method.parameters || []).entries()) {
-                references.push([parameter, `methods.${methodName}.parameters[${index}].ref`]);
-            }
-            if (method.returns) references.push([method.returns, `methods.${methodName}.returns.ref`]);
-        }
+        collectMethodReferences(definitionObject.methods, "methods");
         for (const [eventName, event] of Object.entries(definitionObject.events || {})) {
             for (const [name, descriptor] of Object.entries(event.detail || {})) {
                 references.push([descriptor, `events.${eventName}.detail.${name}.ref`]);
             }
         }
+        const types = definitionObject.types || {};
+        for (const [name, type] of Object.entries(types)) {
+            collectMethodReferences(type.methods, `types.${name}.methods`);
+        }
         for (const [descriptor, location] of references) {
-            if (descriptor.ref !== undefined && !Object.hasOwn(definitionObject.types || {}, descriptor.ref)) {
+            if (descriptor.ref !== undefined && !Object.hasOwn(types, descriptor.ref)) {
                 const error = new Error(`Undefined type reference '${descriptor.ref}' at '${location}'.`);
                 console.error(`Invalid contract: ${src}`, error.message);
                 throw new Error(`Invalid contract: ${src}: ${error.message}`, { cause: error });

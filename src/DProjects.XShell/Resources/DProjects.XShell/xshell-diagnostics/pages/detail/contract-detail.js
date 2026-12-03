@@ -28,7 +28,7 @@ export default {
 
             <x-tab x-for="section in state.detail.sections" x-key="title" x-attr:label="section.title">
                 <x-accordion cmultiple>
-                    <x-accordion-panel x-for="entry in section.entries" x-key="name"
+                    <x-accordion-panel x-for="entry in section.entries" x-key="methodId,name"
                         x-attr:icon="section.icon"
                         x-attr:label="entry.name"
                         x-attr:description="entry.label + entry.description">
@@ -200,22 +200,31 @@ export default {
                 const properties = Object.entries(contract.properties ?? {}).map(([name, descriptor]) =>
                     describe(name, descriptor, { required: true, propertyKind: kind }));
 
+                const describeMethod = (name, method) => {
+                    // Use the same signature and detail groups for every method.
+                    const parameters = (method.parameters ?? []).map(parameter =>
+                        describe(parameter.name, parameter, { required: true }));
+
+                    const groups = [];
+                    if (parameters.length) groups.push({ title: "Parameters", fields: parameters });
+                    if (method.returns) groups.push({ title: "Returns", fields: [describe("", method.returns)] });
+
+                    return {
+                        name: `${name}(${parameters.map(parameter => parameter.name).join(", ")})`,
+                        label: method.label,
+                        description: method.description,
+                        groups
+                    };
+                };
                 const methods = Object.entries(kind === "command" && contract.execute ? { execute: contract.execute } : contract.methods ?? {})
-                    .map(([name, method]) => {
-                        const parameters = (method.parameters ?? []).map(parameter =>
-                            describe(parameter.name, parameter, { required: true }));
+                    .map(([name, method]) => describeMethod(name, method));
 
-                        const groups = [];
-                        if (parameters.length) groups.push({ title: "Parameters", fields: parameters });
-                        if (method.returns) groups.push({ title: "Returns", fields: [describe("", method.returns)] });
-
-                        return {
-                            name: `${name}(${parameters.map(parameter => parameter.name).join(", ")})`,
-                            label: method.label,
-                            description: method.description,
-                            groups
-                        };
-                    });
+                // Qualify object methods for display and keep their identities unique when names contain dots.
+                const typeMethods = Object.entries(types).flatMap(([typeName, type]) =>
+                    type.type === "object" ? Object.entries(type.methods ?? {}).map(([name, method]) => ({
+                        ...describeMethod(`${typeName}.${name}`, method),
+                        methodId: JSON.stringify([typeName, name])
+                    })) : []);
 
                 const events = Object.entries(contract.events ?? {}).map(([name, event]) => {
                     const fields = Object.entries(event.detail ?? {}).map(([field, descriptor]) =>
@@ -239,7 +248,8 @@ export default {
                     { title: "Methods", entries: methods, icon: "x-method" },
                     { title: "Events", entries: events, icon: "x-event" },
                     { title: "Slots", entries: slots, icon: "x-slot" },
-                    { title: "Types", entries: Object.entries(types).map(([name, type]) => describe(name, type)), icon: "x-type" }
+                    { title: "Types", entries: Object.entries(types).map(([name, type]) => describe(name, type)), icon: "x-type" },
+                    { title: "Type methods", entries: typeMethods, icon: "x-method" }
                 ].filter(section => section.entries.length);
 
                 // Preserve authored examples while adding display metadata and stable keys.

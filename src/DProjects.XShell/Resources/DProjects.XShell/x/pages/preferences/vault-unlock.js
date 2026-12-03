@@ -35,7 +35,7 @@ export default {
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'locked' && !state.busy" command="authenticate">
             <x-datafields>
                 <x-datafield x-if="state.credentials.length > 1" type="radios" label="Method" x-prop:domain="state.credentials" x-model="state.credential" required></x-datafield>
-                <x-datafield x-if="state.credential == 'password'" type="password" label="Master password" autocomplete="current-password" required autofocus x-model="state.password"></x-datafield>
+                <x-datafield x-if="state.credential == 'password'" type="password" label="Master password" autocomplete="current-password" required x-model="state.password"></x-datafield>
             </x-datafields>
             <x-details label="Advanced">
                 <x-datafields>
@@ -65,7 +65,7 @@ export default {
         rememberOptions: []
     },
 
-    controller({state, page, vault, bus, events}) {
+    controller({state, page, vault, bus, events, postRender}) {
         let alive = true;
         let closing = false;
         let initializing = false;
@@ -164,6 +164,8 @@ export default {
                     state.error = "";
                     if (state.status == "uninitialized") {
                         page.label = "Create vault";
+                    } else if (state.status === "locked" && state.passkeySupported && passkeys.length === 1) {
+                        postRender("authenticate");
                     }
                 } catch (error) {
                     if (!alive || closing) return;

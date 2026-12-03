@@ -77,7 +77,13 @@ const valueDescriptorContracts = {
     property: descriptor => ({ label: "Example", properties: { value: descriptor } }),
     eventDetailProperty: descriptor => ({ label: "Example", events: { changed: { detail: { value: descriptor } } } }),
     methodParameter: descriptor => ({ label: "Example", methods: { update: { parameters: [{ name: "value", ...descriptor }] } } }),
-    returnValue: descriptor => ({ label: "Example", methods: { read: { returns: descriptor } } })
+    returnValue: descriptor => ({ label: "Example", methods: { read: { returns: descriptor } } }),
+    objectMethodParameter: descriptor => ({
+        types: { collection: { type: "object", methods: { remove: { parameters: [{ name: "value", ...descriptor }] } } } }
+    }),
+    objectMethodReturn: descriptor => ({
+        types: { collection: { type: "object", methods: { get: { returns: descriptor } } } }
+    })
 };
 
 test("service value descriptors retain direct types and accept optional JSON Schema constraints", async () => {
@@ -139,6 +145,30 @@ test("service contracts without named types remain valid", async () => {
     });
 });
 
+test("service contracts accept named object methods on property values and method results", async () => {
+    // Validate direct descriptors, local references, and a self-reference without traversing types.
+    const contract = {
+        types: {
+            entry: { type: "object", description: "A stored entry.", schema: { required: ["name"] } },
+            collection: {
+                type: "object",
+                methods: {
+                    get: { parameters: [{ name: "name", type: "string", required: true }], returns: { ref: "entry" } },
+                    add: { parameters: [{ name: "entry", ref: "entry" }], returns: { ref: "collection" } },
+                    remove: { parameters: [{ name: "name", type: "string" }], returns: { type: "void" } }
+                }
+            },
+            emptyCollection: { type: "object", methods: {} },
+            status: { type: "string" }
+        },
+        properties: { entries: { ref: "collection", readonly: true } },
+        methods: { getCollection: { returns: { ref: "collection" } } }
+    };
+    await validateContract("object-methods.json", contract);
+    assert.ok(Object.isFrozen(contract.types.collection.methods.add.parameters[0]));
+    assert.ok(Object.isFrozen(contract.types.collection.methods.get.returns));
+});
+
 test("service contract named type references must resolve locally with useful diagnostics", async () => {
     const owner = { label: "Owner", types: { task: { type: "object" } }, properties: { task: { ref: "task" } } };
     const consumer = { label: "Consumer", properties: { task: { ref: "task" } } };
@@ -146,7 +176,9 @@ test("service contract named type references must resolve locally with useful di
         property: [valueDescriptorContracts.property({ ref: "missing" }), "properties.value.ref"],
         parameter: [valueDescriptorContracts.methodParameter({ ref: "missing" }), "methods.update.parameters[0].ref"],
         returnValue: [valueDescriptorContracts.returnValue({ ref: "missing" }), "methods.read.returns.ref"],
-        eventDetail: [valueDescriptorContracts.eventDetailProperty({ ref: "missing" }), "events.changed.detail.value.ref"]
+        eventDetail: [valueDescriptorContracts.eventDetailProperty({ ref: "missing" }), "events.changed.detail.value.ref"],
+        objectMethodParameter: [valueDescriptorContracts.objectMethodParameter({ ref: "missing" }), "types.collection.methods.remove.parameters[0].ref"],
+        objectMethodReturn: [valueDescriptorContracts.objectMethodReturn({ ref: "missing" }), "types.collection.methods.get.returns.ref"]
     };
 
     await validateContract("owner.json", owner);
@@ -168,11 +200,12 @@ test("service contract named type references reject invalid descriptor combinati
         neither: { description: "Missing type metadata" },
         schema: { ref: "task", schema: { type: "object" } }
     })) {
-        await assert.rejects(validateContract(`${name}.json`, {
-            label: "Invalid",
-            types: { task: { type: "object" } },
-            properties: { task: descriptor }
-        }), /Invalid contract/);
+        for (const location of ["property", "objectMethodParameter", "objectMethodReturn"]) {
+            // Keep the referenced type in scope so only the malformed descriptor causes rejection.
+            const contract = valueDescriptorContracts[location](descriptor);
+            contract.types = { ...contract.types, task: { type: "object" } };
+            await assert.rejects(validateContract(`${location}-${name}.json`, contract), error => Array.isArray(error.cause));
+        }
     }
 });
 
@@ -182,9 +215,28 @@ test("service contract named type definitions require a nonempty name and valid 
         missingType: { task: { description: "Missing value type" } },
         invalidType: { task: { type: "record" } },
         invalidSchema: { task: { type: "object", schema: "object" } },
-        additionalField: { task: { type: "object", required: true } }
+        additionalField: { task: { type: "object", required: true } },
+        nestedProperties: { task: { type: "object", properties: {} } },
+        nestedEvents: { task: { type: "object", events: {} } },
+        nestedTypes: { task: { type: "object", types: {} } }
     })) {
         await assert.rejects(validateContract(`${name}.json`, { label: "Invalid", types }), /Invalid contract/);
+    }
+});
+
+test("named type methods require an object value type and well-formed method descriptors", async () => {
+    // Check both the methods map and the existing descriptor constraints.
+    for (const type of ContractSchema.$defs.valueType.enum.filter(type => type !== "object")) {
+        await assert.rejects(validateContract(`${type}-methods.json`, { types: { value: { type, methods: {} } } }), /Invalid contract/);
+    }
+    for (const [name, methods] of Object.entries({
+        invalidMap: [],
+        invalidMethod: { get: "lookup" },
+        extraField: { get: { unknown: true } },
+        invalidParameter: { get: { parameters: [{ type: "string" }] } },
+        invalidReturn: { get: { returns: "string" } }
+    })) {
+        await assert.rejects(validateContract(`${name}.json`, { types: { value: { type: "object", methods } } }), /Invalid contract/);
     }
 });
 
@@ -780,7 +832,7 @@ test("service creation accepts a declared own property", async () => {
     assert.equal(services.resolve("identity").currentUser, null);
 });
 
-test("service creation accepts a prototype getter without executing it during validation", async () => {
+test("service creation accepts an object API getter without executing it during validation", async () => {
     let getterCalls = 0;
     class IdentityService {
 
@@ -796,7 +848,9 @@ test("service creation accepts a prototype getter without executing it during va
     }
     const definitions = { identity: { contract: "identity", implementation: "/_assets/test/services/identity.js", lifetime: "singleton" } };
     const implementations = { "esm:/_assets/test/services/identity.js": IdentityService };
-    const contractItems = { identity: createContractItem("identity", {}, { currentUser: { type: "object", readonly: true } }) };
+    const contractItem = createContractItem("identity", {}, { currentUser: { ref: "user", readonly: true } });
+    contractItem.contract.types = { user: { type: "object", methods: { save: { returns: { type: "void" } } } } };
+    const contractItems = { identity: contractItem };
     const { services } = createServices(definitions, implementations, contractItems);
     await services.init();
 

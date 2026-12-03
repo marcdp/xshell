@@ -83,7 +83,9 @@ returns: { type: "string", format: "url", description: "Generated report URL." }
 Return formats are descriptive metadata: the method still returns the actual value, such as the URL string, without a presentation wrapper. A
 `blob-url` remains owned by the code that created it; displaying it does not revoke the object URL.
 
-Named types are local to one contract:
+Named types are local to one contract. A named type with `type: "object"` may include a `methods` map to describe the API of an object-valued
+property or method result. It uses the same method descriptors as top-level `methods`, including contract-local `ref` values for parameters and
+returns. This example declares the `tasks` property with a `get` method that returns a `task`.
 
 ```js
 export default {
@@ -96,10 +98,20 @@ export default {
                     required: ["id"],
                     properties: { id: { type: "string" } }
                 }
+            },
+            taskCollection: {
+                type: "object",
+                methods: {
+                    get: {
+                        parameters: [{ name: "id", type: "string", required: true }],
+                        returns: { ref: "task" }
+                    }
+                }
             }
         },
         properties: {
-            selectedTask: { ref: "task", readonly: true }
+            selectedTask: { ref: "task", readonly: true },
+            tasks: { ref: "taskCollection", readonly: true }
         },
         methods: {
             save: {
@@ -112,9 +124,10 @@ export default {
 ```
 
 The shared schema validates descriptor shape and JSON Schema placement. Service contract registration additionally verifies that every `ref` in a
-property, event detail field, method parameter, or return value names a declared local type. Component and Page validation currently do
-not perform that extra reference-existence pass. None of these schemas validates runtime property values, event payloads, method arguments, or
-method results against `type`, `ref`, or `schema`.
+property, event detail field, method parameter, or return value names a declared local type, including parameters and returns on named object methods.
+Component and Page loaders apply structural contract validation. Object method declarations are descriptive metadata. They do not create public
+controller methods or enforce nested object APIs. Runtime checks for Service implementations apply to top-level properties and methods. The shared
+schema describes runtime property values, event payloads, method arguments, and method results without validating those values.
 
 ## Usage examples
 

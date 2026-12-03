@@ -347,7 +347,7 @@ types are `string`, `number`, `integer`, `boolean`, `object`, `array`, `function
 accept `void`.
 
 - `types` maps nonempty, contract-local names to reusable definitions. Each definition requires `type` and may set `description` and
-  JSON Schema Draft 2020-12 `schema`.
+  JSON Schema Draft 2020-12 `schema`. Named types with `type: "object"` may also declare `methods` using the same descriptors as top-level methods.
 - Properties select exactly one of direct `type` or local `ref`, and can describe labels, defaults, required/read-only status, string enums, and
   additional JSON Schema constraints.
 - Events describe labels, descriptions, and a `detail` field map. Each detail field selects exactly one of `type` or `ref`.
@@ -366,7 +366,8 @@ An omitted format uses the default presentation for the declared type. Formats d
 for example, a method with `returns: { "type": "string", "format": "url" }` still returns the URL string itself. `blob-url` presentation does
 not transfer ownership of the object URL or revoke it.
 
-A named type can be reused throughout one service contract:
+A named object type can describe the methods available on a property value or a method result. The following contract describes
+`await service.tasks.get("example")`.
 
 ```json
 {
@@ -380,10 +381,20 @@ A named type can be reused throughout one service contract:
                 "required": ["id"],
                 "properties": { "id": { "type": "string" } }
             }
+        },
+        "taskCollection": {
+            "type": "object",
+            "methods": {
+                "get": {
+                    "parameters": [{ "name": "id", "type": "string", "required": true }],
+                    "returns": { "ref": "task" }
+                }
+            }
         }
     },
     "properties": {
-        "selectedTask": { "ref": "task", "readonly": true }
+        "selectedTask": { "ref": "task", "readonly": true },
+        "tasks": { "ref": "taskCollection", "readonly": true }
     },
     "methods": {
         "save": {
@@ -397,9 +408,10 @@ A named type can be reused throughout one service contract:
 }
 ```
 
-Contract registration checks the schema shape, the object/boolean form of `schema`, and that every property, event-detail, parameter, and return
-`ref` names a type in that same contract.
-Named types and references are descriptive metadata. They do not validate runtime property values, method arguments or returns, or event payloads.
+Contract registration checks the document structure, the object/boolean form of `schema`, and that every property, event-detail, parameter, and return
+`ref` names a type in that same contract. This includes parameters and returns on every declared object method.
+Named types, references, and their methods are descriptive metadata. They do not validate runtime property values, method arguments or returns, or
+event payloads. Diagnostics displays qualified signatures such as `taskCollection.get(id)` under **Type methods**.
 There is no recursive reference resolution, cross-contract type lookup, type generation, generics, inheritance, parameter checking, version
 negotiation, or DOM-derived Services scope inheritance.
 
@@ -407,10 +419,10 @@ See [Shared contract model](../20-components/10-manifest.md#shared-contract-mode
 
 ## Resolution validation and core services
 
-Declared methods must resolve to functions. Property validation finds descriptors on the instance/prototype chain, excluding Object.prototype;
-it does not evaluate property getters. This validation runs whenever a configured instance is constructed and when a directly registered built-in is
-associated with a contract. Defaults, enums, readonly, and property types are descriptive, as are method parameters/returns and events. An
-implementation must emit any promised events itself.
+Runtime implementation validation requires top-level methods to resolve to functions and top-level properties to have descriptors on the
+instance or prototype chain, excluding `Object.prototype`. It does not evaluate property getters or check nested object methods. This validation
+runs whenever a configured instance is constructed and when a directly registered built-in is associated with a contract. Defaults, enums,
+readonly, and property types are descriptive, as are method parameters, returns, and events. An implementation must emit any promised events itself.
 
 Construction receives the proxy resolving other services by name as its first argument and its implementation `options` as the second. Immediately
 before construction, XShell validates those options against the implementation's mandatory static `optionsSchema`. Resolving a service already

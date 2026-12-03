@@ -209,9 +209,13 @@ test("Component and Page loaders retain examples and give render engines only th
         componentLazy: "x-lazy",
         services
     };
+    // Exercise shared method descriptors and the loaders' structural-only reference validation.
+    const types = {
+        panel: { type: "object", methods: { open: { returns: { ref: "result" } } } }
+    };
     const createDefinition = () => ({
         meta: { id: "x-example-test" },
-        contract: { examples: structuredClone(examples) },
+        contract: { examples: structuredClone(examples), types: structuredClone(types), properties: { panel: { ref: "panel" } } },
         state: { mode: "runtime" },
         template: "<p>Implementation</p>"
     });
@@ -219,6 +223,8 @@ test("Component and Page loaders retain examples and give render engines only th
     const Page = await createPageClassFromJsDefinition("page.js", context, createDefinition());
     assert.deepEqual(Component.contract.examples, examples);
     assert.deepEqual(Page.definition.contract.examples, examples);
+    assert.deepEqual(Component.contract.types, types);
+    assert.deepEqual(Page.definition.contract.types, types);
     assert.deepEqual(stateInputs, [{ mode: "runtime" }, { mode: "runtime" }]);
     assert.deepEqual(templateInputs, ["<p>Implementation</p>", "<p>Implementation</p>"]);
     assert.deepEqual(stateContexts, [context, context]);

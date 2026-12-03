@@ -10,6 +10,7 @@ import AreasContract from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import NavigationContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/navigation.json" with { type: "json" };
 import SchemaLoader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/schema-json.js";
 import Page from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/page.js";
+import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import { deepFreeze } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/object.js";
 
@@ -74,7 +75,7 @@ function inspect(t, params, dependencies = {}) {
         has: () => true, resolve: () => ({ definition: { moduleId: dependencies.moduleId ?? "x" } })
     };
     t.mock.method(resolver, "resolve");
-    const services = {
+    const services = dependencies.serviceRegistry ?? {
         getServiceInfo: t.mock.fn(id => dependencies.services?.[id]),
         resolve: t.mock.fn(() => assert.fail("Contract inspection must not resolve the Service"))
     };
@@ -149,6 +150,76 @@ test("Service inspection reads the registration and contract without resolving a
     assert.equal(loader.load.mock.callCount(), 0);
 });
 
+test("Diagnostics displays qualified type methods without constructing the Service or reading its values", async t => {
+    // Register a lazy Service whose constructor, property getter, and method can be observed.
+    const construct = t.mock.fn();
+    const getEntries = t.mock.fn();
+    const getCollection = t.mock.fn();
+    // class
+    class ExampleService {
+        // options schema
+        static optionsSchema = { type: "object" };
+        // ctor
+        constructor() { construct(); }
+        // props
+        get entries() { return getEntries(); }
+        // methods
+        getCollection() { return getCollection(); }
+    }
+    const contract = deepFreeze({
+        types: {
+            entry: { type: "object", schema: optionsSchema },
+            collection: {
+                type: "object",
+                methods: {
+                    get: {
+                        label: "Get entry", description: "Returns a stored entry.",
+                        parameters: [{ name: "name", type: "string", required: true, schema: { minLength: 1 } }],
+                        returns: { ref: "entry", description: "Stored entry." }
+                    },
+                    remove: {
+                        parameters: [{ name: "entry", ref: "entry" }],
+                        returns: { type: "void" }
+                    }
+                }
+            }
+        },
+        properties: { entries: { ref: "collection", readonly: true } },
+        methods: { getCollection: { returns: { ref: "collection" } } }
+    });
+    const serviceRegistry = new Services();
+    serviceRegistry.register("example", null, {
+        contractItem: { id: "example", contract },
+        implementationItem: { class: ExampleService, moduleId: "test" }
+    });
+    const resolve = t.mock.method(serviceRegistry, "resolve");
+    const { controller, state, loader } = inspect(t, { kind: "service", id: "example" }, {
+        serviceRegistry, contracts: { example: contract }
+    });
+    await controller.load();
+
+    // Verify that type methods use the existing signature, type, and schema presentation.
+    assert.equal(state.error, "");
+    assert.deepEqual(state.detail.sections.map(section => section.title), ["Properties", "Methods", "Types", "Type methods"]);
+    assert.equal(section(state.detail, "Properties")[0].typeLabel, "collection (object)");
+    assert.equal(section(state.detail, "Methods")[0].groups[0].fields[0].typeLabel, "collection (object)");
+    const [get, remove] = section(state.detail, "Type methods");
+    assert.deepEqual([get.name, get.label, get.description], ["collection.get(name)", "Get entry", "Returns a stored entry."]);
+    assert.deepEqual(get.groups.map(group => group.title), ["Parameters", "Returns"]);
+    const [parameter] = get.groups[0].fields;
+    const [returns] = get.groups[1].fields;
+    assert.deepEqual([parameter.typeLabel, parameter.badges, parameter.schema], ["string", ["required"], { minLength: 1 }]);
+    assert.deepEqual([returns.typeLabel, returns.description, returns.schema], ["entry (object)", "Stored entry.", optionsSchema]);
+    assert.equal(remove.name, "collection.remove(entry)");
+    assert.equal(remove.groups[0].fields[0].typeLabel, "entry (object)");
+    assert.equal(remove.groups[1].fields[0].typeLabel, "void");
+    assert.equal(resolve.mock.callCount(), 0);
+    assert.equal(construct.mock.callCount(), 0);
+    assert.equal(getEntries.mock.callCount(), 0);
+    assert.equal(getCollection.mock.callCount(), 0);
+    assert.equal(loader.load.mock.callCount(), 0);
+});
+
 test("Registered contract lookup is independent of Service registrations", async t => {
     const { controller, state, services, contracts } = inspect(t, { kind: "contract", id: "navigation" }, {
         contracts: { navigation: NavigationContract }
@@ -160,6 +231,18 @@ test("Registered contract lookup is independent of Service registrations", async
     assert.deepEqual(contracts.getContractById.mock.calls[0].arguments, ["navigation"]);
     assert.equal(services.getServiceInfo.mock.callCount(), 0);
     assert.equal(services.resolve.mock.callCount(), 0);
+});
+
+test("Type methods with the same displayed signature have distinct panel keys", () => {
+    // Dots in type or method names can produce the same qualified display name.
+    const controller = Detail.controller({});
+    const contract = { types: {
+        "parent.child": { type: "object", methods: { open: {} } },
+        parent: { type: "object", methods: { "child.open": {} } }
+    } };
+    const [first, second] = section(controller.describeContract("contract", "example", { contract }), "Type methods");
+    assert.equal(first.name, second.name);
+    assert.notEqual(first.methodId, second.methodId);
 });
 
 test("The existing demo.operation Command loads and documents execute without using Commands or Tasks", async t => {

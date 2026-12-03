@@ -51,9 +51,12 @@
       "properties": {
         "description": { "type": "string", "description": "Human-readable description of the type." },
         "type": { "$ref": "#/$defs/valueType", "description": "Underlying XShell value type." },
-        "schema": { "$ref": "#/$defs/jsonSchema" }
+        "schema": { "$ref": "#/$defs/jsonSchema" },
+        "methods": { "type": "object", "description": "Public methods exposed by this named object type.", "additionalProperties": { "$ref": "#/$defs/method" } }
       },
-      "required": [ "type" ]
+      "required": [ "type" ],
+      "if": { "required": [ "methods" ] },
+      "then": { "properties": { "type": { "const": "object" } } }
     },
     "property": {
       "type": "object",
