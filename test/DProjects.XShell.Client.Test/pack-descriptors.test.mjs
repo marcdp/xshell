@@ -8,6 +8,15 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { inflateRawSync } from "node:zlib";
 
+import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
+import ModuleIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module-index.schema.json" with { type: "json" };
+import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
+import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
+
+const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
+repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
+const moduleValidator = new Validator(ModuleIndexSchema, "2020-12");
+
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 let ready = false;
@@ -67,12 +76,17 @@ function readDescriptor(path) {
 }
 
 function assertCatalog(output, ids) {
+    // Validate the published repository and Module indexes against the interchange schemas.
     const expected = Object.fromEntries([...ids].sort().map(id => [id, { url: id + "/index.json" }]));
     const catalog = readDescriptor(join(output, "index.json"));
+    const catalogResult = repositoryValidator.validate(catalog);
+    assert.equal(catalogResult.valid, true, JSON.stringify(catalogResult.errors));
     assert.deepEqual(catalog, { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: expected });
     assert.deepEqual(Object.keys(catalog.modules), Object.keys(expected));
     for (const id of ids) {
         const index = readDescriptor(join(output, catalog.modules[id].url));
+        const indexResult = moduleValidator.validate(index);
+        assert.equal(indexResult.valid, true, JSON.stringify(indexResult.errors));
         assert.equal(index.module, id);
         for (const [version, entry] of Object.entries(index.versions)) {
             assert.match(entry.hash, /^[0-9a-f]{16}$/);

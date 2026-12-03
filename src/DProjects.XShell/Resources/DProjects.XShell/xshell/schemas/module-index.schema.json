@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xshell.dev/schemas/module-index.schema.json",
+  "title": "XShell Module Index",
+  "description": "Published versions of one Module or of the XShell framework.",
+  "type": "object",
+  "required": ["module", "versions"],
+  "properties": {
+    "module": { "$ref": "#/$defs/moduleId", "description": "Canonical ID of the indexed Module, including xshell for the framework." },
+    "versions": {
+      "type": "object",
+      "description": "Generation selections keyed by full semantic version. Browser bootstrap selects only plain major.minor.patch versions.",
+      "propertyNames": { "$ref": "#/$defs/semanticVersion" },
+      "additionalProperties": { "$ref": "#/$defs/versionEntry" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "moduleId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+    "semanticVersion": {
+      "type": "string",
+      "description": "Published SemVer version, including optional prerelease identifiers and build metadata.",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "versionEntry": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "minLength": 1, "format": "uri-reference", "description": "Absolute manifest URL or reference relative to this Module index." },
+        "hash": { "type": "string", "minLength": 1, "description": "Package generation hash. Development entries may omit it. Local Pack output uses 16 lowercase hexadecimal characters." },
+        "dependencies": {
+          "type": "object",
+          "description": "Authored Module references keyed by canonical Module ID. Bootstrap uses an empty dependency map when this field is absent.",
+          "propertyNames": { "$ref": "#/$defs/moduleId" },
+          "additionalProperties": { "$ref": "#/$defs/moduleReference" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "moduleReference": {
+      "type": "string",
+      "description": "Reference of the form module:<id>:<requirement>. Bootstrap supports exact major.minor.patch versions, latest, and caret (^) or tilde (~) followed by major.minor.patch. Index builders preserve authored requirements for later resolution.",
+      "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?=.*\\S).+$"
+    }
+  }
+}

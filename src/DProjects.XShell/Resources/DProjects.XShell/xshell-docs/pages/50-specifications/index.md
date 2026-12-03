@@ -23,6 +23,17 @@ lazy/error/Markdown components, and standard dialog pages. It does not provide r
 
 See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60-adr/0002-jsonc-specifications.md).
 
+## Repository index schemas
+
+`xshell/schemas/repository-index.schema.json` describes the repository's root `index.json`. Its `modules` map points to the indexes of
+individual Modules, including the XShell framework. Repository metadata is optional.
+
+`xshell/schemas/module-index.schema.json` describes a Module's `index.json`. Its `versions` map points to the manifest for each published
+version and can carry that version's dependency references and package hash. Both indexes allow relative and absolute URL references.
+
+The schemas describe the shared Development and Production structure. Bootstrap and the C# builders retain their operational checks.
+See [Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the validation boundaries.
+
 ## Public contract schemas
 
 [Component Contract](../20-components/10-manifest.md) describes the shared `contract.schema.json` architecture and its Component/Page specializations.

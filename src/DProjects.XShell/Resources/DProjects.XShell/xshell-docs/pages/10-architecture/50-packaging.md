@@ -71,7 +71,8 @@ for the same authored source. The earlier generation stays in the repository.
 
 ## Production index documents
 
-The production catalog uses the same contract as Development. At the repository root, `index.json` maps module IDs to module index URLs.
+The [repository index schemas](../50-specifications/index.md#repository-index-schemas) describe the shared Development and Production formats.
+At the repository root, `index.json` maps module IDs to module index URLs.
 Generated repository indexes always include `id`, `label`, `description`, `author`, `website`, and `icon` strings, defaulting to empty strings.
 `tags` is an ordered array of unique lowercase kebab-case identifiers using the [shared tag rules](../20-components/10-manifest.md#shared-contract-model).
 It defaults to `[]`. Bootstrap accepts older indexes that omit metadata fields. Tags describe the repository and have no effect on identity,
@@ -92,8 +93,10 @@ precedence, or resolution.
 }
 ```
 
-Each module, including XShell, has an `index.json` alongside its immutable generation directories. This index selects one generation per semantic
-version. Its manifest URLs are relative to the module index and use forward slashes.
+Each module, including XShell, has an `index.json` that selects one manifest per published semantic version. Relative module index URLs
+resolve against the repository index, and relative manifest URLs resolve against the module index. Both links can also use absolute URLs.
+Pack writes relative manifest URLs such as `0.9.0.b72e491ac91f283b/manifest.json` alongside immutable generations.
+Development writes URLs such as `0.9.0.dev/manifest.json` and omits the package hash.
 
 ```json
 {
@@ -112,13 +115,17 @@ version. Its manifest URLs are relative to the module index and use forward slas
 An identical version and hash keep their selection when the metadata matches. A new hash replaces that version's selection, and other versions
 keep their existing entries. Ambiguous selections and conflicting metadata are rejected. The merge leaves historical generation directories intact.
 
-`RepositoryIndexBuilder` derives the catalog from the complete set of module indexes. Both Development and Production catalogs now contain only
-`url` for each module. This removes the former `latest` catalog field. Bootstrap selects compatible plain `major.minor.patch` versions directly
-from the module index. Valid prerelease and build-metadata versions remain recorded there. Module and version keys serialize in ordinal order,
-while dependencies retain their declaration order for bootstrap composition.
+`RepositoryIndexBuilder` derives the catalog from the complete set of module indexes. Each catalog entry contains only `url`. Module and version
+keys serialize in ordinal order, and dependencies retain their declaration order for bootstrap composition.
 
-The parser validates XShell's local layout, including the version, hash, and exact relative manifest URL. Bootstrap continues to accept the broader
-HTTP(S) URLs supported by its repository contract.
+Published version keys support full SemVer, including prerelease and build metadata. Browser bootstrap selects plain `major.minor.patch`
+versions and supports exact versions, `latest`, and caret and tilde requirements with a full plain version. The schema checks the
+`module:<id>:<requirement>` shape and leaves requirement matching to bootstrap. An omitted `dependencies` field defaults to an empty map there.
+
+The schemas describe document structure for tooling. Bootstrap uses its own checks, preserves repository precedence, and can skip malformed
+catalog links while using the rest of the catalog. It checks dependency keys against their references during graph resolution and verifies
+resolved URL restrictions and Production hash presence. Pack validates its local layout, requires a 16-character lowercase hexadecimal hash
+and an explicit dependency map, and checks generation conflicts. The interchange schema allows other nonempty hash strings.
 
 ## Incremental publication and recovery
 
