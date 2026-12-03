@@ -15,22 +15,23 @@ export default {
     template: `
         <x-datafields>
             <x-datafield label="Repositories" class="no-padding">
-                <x-listview x-if="state.repositories.length > 0" view="details">
+
+                <x-listview view="details">
                     <x-listview-head>
-                        <x-listview-column label="Label"></x-listview-column>
-                        <x-listview-column label="Description"></x-listview-column>
-                        <x-listview-column label="Repository URL"></x-listview-column>
+                        <x-listview-column label="Repository"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item
                             x-for="repository in state.repositories"
                             x-attr:key="repository.id"
-                            x-attr:label="repository.label">
-                            <span x-text="repository.description"></span>
-                            <span x-text="repository.url"></span>
+                            x-attr:label="repository.label"
+                            x-attr:description="repository.url"
+                            x-attr:tooltip="repository.description"
+                            >
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
+
             </x-datafield>
 
             <x-datafield label="Installed modules" class="no-padding">

@@ -14,6 +14,7 @@ export default {
             target:      {type:"string", default:"", attribute:true, state:true, description:"Optional browser target for navigation."},
             open:        {type:"string", default:"auto", attribute:true, state:true, enum:["auto", "top", "dialog", "stack", "dock", "embed"], description:"XShell navigation presentation."},
             breadcrumb:  {type:"boolean", default:false, attribute:true, state:true, description:"Whether navigation contributes the current breadcrumb."},
+            tooltip:     {type:"string", default:"", attribute:true, state:true, description:"Optional tooltip for the item."},
             category:    {type:"string", default:"", attribute:true, state:true, description:"Grouping label used in list and details views."},
             selected:    {type:"boolean", default:false, attribute:true, state:true, description:"Whether the item is selected."},
             index:       {type:"number", default:0, attribute:false, state:true, description:"Zero-based position assigned by the containing list."}
@@ -114,7 +115,7 @@ export default {
         /* tiles */
         @container style(--x-listview-view: 'tiles') {
             :host {padding:.12em;}
-            .row {__min-height:4.2em; height:100%;}
+            .row {height:100%;}
             x-anchor.item-anchor, x-anchor.item-anchor::part(a) {height:100%;}
             .primary {padding:.7em .7em; }
             .primary > x-icon { margin-right:.5em; margin-left:.1em; align-self:start;}
@@ -133,7 +134,7 @@ export default {
     template: `
         <div class="category" x-text="state.category"></div>
         <div class="row" x-class:selected="state.selected" >
-            <x-anchor x-if="state.href" data-item-anchor class="item-anchor plain" x-attr:href="state.href" x-attr:target="state.target" x-attr:open="state.open" x-prop:breadcrumb="state.breadcrumb" x-attr:tooltip="state.description">
+            <x-anchor x-if="state.href" data-item-anchor class="item-anchor plain" x-attr:href="state.href" x-attr:target="state.target" x-attr:open="state.open" x-prop:breadcrumb="state.breadcrumb" x-attr:tooltip="state.description || state.tooltip">
                 <div class="primary">
                     <x-icon x-attr:icon="state.icon || 'x-file'"></x-icon>
                     <span class="text">
@@ -144,7 +145,7 @@ export default {
                     <slot name="right"></slot>
                 </div>
             </x-anchor>
-            <label x-else data-item-anchor class="item-anchor">
+            <label x-else data-item-anchor class="item-anchor" x-attr:title="state.tooltip">
                 <div class="primary">
                     <x-icon x-attr:icon="state.icon || 'x-file'"></x-icon>
                     <span class="text">
