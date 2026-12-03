@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace DProjects.XShell.Services {
 
-    internal readonly record struct RepositoryMetadata(string? Label, string? Description, string? Author, string? Website, string? Icon);
+    internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon);
 
     internal sealed class RepositoryIndexBuilder {
 
@@ -42,6 +42,7 @@ namespace DProjects.XShell.Services {
 
             // Write every repository metadata field, defaulting unset values to empty strings.
             var catalog = new JsonObject {
+                ["id"] = metadata.Id ?? "",
                 ["label"] = metadata.Label ?? "",
                 ["description"] = metadata.Description ?? "",
                 ["author"] = metadata.Author ?? "",

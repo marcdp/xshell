@@ -93,45 +93,50 @@ namespace DProjects.XShell.Test {
 
             // Exercise the real CLI binding for both omitted flags and explicit empty values.
             await RunPackAsync(source);
-            AssertMetadata("", "");
-            await RunPackAsync(source, "--label", "Official", "--description", "Production modules.",
+            AssertMetadata("", "", "");
+            await RunPackAsync(source, "--id", "xshell-official", "--label", "Official", "--description", "Production modules.",
                 "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module");
-            AssertMetadata("Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
+            AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
 
             // Replace the catalog's module entries to verify publication derives them from module indexes.
             File.WriteAllText(catalogPath, """
                 {
-                    "label": "Official", "description": "Production modules.",
+                    "id": "xshell-official", "label": "Official", "description": "Production modules.",
                     "author": "XShell Team", "website": "https://example.test", "icon": "x-module",
                     "modules": { "stale": { "url": "stale/index.json" } }
                 }
                 """);
             await RunPackAsync(extra);
-            var catalog = AssertMetadata("Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
+            var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
             Assert.Equal(["extra", ModuleId], catalog.GetProperty("modules").EnumerateObject().Select(item => item.Name));
 
             var moduleIndexPath = Path.Combine(output, ModuleId, "index.json");
             var moduleIndex = File.ReadAllText(moduleIndexPath);
             await RunPackAsync(source, "--label", "Stable");
-            AssertMetadata("Stable", "Production modules.", "XShell Team", "https://example.test", "x-module");
+            AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module");
             await RunPackAsync(source, "--description", "Stable modules.");
-            AssertMetadata("Stable", "Stable modules.", "XShell Team", "https://example.test", "x-module");
+            AssertMetadata("xshell-official", "Stable", "Stable modules.", "XShell Team", "https://example.test", "x-module");
             await RunPackAsync(source, "--website", "https://stable.example.test");
-            AssertMetadata("Stable", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
+            AssertMetadata("xshell-official", "Stable", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
+            await RunPackAsync(source, "--id", "xshell-stable");
+            AssertMetadata("xshell-stable", "Stable", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
             await RunPackAsync(source, "--label=");
-            AssertMetadata("", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
+            AssertMetadata("xshell-stable", "", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
             await RunPackAsync(source, "--description", "");
-            AssertMetadata("", "", "XShell Team", "https://stable.example.test", "x-module");
+            AssertMetadata("xshell-stable", "", "", "XShell Team", "https://stable.example.test", "x-module");
             await RunPackAsync(source, "--author=", "--website=", "--icon=");
-            AssertMetadata("", "");
+            AssertMetadata("xshell-stable", "", "");
+            await RunPackAsync(source, "--id=");
+            AssertMetadata("", "", "");
             Assert.Equal(moduleIndex, File.ReadAllText(moduleIndexPath));
 
             async Task RunPackAsync(string input, params string[] flags) {
                 Assert.Equal(0, await Program.Main(["pack", input, output, .. flags]));
             }
-            JsonElement AssertMetadata(string label, string description, string author = "", string website = "", string icon = "") {
+            JsonElement AssertMetadata(string id, string label, string description, string author = "", string website = "", string icon = "") {
                 using var document = JsonDocument.Parse(File.ReadAllText(catalogPath));
                 var root = document.RootElement;
+                Assert.Equal(id, root.GetProperty("id").GetString());
                 Assert.Equal(label, root.GetProperty("label").GetString());
                 Assert.Equal(description, root.GetProperty("description").GetString());
                 Assert.Equal(author, root.GetProperty("author").GetString());

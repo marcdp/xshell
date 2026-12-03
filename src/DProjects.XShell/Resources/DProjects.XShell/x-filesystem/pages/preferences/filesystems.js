@@ -25,15 +25,13 @@ export default {
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="name" x-prop:value="item.name" icon="x-filesystem" x-attr:label="item.name">
+                        <x-listview-item x-for="item in state.items" x-key="name" x-prop:value="item.name" icon="x-filesystem" x-attr:label="item.name" x-attr:description="item.provider">
                             <span x-text="item.label"></span>
                             <span x-text="item.description || '—'"></span>
                             <span x-text="item.provider"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit"
-                                    x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Delete"
-                                    x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>

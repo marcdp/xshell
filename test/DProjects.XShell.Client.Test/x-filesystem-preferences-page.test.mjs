@@ -144,7 +144,7 @@ test("Filesystem detail selects Memory for new definitions and switches provider
     assert.deepEqual(state.optionsSchema, providers[0].optionsSchema);
     assert.deepEqual(state.credentialsSchema, providers[0].credentialsSchema);
     assert.deepEqual(state.options, providers[0].defaults);
-    assert.match(FilesystemDetailPage.template, /label="Name"[^>]*x-attr:readonly="state\.editing"[^>]*x-attr:disabled="state\.busy"/u);
+    assert.match(FilesystemDetailPage.template, /type="slug" label="Name"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     assert.match(FilesystemDetailPage.template, /type="textarea" label="Description" x-model="state\.description"/u);
     assert.match(FilesystemDetailPage.template, /x-prop:schema="state\.optionsSchema"/u);
     assert.match(FilesystemDetailPage.template, /x-if="state\.credentialsSchema"[\s\S]*x-prop:schema="state\.credentialsSchema"/u);
@@ -163,7 +163,7 @@ test("Filesystem detail loads existing values, merges defaults, and locks identi
     assert.deepEqual(state.options, {path: "/documents", readonly: false});
     assert.deepEqual(state.credentials, {token: "private"});
     assert.deepEqual(providers[0].defaults, {path: "/default", readonly: false});
-    assert.match(FilesystemDetailPage.template, /label="Name"[^>]*x-attr:readonly="state\.editing"/u);
+    assert.match(FilesystemDetailPage.template, /label="Name"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     assert.match(FilesystemDetailPage.template, /label="Provider"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
 });
 

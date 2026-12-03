@@ -340,7 +340,9 @@ test("effective schema requires app baseUrl", () => {
 test("effective schema validates repository objects and rejects the former repository configuration", () => {
     const config = configuration(moduleDefinition());
     const url = "https://example.test/repository/index.json";
-    config.app.repositories = [{ url, label: "Development", description: "", author: "", website: "", icon: "" }, { url: "https://offline.test/index.json" }];
+    const offlineUrl = "https://offline.test/index.json";
+    config.app.repositories = [{ id: "dev", url, label: "Development", description: "", author: "", website: "", icon: "" },
+        { id: offlineUrl, url: offlineUrl }];
     assert.equal(validator.validate(config).valid, true);
 
     // Reject former properties even when the new configuration is present.
@@ -350,8 +352,9 @@ test("effective schema validates repository objects and rejects the former repos
         assert.ok(result.errors.some(error => error.error.includes(`Property "${legacy}"`)));
     }
 
-    // Require an absolute URL on every entry and validate metadata as strings.
-    for (const repositories of [[url], [{ label: "Development" }], [{ url: "/relative/index.json" }], [{ url, author: 123 }]]) {
+    // Require an ID and an absolute URL on every entry and validate metadata as strings.
+    for (const repositories of [[url], [{ url }], [{ id: "dev" }], [{ id: " ", url }], [{ id: 123, url }],
+        [{ id: "dev", url: "/relative/index.json" }], [{ id: "dev", url, author: 123 }]]) {
         assert.equal(validator.validate({ ...config, app: { ...config.app, repositories } }).valid, false);
     }
 });

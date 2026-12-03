@@ -83,6 +83,7 @@ The repository index is the root `index.json` and contains repository metadata a
 
 ```json
 {
+  "id": "xshell-dev",
   "label": "XShell Development",
   "description": "Local development modules.",
   "author": "",
@@ -155,9 +156,9 @@ The selected framework merges first, then dependencies before their dependents, 
 
 Bootstrap constructs `config.app` from the root module and host values. `config.app` is application metadata and hosting context, not the whole
 effective configuration and not a runtime module instance. It contains `id`, `label`, `version`, `copyright`, `icon`, `basePath`, `baseUrl`,
-`params`, `repositories`, and `environment`. Each entry in `repositories` contains the normalized absolute index URL and any metadata available
-from that repository. The entries retain the configured order, including unavailable repositories. Host parameters replace the effective root
-module's `params` and are also exposed as `config.app.params`.
+`params`, `repositories`, and `environment`. Each repository entry contains an `id`, its normalized absolute index `url`, and any metadata
+available from that repository. When the index supplies no nonblank string ID, Bootstrap uses the URL as the ID. The entries retain the configured
+order, including unavailable repositories. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
 
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the

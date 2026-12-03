@@ -47,7 +47,8 @@ version syntax; index production and browser selectability are intentionally doc
 ## Consequences
 
 Repository order is an application host policy. Unavailable repositories can be skipped when later repositories satisfy resolution.
-`config.app.repositories` retains all configured repositories in order. Each entry contains the index URL and any metadata available from that index.
+`config.app.repositories` retains all configured repositories in order. Each entry contains the index URL, an ID that defaults to that URL,
+and any metadata available from that index.
 The module index is part of the resolution contract and must contain direct dependencies in each version entry.
 
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected

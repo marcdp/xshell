@@ -698,6 +698,7 @@ namespace DProjects.XShell.Test {
             AssertNoCache(get);
             AssertNoCache(head);
             using var index = JsonDocument.Parse(get.Text);
+            Assert.Equal("", index.RootElement.GetProperty("id").GetString());
             Assert.Equal("", index.RootElement.GetProperty("label").GetString());
             Assert.Equal("", index.RootElement.GetProperty("description").GetString());
             Assert.Equal("", index.RootElement.GetProperty("author").GetString());
@@ -717,13 +718,14 @@ namespace DProjects.XShell.Test {
 
             // Bind metadata from the same JSON options used by configured middleware.
             var options = JsonSerializer.SerializeToElement(new {
-                directory = root, label = "Development", description = "Local modules.",
+                directory = root, id = "xshell-dev", label = "Development", description = "Local modules.",
                 author = "XShell Team", website = "https://example.test", icon = "x-module"
             });
             var response = await SendAsync(root, "/_resources/index.json", options: options);
             using var index = JsonDocument.Parse(response.Text);
 
             Assert.Equal(200, response.StatusCode);
+            Assert.Equal("xshell-dev", index.RootElement.GetProperty("id").GetString());
             Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
             Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
             Assert.Equal("XShell Team", index.RootElement.GetProperty("author").GetString());

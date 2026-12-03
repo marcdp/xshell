@@ -64,7 +64,7 @@ for configuration fields, defaults, and migration from earlier server commands.
 From the `xshell` repository root:
 
 ```bash
-dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist
+dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist --id xshell-demo
 dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo-prod.json
 ```
 

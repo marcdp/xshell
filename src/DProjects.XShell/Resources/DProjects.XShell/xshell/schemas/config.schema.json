@@ -36,6 +36,7 @@
           "items": {
             "type": "object",
             "properties": {
+              "id": {"type": "string", "pattern": "\\S", "description": "Advertised repository identifier, falling back to the absolute index URL."},
               "url": {"type": "string", "format": "uri"},
               "label": {"type": "string"},
               "description": {"type": "string"},
@@ -43,7 +44,7 @@
               "website": {"type": "string"},
               "icon": {"type": "string"}
             },
-            "required": ["url"],
+            "required": ["id", "url"],
             "additionalProperties": false
           }
         },

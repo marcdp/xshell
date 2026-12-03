@@ -104,6 +104,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const { modules, ...metadata } = catalog;
         assert.ok(modules["x-demo"]);
         assert.deepEqual(metadata, {
+            id: "xshell-dev",
             label: "XShell Development",
             description: "Local development modules for the XShell demo.",
             author: "Marc Delos Poch",
@@ -319,7 +320,7 @@ test("standalone servers serve only their configured capabilities", async () => 
         ["empty", [], "/", 404, ""],
         ["static", [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }], "/welcome.txt", 200, "static only"],
         ["repository", [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }],
-            "/repository/index.json", 200, { label: "", description: "", author: "", website: "", icon: "", modules: {} }],
+            "/repository/index.json", 200, { id: "", label: "", description: "", author: "", website: "", icon: "", modules: {} }],
         ["filesystem", [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:", allowAnonymous: true } }],
             "/filesystems/documents/", 200, ""]
     ]) {

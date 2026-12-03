@@ -452,10 +452,12 @@ async function main() {
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
 
-        // Project metadata from the loaded indexes, keeping a URL entry for every configured repository.
+        // Use the advertised ID when present and fall back to the normalized index URL.
         const repositories = configuredRepositoryUrls.map((repositoryUrl, position) => {
-            const repository = { url: normalizeRepositoryUrl(repositoryUrl) };
+            const url = normalizeRepositoryUrl(repositoryUrl);
             const repositoryIndex = repositoriesByPosition.get(position)?.repositoryIndex;
+            const id = typeof repositoryIndex?.id === "string" && repositoryIndex.id.trim() ? repositoryIndex.id : url;
+            const repository = { id, url };
             for (const key of ["label", "description", "author", "website", "icon"]) {
                 if (typeof repositoryIndex?.[key] === "string") repository[key] = repositoryIndex[key];
             }

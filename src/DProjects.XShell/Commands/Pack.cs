@@ -15,6 +15,8 @@ namespace DProjects.XShell.Commands {
         [Argument(1, "Destination local package repository directory", "")]
         public string Output { get; init; } = "";
         // An empty array represents an omitted flag, leaving an explicit empty string available to clear the value.
+        [Flag('r', "Repository ID (pass an empty string to clear it)", new string[] { })]
+        public string[] Id { get; init; } = [];
         [Flag('l', "Repository label (pass an empty string to clear it)", new string[] { })]
         public string[] Label { get; init; } = [];
         [Flag('d', "Repository description (pass an empty string to clear it)", new string[] { })]
@@ -54,7 +56,7 @@ namespace DProjects.XShell.Commands {
                 }
 
                 // publish the staged generations and report their manifest paths
-                var metadata = new RepositoryMetadata(Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
+                var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
                     Website.LastOrDefault(), Icon.LastOrDefault());
                 await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken, metadata);
                 foreach (var package in packages) {

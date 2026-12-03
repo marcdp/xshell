@@ -19,21 +19,8 @@ export default {
 
         <x-form x-if="state.ready" ref="form">
             <x-datafields columns="1">
-                <x-datafield type="text" label="Name" required x-model="state.name"
-                    description="Stable identifier used by the application."
-                    x-attr:readonly="state.editing" x-attr:disabled="state.busy"></x-datafield>
-
-                <x-datafield type="text" label="Label" x-model="state.label"
-                    description="Optional human-readable name."
-                    x-attr:disabled="state.busy"></x-datafield>
-
-                <x-datafield type="textarea" label="Description" x-model="state.description"
-                    description="Optional description of this filesystem registration."
-                    x-attr:disabled="state.busy"></x-datafield>
-
-                <x-datafield type="select" label="Provider" required x-model="state.provider"
-                    x-prop:domain="state.providerDomain" x-on:change="providerChanged"
-                    x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="slug" label="Name" required x-model="state.name" description="Stable identifier used by the application." x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="select" label="Provider" required x-model="state.provider" x-prop:domain="state.providerDomain" x-on:change="providerChanged" x-attr:disabled="state.busy || state.editing"></x-datafield>
             </x-datafields>
 
             <x-schema x-if="state.optionsSchema" ref="optionsEditor" x-prop:schema="state.optionsSchema"
@@ -43,6 +30,13 @@ export default {
             <x-schema x-if="state.credentialsSchema" ref="credentialsEditor" x-prop:schema="state.credentialsSchema"
                 x-prop:value="state.credentials" x-on:change="credentialsChanged"
                 x-attr:disabled="state.busy"></x-schema>
+
+            <x-details label="Advanced">
+                <x-datafields columns="1">
+                    <x-datafield type="text" label="Label" x-model="state.label" description="Optional human-readable name." x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield type="textarea" label="Description" x-model="state.description" description="Optional description of this filesystem registration." x-attr:disabled="state.busy"></x-datafield>
+                </x-datafields>
+            </x-details>
 
             <x-button slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>

@@ -219,7 +219,8 @@ async function runSite(packages, name, prefix) {
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
         assert.deepEqual(config.app.repositories, [
-            { url: packageOrigin + "/repository/index.json", label: "", description: "", author: "", website: "", icon: "" }
+            { id: packageOrigin + "/repository/index.json", url: packageOrigin + "/repository/index.json",
+                label: "", description: "", author: "", website: "", icon: "" }
         ]);
         assert.equal(config.xshell.services.temp.options.url, prefix + "/temp");
         assert.equal(config.xshell.services.areas.options.default, "cookbook");

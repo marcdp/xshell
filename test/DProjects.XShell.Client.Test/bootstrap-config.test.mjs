@@ -132,7 +132,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
-        params: { mode: "host", theme: "dark" }, repositories: [{ url: repositoryUrl }], environment: "Development"
+        params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl }], environment: "Development"
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
@@ -156,18 +156,18 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const fallbackUrl = "https://fallback.test/index.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
-    const metadata = { label: "Primary modules", description: "Preferred repository.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
+    const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team", website: "https://example.test", icon: "x-module" };
     Object.assign(docs.get(repositoryUrl), metadata);
-    Object.assign(docs.get(fallbackUrl), { label: 123, description: "Alternate repository." });
+    Object.assign(docs.get(fallbackUrl), { id: " ", label: 123, description: "Alternate repository." });
     const unavailable = origin + "/unavailable/index.json";
     const repositories = ["/unavailable/index.json", repositoryUrl, fallbackUrl, repositoryUrl];
     const first = await start(docs, { repositories });
     assert.deepEqual(first.errors, []);
     assert.equal(first.config.app.label, "First");
     assert.deepEqual(plain(first.config.app.repositories), [
-        { url: unavailable },
+        { id: unavailable, url: unavailable },
         { url: repositoryUrl, ...metadata },
-        { url: fallbackUrl, description: "Alternate repository." },
+        { id: fallbackUrl, url: fallbackUrl, description: "Alternate repository." },
         { url: repositoryUrl, ...metadata }
     ]);
     assert.deepEqual(first.calls.filter(url => first.config.app.repositories.some(repository => repository.url === url)),
@@ -177,10 +177,10 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const state = {};
     modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
     assert.deepEqual(plain(state.repositories), [
-        { id: 0, url: unavailable, label: unavailable, description: "" },
-        { id: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." },
-        { id: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository." },
-        { id: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." }
+        { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "" },
+        { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." },
+        { id: fallbackUrl, position: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository." },
+        { id: "primary", position: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository." }
     ]);
 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });

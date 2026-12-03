@@ -86,7 +86,7 @@ namespace DProjects.XShell.Services {
             var existingCatalog = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
             var previousMetadata = ReadMetadata(existingCatalog);
             var catalog = RepositoryIndexBuilder.CreateJson(moduleIds, new RepositoryMetadata(
-                metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
+                metadata.Id ?? previousMetadata.Id, metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
                 metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon));
             if (catalog != existingCatalog) indexUpdates.Add((catalogPath, catalog));
 
@@ -114,7 +114,8 @@ namespace DProjects.XShell.Services {
                 if (root.ValueKind != JsonValueKind.Object) return default;
                 string? ReadString(string name) =>
                     root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-                return new RepositoryMetadata(ReadString("label"), ReadString("description"), ReadString("author"), ReadString("website"), ReadString("icon"));
+                return new RepositoryMetadata(ReadString("id"), ReadString("label"), ReadString("description"),
+                    ReadString("author"), ReadString("website"), ReadString("icon"));
             } catch (JsonException) {
                 return default;
             }

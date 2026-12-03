@@ -118,6 +118,7 @@ Declare `DProjects.XShell.Middlewares.DevelopmentMiddleware` to expose a reposit
     "path": "/_resources/DProjects.XShell",
     "options": {
         "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
+        "id": "xshell-dev",
         "label": "XShell Development",
         "description": "Local development modules.",
         "author": "XShell Team",
@@ -132,7 +133,7 @@ hosting, from the host content root. Keep the private server configuration outsi
 that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
 and directories. Add each repository index URL you want the application to use to the application middleware’s `options.repositories`.
 
-The optional string options `label`, `description`, `author`, `website`, and `icon` supply display metadata for the generated
+The optional string options `id`, `label`, `description`, `author`, `website`, and `icon` supply metadata for the generated
 [repository index](50-packaging.md#production-index-documents). Each field defaults to an empty string.
 
 The dynamic handler generates:

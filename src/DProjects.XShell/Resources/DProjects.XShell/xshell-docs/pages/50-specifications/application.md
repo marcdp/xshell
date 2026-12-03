@@ -66,7 +66,7 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
     "repositories": [
-      { "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "label": "XShell Development" }
+      { "id": "xshell-dev", "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "label": "XShell Development" }
     ],
     "environment": "Development"
   }
@@ -83,11 +83,12 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `basePath` | Host application request-path prefix with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
 | `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
-| `repositories` | Repository objects in configured precedence order. Each entry has an absolute index `url` and optional `label`, `description`, `author`, `website`, and `icon` strings. |
+| `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
 | `environment` | Value of `xshell:app.environment`. |
 
-Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. The array
-includes repositories that failed to load during startup. Unavailable repositories and indexes that omit all metadata fields have URL-only entries.
+Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. It uses the
+advertised nonblank string `id` or falls back to the absolute index URL, including for unavailable repositories. Repository IDs can repeat, and
+resolution uses the configured repository URLs and their precedence order.
 
 The current `config.schema.json` declares every property above and describes the object as a generated runtime projection. Its current required list
 omits `id`, `repositories`, and `environment`, even though bootstrap always emits them.
