@@ -2610,15 +2610,15 @@ test("initialization enforces the Unicode password policy before deriving a key"
         deriveKey(method, ...args) { derivations++; return method(...args); }
     });
 
-    for (const password of ["short pass", "🔑".repeat(14)]) {
+    for (const password of ["short pass", "🔑".repeat(11)]) {
         assert.equal(validator.validate({password}, schema).valid, false);
-        await assert.rejects(vault.initialize({password}), /at least 15 Unicode code points/u);
+        await assert.rejects(vault.initialize({password}), /at least 12 Unicode code points/u);
     }
     assert.equal(derivations, 0);
     assert.deepEqual(database.records("metadata"), []);
 
     const password = "  " + "🔑".repeat(14) + " cafe\u0301 " + "synthetic words ".repeat(20) + " ";
-    assert.equal(validator.validate({password:"🔑".repeat(15)}, schema).valid, true);
+    assert.equal(validator.validate({password:"🔑".repeat(12)}, schema).valid, true);
     assert.equal(validator.validate({password}, schema).valid, true);
     await vault.initialize({password});
     vault.lock();
@@ -2629,10 +2629,10 @@ test("initialization enforces the Unicode password policy before deriving a key"
     assert.equal(validator.validate({password:"x"}, contract.types.unlockCredentials.schema).valid, true);
     assert.equal(validator.validate({password:"x", id:"test", label:"Test"}, contract.types.passkeyEnrollment.schema).valid, true);
 
-    // Check an exact 15-code-point password through the Service too.
+    // Check an exact 12-code-point password through the Service too.
     installEnvironment(createIndexedDB());
     const minimum = new Vault({logger});
-    await minimum.initialize({password:"🔑".repeat(15)});
+    await minimum.initialize({password:"🔑".repeat(12)});
     assert.equal(minimum.status, "unlocked");
 });
 

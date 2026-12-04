@@ -16,7 +16,7 @@ JSON value, and additional authenticated data that binds the ciphertext to its i
 label are encrypted independently with fresh IVs and distinct authenticated-data purposes. UUID-bound encryption lets a name change without
 decrypting or re-encrypting the value or other encrypted metadata.
 
-Vault initialization requires a master password of at least 15 Unicode code points. Choose a long, unique passphrase. Spaces and Unicode are
+Vault initialization requires a master password of at least 12 Unicode code points. Choose a long, unique passphrase. Spaces and Unicode are
 accepted without trimming, normalization, or truncation, and no character classes are required. The authentication Page checks the minimum and
 password confirmation, and the Service enforces the minimum before starting key derivation. Password unlock and passkey enrollment verify the
 supplied password against the existing vault.

@@ -87,9 +87,9 @@ test("Vault authentication Page validates initialization input and selected dura
 
     await page.controller.initialize();
     assert.equal(page.state.error, "Enter a master password.");
-    page.state.password = page.state.confirmPassword = "🔑".repeat(14);
+    page.state.password = page.state.confirmPassword = "🔑".repeat(11);
     await page.controller.initialize();
-    assert.match(page.state.error, /at least 15 characters/u);
+    assert.match(page.state.error, /at least 12 characters/u);
 
     page.state.password = "a sufficiently long passphrase";
     page.state.confirmPassword = "another long synthetic passphrase";
@@ -102,9 +102,9 @@ test("Vault authentication Page validates initialization input and selected dura
     assert.deepEqual(page.calls.initialize, []);
 });
 
-test("Vault creation accepts 15 Unicode code points and keeps the submitted passphrase exact", async () => {
+test("Vault creation accepts 12 Unicode code points and keeps the submitted passphrase exact", async () => {
     const {controller, state, calls} = await loadInitializationPage({idleLockMinutes:0});
-    const password = " " + "🔑".repeat(12) + "e\u0301";
+    const password = " " + "🔑".repeat(9) + "e\u0301";
     state.password = state.confirmPassword = password;
     await controller.initialize();
     assert.match(state.idlePolicy, /inactivity is disabled/u);
