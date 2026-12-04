@@ -585,8 +585,14 @@ test("all five collections and saved entity editors display read-only usage meta
     for (const row of [state.certificates, state.connections, state.keys, state.passkeys, state.items]) {
         assert.equal(row[0].lastUsedDisplay, "Never");
     }
-    const lastUsedAt = "2026-12-04T15:31:00.002Z";
-    vault.connections.list = async () => [{...connection, lastUsedAt}];
+    let lastUsedAt = "2026-12-04T15:31:00.002Z";
+    vault.passkeys.list = async () => [{...passkey, lastUsedAt}];
     await controller.refresh();
-    assert.equal(state.connections[0].lastUsedDisplay, new Date(lastUsedAt).toLocaleDateString());
+    const firstDisplay = new Date(lastUsedAt).toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"});
+    assert.equal(state.passkeys[0].lastUsedDisplay, firstDisplay);
+
+    lastUsedAt = "2026-12-04T15:32:00.002Z";
+    await controller.refresh();
+    assert.equal(state.passkeys[0].lastUsedDisplay, new Date(lastUsedAt).toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"}));
+    assert.notEqual(state.passkeys[0].lastUsedDisplay, firstDisplay);
 });

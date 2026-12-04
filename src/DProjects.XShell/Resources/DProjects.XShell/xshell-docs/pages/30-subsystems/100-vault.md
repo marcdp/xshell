@@ -79,8 +79,8 @@ including the initiator. Successful entity mutations emit `vault:changed` with `
 
 ### Operational usage
 
-All five collections expose read-only `lastUsedAt` metadata. New records start at `null` (**Never** in Preferences). The lists show a localized
-date; saved entity editors show a localized date and time under **Advanced**. Usage is recorded only for:
+All five collections expose read-only `lastUsedAt` metadata. New records start at `null` (**Never** in Preferences). The lists show the localized
+date and time to the minute. Saved entity editors show the full localized date and time under **Advanced**. Usage is recorded only for:
 
 | Collection | Qualifying operation |
 | --- | --- |

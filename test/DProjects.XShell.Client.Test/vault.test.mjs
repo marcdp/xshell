@@ -2860,3 +2860,25 @@ test("Passkey usage cannot mark a replacement registration that reuses the XShel
     assert.deepEqual(await vault.passkeys.list(), [replacement]);
     assert.deepEqual(database.records("passkeys"), current);
 });
+
+test("Passkey unlock records usage through the worker and exposes it to other tabs", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database, createWebAuthn({registrationResult:true}));
+    const clock = installClock(Date.parse("2026-12-04T15:31:00.002Z"));
+    const vault = new Vault(), observer = new Vault();
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    const registration = await vault.passkeys.add({id:"laptop", label:"Laptop", password});
+    await observer.ready();
+    assert.deepEqual(await observer.passkeys.list(), [registration]);
+
+    // Repeated unlocks in the same minute preserve the first use. A later minute is visible in both tabs.
+    const expected = ["2026-12-04T15:31:00.002Z", "2026-12-04T15:31:00.002Z", "2026-12-04T15:32:00.002Z"];
+    for (const [index, advance] of [0, 30_000, 30_000].entries()) {
+        clock.advance(advance);
+        await vault.lock();
+        await vault.unlockWithPasskey({id:registration.id});
+        assert.deepEqual(await observer.passkeys.list(), [{...registration, lastUsedAt:expected[index]}]);
+    }
+    assert.equal(database.putCount("passkeys"), 2);
+});

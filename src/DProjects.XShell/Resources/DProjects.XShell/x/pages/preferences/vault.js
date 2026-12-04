@@ -59,7 +59,7 @@ export default {
             </p>
 
 
-            <x-datafield x-attr:label="'Certificates' + (state.certificates.length > 0 ? ' (' + state.certificates.length + ')' : '')" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.certificates.length == 0">
+            <x-datafield x-attr:label="'Certificates' + (state.certificates.length > 0 ? ' (' + state.certificates.length + ')' : ' (0)')" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.certificates.length == 0">
                 <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
                 <x-listview x-elseif="state.certificates.length > 0" view="details" x-on:activate="editCertificate">
                     <x-listview-head>
@@ -68,7 +68,7 @@ export default {
                         <x-listview-column label="Format" width="6em"></x-listview-column>
                         <x-listview-column label="Size" width="8em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="12em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -92,7 +92,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Connections' + (state.connections.length > 0 ? ' (' + state.connections.length + ')' : '')" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.connections.length == 0">
+            <x-datafield x-attr:label="'Connections' + (state.connections.length > 0 ? ' (' + state.connections.length + ')' : ' (0)')" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.connections.length == 0">
                 <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
                 <x-listview x-elseif="state.connections.length > 0" view="details" x-on:activate="editConnection">
                     <x-listview-head>
@@ -100,7 +100,7 @@ export default {
                         <x-listview-column label="Realm"></x-listview-column>
                         <x-listview-column label="Provider" width="9em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="12em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -124,14 +124,14 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Keys' + (state.keys.length > 0 ? ' (' + state.keys.length + ')' : '')" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.keys.length == 0">
+            <x-datafield x-attr:label="'Keys' + (state.keys.length > 0 ? ' (' + state.keys.length + ')' : ' (0)')" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.keys.length == 0">
                 <x-notice x-if="state.keysError" type="error" label="Unable to load keys" x-attr:message="state.keysError"></x-notice>
                 <x-listview x-if="!state.keysError && state.keys.length > 0" view="details" x-on:activate="editKey">
                     <x-listview-head>
                         <x-listview-column label="Key"></x-listview-column>
                         <x-listview-column label="Algorithm" width="16em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="12em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -153,13 +153,13 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : '')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
+            <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
                 <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
                 <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
                     <x-listview-head>
                         <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="12em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
                         </x-listview-column>
@@ -180,12 +180,12 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Secrets' + (state.items.length > 0 ? ' (' + state.items.length + ')' : '')" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.items.length == 0">
+            <x-datafield x-attr:label="'Secrets' + (state.items.length > 0 ? ' (' + state.items.length + ')' : ' (0)')" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.items.length == 0">
                 <x-listview view="details" x-on:activate="edit" x-if="state.items.length > 0">
                     <x-listview-head>
                         <x-listview-column label="Secret"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="12em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -309,8 +309,10 @@ export default {
             },
 
             formatLastUsed(timestamp) {
-                // Use the table's date format for recorded usage.
-                return timestamp == null ? "Never" : this.formatDate(timestamp);
+                // Show the time so usage in a later minute is visible on the same day.
+                if (timestamp == null) return "Never";
+                const date = new Date(timestamp);
+                return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"});
             },
 
             formatDate(value) {
