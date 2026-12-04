@@ -3,11 +3,17 @@ import {isJsonValue, isRecord} from "../protocol.js";
 import HttpBasicProvider from "./providers/http-basic.js";
 import HttpBearerProvider from "./providers/http-bearer.js";
 import HttpApiKeyProvider from "./providers/http-api-key.js";
+import HttpAuthorizationProvider from "./providers/http-authorization.js";
+import HttpSignatureProvider from "./providers/http-signature.js";
+import HttpDigestProvider from "./providers/http-digest.js";
 
 const providers = Object.freeze({
     httpBasic:{label:"HTTP Basic", description:"Authenticate with a username and password.", implementation:HttpBasicProvider},
     httpBearer:{label:"HTTP Bearer", description:"Authenticate with a bearer token in the Authorization header.", implementation:HttpBearerProvider},
-    httpApiKey:{label:"HTTP API key", description:"Authenticate with an API key in a custom request header.", implementation:HttpApiKeyProvider}
+    httpApiKey:{label:"HTTP API key", description:"Authenticate with an API key in a custom request header.", implementation:HttpApiKeyProvider},
+    httpAuthorization:{label:"HTTP Authorization", description:"Send a preconfigured credential using a custom Authorization scheme.", implementation:HttpAuthorizationProvider},
+    httpSignature:{label:"HTTP Message Signature", description:"Sign HTTP requests with an ECDSA P-256 private key.", implementation:HttpSignatureProvider},
+    httpDigest:{label:"HTTP Digest", description:"Authenticate bodyless GET and HEAD requests with SHA-256 Digest.", implementation:HttpDigestProvider}
 });
 const validator = new JsonValidator();
 
@@ -22,11 +28,13 @@ export function getProvider(type) {
     return providers[type].implementation;
 }
 
-export function validateData(provider, data) {
+export async function validateData(provider, data, check) {
     // Do not surface schema diagnostics: they may include submitted secret values.
     if (!isRecord(data) || !isJsonValue(data) || !validator.validate(data, provider.optionsSchema).valid) {
         throw new TypeError("Connection configuration does not match the provider options schema.");
     }
-    provider.validate?.(data);
-    return data;
+    // A provider can prepare an operation-local credential, which must never be serialized.
+    check();
+    try { return await provider.validate?.(data) ?? data; }
+    finally { check(); }
 }

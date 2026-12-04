@@ -84,6 +84,8 @@ await vault.secrets.remove("x-demo:vault-example");</x-code>
         <h2>Vault Connections</h2>
         <p>Discover provider schemas even when locked. Configure a Connection in Vault Preferences, then request a URL in its realm.
         This example is illustrative and does not send a request.</p>
+        <p>Use an authenticated read-only endpoint with <strong>Test connection</strong> in Preferences. HTTP Message Signature signs the
+        test GET and supports uploads up to 8 MiB. HTTP Digest handles a challenge before sending the authenticated GET and also supports HEAD.</p>
         <x-code language="javascript" x-pre>export default {
     state: {files: []},
     controller({state, authenticatedFetch}) {

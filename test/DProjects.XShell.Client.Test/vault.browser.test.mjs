@@ -10,6 +10,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
 
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
+import {signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const version = "1.0.0.dev";
@@ -314,6 +315,103 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
     assert.ok(headers.every(([, authorization, cookie, referrer]) => authorization === "Bearer browser-synthetic" && !cookie && !referrer));
 });
 
+test("Chromium sends custom Authorization, signed multipart, and CORS Digest through the Vault SharedWorker", chromiumOnly, async () => {
+    const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
+    const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
+    const spki = new X509Certificate(cert).publicKey.export({type:"spki", format:"der"});
+    const pin = createHash("sha256").update(spki).digest("base64");
+    const signer = signingCredentials();
+    const digest = {username:"fixture", password:"browser synthetic:password"};
+    const realm = "browser,fixture", nonce = "server-nonce", opaque = 'opaque"one';
+    const seen = [];
+    const serve = async (request, response) => {
+        if (!request.url.startsWith("/provider/")) return false;
+        const headers = request.headers, method = request.method, uri = request.url;
+        const cors = headers.origin ? {"Access-Control-Allow-Origin":headers.origin, "Access-Control-Allow-Headers":"authorization"} : {};
+        if (method === "OPTIONS") {
+            response.writeHead(204, {...cors, "Access-Control-Allow-Methods":"GET, HEAD"}).end();
+            return true;
+        }
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        seen.push({uri, method, headers, body:Buffer.concat(chunks)});
+        if (uri.startsWith("/provider/digest") && !headers.authorization) {
+            response.writeHead(401, {...cors,
+                ...(!uri.endsWith("/hidden") && {"Access-Control-Expose-Headers":"WWW-Authenticate"}),
+                "WWW-Authenticate":`Basic realm="fallback", Digest realm=${JSON.stringify(realm)}, nonce="${nonce}", ` +
+                    `algorithm=SHA-256, qop="auth", opaque=${JSON.stringify(opaque)}`
+            }).end(method === "HEAD" ? undefined : "challenge body");
+        } else response.writeHead(uri.endsWith("/error") ? 403 : 200, cors).end(method === "HEAD" ? undefined : "terminal response");
+        return true;
+    };
+    await withVaultBrowserFixture(({origin, profile}) => withChromiumPage(profile, async page => {
+        await setup(page, origin);
+        const result = await page.evaluate(`(async () => {
+            const {vault} = fixture;
+            await vault.initialize({password:${literal(password)}});
+            document.cookie = "ambient=never-send; Secure";
+            const cross = "https://localhost:" + location.port + "/provider/digest/";
+            const authorization = {type:"httpAuthorization", realm:location.origin + "/provider/authorization",
+                data:{scheme:"Custom", token:"browser-synthetic"}};
+            const signed = {type:"httpSignature", realm:location.origin + "/provider/signature", data:${literal(signer.data)}};
+            const challenged = {type:"httpDigest", realm:cross, data:${literal(digest)}};
+            const [custom, signer, digest] = await Promise.all([
+                vault.connections.create("custom", authorization), vault.connections.create("signer", signed),
+                vault.connections.create("digest", challenged)
+            ]);
+            const {default: AuthenticatedFetch} = await import("/_assets/xshell/${version}/services/authenticated-fetch.js");
+            const {serviceForConsumer} = await import("/_assets/xshell/${version}/services.js");
+            const authenticatedFetch = new AuthenticatedFetch({vault})[serviceForConsumer]();
+            const body = new ReadableStream({start(controller) {
+                controller.enqueue(new TextEncoder().encode("outbound stream"));
+                controller.close();
+            }});
+            const sent = await authenticatedFetch(authorization.realm, {method:"POST", body, duplex:"half"});
+            const form = new FormData();
+            form.set("caption", "form from Chromium");
+            form.set("file", new File([new Uint8Array([0, 128, 255])], "fixture.bin"));
+            const signedResponse = await authenticatedFetch(signed.realm + "?one=%2f&two=2", {method:"POST", headers:{"X-Job":"test"}, body:form});
+            const signedDraft = await vault.connections.test(signed).catch(error => { throw new Error("Signed draft: " + error.message); });
+            const digestResult = await vault.connections.test({name:digest.name, expectedId:digest.id, expectedRevision:digest.revision, url:cross + "error"})
+                .catch(error => { throw new Error("Saved Digest: " + error.message); });
+            const digestResponse = await authenticatedFetch(cross + "wire?id=%2f", {method:"HEAD"});
+            const hidden = await vault.connections.test({...challenged, url:cross + "hidden"}).then(() => null, error => error.message);
+            const used = await Promise.all([custom, signer, digest].map(({name}) => vault.connections.getInfo(name)));
+            return [await sent.text(), await signedResponse.text(), signedDraft.status, digestResult, digestResponse.status, hidden,
+                used.every(info => info.lastUsedAt && info.revision === 1 && info.modifiedAt === info.createdAt)];
+        })()`);
+        assert.deepEqual(result.slice(0, 3), ["terminal response", "terminal response", 200]);
+        assert.equal(result[3].status, 403);
+        assert.deepEqual(Object.keys(result[3]).sort(), ["duration", "status", "statusText"]);
+        assert.equal(result[4], 200);
+        assert.match(result[5], /expose WWW-Authenticate/);
+        assert.equal(result[6], true);
+        assert.ok(seen.every(({headers}) => !headers.cookie && !headers.referer));
+        const custom = seen.find(({uri}) => uri === "/provider/authorization");
+        assert.equal(custom.headers.authorization, "Custom browser-synthetic");
+        assert.equal(custom.body.toString(), "outbound stream");
+        const signed = seen.filter(({uri}) => uri.startsWith("/provider/signature"));
+        assert.equal(signed.length, 2);
+        const nonces = signed.map(({body, method, uri, headers}) => verifySignature({body, method, url:origin + uri,
+            headers:new Headers(Object.entries(headers).filter(([name]) => !name.startsWith(":")))},
+            signer.publicKey, signer.data.keyId, method === "POST" ? ["x-job"] : []));
+        assert.equal(new Set(nonces).size, 2);
+        const multipart = signed.find(({method}) => method === "POST");
+        const form = await new Response(multipart.body, {headers:{"Content-Type":multipart.headers["content-type"]}}).formData();
+        assert.equal(form.get("caption"), "form from Chromium");
+        assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), Buffer.from([0, 128, 255]));
+        for (const [uri, expected] of [["/provider/digest/error", 2], ["/provider/digest/wire?id=%2f", 2], ["/provider/digest/hidden", 1]]) {
+            const exchange = seen.filter(item => item.uri === uri);
+            assert.equal(exchange.length, expected);
+            assert.equal(exchange[0].headers.authorization, undefined);
+            if (exchange.length === 2) verifyDigest(exchange[1].headers.authorization, {method:exchange[1].method, uri, ...digest, realm, nonce, opaque});
+        }
+    }, ["--ignore-certificate-errors-spki-list=" + pin]), {tls:{cert, key}, serve}).catch(error => {
+        const exchanges = seen.map(({uri, method, headers}) => [uri, method, Boolean(headers.authorization), headers.origin]);
+        throw new Error(error.message + "\nObserved exchanges " + JSON.stringify(exchanges), {cause:error});
+    });
+});
+
 test("Chromium tests authenticated HTTPS, rejected credentials, redirects, body cancellation and the worker deadline",
     {...chromiumOnly, timeout:30_000}, async () => {
         const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
@@ -609,7 +707,7 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
                 const providers = await testVault.connections.listProviders();
                 keeper.port.close();
                 return [status, providers.length];
-            })()`), ["uninitialized", 3]);
+            })()`), ["uninitialized", 6]);
         });
     }));
 

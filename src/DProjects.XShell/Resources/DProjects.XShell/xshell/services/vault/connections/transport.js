@@ -9,6 +9,9 @@ const conflicts = new Set(["authorization", "proxy-authorization", "cookie", "co
 const routingHeader = /^x-(?:http|method|forwarded|original|rewrite|real-ip|remote|host|url|route|routing|proxy|envoy|accel)(?:-|$)/i;
 const reservedCustom = /^x-(?:request(?:ed-with|-uri|-url|-host|-method)|auth(?:entication|orization)(?:-|$)|(?:cookie|signature|csrf|xsrf|cors|browser|client-data|sendfile)(?:-|$))/i;
 
+// class
+export class ConnectionDiagnosticError extends Error {}
+
 export function reservedApiKeyHeader(name) {
     // Keep application credentials out of headers that can modify routing, authentication, or browser behavior.
     return routingHeader.test(name) || reservedCustom.test(name);

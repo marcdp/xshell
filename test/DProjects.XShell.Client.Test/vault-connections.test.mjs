@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import {afterEach, test} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
 import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {encryptText} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/crypto.js";
 import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-bearer.js";
+import {digestResponse} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-digest.js";
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 
@@ -291,7 +293,7 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     const vault = make();
     assert.equal(await vault.ready(), "uninitialized");
     const providers = await vault.connections.listProviders();
-    assert.deepEqual(providers.map(p => p.id), ["httpBasic", "httpBearer", "httpApiKey"]);
+    assert.deepEqual(providers.map(p => p.id), ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"]);
     for (const provider of providers) {
         assert.deepEqual(Object.keys(provider), ["id", "label", "description", "optionsSchema"]);
         assert.equal(provider.optionsSchema.type, "object");
@@ -860,6 +862,376 @@ test("Connection tests return local diagnostics for all providers without persis
 
     await vault.lock();
     await assert.rejects(vault.connections.test(bearer()), /locked/);
+});
+
+test("custom HTTP Authorization keeps credentials private and streams uploads through the guarded transport", async () => {
+    const {database, make, events} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const data = {scheme:"ApiKey", token:"synthetic-private-token"};
+    const options = {type:"httpAuthorization", realm:root, data};
+    for (const scheme of ["Basic", "bEaReR", "DiGeSt", "NTLM", "Negotiate", "bad scheme", "bad/scheme", "Token\n"]) {
+        await assert.rejects(vault.connections.create("custom", {...options, data:{...data, scheme}}), /reserved|schema/);
+    }
+    for (const token of ["", " leading", "trailing ", "a\tb", "x\r\nInjected: yes", "x\x7f", "x\ud800", "xé"]) {
+        await assert.rejects(vault.connections.create("custom", {...options, data:{...data, token}}), /schema/);
+    }
+    const saved = await vault.connections.create("custom", options);
+    const uploaded = Promise.withResolvers();
+    let tail, requests = 0;
+    setGlobal("fetch", async request => {
+        requests++;
+        assert.deepEqual([request.credentials, request.redirect, request.cache, request.referrerPolicy], ["omit", "error", "no-store", "no-referrer"]);
+        assert.equal(request.headers.get("authorization"), `${data.scheme} ${data.token}`);
+        if (request.body) {
+            const reader = request.body.getReader();
+            assert.deepEqual((await reader.read()).value, new Uint8Array([1, 2]));
+            uploaded.resolve();
+            assert.deepEqual((await reader.read()).value, new Uint8Array([3]));
+            assert.equal((await reader.read()).done, true);
+        }
+        return new Response(null, {status:204});
+    });
+    await assert.rejects(vault.connections.fetch(root, {headers:{Authorization:"Other value"}}), /authentication/);
+    assert.equal(requests, 0);
+    const body = new ReadableStream({start(controller) { tail = controller; controller.enqueue(new Uint8Array([1, 2])); }});
+    const upload = vault.connections.fetch(root, {method:"POST", body, duplex:"half"});
+    await uploaded.promise;
+    tail.enqueue(new Uint8Array([3]));
+    tail.close();
+    assert.equal((await upload).status, 204);
+    assert.equal((await vault.connections.test({name:saved.name, ...expectRecord(saved)})).status, 204);
+    assert.equal((await vault.connections.test(options)).status, 204);
+    const metadata = [saved, await vault.connections.list(), await vault.connections.listProviders(), database.records("connections"), events];
+    assert.ok(!JSON.stringify(metadata).includes(data.token));
+});
+
+test("HTTP Message Signature validates PKCS#8 before writes and signs the exact body, multipart boundary and final headers", async t => {
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {data, publicKey} = signingCredentials("prime256v1", 'fixture "quoted" \\ key');
+    const options = {type:"httpSignature", realm:root, data};
+    const imports = t.mock.method(crypto.subtle, "importKey");
+    const wrongCurve = signingCredentials("secp384r1").data.privateKey;
+    for (const privateKey of ["%", "MZ==", "AA==", "A".repeat(4097), wrongCurve, btoa("-----BEGIN PRIVATE KEY-----")]) {
+        await assert.rejects(vault.connections.create("signer", {...options, data:{...data, privateKey}}), /schema|Base64|PKCS#8/);
+    }
+    await assert.rejects(vault.connections.create("signer", {...options, data:{...data, keyId:"key\r\n"}}), /schema/);
+    const saved = await vault.connections.create("signer", options);
+    await assert.rejects(vault.connections.update("signer", {data:{...data, privateKey:wrongCurve}}, expectRecord(saved)), /ECDSA P-256/);
+    assert.deepEqual(await vault.connections.getInfo("signer"), saved);
+    await assert.rejects(vault.connections.test({...options, data:{...data, privateKey:"AA=="}}), /Check the provider configuration/);
+    const importCount = imports.mock.calls.filter(({arguments:args}) => args[0] === "pkcs8").length;
+
+    const observed = [];
+    setGlobal("fetch", async request => {
+        const body = Buffer.from(await request.arrayBuffer());
+        observed.push({url:request.url, method:request.method, headers:request.headers, body});
+        return new Response(null, {status:200});
+    });
+    const url = root + "objects%3A/data?x=%2f&x=2";
+    const bytes = new Uint8Array([0, 1, 127, 128, 255]);
+    for (const name of ["Signature", "Signature-Input", "Content-Digest", "Authorization", "User-Agent", "Accept-Encoding", "Sec-Fetch-Site"]) {
+        await assert.rejects(vault.connections.fetch(url, {headers:{[name]:"conflict"}}), /authentication|cannot be covered/);
+    }
+    await assert.rejects(vault.connections.fetch(url, {headers:{"X-Document":"é"}}), /cannot be covered/);
+    assert.equal(observed.length, 0);
+    await vault.connections.fetch(url, {method:"PUT", body:bytes, headers:{"X-Document":"a", "Content-Type":"application/octet-stream"}});
+    assert.deepEqual(observed[0].body, Buffer.from(bytes));
+    const multipart = new FormData();
+    multipart.set("caption", "client text");
+    multipart.set("attachment", new Blob([bytes]), "fixture.bin");
+    await vault.connections.fetch(url, {method:"POST", body:multipart});
+    assert.equal(observed[1].url, url);
+    const form = await new Response(observed[1].body, {headers:observed[1].headers}).formData();
+    assert.equal(form.get("caption"), "client text");
+    assert.deepEqual(Buffer.from(await form.get("attachment").arrayBuffer()), Buffer.from(bytes));
+    assert.equal((await vault.connections.test({name:"signer", url, ...expectRecord(saved)})).status, 200);
+    const replacement = signingCredentials();
+    assert.equal((await vault.connections.test({...options, data:replacement.data, url})).status, 200);
+    const nonces = [
+        verifySignature(observed[0], publicKey, data.keyId, ["x-document"]),
+        verifySignature(observed[1], publicKey, data.keyId),
+        verifySignature(observed[2], publicKey, data.keyId),
+        verifySignature(observed[3], replacement.publicKey, replacement.data.keyId)
+    ];
+    assert.equal(new Set(nonces).size, nonces.length);
+    assert.deepEqual(observed.slice(2).map(({method, body}) => [method, body.length]), [["GET", 0], ["GET", 0]]);
+    assert.equal((await vault.connections.getInfo("signer")).revision, saved.revision);
+    const pkcs8 = imports.mock.calls.filter(({arguments:args}) => args[0] === "pkcs8");
+    assert.equal(pkcs8.length - importCount, 4);
+    assert.ok(pkcs8.every(({arguments:[, bytes, algorithm, extractable, usages]}) => bytes.every(byte => byte === 0) &&
+        algorithm.namedCurve === "P-256" && !extractable && usages.join() === "sign"));
+});
+
+test("HTTP Message Signature cannot persist a key after its Vault session ends during validation", {timeout:10_000}, async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {data} = signingCredentials();
+    const options = {type:"httpSignature", realm:root, data};
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), finished = Promise.withResolvers();
+    const importKey = crypto.subtle.importKey;
+    t.mock.method(crypto.subtle, "importKey", async function (...args) {
+        const key = await importKey.apply(this, args);
+        if (args[0] === "pkcs8") {
+            entered.resolve();
+            await release.promise;
+            finished.resolve();
+        }
+        return key;
+    });
+    const pending = assert.rejects(vault.connections.create("signer", options), /session|lock|cancel/i);
+    await entered.promise;
+    await vault.lock();
+    release.resolve();
+    await Promise.all([pending, finished.promise]);
+    await flush();
+    assert.deepEqual(database.records("connections"), []);
+});
+
+test("HTTP Message Signature bounds uploads and cancels body reading, cryptography and outbound Fetch", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {data} = signingCredentials();
+    await vault.connections.create("signer", {type:"httpSignature", realm:root, data});
+    let requests = 0;
+    setGlobal("fetch", async request => {
+        requests++;
+        assert.equal((await request.arrayBuffer()).byteLength, 8 * 1024 * 1024);
+        return new Response(null, {status:204});
+    });
+    const limit = 8 * 1024 * 1024;
+    assert.equal((await vault.connections.fetch(root, {method:"POST", body:new Uint8Array(limit)})).status, 204);
+    const oversized = Promise.withResolvers();
+    const tooBig = new ReadableStream({start(controller) { controller.enqueue(new Uint8Array(limit + 1)); }, cancel:oversized.resolve});
+    await assert.rejects(vault.connections.fetch(root, {method:"POST", body:tooBig, duplex:"half"}), /8 MiB/);
+    await oversized.promise;
+
+    // Cancel a live upload blocked in body reading.
+    let caller = new AbortController();
+    const reading = Promise.withResolvers(), cancelled = Promise.withResolvers();
+    const stalled = new ReadableStream({start(controller) { controller.enqueue(new Uint8Array([1])); }, pull:reading.resolve, cancel:cancelled.resolve},
+        {highWaterMark:0});
+    const read = assert.rejects(vault.connections.fetch(root, {method:"POST", body:stalled, duplex:"half", signal:caller.signal}), /cancel|abort/i);
+    await reading.promise;
+    caller.abort();
+    await Promise.all([read, cancelled.promise]);
+
+    // A native sign may finish after cancellation, but its result cannot reach Fetch.
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const sign = crypto.subtle.sign;
+    t.mock.method(crypto.subtle, "sign", async function (...args) {
+        entered.resolve();
+        await release.promise;
+        return sign.apply(this, args);
+    });
+    caller = new AbortController();
+    const signing = assert.rejects(vault.connections.fetch(root, {signal:caller.signal}), /cancel|abort/i);
+    await entered.promise;
+    caller.abort();
+    release.resolve();
+    await signing;
+    assert.equal(requests, 1);
+
+    const sent = Promise.withResolvers();
+    setGlobal("fetch", request => new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+        sent.resolve(request.signal);
+    }));
+    caller = new AbortController();
+    const fetching = assert.rejects(vault.connections.fetch(root, {signal:caller.signal}), /cancel|abort/i);
+    const signal = await sent.promise;
+    caller.abort();
+    await fetching;
+    assert.equal(signal.aborted, true);
+});
+
+test("HTTP Digest matches the RFC 7616 SHA-256 vector and verifies the exact HEAD target and escaped challenge values", async () => {
+    const expected = await digestResponse({username:"Mufasa", password:"Circle of Life", realm:"http-auth@example.org",
+        method:"GET", uri:"/dir/index.html", nonce:"7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v",
+        cnonce:"f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", nc:"00000001"}, () => {});
+    assert.equal(expected, "753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1");
+
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const data = {username:'fixture"\\', password:" keep : spaces "};
+    const options = {type:"httpDigest", realm:root + "signed/", data};
+    for (const invalid of [{username:"with:colon", password:"a"}, {username:"a", password:"ñ"}, {username:"a\n", password:"b"},
+        {username:"a", password:"\ud800"}, {username:"a", password:""}]) {
+        await assert.rejects(vault.connections.create("digest", {...options, data:invalid}), /schema/);
+    }
+    const saved = await vault.connections.create("digest", options);
+    const uri = "/signed/%3A?x=%2f&x=2";
+    const realmText = 'gé,"path"';
+    const realm = Buffer.from(realmText).toString("latin1");
+    const nonce = "nonce,1", opaque = 'opaque"\\,2';
+    const header = 'Negotiate YWJj==, Digest realm="legacy", nonce="md5", algorithm=MD5, qop="auth", ' +
+        `Digest realm=${JSON.stringify(realm)}, qop="auth-int, auth", nonce=${JSON.stringify(nonce)}, algorithm=sha-256, ` +
+        `opaque=${JSON.stringify(opaque)}, charset=UTF-8, userhash=false, domain="https://elsewhere.test/", Basic realm="other"`;
+    let attempts = 0, discarded = 0;
+    const cnonces = [];
+    setGlobal("fetch", async request => {
+        attempts++;
+        assert.deepEqual([request.credentials, request.redirect, request.body], ["omit", "error", null]);
+        const authorization = request.headers.get("authorization");
+        if (!authorization) return new Response(new ReadableStream({cancel() { discarded++; }}),
+            {status:401, headers:{"WWW-Authenticate":header}});
+        cnonces.push(verifyDigest(authorization, {method:request.method, uri, ...data, realm, realmText, nonce, opaque}));
+        return new Response(null, {status:401, headers:{"WWW-Authenticate":'Digest stale=true'}});
+    });
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+        await assert.rejects(vault.connections.fetch(root.slice(0, -1) + uri, {method}), /only bodyless GET and HEAD/);
+    }
+    await assert.rejects(vault.connections.fetch("https://elsewhere.test/"), /No Vault Connection/);
+    assert.equal(attempts, 0);
+    const url = root.slice(0, -1) + uri;
+    assert.equal((await vault.connections.fetch(url, {method:"HEAD"})).status, 401);
+    assert.equal((await vault.connections.test({name:"digest", url, ...expectRecord(saved)})).status, 401);
+    assert.deepEqual([attempts, discarded], [4, 2]);
+    assert.notEqual(cnonces[0], cnonces[1]);
+    const info = await vault.connections.getInfo("digest");
+    assert.ok(info.lastUsedAt);
+    assert.deepEqual([info.modifiedAt, info.revision], [saved.modifiedAt, saved.revision]);
+});
+
+test("HTTP Digest rejects malformed or unsupported challenges without another request or usage update", async () => {
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const data = {username:"fixture", password:"synthetic"};
+    const options = {type:"httpDigest", realm:root, data};
+    await vault.connections.create("digest", options);
+    let challenge, anonymous, attempts = 0, cancelled = 0;
+    setGlobal("fetch", async request => {
+        attempts++;
+        assert.equal(request.headers.get("authorization"), null);
+        return new Response(new ReadableStream({cancel() { cancelled++; }}), {
+            status:anonymous ? 200 : 401, headers:challenge ? {"WWW-Authenticate":challenge} : {}
+        });
+    });
+    const prefix = 'Digest realm="fixture", nonce="n", ';
+    for (const [value, pattern] of [
+        [null, /expose WWW-Authenticate/], ['Basic realm="only basic"', /supported HTTP Digest/],
+        [prefix + 'algorithm=MD5, qop="auth"', /supported HTTP Digest/], [prefix + 'qop="auth"', /supported HTTP Digest/],
+        [prefix + 'algorithm=SHA-256-sess, qop="auth"', /supported HTTP Digest/],
+        [prefix + 'algorithm=SHA-256, qop="auth-int"', /supported HTTP Digest/], [prefix + "algorithm=SHA-256", /supported HTTP Digest/],
+        [prefix + 'algorithm=SHA-256, qop="auth", userhash=true', /supported HTTP Digest/],
+        [prefix + 'algorithm=SHA-256, qop="auth", charset=ISO-8859-1', /supported HTTP Digest/],
+        [prefix + 'algorithm=SHA-256, qop="auth", ReAlM="contradiction"', /malformed WWW-Authenticate/],
+        [prefix + 'algorithm=SHA-256, qop="auth', /malformed WWW-Authenticate/],
+        [prefix + "x".repeat(8192), /malformed WWW-Authenticate/]
+    ]) {
+        challenge = value;
+        const before = attempts;
+        await assert.rejects(vault.connections.fetch(root), pattern);
+        assert.equal(attempts, before + 1);
+    }
+    anonymous = true;
+    await assert.rejects(vault.connections.fetch(root), /requires an HTTP 401/);
+    assert.equal(cancelled, attempts);
+    assert.equal((await vault.connections.getInfo("digest")).lastUsedAt, null);
+});
+
+test("HTTP Digest rechecks cancellation and credential replacement between challenge and follow-up", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make(), remote = make();
+    await Promise.all([vault.ready(), remote.ready()]);
+    await vault.initialize({password});
+    const data = {username:"fixture", password:"synthetic"};
+    const record = await vault.connections.create("digest", {type:"httpDigest", realm:root, data});
+    const digest = crypto.subtle.digest;
+    let gate, count = 0, discarded = 0;
+    t.mock.method(crypto.subtle, "digest", async function (...args) {
+        gate.entered.resolve();
+        await gate.release.promise;
+        return digest.apply(this, args);
+    });
+    setGlobal("fetch", async request => {
+        count++;
+        assert.equal(request.headers.get("authorization"), null);
+        return new Response(new ReadableStream({cancel() { discarded++; }}),
+            {status:401, headers:{"WWW-Authenticate":'Digest realm="fixture", nonce="fresh", algorithm=SHA-256, qop="auth"'}});
+    });
+    for (const action of ["cancel", "replace"]) {
+        const controller = new AbortController();
+        gate = {entered:Promise.withResolvers(), release:Promise.withResolvers()};
+        const request = action === "cancel" ? vault.connections.fetch(root, {signal:controller.signal}) :
+            vault.connections.test({name:"digest", ...expectRecord(record)});
+        const pending = assert.rejects(request, /abort|cancel|changed/i);
+        await gate.entered.promise;
+        assert.equal(discarded, count);
+        if (action === "cancel") controller.abort();
+        else await remote.connections.update("digest", {data:{...data, password:"replacement"}}, expectRecord(record));
+        gate.release.resolve();
+        await pending;
+    }
+    assert.equal(count, 2);
+    assert.equal((await vault.connections.getInfo("digest")).lastUsedAt, null);
+});
+
+test("HTTP Digest tests time the full exchange and update saved usage once per UTC minute", {timeout:10_000}, async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const data = {username:"fixture", password:"synthetic"};
+    const options = {type:"httpDigest", realm:root, data};
+    const saved = await vault.connections.create("digest", options);
+    const start = Date.now();
+    const minute = start - start % 60_000;
+    const date = t.mock.method(Date, "now", () => minute + 900);
+    let elapsed = 0;
+    setGlobal("performance", {now:() => elapsed});
+    const challenge = () => new Response(null,
+        {status:401, headers:{"WWW-Authenticate":'Digest realm="fixture", nonce="fresh", algorithm=SHA-256, qop="auth"'}});
+    setGlobal("fetch", async request => {
+        elapsed += request.headers.has("authorization") ? 25 : 50;
+        return request.headers.has("authorization") ? new Response(null, {status:403}) : challenge();
+    });
+    const original = database.records("connections");
+    const report = {status:403, statusText:"", duration:75};
+    assert.deepEqual(await vault.connections.test({...options, data:{...data, password:"draft"}}), report);
+    assert.deepEqual(database.records("connections"), original);
+    assert.deepEqual(await vault.connections.test({name:"digest", ...expectRecord(saved)}), report);
+    const used = {...saved, lastUsedAt:new Date(minute + 900).toISOString()};
+    assert.deepEqual(await vault.connections.getInfo("digest"), used);
+    date.mock.mockImplementation(() => minute + 59_999);
+    assert.equal((await vault.connections.fetch(root)).status, 403);
+    assert.deepEqual(await vault.connections.getInfo("digest"), used);
+    date.mock.mockImplementation(() => minute + 60_000);
+    assert.equal((await vault.connections.fetch(root)).status, 403);
+    assert.deepEqual(await vault.connections.getInfo("digest"), {...used, lastUsedAt:new Date(minute + 60_000).toISOString()});
+
+    // The timer created before the probe remains in force while the authenticated request is pending.
+    const schedule = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    const timers = new Set(), initial = Promise.withResolvers(), followup = Promise.withResolvers();
+    setGlobal("setTimeout", (callback, duration, ...args) => {
+        if (duration !== CONNECTION_TEST_TIMEOUT) return schedule(callback, duration, ...args);
+        const timer = {callback};
+        timers.add(timer);
+        return timer;
+    });
+    setGlobal("clearTimeout", timer => { if (!timers.delete(timer)) clear(timer); });
+    setGlobal("fetch", request => {
+        if (!request.headers.has("authorization")) {
+            initial.resolve([...timers]);
+            return Promise.resolve(challenge());
+        }
+        return new Promise((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+            followup.resolve([...timers]);
+        });
+    });
+    const timedOut = assert.rejects(vault.connections.test({name:"digest"}), /Connection test timed out/);
+    const pending = await initial.promise;
+    assert.equal(pending.length, 1);
+    assert.deepEqual(await followup.promise, pending);
+    pending[0].callback();
+    await timedOut;
+    assert.equal(timers.size, 0);
 });
 
 test("Connection testing selects the named configuration and validates before network execution", async () => {

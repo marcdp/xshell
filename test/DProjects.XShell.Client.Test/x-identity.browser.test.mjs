@@ -12,7 +12,10 @@ async function verifyIdentityStorage() {
     const path = "/_assets/xshell/0.9.0.dev";
     const config = {
         app: {basePath: "/app-identity/test", baseUrl: location.origin + "/"},
-        xshell: {assets: {path}, resolver: {esm: {[`${path}/utils/urls.js`]: {src: "/resources/xshell/utils/urls.js"}}}}
+        xshell: {assets: {path}, resolver: {esm: {
+            [`${path}/utils/urls.js`]: {src: "/resources/xshell/utils/urls.js"},
+            [`${path}/utils/http-signature.js`]: {src: "/resources/xshell/utils/http-signature.js"}
+        }}}
     };
     const dbName = "app%2Didentity-test-xshell-x-identity";
     const logger = {debug() {}, info() {}, warn() {}, error() {}};

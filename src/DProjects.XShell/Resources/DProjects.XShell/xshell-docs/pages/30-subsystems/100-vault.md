@@ -88,11 +88,12 @@ date and time to the minute. Saved entity editors show the full localized date a
 | Keys | Successful signing or verification that returns `true`. |
 | Certificates | None: Vault stores certificates but does not execute operations with their contents. |
 | Passkeys | Successful PRF-based Vault authentication, for the registration selected by WebAuthn. |
-| Connections | A valid HTTP response to an admitted Fetch or saved Connection test, recorded at response headers without waiting for the body. |
+| Connections | A valid final HTTP response to an admitted Fetch or saved Connection test, recorded at response headers without waiting for the body. |
 
 HTTP error responses count as Connection usage; the timestamp does not prove that the server accepted the credentials. Failed network requests,
-requests cancelled before headers, and tests of unsaved or replacement configurations do not count. AuthenticatedFetch uses the same Vault
-Connection path. Metadata reads, management, password authentication, enrollment, and realm identity checks do not record usage.
+requests cancelled before final response headers, intermediate Digest challenges, and tests of unsaved or replacement configurations do not count.
+Only the selected persisted Connection can record usage. AuthenticatedFetch uses the same Vault Connection path. Metadata reads, management,
+password authentication, enrollment, and realm identity checks do not record usage.
 
 Vault records the first qualifying usage in each newer UTC calendar minute, preserving the actual seconds and milliseconds. Activity in the same
 minute or an older minute does not overwrite that timestamp. Two uses seconds apart can therefore both qualify if they cross a minute boundary.
@@ -326,17 +327,19 @@ A nonempty update advances the revision by one. The editor checks the original U
 | `httpBasic` | Requires nonempty `username` and `password` strings. The username cannot contain a colon. Uses UTF-8 Basic authentication. |
 | `httpBearer` | `{ token }`. Uses an RFC 6750 bearer token in the Authorization header. |
 | `httpApiKey` | `{ headerName, apiKey }`. Uses a custom `X-` header (for example `X-API-Key`), excluding reserved names such as routing and method-override headers. No query-string credentials. |
+| `httpAuthorization` | `{ scheme, token }`. Sends a preconfigured credential in `Authorization` under a custom HTTP authentication scheme. |
+| `httpSignature` | `{ keyId, privateKey }`. Signs requests with an imported ECDSA P-256 private key. |
+| `httpDigest` | `{ username, password }`. Answers a SHA-256 Digest challenge with `qop=auth` for bodyless GET and HEAD requests. |
 
 Each trusted built-in provider declares a static JSON Schema named `optionsSchema`. The Vault SharedWorker validates the entire `data`
-object against that schema on creation, replacement, and after decryption for Fetch. Provider code adds checks that cannot be expressed
-or are not represented in the schema. Each implementation owns its Fetch operation and uses the worker's guarded Fetch helper. Add a
-provider in `xshell/services/vault/connections/providers/` and register it by static import in `connections/registry.js`. No editor change
-is needed for schemas supported by `x-schema`; mark strings that need password controls with `writeOnly: true`. The schema is not stored as options.
+object against that schema on creation, replacement, testing, and after decryption for Fetch. Each implementation owns its operation and uses the
+worker's guarded Fetch helper. The schemas require all listed fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
+API keys, and private signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
 
-HTTP Basic requires HTTPS for creation, Fetch, and tests, with an exception for `http://localhost` on any port. HTTP Bearer and HTTP API key
-allow the same exception only when the Vault worker loads from an XShell development generation (`<version>.dev`). The exception matches the exact
-hostname `localhost`. HTTP sends provider credentials without transport encryption. Connections with a saved realm that the current transport
-policy disallows can still be listed and removed. Create a Connection with an HTTPS realm to use HTTP Basic with a remote host.
+Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` on any port. The other five providers accept
+that exception only when the Vault worker loads from an XShell development generation (`<version>.dev`). The hostname must be exactly
+`localhost`. HTTP sends provider credentials without transport encryption. Connections with realms disallowed by the current policy can still be
+listed and removed.
 Existing HTTP Basic Connections with an empty password need a replacement configuration before they can be used for Fetch.
 
 Realms normalize to a path ending in one slash. Credentials, fragments, realm queries, and ambiguous paths such as encoded separators
@@ -357,6 +360,63 @@ again (there is no public Connection rename method). Descriptive edits and no-op
 still invalidates admission and cancels in-flight operations for that Connection, even when its routing identity is unchanged. Lock, expiry, a new
 session, worker termination, and a storage version change discard the index. Failed scans do not publish partial results. The index is not
 an authorization source and does not add protection against storage deletion, rollback, or arbitrary same-origin code.
+
+#### HTTP Authorization
+
+```js
+await vault.connections.create("custom-api", {
+    type: "httpAuthorization", realm: "https://api.example/custom/", data: {scheme: "Token", token: customToken}
+});
+```
+
+The worker sends `Authorization: Token <credential>` in this example. The scheme follows HTTP authentication token syntax. Custom schemes
+such as `Token`, `ApiKey`, and `Custom` are supported. The nonempty credential must use printable ASCII without leading or trailing whitespace.
+Reserved schemes are case-insensitive and include Basic, Bearer, Digest, NTLM, and Negotiate. This provider sends a credential preemptively
+and performs no challenge negotiation.
+
+#### HTTP Message Signature
+
+```js
+await vault.connections.create("signed-api", {
+    type: "httpSignature", realm: "https://api.example/signed/", data: {keyId: "application-signing-key", privateKey: encodedPkcs8}
+});
+```
+
+Import an externally generated ECDSA P-256 private key as standard Base64-encoded PKCS#8 DER without PEM markers or line breaks. The Base64 field
+is limited to 4,096 characters. The key ID is a nonempty printable ASCII string up to 256 characters. Register the corresponding public key
+with the remote verifier under that ID before use. The worker validates the key before saving or replacing a configuration and imports it as a
+non-extractable, signing-only key for each operation.
+
+This restricted [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) profile uses `ecdsa-p256-sha256`, the `xshell` signature label, and the
+`xshell-v1` tag. The worker emits `Signature-Input` and `Signature`, with the 64-byte ECDSA signature. It covers `@method`, `@target-uri`,
+`content-digest`, `content-type` when present, and stable application headers in name order. Signature parameters include `created`, `expires`
+(60 seconds after creation), a random per-request `nonce`, `alg`, and `keyid`. Caller-supplied signature and authentication fields are rejected,
+along with unstable browser-controlled fields and header values outside ASCII and horizontal tab.
+
+The worker buffers at most **8 MiB** of serialized request content before dispatch. It sends those same bytes with a SHA-256 `Content-Digest` per
+[RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html), including the digest of empty content for a bodyless request. Native FormData serialization
+and its multipart boundary are preserved. Oversized or cancelled uploads stop during body reading. Responses can still be consumed progressively.
+
+#### HTTP Digest
+
+```js
+await vault.connections.create("digest-api", {
+    type: "httpDigest", realm: "https://api.example/digest/", data: {username: "admin", password: digestPassword}
+});
+```
+
+This restricted [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616.html) profile supports SHA-256 with `qop=auth` and bodyless GET and HEAD.
+Credentials are nonempty printable ASCII. Usernames cannot contain a colon. The provider preserves credential whitespace and supports ASCII challenge
+realms and UTF-8 challenge realms advertised with `charset=UTF-8`. Nonce and opaque values use printable ASCII.
+
+The first request is anonymous and must return HTTP 401 with a usable `WWW-Authenticate: Digest` challenge. The worker selects a supported challenge,
+discards the intermediate body, and sends at most one authenticated follow-up through the same guarded transport. Digest covers the method and exact
+path and query. Each exchange uses a fresh random client nonce and nonce count `00000001`. The authentication realm and any server `domain` parameter
+cannot expand Vault's destination realm.
+
+An anonymous success or unusable challenge fails the operation. The authenticated request's final HTTP response is returned, including errors.
+The profile excludes MD5, session algorithms, SHA-512-256, `auth-int`, challenges without qop, username hashing, stale-nonce retries, and `rspauth`
+verification. It relies on HTTPS for server authentication.
 
 #### Requests, responses, and cancellation
 
@@ -390,7 +450,8 @@ headers with an empty set; `headers: null` is invalid.
 Bodies can be strings, URLSearchParams, ArrayBuffers or exact typed-array/DataView ranges, Blobs, Files, or FormData with duplicate names
 and filenames preserved. Files and Blobs are cloned without converting their contents to Base64 or ArrayBuffers. Stream bodies (including a
 body inherited from a native Request) transfer once after worker admission. A new ReadableStream body requires `duplex: "half"` and browser,
-server, and protocol support for streaming uploads. Unsupported stream transfers fail without buffering or replaying.
+server, and protocol support for streaming uploads. Basic, Bearer, API Key and Authorization use the ordinary streaming upload path. Message
+Signature buffers within its limit, and Digest accepts bodyless reads only.
 
 A native Response exposes status, status text, browser-visible headers, and a transferred body stream or `null`. HTTP error statuses
 are returned as responses. The proxy also exposes `url`, `type`, and `redirected` on the returned object; the constructor cannot restore
@@ -400,7 +461,8 @@ AbortSignal cancellation affects only that operation, including while waiting fo
 expiration, and session replacement cancel operations across tabs. Tab disconnection cancels that tab's operations. Replacing credentials or
 removing a Connection cancels its operations; descriptive edits and next-session settings changes do not. Control messages and body handoff
 are bounded, but admitted uploads and downloads do not use the generic RPC timeout. Cancellation cannot recall data already sent, undo a
-remote mutation, or erase response bytes already delivered. Requests are never automatically replayed.
+remote mutation, or erase response bytes already delivered. Digest explicitly performs one authenticated follow-up after a valid challenge.
+Other providers send a single request. Connection Fetch never retries failed requests.
 
 #### Testing a Connection
 
@@ -421,27 +483,27 @@ realm. The worker authenticates and rechecks the saved record before sending a r
 ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker. Draft data, Test URLs, and results are never
 stored by a test, and tests emit no mutation event.
 
-The worker sends a GET with no body and applies the same provider realm policy as ordinary Fetch, including the development localhost
-exception. The URL must match the selected realm's scheme, host, port, and path scope. The worker rejects redirects, omits ambient credentials and referrers, and uses
-no-store caching. Browser CORS, CSP, and network
-restrictions apply. Use a read-only endpoint that requires authentication when checking credentials. GET can still have side effects on
-the server, and an endpoint that allows anonymous access can return success regardless of the supplied credentials.
+The worker generates a bodyless GET and uses the provider's ordinary realm and transport policies. Message Signature signs that GET. Digest
+performs its challenge and authenticated follow-up. Use a read-only endpoint that requires authentication. GET can still have side effects
+on the server, and providers that send credentials preemptively can receive a success from an endpoint that also allows anonymous access.
 
 The result is `{ status, statusText, duration }`. It includes HTTP errors, such as a 401 for a rejected request or a 404 for an endpoint
 the server did not find. `statusText` is always empty because a remote reason phrase can include sensitive data. `duration` measures
-milliseconds from network dispatch to response headers. The worker discards the body and returns no headers or other response data.
+milliseconds from the first network dispatch to the final response headers, including the complete Digest exchange. The worker discards
+the body and returns no headers or other response data.
 Network failures may be indistinguishable from browser policy failures. The Test URL must respond directly to GET because redirects
 are rejected. Check that it points to the service you intend to test. The XShell app can return its HTML for unhandled client paths,
 and that response does not test the service's authentication.
 
 An origin includes the scheme, host, and effective port, so `localhost` and `127.0.0.1` count as different origins even on the same port.
-For cross-origin tests the target must accept the browser's unauthenticated CORS preflight and allow the app's origin, GET, and the header
-used by the provider. HTTP Basic and Bearer use `Authorization`, which must be allowed explicitly. The GET response, including a 401 or 403,
-must also allow the app's origin. If the worker script has its own Content Security Policy, its `connect-src` must allow the target.
+Cross-origin requests must allow the app's origin, method, and the provider's request headers in CORS. Allow `Authorization` explicitly for
+Basic, Bearer, Authorization, and Digest. For Message Signature allow `Content-Digest`, `Signature-Input`, `Signature`, and applicable
+application headers. Digest must also expose `WWW-Authenticate` in the 401 response via `Access-Control-Expose-Headers`. Both the challenge
+and the final response must allow the app's origin. A worker Content Security Policy must permit the destination in `connect-src`.
 
-The worker cancels a test after 15 seconds. The caller's signal or tab disconnection, a lock or session change, and removal or credential
+The worker cancels the entire test after 15 seconds, including both Digest requests. The caller's signal or tab disconnection, a lock or session change, and removal or credential
 replacement of the saved Connection also cancel it. A locked vault never prompts for testing. Cancellation cannot reverse remote
-side effects. The worker does not retry.
+side effects.
 
 ## Vault Pages
 

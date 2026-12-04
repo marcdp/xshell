@@ -4,7 +4,8 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 
 import Principal from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-identity/services/principal.js";
-import {fingerprint, signRequest} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-identity/utils/http-signature.js";
+import {fingerprint} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-identity/utils/http-signature.js";
+import {signRequest} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/http-signature.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";

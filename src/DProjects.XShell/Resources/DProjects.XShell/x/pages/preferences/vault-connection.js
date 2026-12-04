@@ -219,15 +219,14 @@ export default {
                     case "Test URL must be within the Connection's realm.": return "Test URL must be within the Connection's realm.";
                     case "This Connection provider requires an HTTPS realm.": return "This Connection provider requires an HTTPS realm.";
                     case "This Connection changed. Reload it before continuing.": return "This Connection changed. Reopen the editor to continue.";
-                    case "Unable to complete the connection test.": {
-                        // Fetch hides the underlying network error. Use the URL only to identify when CORS applies.
+                    default: {
+                        // Keep unknown failures private and point to the browser policy that can prevent a test.
                         const origin = globalThis.location?.origin;
                         if (origin && URL.canParse(endpoint) && new URL(endpoint).origin !== origin) {
-                            return `The browser could not complete the test. Check that the URL responds directly and that CORS permits ${origin} and the authentication header.`;
+                            return `The browser could not complete the test. Check that the URL responds directly, that CORS permits ${origin} and the authentication headers, and that it exposes WWW-Authenticate if the server sends a challenge.`;
                         }
-                        return "The browser could not complete the test. Check that the URL responds to GET without a redirect.";
+                        return "The browser could not complete the test. Check that the URL responds to GET without a redirect and requires authentication.";
                     }
-                    default: return "Unable to complete the connection test.";
                 }
             },
 

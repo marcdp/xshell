@@ -9,7 +9,7 @@ import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STOR
 import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, record as isEnvelope} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
-import {guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
+import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -1015,7 +1015,8 @@ export default class VaultCore {
         const realm = normalizeRealm(rawRealm);
         this.#checkConnectionTransport(realm, provider);
         const metadata = namedMetadata(options, "Connection", ["type", "realm", "data"]);
-        const serialized = JSON.stringify(validateData(provider, data));
+        await validateData(provider, data, () => this.assertSession(session));
+        const serialized = JSON.stringify(data);
         const record = {id:newRecordId(), version:FORMAT_VERSION, name, type, realm, ...this.#newNamedRevision()};
         const fields = this.#metadataFields(metadata, true);
         const [encrypted, authenticatedName] = await Promise.all([
@@ -1059,7 +1060,10 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#requiredConnection(name, session, expected);
         const replacing = Object.hasOwn(options, "data");
-        if (replacing) fields.data = JSON.stringify(validateData(getProvider(record.type), options.data));
+        if (replacing) {
+            await validateData(getProvider(record.type), options.data, () => this.assertSession(session));
+            fields.data = JSON.stringify(options.data);
+        }
         if (!Object.keys(fields).length) {
             if (expected) await this.#writeConnection(record, session, expected);
             return;
@@ -1233,6 +1237,8 @@ export default class VaultCore {
         const {record, routing} = await this.#selectConnection(target, session);
         this.assertSession(session);
         if (routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
+        const provider = getProvider(record.type);
+        provider.validateHeaders?.(new Headers(metadata.headers));
         this.#trackConnectionOperation(record.id, request);
         const body = await request.body();
         try {
@@ -1254,17 +1260,16 @@ export default class VaultCore {
             };
             assertRouting(await assertSelected());
             const native = makeRequest(metadata, body, session.signal);
-            const provider = getProvider(record.type);
             let data;
             try {
                 const serialized = await decryptText(session.key, record.data, connectionPurpose(record, "data"));
                 check();
-                data = validateData(provider, JSON.parse(serialized));
+                data = await validateData(provider, JSON.parse(serialized), check);
             } catch (error) {
                 check();
                 throw new Error("Connection configuration cannot be validated or is damaged.", {cause:error});
             }
-            let usedRecord, usedAt;
+            let usedRecord, usedAt, outboundResponse;
             const result = await provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
                 fetch:async outbound => {
                     const selected = await assertSelected();
@@ -1273,10 +1278,11 @@ export default class VaultCore {
                     // Capture the headers-time event and reuse the freshest admission snapshot.
                     usedRecord = selected.record;
                     usedAt = Date.now();
+                    outboundResponse = response;
                     return response;
                 }}));
             data = undefined;
-            if (usedRecord && isHttpResponse(result)) {
+            if (usedRecord && result === outboundResponse && isHttpResponse(result)) {
                 await this.#recordUsage(CONNECTION_STORE, usedRecord, usedAt, session);
             }
             if (session.signal.aborted) void result?.body?.cancel().catch(() => {});
@@ -1322,20 +1328,20 @@ export default class VaultCore {
             try {
                 const text = await decryptText(session.key, record.data, connectionPurpose(record, "data"));
                 check();
-                data = validateData(provider, JSON.parse(text));
+                data = await validateData(provider, JSON.parse(text), check);
             } catch {
                 check();
                 throw new Error("Connection configuration cannot be validated or is damaged.");
             }
         } else {
-            try { data = validateData(provider, options.data); }
-            catch { throw new TypeError("Check the provider configuration."); }
+            try { data = await validateData(provider, options.data, check); }
+            catch { check(); throw new TypeError("Check the provider configuration."); }
         }
 
         // Recheck the selected record at the network boundary, without routing to another Connection.
         const native = makeRequest({url:target.href, method:"GET", mode:"cors"}, undefined, session.signal);
         const now = () => globalThis.performance?.now() ?? Date.now();
-        let started, preflightError, response, usedRecord, usedAt;
+        let started, preflightError, response, usedRecord, usedAt, outboundResponse;
         try {
             response = await provider.fetch(native, data, Object.freeze({realm, signal:session.signal, check, fetch:async outbound => {
                 if (record) {
@@ -1344,13 +1350,15 @@ export default class VaultCore {
                 }
                 check();
                 if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
-                started = now();
+                started ??= now();
                 const result = await guardedFetch(outbound, realm, session.signal, check);
                 usedAt = Date.now();
+                outboundResponse = result;
                 return result;
             }}));
-        } catch {
+        } catch (error) {
             check();
+            if (error instanceof ConnectionDiagnosticError) throw error;
             throw preflightError ?? new TypeError("Unable to complete the connection test.");
         } finally {
             data = undefined;
@@ -1360,7 +1368,7 @@ export default class VaultCore {
         const duration = Math.max(0, Math.round(now() - started));
         if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
         check();
-        if (!isHttpResponse(response) || !Number.isSafeInteger(duration)) {
+        if (!isHttpResponse(response) || response !== outboundResponse || !Number.isSafeInteger(duration)) {
             throw new TypeError("Unable to complete the connection test.");
         }
         // Draft tests never resolve or update a persisted Connection.

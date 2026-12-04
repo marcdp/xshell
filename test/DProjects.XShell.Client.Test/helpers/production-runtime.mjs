@@ -255,7 +255,7 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
     assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true,
         exercisePreferences ? "http://localhost:5000/service1/" : "This Connection provider requires an HTTPS realm.",
         [true, 200, {items:["authenticated"]}, 200, {items:["authenticated"]}],
-        "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
+        "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"], true]);
 }
 
 function vaultControl(selector, label) {
@@ -361,6 +361,14 @@ async function verifyConnectionPreferences(page) {
         select.value = ${JSON.stringify(value)};
         select.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
+    for (const [id, publicLabel, privateLabel] of [
+        ["httpAuthorization", "Scheme", "Credential"], ["httpSignature", "Key ID", "Private key"], ["httpDigest", "Username", "Password"]
+    ]) {
+        await selectProvider(id);
+        const publicField = control(publicLabel), privateField = control(privateLabel);
+        await waitFor(page, `${publicField}?.type === "text" && ${privateField}?.type === "password" && ${privateField}?.value === ""`,
+            `The ${id} schema did not render blank provider fields`);
+    }
     await selectProvider("httpBasic");
     await waitFor(page, `${password}?.type === "password" && !${save}.disabled && !${test}.disabled`,
         "Selecting HTTP Basic did not render its fields and enable Save and Test connection");

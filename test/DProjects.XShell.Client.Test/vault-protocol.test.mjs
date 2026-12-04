@@ -3,6 +3,7 @@ import {setImmediate as flush} from "node:timers/promises";
 import {afterEach, test} from "node:test";
 
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {signingCredentials} from "./fixtures/vault-http.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 
@@ -153,6 +154,47 @@ test("Connection test requests accept strict envelopes and cancel only on their 
     const result = await next.result;
     assert.deepEqual(result.value, {status:204, statusText:"", duration:result.value.duration});
     assert.equal(a.queued.some(message => message.type.startsWith("fetch-")), false);
+});
+
+test("the worker keeps new provider configurations and intermediate Digest responses out of replies", async () => {
+    const port = rawPort(host());
+    await port.open();
+    await port.invoke("initialize", [{password}]).result;
+    const providers = (await port.invoke("connections.listProviders").result).value;
+    const signer = signingCredentials().data;
+    const fixtures = [
+        ["httpAuthorization", {scheme:"Token", token:"wire-private-token"}, "token"],
+        ["httpSignature", signer, "privateKey"],
+        ["httpDigest", {username:"fixture", password:"wire-private-password"}, "password"]
+    ];
+    let uploads = 0;
+    setGlobal("fetch", async request => {
+        uploads++;
+        if (request.url.endsWith("/httpDigest/") && !request.headers.has("authorization")) {
+            return new Response("private intermediate body", {status:401, headers:{"WWW-Authenticate":
+                'Digest realm="private-wire-realm", nonce="private-wire-nonce", algorithm=SHA-256, qop="auth"'}});
+        }
+        return new Response("private response body", {status:403, statusText:"private server phrase", headers:{"X-Private":"private header"}});
+    });
+    for (const [type, data, field] of fixtures) {
+        const realm = origin + "/" + type + "/";
+        assert.equal(providers.find(provider => provider.id === type).optionsSchema.properties[field].writeOnly, true);
+        const created = await port.invoke("connections.create", [type, {type, realm, data}]).result;
+        const {id:expectedId, revision:expectedRevision} = created.value;
+        const saved = await port.invoke("connections.test", [{name:type, expectedId, expectedRevision}]).result;
+        const draft = await port.invoke("connections.test", [{type, realm, data}]).result;
+        const info = await port.invoke("connections.getInfo", [type]).result;
+        for (const {value} of [saved, draft]) {
+            assert.deepEqual(value, {status:403, statusText:"", duration:value.duration});
+            assert.ok(Number.isSafeInteger(value.duration) && value.duration >= 0);
+        }
+        const reply = JSON.stringify([created, saved, draft, info, providers]);
+        for (const privateValue of [data[field], "private intermediate body", "private-wire-", "private server phrase", "private header"]) {
+            assert.equal(reply.includes(privateValue), false);
+        }
+    }
+    assert.equal(uploads, 8);
+    assert.equal(port.queued.some(message => message.type.startsWith("fetch-")), false);
 });
 
 test("the same Vault worker retries storage startup after an incompatible database is removed", async () => {

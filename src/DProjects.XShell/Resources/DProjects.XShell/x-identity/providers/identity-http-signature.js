@@ -1,4 +1,4 @@
-import {base64, fingerprint, signRequest} from "../utils/http-signature.js";
+import {base64, fingerprint} from "../utils/http-signature.js";
 import KeyDatabase from "../utils/key-database.js";
 import {prepareRequest} from "../utils/request.js";
 
@@ -29,15 +29,15 @@ async function exportPublicKey(publicKey, format) {
 class HttpSignatureIdentity {
     // fields
     #publicKey;
-    #getPrivateKey;
+    #sign;
     #allowInsecureLocalhost;
 
     // ctor
-    constructor(metadata, publicKey, keyId, getPrivateKey, allowInsecureLocalhost) {
+    constructor(metadata, publicKey, keyId, sign, allowInsecureLocalhost) {
         // Expose public metadata only and keep signing access behind the provider.
         Object.assign(this, metadata, {fingerprint: keyId});
         this.#publicKey = publicKey;
-        this.#getPrivateKey = getPrivateKey;
+        this.#sign = sign;
         this.#allowInsecureLocalhost = allowInsecureLocalhost;
         Object.freeze(this);
     }
@@ -45,7 +45,7 @@ class HttpSignatureIdentity {
     // methods
     async authenticate(request) {
         const prepared = prepareRequest(request, this.realm, this.#allowInsecureLocalhost, {conflictingHeaders});
-        return signRequest(prepared, await this.#getPrivateKey(), this.fingerprint);
+        return this.#sign(prepared);
     }
 
     async exportPublicKey(format) {
@@ -61,11 +61,13 @@ export default class HttpSignatureProvider {
 
     // fields
     #database;
+    #services;
     #allowInsecureLocalhost;
 
     // ctor
     constructor({services, allowInsecureLocalhost}) {
         this.#database = new KeyDatabase(services);
+        this.#services = services;
         this.#allowInsecureLocalhost = allowInsecureLocalhost;
     }
 
@@ -105,8 +107,17 @@ export default class HttpSignatureProvider {
 
     // methods private
     #identity(metadata, config, publicKey) {
-        return new HttpSignatureIdentity(metadata, publicKey, config.fingerprint, async () => (await this.#readKeys(config)).privateKey,
-            this.#allowInsecureLocalhost);
+        return new HttpSignatureIdentity(metadata, publicKey, config.fingerprint, request => this.#sign(request, config), this.#allowInsecureLocalhost);
+    }
+
+    async #sign(request, config) {
+        // Resolve the shared signer from the active framework generation and keep using Identity's own key store.
+        const {privateKey} = await this.#readKeys(config);
+        const {xshell} = this.#services.resolve("config");
+        const resolver = this.#services.resolve("resolver");
+        const resource = resolver.resolve(`esm:${xshell.assets.path}/utils/http-signature.js`);
+        const {signRequest} = await import(resource.url);
+        return signRequest(request, privateKey, config.fingerprint);
     }
 
     async #readKeys(config) {

@@ -53,7 +53,7 @@ function fixture(editing = false) {
 test("the Connection editor validates as an XShell Page and builds fields for registry metadata only", async () => {
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /<x-schema[\s\S]*x-prop:schema="editor.schema"/);
-    assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|apiKey|username|token/);
+    assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|httpAuthorization|httpSignature|httpDigest|apiKey|username|token/);
     assert.ok(Manager.template.indexOf("x-attr:label=\"'Connections'") > Manager.template.indexOf("x-attr:label=\"'Certificates'"));
     const f = fixture();
     await f.controller.load();
@@ -320,4 +320,30 @@ test("x-schema renders a required Basic password field and rejects an empty stri
     assert.ok(component.validate(true).length > 0);
     state.value.password = "synthetic password";
     assert.deepEqual(component.validate(true), []);
+});
+
+test("x-schema renders the new providers and keeps replacement confidential fields blank", async () => {
+    for (const [type, visible, confidential] of [
+        ["httpAuthorization", "scheme", "token"], ["httpSignature", "keyId", "privateKey"], ["httpDigest", "username", "password"]
+    ]) {
+        const editor = fixture(true);
+        editor.vault.connections.getInfo = async () => ({...info, type});
+        await editor.controller.load();
+        assert.deepEqual(editor.state.editors, []);
+        editor.state.configMode = "replace";
+        editor.controller.configModeChanged();
+        const [replacement] = editor.state.editors;
+        const state = {...structuredClone(SchemaComponent.state), schema:replacement.schema, value:{}};
+        const component = SchemaComponent.controller({state, jsonValidator:new JsonValidator(), postRender() {},
+            host:{shadowRoot:{querySelector:() => ({})}}});
+        await component.refresh();
+        for (const [name, type] of [[visible, "text"], [confidential, "password"]]) {
+            const title = replacement.schema.properties[name].title;
+            const field = state.generated.match(new RegExp(`<x-datafield[^>]*label="${title}"[^>]*>`))?.[0];
+            assert.match(field, new RegExp(`type="${type}"`));
+            assert.match(field, /\brequired\b/);
+            assert.equal(state.value[name] ?? "", "");
+        }
+        assert.ok(component.validate(true).length > 0);
+    }
 });
