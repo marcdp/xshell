@@ -78,6 +78,14 @@ export default {
 &lt;x-datafield type="file" label="Files" multiple&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="picker" label="Picker"&gt;&lt;/x-datafield&gt;</x-code>
 
+        <p>Add <code>class="dropzone"</code> to a file field to let users drop files or open the file picker. With <code>multiple</code>, the drop zone stays available below the selected files.</p>
+        <x-datafields columns="2">
+            <x-datafield type="file" class="dropzone" label="Single file" accept=".txt,.pdf,.png" x-model="state.dropzoneFile"></x-datafield>
+            <x-datafield type="file" class="dropzone" label="Multiple files" multiple x-model="state.dropzoneFiles"></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="file" class="dropzone" label="Single file" accept=".txt,.pdf,.png" x-model="state.dropzoneFile"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="file" class="dropzone" label="Multiple files" multiple x-model="state.dropzoneFiles"&gt;&lt;/x-datafield&gt;</x-code>
+
         <h2>Rich text</h2>
         <p>Use <code>richtext</code> for formatted HTML content.</p>
         <x-datafields columns="1">
@@ -232,6 +240,8 @@ controller({state}) {
     state: {
         name: "Ada",
         age: 36,
+        dropzoneFile: null,
+        dropzoneFiles: [],
         validationName: "",
         validationEmail: "",
         validationAge: "",

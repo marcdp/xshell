@@ -82,7 +82,7 @@ const entries = await vault.secrets.list();
 await vault.secrets.remove("x-demo:vault-example");</x-code>
 
         <h2>Vault Connections</h2>
-        <p>Discover provider schemas even when locked. Configure a Connection in Vault Preferences, then request a URL in its HTTPS realm.
+        <p>Discover provider schemas even when locked. Configure a Connection in Vault Preferences, then request a URL in its realm.
         This example is illustrative and does not send a request.</p>
         <x-code language="javascript" x-pre>const providers = await vault.connections.listProviders();
 

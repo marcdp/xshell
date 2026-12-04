@@ -4,12 +4,15 @@ const controls = /[\x00-\x1f\x7f]/;
 
 // class
 export default class HttpBasicProvider {
+    // static
+    static allowHttp = true;
+
     // options schema
     static optionsSchema = {
         type:"object", required:["username", "password"], additionalProperties:false,
         properties:{
             username:{type:"string", title:"Username", minLength:1},
-            password:{type:"string", title:"Password", description:"An empty password is allowed.", default:"", writeOnly:true}
+            password:{type:"string", title:"Password", minLength:1, writeOnly:true}
         }
     };
 

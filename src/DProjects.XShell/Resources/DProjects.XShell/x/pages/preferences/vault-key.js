@@ -18,17 +18,17 @@ export default {
 
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
-                <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Hash algorithm" x-prop:domain="state.hashes" x-model="state.hash" required x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="state.editing" type="text" label="Algorithm" x-prop:value="state.algorithm" columns="2" readonly></x-datafield>
-                <x-datafield x-if="state.editing && state.algorithm == 'ECDSA'" type="text" label="Named curve" x-prop:value="state.namedCurve" readonly></x-datafield>
-                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="number" label="Key size (bits)" x-prop:value="state.modulusLength" readonly></x-datafield>
-                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="text" label="Hash algorithm" x-prop:value="state.hash" readonly></x-datafield>
-                <x-datafield label="Fingerprint (SHA-256)" columns="2" class="no-padding no-border" x-if="state.editing" ><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
-                <x-datafield label="Public key (Base64 SPKI)" columns="2" class="no-padding no-border" x-if="state.editing" ><x-code x-prop:value="state.publicKey" wrap></x-code></x-datafield>
+                <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Hash algorithm" x-prop:domain="state.hashes" x-model="state.hash" required x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="state.editing" type="text" label="Algorithm" x-prop:value="state.algorithm" columns="2" disabled></x-datafield>
+                <x-datafield x-if="state.editing && state.algorithm == 'ECDSA'" type="text" label="Named curve" x-prop:value="state.namedCurve" disabled></x-datafield>
+                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="number" label="Key size (bits)" x-prop:value="state.modulusLength" disabled></x-datafield>
+                <x-datafield x-if="state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="text" label="Hash algorithm" x-prop:value="state.hash" disabled></x-datafield>
+                <x-datafield label="Fingerprint (SHA-256)" columns="2" class="no-padding no-border" x-if="state.editing"><x-code x-prop:value="state.fingerprint" wrap></x-code></x-datafield>
+                <x-datafield label="Public key (Base64 SPKI)" columns="2" class="no-padding no-border" x-if="state.editing"><x-code x-prop:value="state.publicKey" wrap></x-code></x-datafield>
             </x-datafields>
             <x-details label="Advanced">
                 <x-datafields columns="2" >

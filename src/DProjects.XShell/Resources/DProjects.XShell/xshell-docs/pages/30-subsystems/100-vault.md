@@ -6,7 +6,7 @@ The framework-owned `vault` Service manages five independent entity types in a b
 - **Passkeys** authenticate access to the vault.
 - **Keys** store asymmetric cryptographic signing key pairs.
 - **Certificates** store original public certificate files and personal certificate containers.
-- **Connections** store self-contained configurations for authenticated HTTPS requests.
+- **Connections** store self-contained configurations for authenticated requests.
 
 XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault.js` and its contract is
 `xshell/contracts/vault.json`.
@@ -214,12 +214,16 @@ await vault.passkeys.remove(registration.id);
 ```
 
 Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
-optional single hyphens between groups. `vault.passkeys.list()` is safe while locked and returns only `id`, `label`, `description`, and `createdAt`.
+optional single hyphens between groups. `vault.passkeys.add()` and `vault.passkeys.list()` return `id`, `label`, `description`, `createdAt`,
+`modifiedAt`, and `revision` for each registration. Listing is safe while locked.
 Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
 
 `vault.passkeys.add()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
 the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `vault.passkeys.update()` accepts a label,
 a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
+
+Revision starts at 1. Each committed metadata update sets `modifiedAt` and advances the revision. Older registrations start at revision 1
+with their creation time as `modifiedAt`. Their next edit persists both fields. The Passkey editor shows all three fields under **Advanced**.
 
 Updating or removing a passkey also requires an unlocked vault.
 
@@ -268,20 +272,29 @@ A Connection is a named configuration, not a live socket or an authentication se
 | `getInfo(name)` | Returns metadata, or `undefined` if absent. |
 | `list()` | Lists metadata sorted by name. |
 | `listProviders()` | Returns cloned `{ id, label, description, optionsSchema }` objects, even while locked. It does not disclose implementations, functions, or any saved values. |
-| `update(name, { label?, description?, data? })` | Preserves omitted fields. An explicit `data` object replaces the entire confidential configuration; there is no field-by-field merge. |
-| `rename(oldName, newName)` | Changes the management name without replacing the UUID, realm, or configuration. |
-| `remove(name)` | Removes the Connection and its configuration if present. |
-| `fetch(input, init?)` | Runs authenticated HTTPS Fetch in the worker and returns a native Response. It is the only Connections method that can prompt for authentication. |
+| `update(name, { label?, description?, data? }, preconditions?)` | Preserves omitted fields. An explicit `data` object replaces the entire confidential configuration. |
+| `rename(oldName, newName, preconditions?)` | Changes the management name without replacing the UUID, realm, or configuration. |
+| `remove(name, preconditions?)` | Removes the Connection and its configuration if present. |
+| `fetch(input, init?)` | Runs authenticated Fetch in the worker and returns a native Response. It is the only Connections method that can prompt for authentication. |
+| `test(options, { signal }?)` | Tests an explicitly selected saved Connection or unsaved configuration with a GET within its realm and returns diagnostics. Requires an unlocked vault. |
 
 All methods are asynchronous. Except for `has()` and `listProviders()`, they require an unlocked vault. Connection metadata contains
 `id`, `name`, `label`, `description`, `type`, `realm`, `createdAt`, `modifiedAt`, and `revision`. It never contains `data`.
 Committed mutations publish `vault:changed` with `kind: "connection"` and `action: "saved"` or `"removed"`. Fetch does not publish a mutation.
 
+Pass `{ expectedId: info.id, expectedRevision: info.revision }` to act on a record observed through `getInfo()` or `list()`. Both fields
+are required if preconditions are supplied. The worker checks both in the same IndexedDB transaction as the mutation. A missing record,
+replacement under the same name, or different revision rejects the call with a reload message and emits no mutation event. Omitting
+preconditions keeps the existing name-based behavior. Configuration replacement is whole-object only; there is no field-by-field merge.
+
+A nonempty update and a rename to a different name each advance the revision by one. The editor checks the original UUID and revision
+when saving changes to a Connection.
+
 #### Providers and realms
 
 | ID | Configuration |
 | --- | --- |
-| `httpBasic` | `{ username, password }`. Uses UTF-8 Basic authentication; the username cannot contain a colon. An empty password is allowed. |
+| `httpBasic` | Requires nonempty `username` and `password` strings. The username cannot contain a colon. Uses UTF-8 Basic authentication. |
 | `httpBearer` | `{ token }`. Uses an RFC 6750 bearer token in the Authorization header. |
 | `httpApiKey` | `{ headerName, apiKey }`. Uses a custom `X-` header (for example `X-API-Key`), excluding reserved names such as routing and method-override headers. No query-string credentials. |
 
@@ -291,8 +304,14 @@ or are not represented in the schema. Each implementation owns its Fetch operati
 provider in `xshell/services/vault/connections/providers/` and register it by static import in `connections/registry.js`. No editor change
 is needed for schemas supported by `x-schema`; mark strings that need password controls with `writeOnly: true`. The schema is not stored as options.
 
-Realms require an absolute HTTPS origin and normalize to a path ending in one slash. Credentials, fragments, realm queries, and ambiguous
-paths such as encoded separators are rejected. The request origin and effective port must match exactly. Path matching is case-sensitive
+HTTP Basic supports absolute HTTP and HTTPS realm URLs. HTTP Bearer and HTTP API key require HTTPS, except that a Vault worker loaded
+from an XShell development generation (`<version>.dev`) accepts `http://localhost` with any port for creation, Fetch, and tests.
+The exception matches the exact hostname `localhost`. Production workers can list and remove these development Connections,
+and require HTTPS to send Bearer or API key requests. HTTP sends provider credentials without transport encryption.
+Existing HTTP Basic Connections with an empty password need a replacement configuration before they can be used for Fetch.
+
+Realms normalize to a path ending in one slash. Credentials, fragments, realm queries, and ambiguous paths such as encoded separators
+are rejected. The scheme, host, and effective port must match exactly. Path matching is case-sensitive
 and respects whole path segments: `https://example.com/app/` matches `/app` and `/app/files` but not `/app2`. Request queries do not
 affect routing. The worker authenticates stored realm identities before selection and chooses the longest match. No match or invalid
 identity fails the request. The worker never falls back to unauthenticated Fetch or a broader realm on error.
@@ -311,10 +330,16 @@ await download.body.pipeTo(writable);
 ```
 
 By default, Fetch can open the configured unlock Page before the worker requests the body. Set `interactive: false` to fail instead of
-prompting. The input can be an absolute HTTPS string, URL, or native Request. Supported RequestInit members are `method`, `headers`, `body`,
+prompting. The input can be an absolute HTTP or HTTPS string, URL, or native Request matching a configured realm. Supported RequestInit
+members are `method`, `headers`, `body`,
 `signal`, `mode`, `integrity`, `duplex`, and Vault's `interactive`. The worker overrides `credentials`, `redirect`, `cache`, `referrer`,
 and `referrerPolicy` to omit ambient credentials and referrers, disallow redirects, and disable caching. It rejects keepalive, navigation
 and no-CORS modes, and conflicting authentication headers. Normal browser CORS, CSP, and Fetch restrictions still apply.
+
+For native Request inputs, omitted or explicitly `undefined` options inherit the Request's method, headers, mode, integrity, signal,
+and body. Defined overrides apply as in the native Request constructor. In particular, `body: null` still inherits the input's body,
+whereas `signal: null` opts out of the input's signal without disabling worker cancellation. Use an empty headers object to replace inherited
+headers with an empty set; `headers: null` is invalid.
 
 Bodies can be strings, URLSearchParams, ArrayBuffers or exact typed-array/DataView ranges, Blobs, Files, or FormData with duplicate names
 and filenames preserved. Files and Blobs are cloned without converting their contents to Base64 or ArrayBuffers. Stream bodies (including a
@@ -331,6 +356,47 @@ removing a Connection cancels its operations; descriptive edits and next-session
 are bounded, but admitted uploads and downloads do not use the generic RPC timeout. Cancellation cannot recall data already sent, undo a
 remote mutation, or erase response bytes already delivered. Requests are never automatically replayed.
 
+#### Testing a Connection
+
+```js
+const info = await vault.connections.getInfo("my-service");
+const {status, duration} = await vault.connections.test({
+    name: info.name, expectedId: info.id, expectedRevision: info.revision,
+    url: "https://myserver.example/app1/api/me"
+}, {signal: abortController.signal});
+
+const draftResult = await vault.connections.test({
+    type: "httpBearer", realm: "https://myserver.example/app1/", data: {token: draftToken}
+});
+```
+
+Supply either `name` or `type`, `realm`, and `data`. Supply both expected-record fields or omit both. An omitted `url` uses the selected
+realm. The worker authenticates and rechecks the saved record before sending a request. Tests use the selected configuration even when
+ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker. Draft data, Test URLs, and results are never
+stored by a test, and tests emit no mutation event.
+
+The worker sends a GET with no body and applies the same provider realm policy as ordinary Fetch, including the development localhost
+exception. The URL must match the selected realm's scheme, host, port, and path scope. The worker rejects redirects, omits ambient credentials and referrers, and uses
+no-store caching. Browser CORS, CSP, and network
+restrictions apply. Use a read-only endpoint that requires authentication when checking credentials. GET can still have side effects on
+the server, and an endpoint that allows anonymous access can return success regardless of the supplied credentials.
+
+The result is `{ status, statusText, duration }`. It includes HTTP errors, such as a 401 for a rejected request or a 404 for an endpoint
+the server did not find. `statusText` is always empty because a remote reason phrase can include sensitive data. `duration` measures
+milliseconds from network dispatch to response headers. The worker discards the body and returns no headers or other response data.
+Network failures may be indistinguishable from browser policy failures. The Test URL must respond directly to GET because redirects
+are rejected. Check that it points to the service you intend to test. The XShell app can return its HTML for unhandled client paths,
+and that response does not test the service's authentication.
+
+An origin includes the scheme, host, and effective port, so `localhost` and `127.0.0.1` count as different origins even on the same port.
+For cross-origin tests the target must accept the browser's unauthenticated CORS preflight and allow the app's origin, GET, and the header
+used by the provider. HTTP Basic and Bearer use `Authorization`, which must be allowed explicitly. The GET response, including a 401 or 403,
+must also allow the app's origin. If the worker script has its own Content Security Policy, its `connect-src` must allow the target.
+
+The worker cancels a test after 15 seconds. The caller's signal or tab disconnection, a lock or session change, and removal or credential
+replacement of the saved Connection also cancel it. A locked vault never prompts for testing. Cancellation cannot reverse remote
+side effects. The worker does not retry.
+
 ## Vault Pages
 
 | Page | Responsibilities and context |
@@ -340,7 +406,7 @@ remote mutation, or erase response bytes already delivered. Requests are never a
 | `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
 | `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
 | `x/pages/preferences/vault-certificate.js` | A nonempty `certificate-name` query parameter opens a Certificate for name, label, and description editing. Otherwise the Page opens an import form with a local file picker. |
-| `x/pages/preferences/vault-connection.js` | A nonempty `connection-name` opens existing metadata. The provider and realm are read-only; choosing **Replace entire configuration** opens a blank schema-generated editor. Creation selects a provider and uses its schema to collect configuration. |
+| `x/pages/preferences/vault-connection.js` | A nonempty `connection-name` opens a saved Connection with a read-only ID, provider, and realm. **Replace entire configuration** opens a blank schema-generated editor. A new Connection starts with no provider selected and shows the configuration form after a provider is chosen. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
 
 The management Page opens editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
@@ -363,6 +429,12 @@ Removing a certificate deletes its locally stored original file after confirmati
 **Connections** appears immediately after **Certificates**. The editor uses `listProviders()` and `x-schema` and never retrieves or prepopulates
 stored provider configuration. It clears generated values on a provider or replacement-mode change, submission, cancellation, lock, session
 replacement, or unload.
+The list shows **Created** for each Connection. For a saved Connection, the editor shows **Created**, **Modified**, and **Revision** under
+**Advanced** as read-only metadata.
+
+Open **Advanced** to test a Connection. The editor uses the saved credentials in keep mode and the current generated form for a new
+Connection or replacement. Leave **Test URL** blank to see and use the normalized realm URL. The URL and result belong to the editor session. Testing leaves
+draft credentials available for saving even if the test fails, and changing the test inputs clears the previous result.
 
 ## Unlock-session policy
 
@@ -472,7 +544,7 @@ The `secrets`, `keys`, `certificates`, and `connections` stores each have a uniq
 | Store | Contents |
 | --- | --- |
 | `metadata` | Format version, configured session duration, non-sensitive vault/WebAuthn user identity, PBKDF2 parameters, and the password-wrapped DEK with its IV. |
-| `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, label, plaintext description, creation time, PRF salt, and that credential's wrapped DEK with its IV. |
+| `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, plaintext label and description, creation and modification timestamps, current revision, PRF salt, and that credential's wrapped DEK with its IV. |
 | `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
 | `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
 | `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
@@ -488,7 +560,7 @@ Removal verifies the name without decrypting the Secret value, private key, cert
 
 Secrets, Keys, Certificates, and Connections always store both `label` and `description` as independently encrypted strings. Omitted fields default to
 empty strings on creation and preserve the current value on update. An explicit empty string clears the field by encrypting empty text with a
-fresh IV. A missing encrypted field is an invalid current-format record. Passkey metadata is unchanged.
+fresh IV. A missing encrypted field is an invalid current-format record. Passkey metadata is stored as plaintext.
 
 A rename atomically commits the new plaintext name, a freshly encrypted `authenticatedName`, `modifiedAt`, and the next revision.
 It preserves the UUID, creation timestamp, and independently encrypted payload and metadata. Before writing or deleting a record, the

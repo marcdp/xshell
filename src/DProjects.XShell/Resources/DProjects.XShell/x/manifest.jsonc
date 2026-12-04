@@ -62,8 +62,11 @@
                                 {"id": "appearance", "label": "Appearance", "href": "/pages/preferences/appearance.js"},
                                 {"id": "browser-permissions", "label": "Browser permissions", "href": "/pages/preferences/browser-permissions.js"},
                                 {"id": "i18n", "label": "Internationalization", "href": "/pages/preferences/i18n.js"},
+                                {"id": "keyboard-shortcuts", "label": "Keyboard shortcuts", "href": "/pages/preferences/keyboard-shortcuts.js"},
                                 {"id": "modules", "label": "Modules", "href": "/pages/preferences/modules.js"},
+                                {"id": "storage", "label": "Storage", "href": "/pages/preferences/storage.js"},
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
+                                {"label": "-", "order": 50},
                                 {"label": "-", "order": 100},
                                 {"id": "about", "order": 101, "label": "About", "href": "/pages/about.js"}
                             ]

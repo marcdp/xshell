@@ -1,8 +1,8 @@
-// HTTPS realm routing, independent of the optional Identity module.
+// HTTP and HTTPS realm routing, independent of the optional Identity module.
 function parseTarget(value, realm) {
     // Check the original spelling before URL can normalize ambiguous delimiters.
-    if (typeof value !== "string" || !/^https:\/\/[^/?#\\\s]+/i.test(value) || /[\x00-\x20\x7f]/.test(value)) {
-        throw new TypeError("Connections require an absolute HTTPS URL without unencoded whitespace.");
+    if (typeof value !== "string" || !/^https?:\/\/[^/?#\\\s]+/i.test(value) || /[\x00-\x20\x7f]/.test(value)) {
+        throw new TypeError("Connections require an absolute HTTP or HTTPS URL without unencoded whitespace.");
     }
     const [path] = value.split(/[?#]/, 1);
     if (path.includes("\\") || path.split("/")[2].includes("@") || value.includes("#") || (realm && value.includes("?"))) {
@@ -26,15 +26,21 @@ function parseTarget(value, realm) {
     catch { throw new TypeError("Connection URL has an invalid origin or path encoding."); }
 }
 
-export function normalizeRealm(realm) {
+export function normalizeRealm(realm, allowHttp = false, allowHttpLocalhost = false) {
+    // Outside the localhost development exception, only providers that opt in may use HTTP.
     const url = parseTarget(realm, true);
+    if (url.protocol === "http:" && !allowHttp && !(allowHttpLocalhost && url.hostname === "localhost")) {
+        throw new TypeError("This Connection provider requires an HTTPS realm.");
+    }
     return url.origin + url.pathname.replace(/\/$/, "") + "/";
 }
+
+export default normalizeRealm;
 
 export function requestTarget(url) { return parseTarget(url, false); }
 
 export function matchesRealm(target, realm) {
-    // Match origins and whole path segments, independent of query and path case.
+    // Match the exact origin (including scheme) and case-sensitive whole path segments.
     const {origin, pathname} = new URL(realm);
     return target.origin === origin && (target.pathname === pathname.slice(0, -1) || target.pathname.startsWith(pathname));
 }

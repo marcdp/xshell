@@ -55,6 +55,10 @@ export default {
 
     template: `
 
+        <x-toolbar slot="header-actions">
+            <x-button label="Refresh" icon="x-refresh" command="refresh" x-if="!state.busy"></x-button>
+        </x-toolbar>
+
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <p x-show="!state.busy && state.error">{{ state.error }}</p>
@@ -74,27 +78,27 @@ export default {
                 <x-datafield label="Persistent storage">
                     <span>{{ state.persistent }}</span>
                 </x-datafield>
+                <x-datafield label="Details" class="no-padding">
+                    <x-listview view="details">
+                        <x-listview-head>
+                            <x-listview-column label="Item" width="10em"></x-listview-column>
+                            <x-listview-column label="Size" width="9em" style="text-align:right"></x-listview-column>
+                            <x-listview-column label="Count" width="4em" style="text-align:right"></x-listview-column>
+                            <x-listview-column label="Notes"></x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.items" x-attr:category="item.category" x-attr:label="item.name" icon="x-database">
+                                <div style="text-align:right">{{ item.sizeLabel }}</div>
+                                <div style="text-align:right">{{ item.countLabel }}</div>
+                                <div>{{ item.note }}</div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                </x-datafield>
             </x-datafields>
 
-            <x-listview view="details">
-                <x-listview-head>
-                    <x-listview-column label="Storage" width="12em"></x-listview-column>
-                    <x-listview-column label="Item"></x-listview-column>
-                    <x-listview-column label="Size" width="9em" style="text-align:right"></x-listview-column>
-                    <x-listview-column label="Count" width="6em" style="text-align:right"></x-listview-column>
-                    <x-listview-column label="Notes"></x-listview-column>
-                </x-listview-head>
-                <x-listview-body>
-                    <x-listview-item x-for="item in state.items" x-attr:label="item.kind" icon="x-database">
-                        <div>{{ item.name }}</div>
-                        <div style="text-align:right">{{ item.sizeLabel }}</div>
-                        <div style="text-align:right">{{ item.countLabel }}</div>
-                        <div>{{ item.note }}</div>
-                    </x-listview-item>
-                </x-listview-body>
-            </x-listview>
             
-            <x-button slot="footer" label="Refresh" icon="x-refresh" command="refresh"></x-button>
+            
             
         </x-form>
     `,
@@ -112,8 +116,8 @@ export default {
     controller({ state }) {
         let refreshRevision = 0;
 
-        const row = (kind, name, bytes, count, note = "") => ({
-            kind,
+        const row = (category, name, bytes, count, note = "") => ({
+            category,
             name,
             sizeLabel: formatBytes(bytes),
             countLabel: count == null ? "—" : String(count),
@@ -149,7 +153,7 @@ export default {
                     "localStorage",
                     "sessionStorage",
                     "Cookies",
-                    "IndexedDB",
+                    "IndexedDBS",
                     "OPFS",
                     "Cache Storage",
                     "Quota"
@@ -170,7 +174,7 @@ export default {
                         }
                     } else {
                         rows.push(row(
-                            labels[i], "", null, null,
+                            labels[i], "Unavailable", null, null,
                             result.reason?.message ?? "Unavailable"
                         ));
                     }
@@ -214,7 +218,7 @@ export default {
                 // Enumerate IndexedDB databases where supported
                 if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") {
                     return [
-                        row("IndexedDB", "Databases", null, null,
+                        row("IndexedDBS", "Databases", null, null,
                             "Database enumeration unsupported")
                     ];
                 }
@@ -222,14 +226,14 @@ export default {
                 const databases = await indexedDB.databases();
 
                 if (!databases.length) {
-                    return [row("IndexedDB", "Databases", 0, 0, "No databases reported")];
+                    return [row("IndexedDBS", "Databases", 0, 0, "No databases reported")];
                 }
 
                 const items = [];
 
                 for (const info of databases) {
                     if (!info.name) {
-                        items.push(row("IndexedDB", "Unnamed database", null, null,
+                        items.push(row("IndexedDBS", "Unnamed database", null, null,
                             "Cannot inspect an unnamed database"));
                         continue;
                     }
@@ -238,7 +242,7 @@ export default {
                         const estimate = await this.inspectDatabase(info.name);
 
                         items.push(row(
-                            "IndexedDB",
+                            "IndexedDBS",
                             info.name,
                             estimate.bytes,
                             estimate.records,
@@ -246,7 +250,7 @@ export default {
                             `estimated keys/values${estimate.partial ? `; limited to ${MAX_RECORDS_PER_DATABASE} records` : ""}`
                         ));
                     } catch (error) {
-                        items.push(row("IndexedDB", info.name, null, null, error.message));
+                        items.push(row("IndexedDBS", info.name, null, null, error.message));
                     }
                 }
 

@@ -3,7 +3,8 @@ import test from "node:test";
 
 import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
 
-const registration = {id:"passkey-id", label:"Laptop", description:"Work computer", createdAt:"2026-01-01T00:00:00.000Z"};
+const registration = {id:"passkey-id", label:"Laptop", description:"Work computer",
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T10:00:00.000Z", revision:2};
 
 function createPage({passkeyId = "", status = "unlocked"} = {}) {
     // Record enrollment, metadata edits, and dialog closure independently.
@@ -88,6 +89,11 @@ test("passkey editor loads the immutable ID and updates the label and descriptio
     assert.equal(state.label, "Laptop");
     assert.equal(state.description, "Work computer");
     assert.equal(state.createdDisplay, new Date(registration.createdAt).toLocaleString());
+    assert.equal(state.modifiedDisplay, new Date(registration.modifiedAt).toLocaleString());
+    assert.equal(state.revision, registration.revision);
+    for (const label of ["Created", "Modified", "Revision"]) {
+        assert.match(PasskeyPage.template, new RegExp(`<x-datafield x-if="state.editing"[^>]+label="${label}" readonly`));
+    }
     assert.match(PasskeyPage.template, /label="ID"[^>]*x-attr:disabled="state\.busy \|\| state\.editing"/u);
     state.id = "different-id";
     state.label = "Workstation";
@@ -98,6 +104,7 @@ test("passkey editor loads the immutable ID and updates the label and descriptio
     assert.deepEqual(calls.addPasskey, []);
     assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"Workstation", description:"Primary workstation"}]]);
     assert.deepEqual(calls.close, [undefined]);
+    assert.deepEqual([state.createdDisplay, state.modifiedDisplay, state.revision], ["", "", null]);
 });
 
 for (const capabilities of [{secure:false}, {create:false}, {get:false}]) {

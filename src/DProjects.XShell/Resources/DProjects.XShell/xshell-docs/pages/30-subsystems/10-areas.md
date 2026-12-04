@@ -230,6 +230,22 @@ copy, paste, cut, undo, redo, and rich-text editing chords stay with the editor.
 key events. A successful activation prevents the browser's default action. Browsers and operating systems can reserve combinations before the
 application receives them.
 
+### Viewing registered shortcuts
+
+Open **Preferences → Keyboard shortcuts** for a read-only overview of Global, Area, and Page bindings. Search by combination, action, description,
+context, or scope, or show only conflicts. The Page refreshes when the Area, effective menus, or navigation changes. Use **Refresh** to capture
+other changes, such as a control registering a shortcut or becoming disabled.
+
+The synchronous `shortcuts.list()` method returns a detached diagnostic snapshot without changing bindings or activating any action. Each row
+contains `key`, `scope` (`global`, `area`, or `page`), `context`, `label`, `description`, `icon`, `available`, and `conflict`. Valid alternatives
+appear separately; equivalent combinations on one action appear only once. Global and Area rows come from the effective menus. Page rows are limited
+to registered controls with a resolvable Page owner; the service does not discover shortcuts in unmounted Pages.
+
+`available` describes eligibility before conflict suppression and focus checks. A Page control outside the foreground navigation tree is unavailable;
+even within that tree, embedded Page shortcuts depend on focus. `conflict` identifies competing effective menu items or eligible controls in the same
+Page instance. Page precedence over menus and reuse across separate Page instances are not conflicts. The snapshot cannot detect browser or operating
+system reservations and does not guarantee that an eligible shortcut will fire.
+
 ## Workspace
 
 The `x` module's Workspace Page takes the menu identifier in its `menuName` property (`menu-name` in the URL) and the selected menu item ID

@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys, Certificates, and HTTPS Connections, with Passkeys for vault authentication. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected entity operations authenticate the exact indexed name. The pageUnlock option configures transparent authentication for secrets.get() and connections.fetch(); null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys, Certificates, and Connections, with Passkeys for vault authentication. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected entity operations authenticate the exact indexed name. The pageUnlock option configures transparent authentication for secrets.get() and connections.fetch(); null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
@@ -80,12 +80,14 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "label", "description", "createdAt"],
+        "required": ["id", "label", "description", "createdAt", "modifiedAt", "revision"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "Unique immutable XShell passkey ID." },
           "label": { "type": "string", "minLength": 1 },
           "description": { "type": "string", "description": "Plaintext descriptive metadata. Never use this field for sensitive data." },
-          "createdAt": { "type": "string", "format": "date-time" }
+          "createdAt": { "type": "string", "format": "date-time", "description": "When the passkey was registered." },
+          "modifiedAt": { "type": "string", "format": "date-time", "description": "When the passkey was registered or its metadata was last updated." },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed metadata update." }
         }
       }
     },
@@ -572,7 +574,7 @@
         ],
         "properties": {
           "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
-          "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]://", "description": "An immutable HTTPS scope, normalized with a trailing slash." },
+          "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An immutable realm URL, normalized with a trailing slash. HTTP Basic supports HTTP and HTTPS. Other providers allow HTTP at localhost in development." },
           "label": { "type": "string" },
           "description": { "type": "string" },
           "data": {
@@ -600,9 +602,22 @@
         }
       }
     },
+    "connectionPreconditions": {
+      "type": "object",
+      "description": "If supplied, the mutation requires the named Connection to match both the observed UUID and revision in the write transaction.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expectedId", "expectedRevision"],
+        "properties": {
+          "expectedId": { "type": "string", "format": "uuid" },
+          "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        }
+      }
+    },
     "connectionInfo": {
       "type": "object",
-      "description": "Connection metadata, without its provider configuration.",
+      "description": "Connection metadata, including creation and modification timestamps and the current revision. Omits provider configuration.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -623,10 +638,10 @@
           "label": { "type": "string" },
           "description": { "type": "string" },
           "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
-          "realm": { "type": "string", "pattern": "^https://", "description": "An immutable HTTPS destination scope, normalized with a trailing slash." },
-          "createdAt": { "type": "string", "format": "date-time" },
-          "modifiedAt": { "type": "string", "format": "date-time" },
-          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+          "realm": { "type": "string", "pattern": "^https?://", "description": "An immutable destination scope, normalized with a trailing slash." },
+          "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
+          "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated or renamed." },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update or rename." }
         }
       }
     },
@@ -639,8 +654,8 @@
         "properties": {
           "method": { "type": "string" },
           "headers": { "description": "Native Headers or a name/value object or sequence." },
-          "body": { "description": "String, URLSearchParams, ArrayBuffer or view, Blob, File, FormData, or transferable ReadableStream." },
-          "signal": { "description": "Native AbortSignal for request and response cancellation." },
+          "body": { "description": "String, URLSearchParams, ArrayBuffer or view, Blob, File, FormData, or transferable ReadableStream. Null or undefined inherits a Request input's body." },
+          "signal": { "description": "Native AbortSignal for request and response cancellation. Undefined inherits a Request input's signal; null opts out of that signal." },
           "mode": { "enum": ["cors", "same-origin"] },
           "credentials": { "type": "string", "description": "Overridden to omit." },
           "redirect": { "type": "string", "description": "Overridden to error." },
@@ -654,9 +669,62 @@
         }
       }
     },
+    "connectionTestOptions": {
+      "type": "object",
+      "description": "Select a saved Connection or an unsaved configuration. The test URL defaults to the normalized realm and follows the provider's realm policy.",
+      "schema": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] },
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the saved Connection's realm, including its scheme." },
+              "expectedId": { "type": "string", "format": "uuid", "description": "The observed record UUID. Supply together with expectedRevision." },
+              "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "realm", "data"],
+            "properties": {
+              "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
+              "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "HTTP Basic supports HTTP and HTTPS. Other providers require HTTPS except at localhost in development." },
+              "data": { "type": "object", "writeOnly": true, "description": "Confidential configuration validated without storing it." },
+              "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the supplied realm, including its scheme." }
+            }
+          }
+        ]
+      }
+    },
+    "connectionTestCancellation": {
+      "type": "object",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "signal": { "description": "An optional native AbortSignal that cancels this test only." } }
+      }
+    },
+    "connectionTestResult": {
+      "type": "object",
+      "description": "Local diagnostics returned once response headers arrive, including for HTTP errors. The response body is discarded.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "statusText", "duration"],
+        "properties": {
+          "status": { "type": "integer", "minimum": 200, "maximum": 599 },
+          "statusText": { "type": "string", "const": "", "description": "Always empty so the remote reason phrase cannot disclose sensitive data." },
+          "duration": { "type": "integer", "minimum": 0, "description": "Elapsed milliseconds from dispatching the remote request to receiving response headers." }
+        }
+      }
+    },
     "connectionsApi": {
       "type": "object",
-      "description": "Metadata management and realm-based authenticated HTTPS Fetch through the Vault SharedWorker. Methods are asynchronous.",
+      "description": "Metadata management and realm-based authenticated Fetch through the Vault SharedWorker. Methods are asynchronous.",
       "methods": {
         "create": {
           "description": "Creates a Connection. Names and normalized realms must be unique. Requires an unlocked vault.",
@@ -674,14 +742,14 @@
           "returns": { "type": "boolean" }
         },
         "getInfo": {
-          "description": "Reads metadata, or returns undefined if absent. Requires an unlocked vault.",
+          "description": "Reads metadata, including timestamps and revision, or returns undefined if absent. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
           ],
           "returns": { "ref": "connectionInfo" }
         },
         "list": {
-          "description": "Lists metadata sorted by name. Requires an unlocked vault.",
+          "description": "Lists metadata sorted by name, including timestamps and revision. Requires an unlocked vault.",
           "returns": {
             "type": "array",
             "schema": {
@@ -708,12 +776,12 @@
                   "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
                   "realm": {
                     "type": "string",
-                    "pattern": "^https://",
-                    "description": "An immutable HTTPS destination scope, normalized with a trailing slash."
+                    "pattern": "^https?://",
+                    "description": "An immutable destination scope, normalized with a trailing slash."
                   },
-                  "createdAt": { "type": "string", "format": "date-time" },
-                  "modifiedAt": { "type": "string", "format": "date-time" },
-                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+                  "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
+                  "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated or renamed." },
+                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update or rename." }
                 }
               }
             }
@@ -748,7 +816,8 @@
           "description": "Updates metadata and optionally replaces all provider configuration. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "connectionUpdate", "required": true }
+            { "name": "options", "ref": "connectionUpdate", "required": true },
+            { "name": "preconditions", "ref": "connectionPreconditions" }
           ],
           "returns": { "type": "void" }
         },
@@ -756,24 +825,34 @@
           "description": "Changes the management name without changing the UUID, realm or configuration. Requires an unlocked vault.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "preconditions", "ref": "connectionPreconditions" }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
           "description": "Removes the Connection and its encrypted configuration if present. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "preconditions", "ref": "connectionPreconditions" }
           ],
           "returns": { "type": "void" }
         },
         "fetch": {
           "description": "Executes a request using the most specific authenticated realm. May prompt for Vault authentication before admitting the request.",
           "parameters": [
-            { "name": "input", "type": "any", "required": true, "description": "Absolute HTTPS string, native URL or native Request." },
+            { "name": "input", "type": "any", "required": true, "description": "Absolute HTTP or HTTPS string, native URL or native Request. The destination must match a realm supported by its provider." },
             { "name": "init", "ref": "connectionFetchOptions" }
           ],
           "returns": { "type": "any", "description": "Native Response with a streamed body when present." }
+        },
+        "test": {
+          "description": "Tests the selected configuration with a GET in its configured realm and a 15-second worker timeout. Requires an unlocked vault and never prompts.",
+          "parameters": [
+            { "name": "options", "ref": "connectionTestOptions", "required": true },
+            { "name": "init", "ref": "connectionTestCancellation" }
+          ],
+          "returns": { "ref": "connectionTestResult" }
         }
       }
     },
@@ -787,7 +866,7 @@
           "returns": { "ref": "passkeyInfo" }
         },
         "list": {
-          "description": "Lists safe local registration metadata without cryptographic material. Does not require an unlocked vault.",
+          "description": "Lists safe local registration metadata, including timestamps and revision. Does not require an unlocked vault.",
           "returns": {
             "type": "array",
             "schema": {
@@ -795,19 +874,21 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "label", "description", "createdAt"],
+                "required": ["id", "label", "description", "createdAt", "modifiedAt", "revision"],
                 "properties": {
                   "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
                   "label": { "type": "string", "minLength": 1 },
                   "description": { "type": "string" },
-                  "createdAt": { "type": "string", "format": "date-time" }
+                  "createdAt": { "type": "string", "format": "date-time" },
+                  "modifiedAt": { "type": "string", "format": "date-time" },
+                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
                 }
               }
             }
           }
         },
         "update": {
-          "description": "Updates the label, description, or both for a local passkey registration selected by XShell ID. Requires an unlocked vault.",
+          "description": "Updates a passkey's label, description, or both by XShell ID. Updates modifiedAt and increments the revision atomically. Requires an unlocked vault.",
           "parameters": [
             { "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } },
             { "name": "options", "ref": "passkeyMetadata", "required": true }

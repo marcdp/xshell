@@ -14,7 +14,8 @@ const secret = {
     id:"secret-id", name:"token", label:"API token", description:"API credential",
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
-const passkey = {id:"passkey-id", label:"Laptop", description:"Work computer", createdAt:"2026-01-01T00:00:00.000Z"};
+const passkey = {id:"passkey-id", label:"Laptop", description:"Work computer",
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2};
 const key = {id:"key-id", name:"Signing", label:"Signing key", algorithm:"ECDSA", namedCurve:"P-256", createdAt:"2026-01-01T00:00:00.000Z"};
 const secretButton = {event:{currentTarget:{dataset:{name:secret.name}}}};
 const passkeyButton = {event:{currentTarget:{dataset:{id:passkey.id}}}};
@@ -26,7 +27,8 @@ const certificate = {
     fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z"
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
-const connection = {id:"connection-id", name:"storage", label:"Storage", type:"httpBearer", realm:"https://example.test/", revision:1};
+const connection = {id:"connection-id", name:"storage", label:"Storage", type:"httpBearer", realm:"https://example.test/",
+    createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", revision:1};
 const connectionButton = {event:{currentTarget:{dataset:{id:connection.id, name:connection.name}}}};
 
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
@@ -86,9 +88,12 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
         },
         connections:{
             async list() { return connections; },
-            async getInfo(name) { return connections.find(item => item.name === name); },
-            async remove(name) {
-                calls.removeConnection.push(name);
+            async remove(name, expected) {
+                calls.removeConnection.push([name, expected]);
+                const current = connections.find(item => item.name === name);
+                if (current?.id !== expected.expectedId || current.revision !== expected.expectedRevision) {
+                    throw new Error("This Connection changed. Reload it before continuing.");
+                }
                 connections = connections.filter(item => item.name !== name);
                 await dispatch(onChanged, {kind:"connection", action:"removed"});
             }
@@ -127,31 +132,39 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             vault.sessionMinutes = minutes;
             return dispatch(onSettingsChanged, {sessionMinutes:minutes});
         },
-        change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); }
+        change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); },
+        replaceConnection(item) { connections = [item]; return dispatch(onChanged, {kind:"connection", action:"saved"}); }
     };
 }
 
 test("management opens Connection editors and rejects stale removal confirmations", async () => {
     const f = createPage({status:"unlocked"});
     await f.controller.load();
-    assert.deepEqual(f.state.connections, [connection]);
+    assert.deepEqual(f.state.connections, [{...connection, createdDisplay:new Date(connection.createdAt).toLocaleDateString()}]);
+    assert.match(VaultPage.template, /<x-listview-column label="Provider"[\s\S]*?<x-listview-column label="Created"/);
+    assert.match(VaultPage.template, /x-text="connection.createdDisplay"/);
     await f.controller.addConnection();
     await f.controller.editConnection(connectionButton);
     assert.deepEqual(f.calls.navigate.map(({href, params}) => [href, params]), [
         ["page:x:/pages/preferences/vault-connection.js", {}],
         ["page:x:/pages/preferences/vault-connection.js", {"connection-name":"storage"}]
     ]);
+    // Refresh the list while confirmation is pending, but keep the original snapshot for the worker.
     const confirm = f.dialog.confirm;
-    f.dialog.confirm = async () => {
-        f.vault.connections.getInfo = async () => ({...connection, revision:2});
-        return "yes";
-    };
-    await f.controller.removeConnection(connectionButton);
-    assert.deepEqual(f.calls.removeConnection, []);
-    f.vault.connections.getInfo = async () => connection;
+    const entered = Promise.withResolvers(), answer = Promise.withResolvers();
+    f.dialog.confirm = () => { entered.resolve(); return answer.promise; };
+    const removal = f.controller.removeConnection(connectionButton);
+    await entered.promise;
+    await f.replaceConnection({...connection, revision:2});
+    answer.resolve("yes");
+    await removal;
+    assert.deepEqual(f.calls.removeConnection, [["storage", {expectedId:connection.id, expectedRevision:1}]]);
+    assert.match(f.state.error, /Connection changed.*Reload/);
+    assert.equal(f.state.connections[0].revision, 2);
+
     f.dialog.confirm = confirm;
     await f.controller.removeConnection(connectionButton);
-    assert.deepEqual(f.calls.removeConnection, ["storage"]);
+    assert.deepEqual(f.calls.removeConnection.at(-1), ["storage", {expectedId:connection.id, expectedRevision:2}]);
     assert.deepEqual(f.state.connections, []);
 });
 

@@ -198,7 +198,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
         passkeys:["add", "list", "remove", "update"],
-        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "rename", "update"]
+        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "rename", "test", "update"]
     })) {
         const api = vault[property];
         const type = contract.types[contract.properties[property].ref];
@@ -736,14 +736,15 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.equal(webauthn.calls.create.length, 2);
     assert.equal(webauthn.calls.get.length, 2, "registration without PRF output must obtain an assertion");
     assert.deepEqual(await vault.passkeys.list(), [
-        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt },
-        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt }
+        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, revision:1 },
+        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, revision:1 }
     ]);
+    assert.deepEqual([laptop.modifiedAt, laptop.revision, phone.modifiedAt, phone.revision], [laptop.createdAt, 1, phone.createdAt, 1]);
     assert.deepEqual(database.records("secrets")[0], encryptedSecret);
 
     const [laptopRegistration, phoneRegistration] = database.records("passkeys");
     assert.deepEqual(Object.keys(laptopRegistration).sort(),
-        ["createdAt", "credentialId", "description", "id", "label", "prfSalt", "version", "wrappedDek"]);
+        ["createdAt", "credentialId", "description", "id", "label", "modifiedAt", "prfSalt", "revision", "version", "wrappedDek"]);
     const credentialIds = [...webauthn.credentials.keys()];
     assert.deepEqual([laptopRegistration.credentialId, phoneRegistration.credentialId], credentialIds);
     assert.deepEqual(webauthn.calls.create[0].publicKey.excludeCredentials, []);
@@ -771,13 +772,17 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual(rawKeys[0], rawKeys[1]);
 
     await assert.rejects(vault.passkeys.update(laptop.id, { id: "new-id", label: "Renamed" }), /metadata/u);
+    await assert.rejects(vault.passkeys.update(laptop.id, {revision:42}), /metadata/u);
     await vault.passkeys.update(laptop.id, { label: "Workstation" });
-    assert.deepEqual((await vault.passkeys.list()).find(item => item.id === laptop.id), { ...laptop, label:"Workstation" });
+    const updatedLabel = (await vault.passkeys.list()).find(item => item.id === laptop.id);
+    assert.ok(Date.parse(updatedLabel.modifiedAt) >= Date.parse(laptop.createdAt));
+    assert.deepEqual(updatedLabel, {...laptop, label:"Workstation", modifiedAt:updatedLabel.modifiedAt, revision:2});
     await vault.passkeys.update(laptop.id, { description: "Primary workstation" });
     const updatedLaptop = database.records("passkeys").find(item => item.id === laptop.id);
-    assert.deepEqual(updatedLaptop, { ...laptopRegistration, label:"Workstation", description:"Primary workstation" });
+    assert.deepEqual(updatedLaptop, {...laptopRegistration, label:"Workstation", description:"Primary workstation",
+        modifiedAt:updatedLaptop.modifiedAt, revision:3});
     assert.deepEqual((await vault.passkeys.list()).find(item => item.id === laptop.id),
-        { ...laptop, label:"Workstation", description:"Primary workstation" });
+        {...updatedLabel, description:"Primary workstation", modifiedAt:updatedLaptop.modifiedAt, revision:3});
 
     await vault.lock();
     await vault.unlockWithPasskey({ id: laptop.id });
@@ -814,6 +819,39 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     await vault.lock();
     await vault.unlock({ password: "synthetic master passphrase" });
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
+});
+
+test("legacy passkeys can unlock and start tracking revisions on their first metadata update", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database, createWebAuthn({registrationResult:true}));
+    const vault = new Vault(), remote = new Vault();
+    await Promise.all([vault.ready(), remote.ready()]);
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    const registration = await vault.passkeys.add({id:"legacy", label:"Legacy passkey", password});
+    const [{modifiedAt, revision, ...legacy}] = database.records("passkeys");
+    database.putRecord("passkeys", legacy);
+
+    // Both locked discovery and passkey unlock must work without rewriting the legacy registration.
+    await vault.lock();
+    assert.deepEqual(await remote.passkeys.list(), [registration]);
+    assert.deepEqual(database.records("passkeys"), [legacy]);
+    await vault.unlockWithPasskey({id:registration.id});
+
+    // Independent edits commit against the current revision, preserving the original wrapped key.
+    const NativeDate = globalThis.Date;
+    const updatedAt = new NativeDate(NativeDate.parse(registration.createdAt) + 60_000).toISOString();
+    setGlobal("Date", class extends NativeDate {
+        constructor(...args) { super(...(args.length ? args : [updatedAt])); }
+    });
+    await Promise.all([
+        vault.passkeys.update(registration.id, {label:"New label"}),
+        remote.passkeys.update(registration.id, {description:"New description"})
+    ]);
+    const expected = {label:"New label", description:"New description", modifiedAt:updatedAt, revision:3};
+    assert.deepEqual(database.records("passkeys"), [{...legacy, ...expected}]);
+    await vault.lock();
+    assert.deepEqual(await remote.passkeys.list(), [{...registration, ...expected}]);
 });
 
 test("passkey enrollment validates application IDs and passwords before prompting", async () => {

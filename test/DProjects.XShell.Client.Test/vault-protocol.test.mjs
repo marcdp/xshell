@@ -105,6 +105,42 @@ test("Connection body handoff requires its exact port, instance, revision and on
     assert.equal((await a.invoke("connections.list").result).value.length, 1);
 });
 
+test("Connection test requests accept strict envelopes and cancel only on their owning port and instance", {timeout:10_000}, async () => {
+    const worker = host();
+    const a = rawPort(worker), b = rawPort(worker);
+    await Promise.all([a.open(), b.open()]);
+    await a.invoke("initialize", [{password}]).result;
+    const input = {type:"httpBearer", realm:origin, data:{token:"wire-synthetic"}};
+    for (const [args, extra] of [
+        [[input, {}], {}], [[input], {resume:true}], [[input], {revision:a.revision() - 1}],
+        [[{...input, method:"PUT"}], {}], [[{...input, name:"mixed"}], {}]
+    ]) {
+        assert.equal((await a.invoke("connections.test", args, extra).result).type, "failure");
+    }
+
+    const entered = Promise.withResolvers();
+    setGlobal("fetch", request => new Promise((resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+        entered.resolve({signal:request.signal, resolve});
+    }));
+    const pending = a.invoke("connections.test", [input]);
+    const {signal} = await entered.promise;
+    b.post({type:"fetch-cancel", id:pending.id});
+    a.post({type:"fetch-cancel", id:pending.id, instance:"stale-worker"});
+    a.post({type:"fetch-cancel", id:pending.id, extra:true});
+    await flush();
+    assert.equal(signal.aborted, false);
+    a.post({type:"fetch-cancel", id:pending.id});
+    assert.equal((await pending.result).error.name, "AbortError");
+    assert.equal(signal.aborted, true);
+
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    const next = a.invoke("connections.test", [input]);
+    const result = await next.result;
+    assert.deepEqual(result.value, {status:204, statusText:"", duration:result.value.duration});
+    assert.equal(a.queued.some(message => message.type.startsWith("fetch-")), false);
+});
+
 test("the same Vault worker retries storage startup after an incompatible database is removed", async () => {
     const old = createIndexedDB({version:1, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}}});
     const worker = host(old);

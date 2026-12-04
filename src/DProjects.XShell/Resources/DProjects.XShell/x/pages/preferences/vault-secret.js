@@ -26,7 +26,7 @@ export default {
             <x-details label="Advanced" x-if="state.editing">
                 <x-datafields columns="2">
                     <x-datafield type="text" label="Label" x-model="state.label" description="Optional friendly display name" x-attr:disabled="state.busy" columns="2"></x-datafield>
-                    <x-datafield type="text" label="Description" x-model="state.description" x-attr:disabled="state.busy" columns="2"></x-datafield>
+                    <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy" columns="2"></x-datafield>
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>

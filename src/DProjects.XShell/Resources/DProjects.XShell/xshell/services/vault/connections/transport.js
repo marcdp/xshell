@@ -34,23 +34,27 @@ export function prepareFetch(input, init = {}) {
     if (!record(init, [], initFields) || Reflect.ownKeys(init).some(key => !initFields.includes(key))) {
         throw new TypeError("Unsupported Connection Fetch options.");
     }
-    if (init.interactive !== undefined && typeof init.interactive !== "boolean") throw new TypeError("Connection interactive must be a boolean.");
+    // Web IDL treats undefined dictionary members as absent, but null is an explicit value.
+    const overrides = Object.fromEntries(initFields.filter(key => Object.hasOwn(init, key)).map(key => [key, init[key]])
+        .filter(([, value]) => value !== undefined));
+    const {body, interactive, headers:headerInit, ...requestInit} = overrides;
+    if (interactive !== undefined && typeof interactive !== "boolean") throw new TypeError("Connection interactive must be a boolean.");
     const source = input instanceof Request ? input : null;
     const url = source?.url ?? (input instanceof URL ? input.href : input);
     requestTarget(url);
-    if (init.keepalive || source?.keepalive) throw new TypeError("Connections do not support keepalive requests.");
-    assertMode(init.mode ?? source?.mode ?? "cors");
-    const {body, interactive, ...overrides} = init;
-    const headers = new Headers(init.headers ?? source?.headers);
+    if (requestInit.keepalive || source?.keepalive) throw new TypeError("Connections do not support keepalive requests.");
+    assertMode(requestInit.mode === undefined ? source?.mode ?? "cors" : requestInit.mode);
+    // Keep unguarded header names for the worker's conflict checks, even if the native Request would discard them.
+    const headers = new Headers(headerInit === undefined ? source?.headers : headerInit);
     const probe = new Request(url, {method:source?.method, mode:source?.mode, signal:source?.signal,
-        integrity:source?.integrity, ...overrides, headers});
+        integrity:source?.integrity, ...requestInit, headers});
     const signal = probe.signal;
     signal.throwIfAborted();
-    const inherited = body == null && source?.body !== null && Boolean(source?.body);
+    const inherited = body == null && source?.body != null;
     if (inherited && source.bodyUsed) throw new TypeError("Connection Request body is consumed or locked.");
     const payload = inherited ? source.body : body;
     if (payload != null && ["GET", "HEAD"].includes(probe.method)) throw new TypeError("GET and HEAD requests cannot have a body.");
-    if (!inherited && payload instanceof ReadableStream && init.duplex !== "half") {
+    if (!inherited && payload instanceof ReadableStream && requestInit.duplex !== "half") {
         throw new TypeError("A Connection streaming upload requires duplex: 'half'.");
     }
     const handoff = prepareBody(payload);

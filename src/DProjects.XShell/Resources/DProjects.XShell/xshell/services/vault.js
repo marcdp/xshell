@@ -6,7 +6,8 @@ import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
-    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, isJsonValue, validSnapshot, wireError, readError, timeout
+    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, isJsonValue, validSnapshot, validConnectionTestResult,
+    wireError, readError, timeout
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
@@ -31,14 +32,19 @@ const entityMethods = Object.freeze({
     keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
     certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
     passkeys:["add", "list", "update", "remove"],
-    connections:["create", "has", "getInfo", "list", "listProviders", "update", "rename", "remove", "fetch"]
+    connections:["create", "has", "getInfo", "list", "listProviders", "update", "rename", "remove", "fetch", "test"]
 });
 
 function snapshotArguments(method, args) {
     // Capture only the supplied binary ranges; never transfer caller-owned memory.
-    if ((method === "connections.create" || method === "connections.update") && !isJsonValue(args[1])) {
+    const options = method === "connections.test" ? 0 : ["connections.create", "connections.update"].includes(method) ? 1 : -1;
+    if (options !== -1 && !isJsonValue(args[options])) {
         throw new TypeError("Connection options must be JSON serializable.");
     }
+    // Do not let structured cloning silently drop unknown precondition fields.
+    const expected = method === "connections.remove" ? args[1] :
+        method === "connections.update" || method === "connections.rename" ? args[2] : undefined;
+    if (expected !== undefined && !isJsonValue(expected)) throw new TypeError("Connection preconditions must be JSON serializable.");
     const indexes = method === "keys.verify" ? [1, 2] : method === "keys.sign" || method === "certificates.import" ? [1] : [];
     const transfers = [];
     for (const index of indexes) {
@@ -52,7 +58,7 @@ function snapshotArguments(method, args) {
     catch { throw new TypeError("Vault request arguments must be serializable."); }
 }
 
-async function waitForFetch(promise, signal) {
+async function waitForNetwork(promise, signal) {
     // Cancel only this caller's wait, not the shared authentication dialog.
     const aborted = Promise.withResolvers();
     const cancel = () => aborted.reject(signal.reason);
@@ -97,9 +103,13 @@ export default class Vault {
         this.#options = effectiveOptions(options);
         this.#basePath = config?.app?.basePath ?? "";
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
-            Object.freeze(Object.fromEntries(methods.map(method => [method, entity === "connections" && method === "fetch"
-                ? (...args) => this.#fetchConnection(...args) : entity === "secrets" && method === "get"
-                    ? (...args) => this.#getSecret(args) : (...args) => this.#invoke(entity + "." + method, args)])))]));
+            Object.freeze(Object.fromEntries(methods.map(method => {
+                const operation = entity + "." + method;
+                if (operation === "connections.fetch") return [method, (...args) => this.#fetchConnection(...args)];
+                if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
+                if (operation === "secrets.get") return [method, (...args) => this.#getSecret(args)];
+                return [method, (...args) => this.#invoke(operation, args)];
+            })))]));
         globalThis.addEventListener?.("pagehide", () => {
             this.#suspended = true;
             if (this.#connection) this.#disconnect(this.#connection, new Error(DISCONNECTED));
@@ -316,7 +326,7 @@ export default class Vault {
             if (pending.network && message.value?.body instanceof ReadableStream) void message.value.body.cancel().catch(() => {});
             return;
         }
-        if (success && pending.network) {
+        if (success && pending.method === "connections.fetch") {
             try {
                 if (!pending.handedOff || message.state.revision !== pending.revision) throw new Error(STALE_ACCESS);
                 const value = readResponse(message.value);
@@ -331,10 +341,14 @@ export default class Vault {
         connection.requests.delete(message.id);
         pending.dispose();
         if (success) {
+            if (pending.method === "connections.test") {
+                if (pending.revision !== message.state.revision) return pending.reject(new Error(STALE_ACCESS));
+                if (!validConnectionTestResult(message.value)) return pending.reject(new Error("Invalid Connection test result."));
+            }
             pending.resolve({value:pending.method === "ready" ? message.state.status : message.value, state:message.state});
         } else {
             const error = readError(message.error) ?? new Error(DISCONNECTED);
-            if (message.error?.code === AUTH_REQUIRED && (pending.method === "secrets.get" || pending.network)) {
+            if (message.error?.code === AUTH_REQUIRED && ["secrets.get", "connections.fetch"].includes(pending.method)) {
                 pending.resolve({required:true, state:message.state});
             } else pending.reject(error);
         }
@@ -344,7 +358,7 @@ export default class Vault {
         // Transfer or clone the body exactly once, only for the admitted port and revision.
         const {id, ticket, revision} = message;
         const pending = connection.requests.get(id);
-        if (!pending?.network || pending.handedOff || !record(message, ["type", "instance", "id", "ticket", "revision"]) ||
+        if (pending?.method !== "connections.fetch" || pending.handedOff || !record(message, ["type", "instance", "id", "ticket", "revision"]) ||
             typeof ticket !== "string" || revision !== pending.revision) return;
         if (this.#state?.revision !== revision) return pending.cancel(new Error(STALE_ACCESS));
         pending.handedOff = true;
@@ -403,7 +417,7 @@ export default class Vault {
         const revision = this.#state?.revision;
         const network = prepareFetch(input, init);
         const {signal, metadata} = network;
-        const connection = await waitForFetch(observed?.startup.promise ?? this.#connect(), signal);
+        const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
         const args = {args:[metadata], network};
         const first = await this.#request(connection, "connections.fetch", args, revision ?? connection.initialRevision);
         if (!first.required) return first.value;
@@ -411,9 +425,24 @@ export default class Vault {
         if (!metadata.interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
         const {barrier} = first.state;
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        const unlocked = this.status === "unlocked" ? this.#state.revision : await waitForFetch(this.#authenticate(connection, barrier), signal);
+        const unlocked = this.status === "unlocked" ? this.#state.revision : await waitForNetwork(this.#authenticate(connection, barrier), signal);
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
         return (await this.#request(connection, "connections.fetch", args, unlocked, true)).value;
+    }
+
+    async #testConnection(options, init = {}) {
+        // Snapshot the options and session at call entry. The signal stays local to the initiating document.
+        const observed = this.#connection;
+        const revision = this.#state?.revision;
+        if (!record(init, [], ["signal"]) || Reflect.ownKeys(init).some(key => key !== "signal") ||
+            (init.signal !== undefined && !(init.signal instanceof AbortSignal))) {
+            throw new TypeError("Connection test cancellation requires an AbortSignal.");
+        }
+        const signal = init.signal ?? new AbortController().signal;
+        const input = {...snapshotArguments("connections.test", [options]), network:{signal}};
+        signal.throwIfAborted();
+        const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
+        return (await this.#request(connection, "connections.test", input, revision ?? connection.initialRevision)).value;
     }
 
     #authenticate(connection, barrier) {

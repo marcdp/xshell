@@ -39,7 +39,7 @@
                         },
                         "preferences": {
                             "items": [
-                                {"id": "filesystems", "label": "Filesystems", "href": "/pages/preferences/filesystems.js"},
+                                {"id": "filesystems", "label": "Filesystems", "href": "/pages/preferences/filesystems.js", "order":50}
                             ]
                         }
                     }

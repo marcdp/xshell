@@ -40,7 +40,6 @@
                                         { "id": "modules", "label": "Modules", "order": 30, "path": "modules", "href": "/pages/application/modules.js" }
                                     ] },
                                     { "id": "browser", "label": "Browser", "order": 20, "children": [
-                                        { "id": "storage", "label": "Storage", "order": 10, "path": "storage", "href": "/pages/browser/storage.js" },
                                         { "id": "service-worker", "label": "Service Worker", "order": 20, "path": "service-worker", "href": "/pages/browser/service-worker.js" }
                                     ] },
                                     { "id": "resources", "label": "Resources", "order": 30, "children": [

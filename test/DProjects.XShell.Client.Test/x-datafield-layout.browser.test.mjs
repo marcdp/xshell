@@ -1,7 +1,7 @@
 import test from "node:test";
 import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 
-async function verifyDatafieldLayout() {
+async function verifyDatafield() {
     const [{createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy}, {default: Events}] = await Promise.all([
         "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js", "xshell/services/events.js"
     ].map(path => import("/resources/" + path)));
@@ -19,6 +19,7 @@ async function verifyDatafieldLayout() {
     };
 
     // Mount the actual definitions with the normal Component renderer and state engine.
+    const uploads = [];
     const services = {
         config: {app: {basePath: "", baseUrl: location.origin + "/"}, xshell: {}, modules: {x: {defaults: {
             component: {renderEngine: "x-client", stateEngine: "proxy"}
@@ -27,6 +28,15 @@ async function verifyDatafieldLayout() {
         bus: {emit() {}},
         modules: {},
         navigation: {},
+        temp: {
+            upload([file], progress) {
+                const {promise, resolve} = Promise.withResolvers();
+                const reference = `temp:/${uploads.length}/${file.name}?size=${file.size}`;
+                uploads.push({file, progress, resolve, reference});
+                return promise;
+            },
+            getAbsoluteUrl(reference) { return location.origin + "/temp/" + reference.slice(6); }
+        },
         loader: {async load(resource) {
             if (resource === "state-engine:proxy") return proxy;
             if (resource === "render-engine:x-client") return renderer;
@@ -38,13 +48,164 @@ async function verifyDatafieldLayout() {
         const events = new Events({scopeContext: context});
         return {resolve: name => name === "events" ? events : services[name], async dispose() { events.dispose(); }};
     }};
-    for (const name of ["x-datafield", "x-datafields"]) {
+    const fileScenario = location.search === "?files";
+    for (const name of fileScenario ? ["x-button", "x-datafield"] : ["x-datafield", "x-datafields"]) {
         const file = "/components/" + name + ".js";
         const modulePath = "/_assets/x/current";
         const path = modulePath + file;
         const {default: definition} = await import("/resources/x" + file);
         const context = {resourceName: name, resourcePath: path, resourceDefinition: {moduleId: "x", modulePath}, appBasePath: "", services};
         await createComponentClassFromJsDefinition(path, context, {...definition, meta: {id: name}});
+    }
+
+    if (fileScenario) {
+        const fixture = document.createElement("section");
+        fixture.style.cssText = "width:360px; color-scheme:light; --x-datafield-label-display:block; --x-datafield-border:1px solid gray;"
+            + "--x-datafield-border-radius:8px; --x-datafield-padding:.25em; --x-datafield-padding-left:1em;"
+            + "--x-datafield-background:light-dark(white, black); --x-color-primary:light-dark(blue, aqua)";
+        fixture.innerHTML = `
+            <x-datafield type="file" id="standard" label="Standard" accept=".txt"></x-datafield>
+            <x-datafield type="file" id="single" class="dropzone" label="Single file" accept=".TXT,application/pdf"></x-datafield>
+            <x-datafield type="file" id="multiple" class="dropzone" label="Attachments" multiple accept="image/*,.txt,application/pdf"></x-datafield>
+        `;
+        document.body.append(fixture);
+        const {standard, single, multiple} = Object.fromEntries([...fixture.children].map(element => [element.id, element]));
+        multiple.value = [];
+        const find = (field, selector) => field.shadowRoot?.querySelector(selector);
+        const input = field => find(field, "input[type=file]");
+        const zone = field => find(field, ".file-picker");
+        const file = (name, type = "") => new File(["content"], name, {type});
+        const transfer = files => {
+            const data = new DataTransfer();
+            for (const file of files) data.items.add(file);
+            return data;
+        };
+        const drag = (target, type, data, relatedTarget = null) => {
+            const event = new DragEvent(type, {bubbles:true, cancelable:true, dataTransfer:data, relatedTarget});
+            target.dispatchEvent(event);
+            return event;
+        };
+        const select = (field, files) => {
+            input(field).files = transfer(files).files;
+            input(field).dispatchEvent(new Event("change", {bubbles:true}));
+        };
+        const remove = (field, id) => [...field.shadowRoot.querySelectorAll("x-button[data-file]")].find(button => button.dataset.file === id);
+        const changes = [];
+        const fieldChanges = [];
+        multiple.addEventListener("change", event => changes.push(event.detail.newValue));
+        multiple.addEventListener("datafield:change", event => fieldChanges.push(event.detail.newValue));
+
+        // Check the default control and the variant's themed rendering and keyboard focus.
+        await until(() => input(standard) && input(single) && input(multiple), "The file controls did not render");
+        check(getComputedStyle(zone(standard)).display === "contents" && getComputedStyle(input(standard)).opacity === "1"
+            && getComputedStyle(find(standard, ".file-prompt")).display === "none", "The default picker appearance changed");
+        const box = zone(single).getBoundingClientRect();
+        const control = input(single).getBoundingClientRect();
+        check(getComputedStyle(zone(single)).borderTopStyle === "dashed" && getComputedStyle(zone(single)).borderTopLeftRadius === "8px"
+            && box.width - control.width <= 2 && box.height - control.height <= 2, "The native file picker does not cover the drop zone");
+        check(find(single, ".file-prompt").textContent === "Drop files here or browse" && find(single, ".file-prompt x-icon").getAttribute("icon") === "x-arrow-up",
+            "The variant prompt is missing its text or icon");
+        for (const [scheme, color] of [["light", "rgb(0, 0, 255)"], ["dark", "rgb(0, 255, 255)"]]) {
+            fixture.style.colorScheme = scheme;
+            check(getComputedStyle(find(single, "strong")).color === color, "The browse cue did not follow the " + scheme + " theme");
+        }
+        single.focus();
+        check(single.shadowRoot.activeElement === input(single) && input(single).tabIndex === 0 && input(single).labels[0]?.textContent.includes("Single file")
+            && getComputedStyle(zone(single)).outlineStyle === "solid", "The keyboard focus target, label, or focus indicator is missing");
+
+        // Browse with both presentations and preserve the native accept hint and temporary values.
+        const text = file("first.TXT");
+        check(input(standard).accept === ".txt" && input(single).accept === ".TXT,application/pdf" && input(multiple).multiple, "Native input attributes changed");
+        select(standard, [text]);
+        check(uploads.length === 1 && uploads[0].file === text && input(standard).files.length === 0, "The native selection was not uploaded and reset");
+        uploads[0].resolve([uploads[0].reference]);
+        await until(() => standard.value === uploads[0].reference && !input(standard), "The default picker did not retain the selected file");
+        await until(() => remove(standard, standard.value)?.shadowRoot?.querySelector("button"), "The default remove button did not render");
+        remove(standard, standard.value).shadowRoot.querySelector("button").click();
+        await until(() => standard.value === null && input(standard), "The default picker did not return after removal");
+        check(!drag(input(standard), "drop", transfer([text])).defaultPrevented, "The default field intercepted a native drop");
+        select(single, [text]);
+        check(uploads.length === 2, "Browsing from the drop zone did not upload the selected file");
+        uploads[1].resolve([uploads[1].reference]);
+        await until(() => single.value === uploads[1].reference && !zone(single), "A single selection did not hide the drop zone");
+        remove(single, single.value).click();
+        await until(() => single.value === null && zone(single), "Removing a single file did not restore the drop zone");
+
+        // Exercise real DOM drag events, accept matching, and the single-selection limit.
+        const pdf = file("report", "application/pdf");
+        const png = file("photo", "image/png");
+        const data = transfer([png, pdf, text]);
+        check(drag(input(single), "dragover", data).defaultPrevented, "Dragging files did not enable a drop");
+        await until(() => zone(single).classList.contains("drag-over"), "Drag-over feedback did not appear");
+        drag(input(single), "dragleave", data, zone(single));
+        check(zone(single).classList.contains("drag-over"), "The highlight cleared while still in the drop zone");
+        drag(zone(single), "dragleave", data);
+        await until(() => !zone(single).classList.contains("drag-over"), "Leaving the drop zone did not clear feedback");
+        drag(input(single), "dragenter", data);
+        await until(() => zone(single).classList.contains("drag-over"), "Reentering the drop zone did not restore feedback");
+        drag(zone(single), "dragend", data);
+        await until(() => !zone(single).classList.contains("drag-over"), "Ending the drag did not clear feedback");
+        drag(input(single), "dragover", data);
+        check(drag(input(single), "drop", data).defaultPrevented, "Dropping files did not suppress the browser's default action");
+        await until(() => find(single, "[role=status]").textContent.includes("only one file"), "A mixed single drop did not explain rejected files");
+        check(uploads.length === 3 && uploads[2].file === pdf && find(single, "[role=status]").textContent.includes("photo: file type not accepted")
+            && !zone(single).classList.contains("drag-over"), "The single drop did not accept just the first matching file or clear feedback");
+        uploads[2].resolve([uploads[2].reference]);
+        await until(() => single.value === uploads[2].reference, "The single drop did not store its temporary reference");
+
+        // Check concurrent file progress, errors, duplicate names, and removal during the batch.
+        const duplicate = file("first.TXT", "text/plain");
+        const rejected = file("bad.pdfx", "application/octet-stream");
+        drag(input(multiple), "drop", transfer([rejected]));
+        await until(() => find(multiple, "[role=status]").textContent.includes("bad.pdfx"), "An entirely rejected drop did not show feedback");
+        check(uploads.length === 3 && changes.length === 0, "A rejected drop changed the value or uploaded a file");
+        multiple.focus();
+        drag(input(multiple), "drop", transfer([png, text, duplicate, pdf]));
+        check(uploads.length === 7, "The multiple drop did not accept MIME wildcards, extensions, and exact MIME types");
+        await until(() => input(multiple).getAttribute("aria-disabled") === "true", "The busy picker did not announce its unavailable state");
+        const activation = new MouseEvent("click", {bubbles:true, cancelable:true});
+        input(multiple).dispatchEvent(activation);
+        check(activation.defaultPrevented && multiple.shadowRoot.activeElement === input(multiple), "A busy picker allowed activation or lost keyboard focus");
+        drag(zone(multiple), "drop", transfer([png]));
+        select(multiple, [text]);
+        check(uploads.length === 7, "An overlapping drop or native selection started another upload");
+        uploads[3].progress({percent:100});
+        uploads[4].progress({percent:40});
+        await until(() => find(multiple, ".input.file").textContent.includes("99") && find(multiple, ".input.file").textContent.includes("40"),
+            "Independent upload progress was not displayed");
+        const pending = [...multiple.shadowRoot.querySelectorAll("x-button[data-file]")];
+        pending[3].click();
+        uploads[5].resolve([uploads[5].reference]);
+        uploads[6].resolve([uploads[6].reference]);
+        uploads[4].resolve([uploads[4].reference]);
+        uploads[3].resolve(["error: HTTP 500"]);
+        await until(() => multiple.value.length === 2 && find(multiple, "li.error"), "The batch did not display the error and retain successful files");
+        check(changes.length === 1 && fieldChanges.length === 1 && multiple.value[0] === uploads[4].reference && multiple.value[1] === uploads[5].reference
+            && find(multiple, "li.error").textContent.includes("error: HTTP 500"), "The batch changed order, restored a removed file, or emitted extra changes");
+        check(zone(multiple).getBoundingClientRect().top >= find(multiple, "li.error").getBoundingClientRect().bottom,
+            "The multiple drop zone is not below the file list");
+
+        // Both restricted states block browsing, dropping, and removing files.
+        for (const attribute of ["disabled", "readonly"]) {
+            multiple.setAttribute(attribute, "");
+            const ref = multiple.value[0];
+            await until(() => input(multiple).disabled && remove(multiple, ref).shadowRoot?.querySelector("button")?.disabled,
+                attribute + " did not disable the native picker and removal button");
+            drag(zone(multiple), "dragover", data);
+            check(drag(zone(multiple), "drop", data).defaultPrevented, attribute + " allowed the browser to handle the drop");
+            select(multiple, [text]);
+            remove(multiple, ref).click();
+            check(uploads.length === 7 && multiple.value.length === 2 && !zone(multiple).classList.contains("drag-over"),
+                attribute + " allowed file selection, removal, or drag styling");
+            multiple.removeAttribute(attribute);
+            await until(() => !input(multiple).disabled, "The picker did not recover after " + attribute);
+        }
+        find(multiple, "li.error x-button").click();
+        remove(multiple, multiple.value[0]).click();
+        await until(() => multiple.value.length === 1 && !find(multiple, "li.error"), "Error and selected-file removal did not update the list");
+        check(multiple.value[0] === uploads[5].reference && changes.length === 2 && fieldChanges.length === 2,
+            "Removing one of two matching filenames removed the wrong reference or emitted extra changes");
+        return;
     }
 
     // Exercise inherited error modes and the grid's slotted-field override.
@@ -113,5 +274,9 @@ async function verifyDatafieldLayout() {
 }
 
 test("x-datafield preserves grid suppression, collapse toggling and menu layout", chromiumOnly, async () => {
-    await runInChromium(verifyDatafieldLayout, [""], {realTime: true});
+    await runInChromium(verifyDatafield, [""], {realTime: true});
+});
+
+test("x-datafield browses and drops files with native controls, restrictions, and consistent upload state", chromiumOnly, async () => {
+    await runInChromium(verifyDatafield, ["files"], {realTime: true});
 });

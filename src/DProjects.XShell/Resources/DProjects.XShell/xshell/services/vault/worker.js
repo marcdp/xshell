@@ -6,7 +6,7 @@ import VaultStorage from "./storage.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
-    STATUS_EVENT, FETCH_BODY_TIMEOUT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
+    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -49,10 +49,11 @@ const operations = Object.freeze({
     "connections.getInfo": [1, 1, (c, a, r) => c.connections.getInfo(a[0], r)],
     "connections.list": [0, 0, (c, a, r) => c.connections.list(r)],
     "connections.listProviders": [0, 0, c => c.connections.listProviders()],
-    "connections.update": [2, 2, (c, a, r) => c.connections.update(a[0], a[1], r)],
-    "connections.rename": [2, 2, (c, a, r) => c.connections.rename(a[0], a[1], r)],
-    "connections.remove": [1, 1, (c, a, r) => c.connections.remove(a[0], r)],
-    "connections.fetch": [1, 1, (c, a, r) => c.connections.fetch(a[0], r)]
+    "connections.update": [2, 3, (c, a, r) => c.connections.update(a[0], a[1], a[2], r)],
+    "connections.rename": [2, 3, (c, a, r) => c.connections.rename(a[0], a[1], a[2], r)],
+    "connections.remove": [1, 2, (c, a, r) => c.connections.remove(a[0], a[1], r)],
+    "connections.fetch": [1, 1, (c, a, r) => c.connections.fetch(a[0], r)],
+    "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
 });
 
 function ownDatabase(name, start) {
@@ -157,9 +158,11 @@ export class VaultWorkerHost {
             if (database !== this.#name) throw new Error(INCOMPATIBLE);
             if (!this.#startup) {
                 this.#startup = this.#claimDatabase(database, async () => {
+                    // Derive the localhost exception from the worker's own framework generation, never from a port message.
+                    const allowHttpLocalhost = /\/_assets\/xshell\/[^/]+\.dev\/services\/vault\/worker\.js$/u.test(new URL(this.#url).pathname);
                     this.#core = new VaultCore({
                         storage:new VaultStorage(database), notify:(event, detail) => this.#publish(event, detail),
-                        invalidate:(reason, changed) => this.#invalidate(reason, changed)
+                        invalidate:(reason, changed) => this.#invalidate(reason, changed), allowHttpLocalhost
                     });
                     await this.#core.ready();
                 });
@@ -191,11 +194,14 @@ export class VaultWorkerHost {
         const {id, method, args, revision, resume} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
-        const network = method === "connections.fetch";
+        const fetch = method === "connections.fetch";
+        const testing = method === "connections.test";
+        const network = fetch || testing;
         const controller = new AbortController();
         const fail = (error, code) => this.#send(client, {type:"failure", id, state:this.#snapshot(),
             error:{...wireError(error), ...(code && {code})}});
-        const timer = timeout(() => network ? controller.abort() : this.#close(client, true), REQUEST_TIMEOUT);
+        const timer = testing ? timeout(() => controller.abort(new Error("Connection test timed out.")), CONNECTION_TEST_TIMEOUT)
+            : timeout(() => network ? controller.abort() : this.#close(client, true), REQUEST_TIMEOUT);
         const pending = {controller, timer, network};
         client.requests.set(id, pending);
         const cleanup = new Set();
@@ -220,7 +226,7 @@ export class VaultWorkerHost {
             const [minimum, maximum, dispatch] = operations[method];
             const protectedOperation = requiresSession(method);
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
-                (Object.hasOwn(message, "resume") && ((!network && method !== "secrets.get") || resume !== true))) {
+                (Object.hasOwn(message, "resume") && ((!fetch && method !== "secrets.get") || resume !== true))) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
             if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
@@ -240,7 +246,7 @@ export class VaultWorkerHost {
                 const interactive = interactiveAccess(args[1]);
                 if (epoch === null && interactive) code = AUTH_REQUIRED;
             }
-            if (network) {
+            if (fetch) {
                 checkFetchMetadata(args[0]);
                 if (epoch === null && args[0].interactive) code = AUTH_REQUIRED;
             }
@@ -251,13 +257,12 @@ export class VaultWorkerHost {
                 get: options => this.#interact(client, id, controller, "get", options)
             } : undefined;
             const request = {epoch, authentication, signal:controller.signal, ...(network && {
-                abort:() => controller.abort(), onFinish:dispose => cleanup.add(dispose),
-                body:() => this.#requestBody(client, id, pending, revision)
-            })};
+                abort:() => controller.abort(), onFinish:dispose => cleanup.add(dispose)
+            }), ...(fetch && {body:() => this.#requestBody(client, id, pending, revision)})};
             const value = await dispatch(this.#core, args, request);
             if (controller.signal.aborted) return;
             if (protectedOperation) this.#core.assertSession(request);
-            if (network) {
+            if (fetch) {
                 // Keep the request owner and cancellation signal until the transferred stream finishes.
                 response = transferResponse(value, controller.signal, () => this.#core.assertSession(request), finish, args[0].method === "HEAD");
                 try {

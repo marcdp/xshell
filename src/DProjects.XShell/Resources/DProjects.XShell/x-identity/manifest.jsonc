@@ -25,7 +25,7 @@
                 "options": {
                     "definitions": {
                         "preferences": {
-                            "items": [{"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js"}]
+                            "items": [{"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js", "order":55}]
                         }
                     }
                 }

@@ -3,19 +3,29 @@ import { getEventShortcut, parseShortcut } from "../utils/keyboard-shortcut.js";
 const changeEvents = ["xshell:area:change", "xshell:menus:change"];
 const editingKeys = /^[abciuvxyz ]$/i;
 
+function composedParent(node) {
+    // Follow rendered ancestry, including slots and shadow hosts.
+    return node.assignedSlot || node.parentNode || node.host;
+}
+
+function isConnectedTo(host, document) {
+    return host.isConnected && host.ownerDocument === document;
+}
+
 function isEligible(host, document) {
     // Test the live control and its rendered ancestors, including slots and shadow hosts.
-    if (!host.isConnected || host.ownerDocument !== document || host.disabled || host.matches?.(":disabled")) return false;
+    if (!isConnectedTo(host, document) || host.disabled || host.matches?.(":disabled")) return false;
     if (host.checkVisibility?.({visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true}) === false) return false;
-    for (let node = host; node; node = node.assignedSlot || node.parentNode || node.host) {
+    for (let node = host; node; node = composedParent(node)) {
         if (node.hidden || node.inert) return false;
     }
     return true;
 }
 
+// class
 export default class Shortcuts {
 
-    // Declare the empty options object required by the Services container.
+    // options schema
     static optionsSchema = {
         type: "object",
         properties: {},
@@ -93,12 +103,70 @@ export default class Shortcuts {
         };
     }
 
-    #refresh = () => {
-        // Index only the current Area and the shared global menus.
-        const menus = this.#menus.getMenus();
+    list() {
+        // Describe effective menus without updating the activation index or logging diagnostics.
+        const active = this.#navigation.getActiveXPage();
+        const snapshot = [];
+        for (const [key, entries] of this.#getMenuCandidates()) {
+            for (const {item, scope, context} of entries) {
+                const hasPresenter = () => Array.from(this.#presenters.get(item)?.keys() ?? []).some(host => isConnectedTo(host, this.#document));
+                snapshot.push({key, scope, context, label: item.label || item.id || item.command || item.path || item.href || "",
+                    description: item.description || item.tooltip || "", icon: item.icon || "",
+                    available: Boolean(active && (item.command || item.path || item.href || hasPresenter())), conflict: entries.length > 1});
+            }
+        }
+
+        // Count eligible controls per Page instance, even when that Page is not foregrounded.
+        const byPage = new Map();
+        const text = (...values) => values.find(value => typeof value === "string" && value.trim()) ?? "";
+        for (const [host, binding] of this.#controls) {
+            const owner = this.#getOwner(host, binding);
+            const page = owner?.page;
+            if (!page) continue;
+            const eligible = isEligible(host, this.#document);
+            let inActiveTree = false;
+            for (let node = owner; node; node = composedParent(node)) {
+                if (node === active) {
+                    inActiveTree = true;
+                    break;
+                }
+            }
+            const context = text(page.label, page.meta?.title, page.src, page.id);
+            const label = text(host.label, host.getAttribute?.("aria-label"), host.textContent, host.command, host.localName);
+            const description = text(host.description, host.tooltip, host.message, host.title);
+            const icon = text(host.icon);
+            if (!byPage.has(page)) byPage.set(page, new Map());
+            const keys = byPage.get(page);
+            for (const key of binding.keys) {
+                const entry = {key, scope: "page", context, label, description, icon, available: eligible && inActiveTree, conflict: false};
+                snapshot.push(entry);
+                if (eligible) {
+                    if (!keys.has(key)) keys.set(key, []);
+                    keys.get(key).push(entry);
+                }
+            }
+        }
+        for (const keys of byPage.values()) {
+            for (const entries of keys.values()) {
+                if (entries.length > 1) for (const entry of entries) entry.conflict = true;
+            }
+        }
+
+        // Sort by descriptor fields without depending on the browser locale.
+        const fields = ["key", "scope", "context", "label"];
+        return snapshot.sort((a, b) => {
+            for (const field of fields) {
+                if (a[field] !== b[field]) return a[field] < b[field] ? -1 : 1;
+            }
+            return 0;
+        });
+    }
+
+    // methods private
+    #getMenuCandidates(diagnostics) {
+        // Discover the same actionable menu items for activation and for the read-only snapshot.
         const candidates = new Map();
-        const diagnostics = new Set();
-        const collect = (items, location) => {
+        const collect = (items, location, scope, context) => {
             for (const [index, item] of items.entries()) {
                 const name = `${location} / ${item.id || item.label || "item"} [${index + 1}]`;
                 if (item.disabled || item.label === "-") continue;
@@ -110,19 +178,33 @@ export default class Shortcuts {
                     for (const shortcut of declared) {
                         const key = parseShortcut(shortcut);
                         if (key) keys.add(key);
-                        else diagnostics.add(`Invalid menu shortcut ${JSON.stringify(shortcut)} on ${name}.`);
+                        else diagnostics?.add(`Invalid menu shortcut ${JSON.stringify(shortcut)} on ${name}.`);
                     }
                     for (const key of keys) {
                         if (!candidates.has(key)) candidates.set(key, []);
-                        candidates.get(key).push({ item, name });
+                        candidates.get(key).push({ item, name, scope, context });
                     }
                 }
-                collect(item.children, name);
+                collect(item.children, name, scope, `${context} / ${item.label || item.id || "item"}`);
             }
         };
-        for (const menu of menus) collect(menu.items, `${menu.scope === "global" ? "Global" : `Area '${menu.items[0]?.area}'` } menu '${menu.name}'`);
+        for (const menu of this.#menus.getMenus()) {
+            const scope = menu.scope === "global" ? "global" : "area";
+            const prefix = scope === "global" ? "Global" : `Area '${menu.items[0]?.area}'`;
+            collect(menu.items, `${prefix} menu '${menu.name}'`, scope, `${prefix} / ${menu.label || menu.name}`);
+        }
+        return candidates;
+    }
 
+    #getOwner(host, binding) {
+        // Prefer explicit ownership, including controls rendered through layout slots.
+        return binding.getPage ? binding.getPage()?.host : this.#navigation.getXPageFromElement(host);
+    }
+
+    #refresh = () => {
         // Suppress every claimant of an ambiguous combination and report the participants.
+        const diagnostics = new Set();
+        const candidates = this.#getMenuCandidates(diagnostics);
         this.#menuBindings.clear();
         for (const [key, entries] of candidates) {
             if (entries.length === 1) this.#menuBindings.set(key, entries[0].item);
@@ -153,7 +235,7 @@ export default class Shortcuts {
             const matches = [];
             for (const [host, binding] of this.#controls) {
                 if (!binding.keys.has(key)) continue;
-                const owner = binding.getPage ? binding.getPage()?.host : this.#navigation.getXPageFromElement(host);
+                const owner = this.#getOwner(host, binding);
                 if (owner === pageHost && isEligible(host, this.#document)) matches.push(binding);
             }
             if (matches.length > 1) {
@@ -176,7 +258,7 @@ export default class Shortcuts {
         // Prefer visible presenters and use the focused Page to break ties between copies.
         const presenters = [];
         for (const [host, activate] of this.#presenters.get(item) ?? []) {
-            if (!host.isConnected || host.ownerDocument !== this.#document) continue;
+            if (!isConnectedTo(host, this.#document)) continue;
             const visible = host.checkVisibility?.({visibilityProperty: true}) ?? true;
             const samePage = this.#navigation.getXPageFromElement(host) === pageHost;
             presenters.push({activate, priority: Number(visible) * 2 + Number(samePage)});

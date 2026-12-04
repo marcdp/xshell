@@ -2,6 +2,29 @@
   "label": "Shortcuts",
   "description": "Matches keyboard combinations against the active Page, Area menus, and global menus.",
   "methods": {
+    "list": {
+      "description": "Returns a detached, synchronous diagnostic snapshot with no side effects. Global and Area shortcuts come from effective menus; Page shortcuts are limited to currently registered controls. Eligibility does not guarantee activation in the current navigation or browser context.",
+      "returns": {
+        "type": "array",
+        "schema": {
+          "items": {
+            "type": "object",
+            "required": ["key", "scope", "context", "label", "description", "icon", "available", "conflict"],
+            "additionalProperties": false,
+            "properties": {
+              "key": { "type": "string", "description": "Normalized keyboard combination." },
+              "scope": { "type": "string", "enum": ["global", "area", "page"] },
+              "context": { "type": "string", "description": "Menu hierarchy or owning Page." },
+              "label": { "type": "string", "description": "Action name." },
+              "description": { "type": "string", "description": "Existing description, tooltip or message, if present." },
+              "icon": { "type": "string", "description": "Existing icon identifier, if present." },
+              "available": { "type": "boolean", "description": "Whether the registration is eligible in the foreground navigation tree, before conflict suppression and focus or browser checks." },
+              "conflict": { "type": "boolean", "description": "Whether the combination is also claimed by another effective menu item or by another eligible control in the same Page instance, respectively." }
+            }
+          }
+        }
+      }
+    },
     "register": {
       "description": "Registers one shortcut or several alternatives for a mounted control. Registering again for the same host replaces its binding.",
       "parameters": [

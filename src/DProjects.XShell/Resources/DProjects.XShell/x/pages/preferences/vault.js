@@ -60,9 +60,9 @@ export default {
 
 
 
-            <x-datafield label="Certificates" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield label="Certificates" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
-                <x-listview x-if="!state.certificatesError" view="details" x-on:activate="editCertificate">
+                <x-listview x-elseif="state.certificates.length > 0" view="details" x-on:activate="editCertificate">
                     <x-listview-head>
                         <x-listview-column label="Certificate"></x-listview-column>
                         <x-listview-column label="Type" width="6em"></x-listview-column>
@@ -86,16 +86,19 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty class="plain" x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
+                <x-empty x-else icon="x-file" label="No certificates" message="Add a certificate to your vault.">
+                    <x-button icon="x-add" label="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
             </x-datafield>
 
-            <x-datafield label="Connections" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield label="Connections" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
-                <x-listview x-if="!state.connectionsError" view="details" x-on:activate="editConnection">
+                <x-listview x-elseif="state.connections.length > 0" view="details" x-on:activate="editConnection">
                     <x-listview-head>
                         <x-listview-column label="Connection"></x-listview-column>
                         <x-listview-column label="Realm"></x-listview-column>
                         <x-listview-column label="Provider" width="9em"></x-listview-column>
+                        <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -105,6 +108,7 @@ export default {
                             x-attr:label="connection.name" x-attr:description="connection.label" icon="x-link">
                             <span x-text="connection.realm"></span>
                             <span x-text="connection.type"></span>
+                            <span x-text="connection.createdDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="connection.name" x-on:click="editConnection" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="connection.id" x-on:click="removeConnection" x-attr:disabled="state.busy"></x-button>
@@ -112,13 +116,14 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty class="plain" x-if="!state.connectionsError && state.connections.length == 0" icon="x-link" label="No Connections"
-                    message="Add a Connection to your vault."></x-empty>
+                <x-empty x-else icon="x-link" label="No Connections" message="Add a Connection to your vault.">
+                    <x-button icon="x-add" label="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
             </x-datafield>
 
-            <x-datafield label="Keys" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield label="Keys" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-notice x-if="state.keysError" type="error" label="Unable to load keys" x-attr:message="state.keysError"></x-notice>
-                <x-listview x-if="!state.keysError" view="details" x-on:activate="editKey">
+                <x-listview x-if="!state.keysError && state.keys.length > 0" view="details" x-on:activate="editKey">
                     <x-listview-head>
                         <x-listview-column label="Key"></x-listview-column>
                         <x-listview-column label="Algorithm" width="16em"></x-listview-column>
@@ -138,12 +143,14 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty class="plain" x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
+                <x-empty x-else icon="x-key" label="No keys" message="Add a key to your vault.">
+                    <x-button icon="x-add" label="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
             </x-datafield>
 
-            <x-datafield label="Passkeys" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield label="Passkeys" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'">
                 <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
-                <x-listview view="details" x-on:activate="editPasskey">
+                <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
                     <x-listview-head>
                         <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
@@ -161,11 +168,13 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty class="plain" x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
+                <x-empty x-else icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added.">
+                    <x-button icon="x-add" label="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                </x-empty>
             </x-datafield>
 
-            <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
-                <x-listview view="details" x-on:activate="edit">
+            <x-datafield label="Secrets" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-listview view="details" x-on:activate="edit" x-if="state.items.length > 0">
                     <x-listview-head>
                         <x-listview-column label="Secret"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
@@ -183,7 +192,9 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty class="plain" x-if="state.items.length == 0" icon="x-password" label="No secrets" message="Add a secret to your vault."></x-empty>
+                <x-empty x-else icon="x-password" label="No secrets" message="Add a secret to your vault.">
+                    <x-button icon="x-add" label="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
             </x-datafield>
         </x-datafields>
     `,
@@ -341,7 +352,9 @@ export default {
                         sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt)
                     })) : [];
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
-                    state.connections = connections.status === "fulfilled" ? connections.value : [];
+                    state.connections = connections.status === "fulfilled" ? connections.value.map(connection => ({
+                        ...connection, createdDisplay:this.formatDate(connection.createdAt)
+                    })) : [];
                     state.connectionsError = connections.status === "rejected" ? connections.reason?.message || "Unable to load Connections." : "";
                 } catch (error) {
                     if (!current()) return;
@@ -459,16 +472,12 @@ export default {
             },
 
             async removeConnection({event}) {
-                // Do not remove a record that was replaced or edited while confirmation was pending.
                 const item = state.connections.find(item => item.id === event.currentTarget.dataset.id);
                 if (!item) return;
-                await this.confirmRemoval({title:"Remove Connection", message:`Remove Connection '${item.name}'?`}, async () => {
-                    const revision = lockRevision;
-                    const info = await vault.connections.getInfo(item.name);
-                    if (alive && revision === lockRevision && vault.status === "unlocked" && info?.id === item.id && info.revision === item.revision) {
-                        await vault.connections.remove(item.name);
-                    }
-                });
+                // Confirm against the selected identity and revision even if the list refreshes during the dialog.
+                const {name, id:expectedId, revision:expectedRevision} = item;
+                await this.confirmRemoval({title:"Remove Connection", message:`Remove Connection '${name}'?`},
+                    () => vault.connections.remove(name, {expectedId, expectedRevision}));
             },
 
             async confirmRemoval(options, remove) {

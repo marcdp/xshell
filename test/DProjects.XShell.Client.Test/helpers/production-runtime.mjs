@@ -196,9 +196,18 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             await vault.initialize({password});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
-            await vault.connections.create("package-connection", {type:"httpBasic", realm:"https://example.invalid/package",
-                data:{username:"package-test", password:""}});
+            await vault.connections.create("package-connection", {type:"httpBasic", realm:"http://example.invalid/package",
+                data:{username:"package-test", password:"synthetic"}});
             const connection = await vault.connections.getInfo("package-connection");
+            // Check the localhost policy through the actual framework asset mapping.
+            const localOptions = {type:"httpBearer", realm:"http://localhost:5000/service1/", data:{token:"fixture-bearer"}};
+            let localRealm;
+            try {
+                localRealm = (await vault.connections.create("local-test", localOptions)).realm;
+                await vault.connections.remove("local-test");
+            } catch (error) {
+                localRealm = error.message;
+            }
             const deadline = vault.sessionExpiresAt;
             await vault.setSessionMinutes(240);
             const unchangedDeadline = deadline === vault.sessionExpiresAt;
@@ -209,17 +218,18 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                     vault,
                     unlock: () => vault.unlock({password}),
                     open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"}),
-                    openConnection: () => services.resolve("navigation").navigate({
-                        href:"page:x:/pages/preferences/vault-connection.js", params:{"connection-name":"package-connection"}, open:"stack"
+                    openConnection: (name = "package-connection") => services.resolve("navigation").navigate({
+                        href:"page:x:/pages/preferences/vault-connection.js", params:name ? {"connection-name":name} : {}, open:"stack"
                     })
                 };
             }
-            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline,
+            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline, localRealm,
                 connection.realm, Object.hasOwn(connection, "data"), providers.map(p => p.id), providers[0].optionsSchema.properties.password.writeOnly];
         }`});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true,
-        "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
+        exercisePreferences ? "http://localhost:5000/service1/" : "This Connection provider requires an HTTPS realm.",
+        "http://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
 }
 
 function vaultControl(selector, label) {
@@ -291,6 +301,17 @@ async function verifyConnectionPreferences(page) {
     const control = label => `(${vaultControl})("x-datafield", ${JSON.stringify(label)})`;
     const mode = control("Provider configuration"), password = control("Password"), username = control("Username");
     const save = `(${vaultControl})("x-button", "Save")`;
+    const test = `(${vaultControl})("x-button", "Test connection")`, testUrl = control("Test URL");
+    const noticeSelector = `x-notice[message="Test URL must be within the Connection's realm."]`;
+    const destinationError = `(${domMatches})(${JSON.stringify(noticeSelector)})`;
+    const metadata = async () => page.evaluate(`(async () => {
+        const info = await vaultTest.vault.connections.getInfo("package-connection");
+        return [
+            ${control("Created")}?.value === new Date(info.createdAt).toLocaleString() && ${control("Created")}?.readOnly,
+            ${control("Modified")}?.value === new Date(info.modifiedAt).toLocaleString() && ${control("Modified")}?.readOnly,
+            ${control("Revision")}?.valueAsNumber === info.revision && ${control("Revision")}?.readOnly
+        ];
+    })()`);
     const showReplacement = async () => {
         await page.evaluate(`(() => {
             const select = ${mode};
@@ -299,25 +320,85 @@ async function verifyConnectionPreferences(page) {
         })()`);
         await waitFor(page, `${password}?.type === "password" && ${username}?.value === ""`, "The replacement editor did not render fresh provider fields");
     };
+    await waitFor(page, `(async () => {
+        const info = await vaultTest.vault.connections.getInfo("package-connection");
+        return (${domMatches})('x-listview-item[label="package-connection"]', new Date(info.createdAt).toLocaleDateString());
+    })()`, "The Connections list did not show the created date");
+    const provider = control("Provider"), cancel = `(${vaultControl})("x-button", "Cancel")`;
+    await page.evaluate("vaultTest.openConnection(null)");
+    await waitFor(page, `${provider}?.options?.length > 1`, "The new Connection did not load provider choices");
+    assert.equal(await page.evaluate(`${provider}.value === "" &&
+        ${provider}.selectedOptions[0].textContent === "Select a provider" && !${password} && ${save}.disabled && ${test}.disabled`), true);
+    const selectProvider = value => page.evaluate(`(() => {
+        const select = ${provider};
+        select.value = ${JSON.stringify(value)};
+        select.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await selectProvider("httpBasic");
+    await waitFor(page, `${password}?.type === "password" && !${save}.disabled && !${test}.disabled`,
+        "Selecting HTTP Basic did not render its fields and enable Save and Test connection");
+    await page.evaluate(`(() => {
+        const realm = ${control("Realm URL")};
+        ${test}.getRootNode().host.closest('x-details[label="Advanced"]').expand();
+        realm.value = "https://EXAMPLE.invalid:443/realm%3a";
+        realm.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await waitFor(page, `(${domMatches})("p", "Testing the realm URL https://example.invalid/realm%3A/")`,
+        "A draft realm did not display the normalized fallback test URL");
+    await selectProvider("");
+    await waitFor(page, `!${password} && ${save}.disabled && ${test}.disabled`, "Clearing the provider did not disable both buttons");
+    await page.evaluate(`${cancel}.click()`);
+    await waitFor(page, `!${provider}`, "The new Connection editor did not close");
+
     await page.evaluate("vaultTest.openConnection()");
     await waitFor(page, `${mode}?.value === "keep"`, "The Connection editor did not open in metadata-only mode");
-    assert.equal(await page.evaluate(`!${password} && ${control("HTTPS realm")}?.readOnly`), true);
-    await showReplacement();
-    assert.equal(await page.evaluate(`${password}.value === "" && !${password}.required`), true);
-
-    // Saving a generated Basic form must work with a required field whose value is the empty string.
+    assert.equal(await page.evaluate(`!${password} && ${control("Realm URL")}?.readOnly`), true);
+    assert.equal(await page.evaluate(`(() => {
+        const id = ${control("ID")};
+        return (id.readOnly || id.disabled) && id.value === "package-connection";
+    })()`), true);
+    assert.equal(await page.evaluate(`(() => {
+        const advanced = ${test}.getRootNode().host.closest('x-details[label="Advanced"]');
+        if (!advanced || advanced.open || advanced !== ${testUrl}.getRootNode().host.closest('x-details[label="Advanced"]')) return false;
+        advanced.expand();
+        return advanced.open;
+    })()`), true);
+    assert.deepEqual(await metadata(), [true, true, true]);
+    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL http://example.invalid/package/")`), true);
+    assert.equal(await page.evaluate(`${testUrl}.dispatchEvent(new KeyboardEvent("keydown", {
+        key:"Enter", bubbles:true, composed:true, cancelable:true
+    }))`), false);
     await page.evaluate(`(async () => {
-        const input = ${username};
-        input.value = "synthetic replacement";
+        const input = ${testUrl};
+        input.value = "http://example.invalid/package-other/test";
         input.dispatchEvent(new Event("change", {bubbles:true}));
         await new Promise(requestAnimationFrame);
-        ${save}.click();
+        ${test}.click();
     })()`);
+    await waitFor(page, destinationError, "Testing outside the configured HTTP realm did not display the destination error");
+    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL")`), false);
+    await showReplacement();
+    assert.equal(await page.evaluate(`${password}.value === "" && ${password}.required && ${password}.validity.valueMissing`), true);
+    assert.equal(await page.evaluate(destinationError), false);
+
+    // A draft with valid credentials can still be saved when its test URL is outside the realm.
+    await page.evaluate(`(async () => {
+        for (const [input, value] of [[${username}, "synthetic replacement"], [${password}, "replacement password"]]) {
+            input.value = value;
+            input.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+        await new Promise(requestAnimationFrame);
+        ${test}.click();
+    })()`);
+    await waitFor(page, destinationError, "Testing a replacement draft did not display the destination error");
+    assert.equal(await page.evaluate(`${password}.value === "replacement password"`), true);
+    await page.evaluate(`${save}.click()`);
     await waitFor(page, 'vaultTest.vault.connections.getInfo("package-connection").then(info => info.revision === 2)',
-        "The generated Connection editor did not persist an empty Basic password");
+        "The generated Connection editor did not persist a valid Basic configuration");
     await waitFor(page, `!${mode} && !${password}`, "Saving did not close the editor and clear its values");
     await page.evaluate("vaultTest.openConnection()");
     await waitFor(page, `${mode}?.value === "keep"`, "The saved editor did not reopen in metadata-only mode");
+    assert.deepEqual(await metadata(), [true, true, true]);
     await showReplacement();
     await page.evaluate("vaultTest.vault.lock()");
     await waitFor(page, `!${password} && !${mode}`, "The confidential editor was not cleared on lock");

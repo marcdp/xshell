@@ -73,7 +73,7 @@ export default {
 
         /* list */
         @container style(--x-listview-view: 'list') {
-            :host {line-height: 1.8em;}
+            :host {line-height: 1.8em; }
             .row {padding:0 .5em; padding-right:0;}
             x-anchor.item-anchor::part(a) {padding:0em .45em;}
             
@@ -92,9 +92,9 @@ export default {
             :host {line-height: 1.8em;}
             .row {display: grid; grid-template-columns: var(--x-listview-grid-template-columns);padding: 0 .35em; border-radius: 0; width:100%; }
             x-anchor.item-anchor::part(a), ::slotted(*) {padding: 0em .15em; min-width: 0; box-sizing: border-box;}
-            .description::before {content:"("; padding-left:.25em;}
+            .description::before {content:"("; padding-left:.25em; }
             .description::after {content:")"}
-            slot {display:contents;}
+            slot {display:contents;color:var(--x-color-text-gray);}
             :host([data-category-visible]) .category {display: block;}
             .category:empty {display:none;}
         }

@@ -1,10 +1,11 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 5;
+export const VERSION = 9;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
 export const FETCH_BODY_TIMEOUT = 15_000;
+export const CONNECTION_TEST_TIMEOUT = 15_000;
 export const DEFAULT_SESSION_MINUTES = 60;
 export const MAX_SESSION_MINUTES = 43_200;
 export const INCOMPATIBLE = "Incompatible Vault worker. Close other application tabs and reload.";
@@ -16,6 +17,12 @@ export const STALE_ACCESS = "Vault was locked during access or the session chang
 export const STATUS_EVENT = "vault:status-changed";
 export const CHANGE_EVENT = "vault:changed";
 export const SETTINGS_EVENT = "vault:settings-changed";
+
+export function validConnectionTestResult(value) {
+    // Accept only local diagnostics. The remote reason phrase never crosses the port.
+    return record(value, ["status", "statusText", "duration"]) && Number.isInteger(value.status) &&
+        value.status >= 200 && value.status <= 599 && value.statusText === "" && sequence(value.duration);
+}
 
 export function isRecord(value) {
     return !!value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));

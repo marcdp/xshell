@@ -2,9 +2,16 @@
 // utils
 let freeId = 0;
 const getFreeId = function() {return "id" + freeId++;};
-const urlPattern = /^(https?:\/\/)?(www\.)?([a-zA-Z0-9-]+)\.([a-zA-Z]{2,})(\/[a-zA-Z0-9#-]+\/?)*$/;
 const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const telPattern = /^(\+?\d{1,3}[-.\s]?)?(\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{4,7}$/;
+function isValidUrl(value) {
+    try {
+        new URL(value);
+        return true;
+    } catch {
+        return false;
+    }
+}
 const cloneDefaultValue = function(value) {
     if (value === null || typeof value !== "object") return value;
     try {
@@ -126,6 +133,12 @@ export default {
                 description: "Supply options as value and label objects.",
                 state: {status: "draft",options: [{value: "draft",label: "Draft"}, {value: "ready",label: "Ready"}]},
                 template: `<x-datafield type="select" label="Status" x-prop:domain="state.options" x-model="state.status"></x-datafield>`
+            },
+            {
+                name: "file-dropzone",
+                description: "Drop files or browse for multiple attachments.",
+                state: {files: []},
+                template: `<x-datafield type="file" class="dropzone" label="Attachments" multiple x-model="state.files"></x-datafield>`
             }
         ]
     },
@@ -198,6 +211,29 @@ export default {
         :host .input.file ul li {margin:0; padding:0; list-style:none;}
         :host .input.file x-icon {vertical-align:text-bottom; display:inline-block; margin-top:-.1em;}
         :host .input.file .error {color:var(--x-datafield-error-color);}
+
+        .file-picker {display:contents;}
+        .file-prompt {display:none;}
+        :host(.dropzone) .input.file {border:none; background:none; padding:0;}
+        :host(.dropzone) .file-picker {
+            display:block; position:relative; text-align:center;
+            border:var(--x-datafield-border); border-style:dashed; border-radius:var(--x-datafield-border-radius);
+            padding:var(--x-datafield-padding-left); color:var(--x-datafield-color); background:var(--x-datafield-background);
+        }
+        :host(.dropzone) .file-picker:not(:first-child) {margin-top:var(--x-datafield-padding);}
+        :host(.dropzone) .file-prompt {display:grid; justify-items:center; gap:var(--x-datafield-padding); pointer-events:none;}
+        :host(.dropzone) .file-prompt strong {color:var(--x-color-primary);}
+        :host(.dropzone) .file-picker input {position:absolute; inset:0; height:100%; margin:0; opacity:0; cursor:pointer;}
+        :host(.dropzone) .file-picker input[aria-disabled='true'] {cursor:wait;}
+        :host(.dropzone) .file-picker:has(input:disabled) {opacity:.6;}
+        :host(.dropzone) .file-picker input:disabled {pointer-events:none;}
+        :host(.dropzone) .file-picker:has(input:focus-visible) {outline:2px solid var(--x-color-primary); outline-offset:2px;}
+        :host(.dropzone) .file-picker.drag-over {
+            border-color:var(--x-color-primary);
+            background:color-mix(in srgb, var(--x-color-primary) 12%, var(--x-datafield-background));
+        }
+        .file-rejection {display:none;}
+        :host(.dropzone) .file-rejection {display:block; font-size:var(--x-font-size-small);}
 
         :host .input.radios div {}
         :host .input.radios x-icon {margin-right:.25em;}
@@ -461,42 +497,38 @@ export default {
         </div>
         
         <div x-elseif="state.type=='file'" class="input file">
-            <div x-if="state.files">
-                <ul x-for="(filename, index) in state.files">
+            <div x-if="state.files.length">
+                <ul x-for="file in state.files" x-key="id">
                     <li>
-                        <x-anchor class="plain" x-attr:href="state.files[filename].url" target="_blank"><x-icon icon="x-file"></x-icon>{{ filename }}</x-anchor>
-                        <span x-if="state.files[filename].size"> ({{ state.files[filename].sizeFormatted }})</span>
-                        <span x-if="state.files[filename].percent">, {{ state.files[filename].percent }} %</span>                        
-                        <x-button x-on:click="fileRemove" x-attr:data-file="state.files[filename].id" icon="x-close" class="anchor"></x-button>
+                        <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-icon icon="x-file"></x-icon>{{ file.name }}</x-anchor>
+                        <span x-if="file.size"> ({{ file.sizeFormatted }})</span>
+                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
                     </li>                    
                 </ul>
             </div>            
-            <div x-if="state.filesTemp">
-                <ul x-for="file in state.filesTemp" x-key="name">
+            <div x-if="state.filesTemp.length">
+                <ul x-for="file in state.filesTemp" x-key="id">
                     <li x-if="file.error" class="error">
                         <x-icon icon="x-file"></x-icon> {{ file.name }}
                         ({{ file.error }})
-                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" icon="x-close" class="anchor"></x-button>
+                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
                     </li>
                     <li x-else>
                         <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-spinner></x-spinner><x-icon icon="x-file"></x-icon> {{ file.name }}</x-anchor>
                         <span x-if="file.size">/ {{ file.sizeFormatted }}</span>
                         <span x-if="file.percent">/ {{ file.percent | number(1) }} %</span>                        
-                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" icon="x-close" class="anchor"></x-button>
+                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
                     </li>                    
                 </ul>
             </div>            
-            <input 
-                type="file"
-                x-if="!(!state.multiple && state.value)"
-                x-on:change="fileChanged"
-                x-attr:id="state.inputId"
-                x-attr:disabled="state.disabled"
-                x-attr:readonly="state.readonly"
-                x-attr:multiple="state.multiple"
-                x-attr:required="state.required"
-                x-attr:accept="state.accept"
-            />
+            <div class="file-picker" x-if="state.multiple || !state.value" x-class:drag-over="state.fileDragOver && !state.disabled && !state.readonly"
+                x-on:dragenter="fileDragOver" x-on:dragover="fileDragOver" x-on:dragleave="fileDragEnd" x-on:dragend="fileDragEnd" x-on:drop="fileDrop">
+                <div class="file-prompt" aria-hidden="true"><x-icon icon="x-arrow-up"></x-icon><span>Drop files here or <strong>browse</strong></span></div>
+                <input type="file" x-on:click="fileBrowse" x-on:change="fileChanged" x-attr:id="state.inputId" x-attr:disabled="state.disabled || state.readonly"
+                    x-attr:aria-disabled="state.fileUploading ? 'true' : null"
+                    x-attr:multiple="state.multiple" x-attr:required="state.required" x-attr:accept="state.accept" />
+            </div>
+            <div class="error file-rejection" role="status" x-text="state.fileRejection"></div>
         </div>
 
         <div x-elseif="state.type=='richtext'" class="input richtext">
@@ -658,6 +690,9 @@ export default {
         selectedOptions: {},
         files: [],
         filesTemp: [],
+        fileUploading: false,
+        fileDragOver: false,
+        fileRejection: "",
         valueOriginal: null,
         slugDraft: null,
         inputId: null
@@ -698,7 +733,7 @@ export default {
             }
             state.selectedOptions = selectedOptions;
             if (typeof state.type == "string" && state.type.startsWith("file")) {
-                const files = {};
+                const files = [];
                 const values = (Array.isArray(state.value) ? state.value : [state.value || ""]);
                 for(const val of values) {
                     if (val.startsWith("temp:")) {
@@ -708,7 +743,7 @@ export default {
                         const filename = decodeURI(name.substring(name.lastIndexOf("/") + 1)); // extract filename from path
                         const fileurl = temp.getAbsoluteUrl(val);
                         const filesize = parseInt(new URL(fileurl).searchParams.get("size")) || 0;
-                        files[filename] = {id: val, name: filename, url: fileurl, size: filesize, sizeFormatted: formatFileSize(filesize)};
+                        files.push({id: val, name: filename, url: fileurl, size: filesize, sizeFormatted: formatFileSize(filesize)});
                     }
                 }
                 state.files = files;
@@ -841,77 +876,113 @@ export default {
                 }
             },
 
-            async fileChanged(args) {
-                // fileChanged
-                const input = args.event.target;
-                const files = input.files;
-                // temp upload
-                let filesTemp = [];
-                for(const file of files) {
-                    filesTemp.push({ id:file.name, name: file.name, size: file.size, sizeFormatted: formatFileSize(file.size), type: file.type, percent: 0});
-                }
-                // action
-                state.filesTemp = filesTemp;
-                const result = await temp.upload(files, ({ name, loaded, total, percent }) => {
-                    // onProgress({ loaded: event.loaded, total: event.total, percent })
-                    const fileTemp = filesTemp.find(f => f.name === name);
-                    if (fileTemp) {
-                        fileTemp.percent = (percent == 100 ? 99 : Math.min(Math.max(percent, 0), 100));
-                    }
-                    host.invalidate();                        
-                });
-                let index = 0;
-                for(const fileTemp of filesTemp) {
-                    const fileResult = result[index++];
-                    fileTemp.percent = 100;
-                    if (fileResult.startsWith("error:")) {
-                        fileTemp.error = fileResult;
-                        fileTemp.value = null;
-                    } else{
-                        fileTemp.error = null;
-                        fileTemp.value = fileResult;
-                    }
-                }                                
-                // remove tempUpload
-                let newValue = (state.multiple ? [...state.value || []] : state.value);
-                if (state.multiple) {
-                    let indexToRemove = [];
-                    for(let i = 0; i < filesTemp.length; i++) {
-                        const fileTemp = filesTemp[i];
-                        if (!fileTemp.error) {
-                            newValue.push(fileTemp.value);
-                            indexToRemove.push(i);
-                        }
-                    }
-                    for(let i = indexToRemove.length - 1; i >= 0; i--) {
-                        filesTemp.splice(indexToRemove[i], 1);
-                    }
-                } else {
-                    if (result[0].startsWith("error:")) {
-                        newValue = null;
-                    } else {
-                        newValue = result[0];
-                        filesTemp = [];
-                    }
-                }
-                // set state
-                state.filesTemp = [...filesTemp];
-                state.value = newValue;
-                // reset
-                input.value = ""; 
-                // reset
-                host.invalidate();
+            fileBrowse({event}) {
+                // Block overlapping picker activation without moving keyboard focus during uploads.
+                if (!this.canSelectFiles()) event.preventDefault();
             },
-            async fileRemove(args) {
-                // remove file
-                const file = args.event.target.dataset.file;
-                const index = state.filesTemp.findIndex(f => f.id === file);
-                if (index !== -1) state.filesTemp.splice(index, 1);
-                state.filesTemp = [...state.filesTemp];
-                if (state.multiple) {
-                    state.value = state.value.filter(item => item !== file);
-                } else {
-                    state.value = null;    
+
+            async fileChanged(args) {
+                // Snapshot the native selection before resetting the input for reselection.
+                const input = args.event.currentTarget;
+                const files = Array.from(input.files);
+                input.value = "";
+                if (!files.length || !this.canSelectFiles()) return;
+                state.fileRejection = "";
+                await this.uploadFiles(files);
+            },
+
+            canSelectFiles() {
+                // Lock selection while a batch uploads or a single file is selected.
+                return state.type === "file" && !state.disabled && !state.readonly && !state.fileUploading && (state.multiple || !state.value);
+            },
+
+            fileDragOver({event}) {
+                // Allow file drops on the variant and show whether the field can accept them.
+                if (!host.classList.contains("dropzone") || !event.dataTransfer?.types.includes("Files")) return;
+                event.preventDefault();
+                state.fileDragOver = this.canSelectFiles();
+                event.dataTransfer.dropEffect = state.fileDragOver ? "copy" : "none";
+            },
+
+            fileDragEnd({event}) {
+                // Keep the highlight when dragging between parts of the same drop zone.
+                if (event.type !== "dragleave" || !event.currentTarget.contains(event.relatedTarget)) state.fileDragOver = false;
+            },
+
+            async fileDrop({event}) {
+                // Suppress native file handling and report files excluded by the field settings.
+                if (!host.classList.contains("dropzone") || !event.dataTransfer?.types.includes("Files")) return;
+                event.preventDefault();
+                state.fileDragOver = false;
+                if (!this.canSelectFiles()) return;
+                const accept = String(state.accept ?? "").toLowerCase().split(",").map(item => item.trim()).filter(Boolean);
+                const files = [];
+                const rejected = [];
+                for (const file of event.dataTransfer.files) {
+                    const name = file.name.toLowerCase();
+                    const type = file.type.toLowerCase();
+                    if (accept.length && !accept.some(item => item.startsWith(".") ? name.endsWith(item) :
+                        item.endsWith("/*") ? type.startsWith(item.slice(0, -1)) : type === item)) {
+                        rejected.push(`${file.name}: file type not accepted.`);
+                    } else if (!state.multiple && files.length) {
+                        rejected.push(`${file.name}: only one file can be selected.`);
+                    } else {
+                        files.push(file);
+                    }
+                }
+                state.fileRejection = rejected.join(" ");
+                await this.uploadFiles(files);
+            },
+
+            async uploadFiles(files) {
+                // Keep one active batch and give each file its own progress callback, including matching filenames.
+                if (!files.length || !this.canSelectFiles()) return;
+                state.fileUploading = true;
+                const filesTemp = files.map(file => ({id: getFreeId(), name: file.name, size: file.size, sizeFormatted: formatFileSize(file.size), percent: 0}));
+                state.filesTemp = filesTemp;
+                try {
+                    const results = await Promise.all(files.map(async (file, index) => {
+                        try {
+                            const [result] = await temp.upload([file], ({percent}) => {
+                                filesTemp[index].percent = Math.min(Math.max(percent, 0), 99);
+                                host.invalidate();
+                            });
+                            return result;
+                        } catch (error) {
+                            return "error: " + error.message;
+                        }
+                    }));
+
+                    // Commit surviving uploads in selection order without restoring files removed during the batch.
+                    const pending = new Set(state.filesTemp.map(file => file.id));
+                    const errors = [];
+                    const uploaded = [];
+                    for (const [index, result] of results.entries()) {
+                        const file = filesTemp[index];
+                        if (!pending.has(file.id)) continue;
+                        if (result.startsWith("error:")) errors.push({...file, error: result});
+                        else uploaded.push(result);
+                    }
+                    state.filesTemp = errors;
+                    if (uploaded.length && state.type === "file") {
+                        if (state.multiple) state.value = [...(Array.isArray(state.value) ? state.value : state.value ? [state.value] : []), ...uploaded];
+                        else if (!state.value) state.value = uploaded[0];
+                    }
+                } finally {
+                    state.fileUploading = false;
+                }
+            },
+
+            fileRemove({event}) {
+                // Remove either a pending upload row or a selected reference.
+                if (state.disabled || state.readonly) return;
+                const id = event.currentTarget.dataset.file;
+                if (state.filesTemp.some(file => file.id === id)) {
+                    state.filesTemp = state.filesTemp.filter(file => file.id !== id);
+                } else if (state.multiple && Array.isArray(state.value)) {
+                    state.value = state.value.filter(item => item !== id);
+                } else if (state.value === id) {
+                    state.value = null;
                 }
             },
 
@@ -1090,7 +1161,7 @@ export default {
                     }
                 } else if (state.type == "url") {
                     if (state.value) {
-                        if (!urlPattern.test(state.value)) {
+                        if (!isValidUrl(state.value)) {
                             result.push({type:"error", label: host.label, message:"Invalid url"});
                         }
                     }
