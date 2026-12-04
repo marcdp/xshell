@@ -80,12 +80,13 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "label", "description", "createdAt", "modifiedAt", "revision"],
+        "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "Unique immutable XShell passkey ID." },
           "label": { "type": "string", "minLength": 1 },
           "description": { "type": "string", "description": "Plaintext descriptive metadata. Never use this field for sensitive data." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the passkey was registered." },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
           "modifiedAt": { "type": "string", "format": "date-time", "description": "When the passkey was registered or its metadata was last updated." },
           "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed metadata update." }
         }
@@ -102,7 +103,7 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "revision"],
+        "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
           "id": {
             "type": "string",
@@ -113,6 +114,7 @@
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
           "modifiedAt": {
             "type": "string",
             "format": "date-time",
@@ -144,7 +146,7 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "revision"],
+        "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
           "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
@@ -158,6 +160,7 @@
           "publicKey": { "type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Standard Base64-encoded DER SubjectPublicKeyInfo (SPKI)." },
           "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hexadecimal SHA-256 digest of the DER SPKI bytes." },
           "createdAt": { "type": "string", "format": "date-time" },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
           "modifiedAt": { "type": "string", "format": "date-time" },
           "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and increments on every committed modification." }
         },
@@ -283,7 +286,7 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "revision"],
+                "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
                   "id": {
                     "type": "string",
@@ -294,6 +297,7 @@
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "createdAt": { "type": "string", "format": "date-time" },
+                  "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
                   "modifiedAt": {
                     "type": "string",
                     "format": "date-time",
@@ -355,7 +359,7 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "revision"],
+                "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
                   "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
@@ -369,6 +373,7 @@
                   "publicKey": { "type": "string", "minLength": 1, "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Standard Base64-encoded DER SubjectPublicKeyInfo (SPKI)." },
                   "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hexadecimal SHA-256 digest of the DER SPKI bytes." },
                   "createdAt": { "type": "string", "format": "date-time" },
+                  "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
                   "modifiedAt": { "type": "string", "format": "date-time" },
                   "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and increments on every committed modification." }
                 },
@@ -430,7 +435,7 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "revision"],
+        "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
           "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
@@ -442,6 +447,7 @@
           "size": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Original file size in bytes." },
           "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the complete original bytes in lowercase hexadecimal." },
           "createdAt": { "type": "string", "format": "date-time" },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
           "modifiedAt": { "type": "string", "format": "date-time" },
           "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         },
@@ -514,7 +520,7 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "revision"],
+                "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
                   "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
@@ -526,6 +532,7 @@
                   "size": { "type": "integer", "minimum": 1, "maximum": 10485760, "description": "Original file size in bytes." },
                   "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the complete original bytes in lowercase hexadecimal." },
                   "createdAt": { "type": "string", "format": "date-time" },
+                  "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
                   "modifiedAt": { "type": "string", "format": "date-time" },
                   "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
                 },
@@ -630,6 +637,7 @@
           "realm",
           "createdAt",
           "modifiedAt",
+          "lastUsedAt",
           "revision"
         ],
         "properties": {
@@ -640,6 +648,7 @@
           "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
           "realm": { "type": "string", "pattern": "^https?://", "description": "An immutable destination scope, normalized with a trailing slash." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
           "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
           "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
         }
@@ -766,6 +775,7 @@
                   "realm",
                   "createdAt",
                   "modifiedAt",
+                  "lastUsedAt",
                   "revision"
                 ],
                 "properties": {
@@ -780,6 +790,7 @@
                     "description": "An immutable destination scope, normalized with a trailing slash."
                   },
                   "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
+                  "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
                   "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
                   "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
                 }
@@ -865,12 +876,13 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "label", "description", "createdAt", "modifiedAt", "revision"],
+                "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
                   "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
                   "label": { "type": "string", "minLength": 1 },
                   "description": { "type": "string" },
                   "createdAt": { "type": "string", "format": "date-time" },
+                  "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
                   "modifiedAt": { "type": "string", "format": "date-time" },
                   "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
                 }

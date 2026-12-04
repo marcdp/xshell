@@ -6,17 +6,18 @@ import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/
 import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
 import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
 import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
+import ConnectionPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-connection.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 
 const secret = {
     id:"secret-id", name:"token", label:"API token", description:"API credential",
-    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2
 };
 const passkey = {id:"passkey-id", label:"Laptop", description:"Work computer",
-    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2};
-const key = {id:"key-id", name:"Signing", label:"Signing key", algorithm:"ECDSA", namedCurve:"P-256", createdAt:"2026-01-01T00:00:00.000Z"};
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2};
+const key = {id:"key-id", name:"Signing", label:"Signing key", algorithm:"ECDSA", namedCurve:"P-256", createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null};
 const secretButton = {event:{currentTarget:{dataset:{name:secret.name}}}};
 const passkeyButton = {event:{currentTarget:{dataset:{id:passkey.id}}}};
 const keyButton = {event:{currentTarget:{dataset:{name:key.name}}}};
@@ -24,11 +25,11 @@ const certificateBytes = Uint8Array.of(0xff, 1, 0, 3);
 const fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", certificateBytes)).toString("hex");
 const certificate = {
     id:"certificate-id", name:"container", label:"Personal container", type:"personal", format:"pkcs12", size:certificateBytes.length,
-    fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z"
+    fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
 const connection = {id:"connection-id", name:"storage", label:"Storage", type:"httpBearer", realm:"https://example.test/",
-    createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", revision:1};
+    createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null, revision:1};
 const connectionButton = {event:{currentTarget:{dataset:{id:connection.id, name:connection.name}}}};
 
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
@@ -140,7 +141,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
 test("management opens Connection editors and rejects stale removal confirmations", async () => {
     const f = createPage({status:"unlocked"});
     await f.controller.load();
-    assert.deepEqual(f.state.connections, [{...connection, createdDisplay:new Date(connection.createdAt).toLocaleDateString()}]);
+    assert.deepEqual(f.state.connections, [{...connection, createdDisplay:new Date(connection.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
     assert.match(VaultPage.template, /<x-listview-column label="Provider"[\s\S]*?<x-listview-column label="Created"/);
     assert.match(VaultPage.template, /x-text="connection.createdDisplay"/);
     await f.controller.addConnection();
@@ -288,15 +289,16 @@ test("management displays session expiration, secret metadata, and passkey metad
     assert.match(VaultPage.template, /<x-countdown x-attr:value="state\.sessionExpiresAt"/u);
     assert.deepEqual(state.items, [{
         ...secret,
-        createdDisplay:new Date(secret.createdAt).toLocaleDateString(),
+        createdDisplay:new Date(secret.createdAt).toLocaleDateString(), lastUsedDisplay:"Never",
         modifiedDisplay:new Date(secret.modifiedAt).toLocaleDateString()
     }]);
-    assert.deepEqual(state.passkeys, [{...passkey, createdDisplay:new Date(passkey.createdAt).toLocaleDateString()}]);
+    assert.deepEqual(state.passkeys, [{...passkey, createdDisplay:new Date(passkey.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
     assert.match(VaultPage.template, /x-attr:label="passkey\.id" x-attr:description="[^"]*passkey\.label[^"]*"/u);
     assert.equal(calls.get, 0);
     for (const field of ["editorValue", "password", "originalEditorValue"]) assert.equal(Object.hasOwn(state, field), false);
-    for (const label of ["Status", "Secrets", "Passkeys", "Keys"]) {
-        assert.equal([...VaultPage.template.matchAll(new RegExp(`<x-datafield label="${label}"`, "gu"))].length, 1);
+    for (const label of ["Session", "Secrets", "Passkeys", "Keys"]) {
+        const selector = label === "Session" ? '<x-datafield label="Session"' : `<x-datafield x-attr:label="'${label}'`;
+        assert.equal(VaultPage.template.split(selector).length, 2);
     }
 });
 
@@ -420,10 +422,10 @@ test("management ignores confirmation from a previous vault session", async () =
 test("management displays Keys only while unlocked and refreshes after Key mutations", async () => {
     const {state, vault, calls, controller, change, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
-    assert.match(VaultPage.template, /label="Keys"[^>]+x-if="state.status == 'unlocked'"/u);
-    assert.ok(VaultPage.template.indexOf('label="Keys"') < VaultPage.template.indexOf('label="Passkeys"'));
+    assert.match(VaultPage.template, /x-attr:label="'Keys'.*?x-if="state.status == 'unlocked'"/u);
+    assert.ok(VaultPage.template.indexOf("x-attr:label=\"'Keys'") < VaultPage.template.indexOf("x-attr:label=\"'Passkeys'"));
     assert.deepEqual(state.keys, [{
-        id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString()
+        id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"
     }]);
     assert.equal(calls.listKeys, 1);
     vault.keys.list = async () => [
@@ -529,7 +531,7 @@ test("management lists Certificates before Keys, refreshes mutations, and isolat
     assert.deepEqual(state.certificates.map(item => [item.id, item.name, item.label, item.typeDisplay, item.formatDisplay, item.sizeDisplay]),
         [[certificate.id, certificate.name, certificate.label, "Personal", "PKCS#12", "4 B"]]);
     assert.match(VaultPage.template, /certificate in state\.certificates" x-key="id"/u);
-    assert.ok(VaultPage.template.indexOf('label="Certificates"') < VaultPage.template.indexOf('label="Keys"'));
+    assert.ok(VaultPage.template.indexOf("x-attr:label=\"'Certificates'") < VaultPage.template.indexOf("x-attr:label=\"'Keys'"));
     assert.doesNotMatch(VaultPage.template, /export|x-download/iu);
     assert.equal("exportCertificate" in controller, false);
     assert.equal("downloadCertificate" in controller, false);
@@ -568,4 +570,23 @@ test("management lists Certificates before Keys, refreshes mutations, and isolat
     assert.deepEqual(state.certificates, []);
     controller.unload();
     assert.equal(state.certificatesError, "");
+});
+
+test("all five collections and saved entity editors display read-only usage metadata", async () => {
+    assert.equal([...VaultPage.template.matchAll(/label="Created"[^>]*><\/x-listview-column>\s+<x-listview-column label="Last used"[^>]*><\/x-listview-column>\s+<x-listview-column label="Actions"/gu)].length, 5);
+    for (const page of [SecretPage, KeyPage, CertificatePage, PasskeyPage, ConnectionPage]) {
+        assert.match(page.template, /label="Last used" readonly x-prop:value="state.lastUsedDisplay"/u);
+        assert.equal(page.state.lastUsedDisplay, "");
+    }
+
+    // Normal refreshes pick up committed usage without a usage-specific event.
+    const {state, vault, controller} = createPage({status:"unlocked"});
+    await controller.load();
+    for (const row of [state.certificates, state.connections, state.keys, state.passkeys, state.items]) {
+        assert.equal(row[0].lastUsedDisplay, "Never");
+    }
+    const lastUsedAt = "2026-12-04T15:31:00.002Z";
+    vault.connections.list = async () => [{...connection, lastUsedAt}];
+    await controller.refresh();
+    assert.equal(state.connections[0].lastUsedDisplay, new Date(lastUsedAt).toLocaleDateString());
 });

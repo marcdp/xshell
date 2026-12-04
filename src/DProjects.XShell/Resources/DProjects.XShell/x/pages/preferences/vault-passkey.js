@@ -33,6 +33,7 @@ export default {
                     <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy" description="Passkey descriptions are stored as plaintext local metadata. Do not put secrets in this field." columns="2"></x-datafield>
                     <x-datafield x-if="state.editing" type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield x-if="state.editing" type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield x-if="state.editing" type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield x-if="state.editing" type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
@@ -53,6 +54,7 @@ export default {
         description: "",
         createdDisplay: "",
         modifiedDisplay: "",
+        lastUsedDisplay: "",
         revision: null,
         warning: false,
         password: ""
@@ -84,6 +86,7 @@ export default {
                         state.description = passkey.description;
                         state.createdDisplay = new Date(passkey.createdAt).toLocaleString();
                         state.modifiedDisplay = new Date(passkey.modifiedAt).toLocaleString();
+                        state.lastUsedDisplay = passkey.lastUsedAt == null ? "Never" : new Date(passkey.lastUsedAt).toLocaleString();
                         state.revision = passkey.revision;
                     } else {
                         // Require WebAuthn and show the enrollment guidance when passkeys already exist.
@@ -109,7 +112,7 @@ export default {
             clear() {
                 // Discard credentials and form fields when the editor is invalidated or closed.
                 Object.assign(state, {ready:false, busy:false, error:"", passkeyId:"", id:"", label:"", description:"",
-                    createdDisplay:"", modifiedDisplay:"", revision:null, warning:false, password:""});
+                    createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null, warning:false, password:""});
             },
 
             unload() {

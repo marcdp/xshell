@@ -1,7 +1,7 @@
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const INITIAL_FIELDS = {
     name:"", label:"", description:"", type:"public", format:"pem",
-    typeDisplay:"", formatDisplay:"", fileName:"", size:null, fingerprint:"", createdDisplay:"", modifiedDisplay:"", revision:null
+    typeDisplay:"", formatDisplay:"", fileName:"", size:null, fingerprint:"", createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null
 };
 
 export default {
@@ -50,6 +50,7 @@ export default {
                 <x-datafields x-if="state.editing" columns="2">
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
@@ -97,7 +98,8 @@ export default {
                             typeDisplay:info.type === "personal" ? "Personal" : "Public",
                             formatDisplay:info.format === "pkcs12" ? "PKCS#12" : info.format.toUpperCase(),
                             fileName:info.fileName, size:info.size, fingerprint:info.fingerprint, revision:info.revision,
-                            createdDisplay:new Date(info.createdAt).toLocaleString(), modifiedDisplay:new Date(info.modifiedAt).toLocaleString()
+                            createdDisplay:new Date(info.createdAt).toLocaleString(), modifiedDisplay:new Date(info.modifiedAt).toLocaleString(),
+                            lastUsedDisplay:info.lastUsedAt == null ? "Never" : new Date(info.lastUsedAt).toLocaleString()
                         });
                     }
                     state.ready = true;

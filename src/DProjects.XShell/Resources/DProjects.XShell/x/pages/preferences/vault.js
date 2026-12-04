@@ -68,6 +68,7 @@ export default {
                         <x-listview-column label="Format" width="6em"></x-listview-column>
                         <x-listview-column label="Size" width="8em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -78,6 +79,7 @@ export default {
                             <span x-text="certificate.formatDisplay"></span>
                             <span x-text="certificate.sizeDisplay"></span>
                             <span x-text="certificate.createdDisplay"></span>
+                            <span x-text="certificate.lastUsedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
@@ -98,6 +100,7 @@ export default {
                         <x-listview-column label="Realm"></x-listview-column>
                         <x-listview-column label="Provider" width="9em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -108,6 +111,7 @@ export default {
                             <span x-text="connection.realm"></span>
                             <span x-text="connection.type"></span>
                             <span x-text="connection.createdDisplay"></span>
+                            <span x-text="connection.lastUsedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="connection.name" x-on:click="editConnection" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="connection.id" x-on:click="removeConnection" x-attr:disabled="state.busy"></x-button>
@@ -127,6 +131,7 @@ export default {
                         <x-listview-column label="Key"></x-listview-column>
                         <x-listview-column label="Algorithm" width="16em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -135,6 +140,7 @@ export default {
                         <x-listview-item x-for="key in state.keys" x-key="id" x-prop:value="key.name" x-attr:path="key.id" x-attr:label="key.name" x-attr:description="key.label" icon="x-key">
                             <span x-text="key.algorithmDisplay"></span>
                             <span x-text="key.createdDisplay"></span>
+                            <span x-text="key.lastUsedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="key.name" x-on:click="editKey" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="key.name" x-on:click="removeKey" x-attr:disabled="state.busy"></x-button>
@@ -153,6 +159,7 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
                         </x-listview-column>
@@ -160,6 +167,7 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
                             <span x-text="passkey.createdDisplay"></span>
+                            <span x-text="passkey.lastUsedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
@@ -177,6 +185,7 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Secret"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Last used" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -184,6 +193,7 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password" x-attr:description="(item.id != item.label ? item.label : '')">
                             <span x-text="item.createdDisplay"></span>
+                            <span x-text="item.lastUsedDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
@@ -298,6 +308,11 @@ export default {
                 if (alive && vault.status === "unlocked") await this.refresh();
             },
 
+            formatLastUsed(timestamp) {
+                // Use the table's date format for recorded usage.
+                return timestamp == null ? "Never" : this.formatDate(timestamp);
+            },
+
             formatDate(value) {
                 // Use the browser's date format for list columns.
                 const date = value ? new Date(value) : null;
@@ -336,23 +351,27 @@ export default {
                     if (state.status !== "unlocked") return;
 
                     state.items = items.map(item => ({
-                        ...item, createdDisplay:this.formatDate(item.createdAt), modifiedDisplay:this.formatDate(item.modifiedAt)
+                        ...item, createdDisplay:this.formatDate(item.createdAt), modifiedDisplay:this.formatDate(item.modifiedAt),
+                        lastUsedDisplay:this.formatLastUsed(item.lastUsedAt)
                     }));
-                    state.passkeys = passkeys.map(passkey => ({...passkey, createdDisplay:this.formatDate(passkey.createdAt)}));
+                    state.passkeys = passkeys.map(passkey => ({
+                        ...passkey, createdDisplay:this.formatDate(passkey.createdAt), lastUsedDisplay:this.formatLastUsed(passkey.lastUsedAt)
+                    }));
                     state.keys = keys.status === "fulfilled" ? keys.value.map(key => ({
                         id:key.id, name:key.name, label:key.label, algorithmDisplay:this.formatKeyAlgorithm(key),
-                        createdDisplay:this.formatDate(key.createdAt)
+                        createdDisplay:this.formatDate(key.createdAt), lastUsedDisplay:this.formatLastUsed(key.lastUsedAt)
                     })) : [];
                     state.keysError = keys.status === "rejected" ? keys.reason?.message || "Unable to load keys." : "";
                     state.certificates = certificates.status === "fulfilled" ? certificates.value.map(certificate => ({
                         id:certificate.id, name:certificate.name, label:certificate.label, type:certificate.type,
                         typeDisplay:certificate.type === "personal" ? "Personal" : "Public",
                         formatDisplay:certificate.format === "pkcs12" ? "PKCS#12" : certificate.format.toUpperCase(),
-                        sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt)
+                        sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt),
+                        lastUsedDisplay:this.formatLastUsed(certificate.lastUsedAt)
                     })) : [];
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
                     state.connections = connections.status === "fulfilled" ? connections.value.map(connection => ({
-                        ...connection, createdDisplay:this.formatDate(connection.createdAt)
+                        ...connection, createdDisplay:this.formatDate(connection.createdAt), lastUsedDisplay:this.formatLastUsed(connection.lastUsedAt)
                     })) : [];
                     state.connectionsError = connections.status === "rejected" ? connections.reason?.message || "Unable to load Connections." : "";
                 } catch (error) {

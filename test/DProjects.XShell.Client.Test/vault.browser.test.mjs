@@ -191,6 +191,16 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                     const response = await fixture.vault.connections.fetch(new Request(location.origin + "/network/empty"));
                     return [response instanceof Response, response.status, response.body, response.type, response.url, response.redirected];
                 })()`), [true, 204, null, "basic", origin + "/network/empty", false]);
+                const nativeUse = await b.evaluate('fixture.vault.connections.getInfo("native").then(info => info.lastUsedAt)');
+                assert.equal(new Date(nativeUse).toISOString(), nativeUse);
+                // Fix the worker clock in the original usage minute for a deterministic same-minute check.
+                const targets = await a.browserCommand("Target.getTargets");
+                const workerTarget = targets.targetInfos.find(item => item.type === "shared_worker" && item.url.endsWith("/services/vault/worker.js"));
+                const workerClock = await a.attach(workerTarget.targetId);
+                await workerClock.evaluate(`globalThis.nativeNow = Date.now; Date.now = () => Date.parse(${literal(nativeUse)}); true`);
+                await a.evaluate(`fixture.vault.connections.fetch(location.origin + "/network/empty").then(response => response.status)`);
+                assert.equal(await b.evaluate('fixture.vault.connections.getInfo("native").then(info => info.lastUsedAt)'), nativeUse);
+                await workerClock.evaluate("Date.now = nativeNow; delete globalThis.nativeNow; true");
                 assert.match(await a.evaluate(`fixture.vault.connections.fetch(location.origin + "/network/redirect")
                     .then(() => "unexpected success", error => error.message)`), /network request failed/);
                 assert.ok(headers.every(([path]) => path !== "/network/must-not-call"));
@@ -605,6 +615,7 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
 
 test("Chromium shares the worker-owned Vault across tabs, not applications, generations or browser restarts", chromiumOnly, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => {
+        let persistedUsage;
         await withChromiumPage(profile, async a => {
             assert.equal(await setup(a, origin), "uninitialized");
             // Initialize through the actual authentication Page controller.
@@ -809,6 +820,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
             await setTime(60 + 43_201);
             assert.deepEqual(await b.evaluate("[fixture.vault.status, fixture.vault.sessionExpiresAt]"), ["unlocked", null]);
             assert.equal(await b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "browser value");
+            persistedUsage = await b.evaluate('fixture.vault.secrets.getInfo("token").then(info => info.lastUsedAt)');
             await b.evaluate("fixture.vault.lock()");
             await assert.rejects(b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), /locked/i);
             await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
@@ -836,6 +848,8 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
             })()`), [["certificates", "connections", "keys", "metadata", "passkeys", "secrets"], [["id", "password", "sessionMinutes", "user", "vaultId", "version"]], 0, 0]);
             await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
             assert.deepEqual(await page.evaluate("[fixture.vault.status, fixture.vault.sessionExpiresAt]"), ["unlocked", null]);
+            assert.equal(new Date(persistedUsage).toISOString(), persistedUsage);
+            assert.equal(await page.evaluate('fixture.vault.secrets.getInfo("token").then(info => info.lastUsedAt)'), persistedUsage);
             assert.equal(await page.evaluate('fixture.vault.secrets.get("token")'), "browser value");
             assert.equal(await page.evaluate('fixture.vault.keys.has("signing")'), true);
         });

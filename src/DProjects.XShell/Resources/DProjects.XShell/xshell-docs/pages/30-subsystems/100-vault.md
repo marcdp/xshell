@@ -77,6 +77,36 @@ The Service updates lifecycle state before emitting `vault:status-changed` on it
 including the initiator. Successful entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action`
 (`saved` or `removed`).
 
+### Operational usage
+
+All five collections expose read-only `lastUsedAt` metadata. New records start at `null` (**Never** in Preferences). The lists show a localized
+date; saved entity editors show a localized date and time under **Advanced**. Usage is recorded only for:
+
+| Collection | Qualifying operation |
+| --- | --- |
+| Secrets | Successfully reading and decoding an existing value, including JSON `null` and reads made while opening an editor. |
+| Keys | Successful signing or verification that returns `true`. |
+| Certificates | None: Vault stores certificates but does not execute operations with their contents. |
+| Passkeys | Successful PRF-based Vault authentication, for the registration selected by WebAuthn. |
+| Connections | A valid HTTP response to an admitted Fetch or saved Connection test, recorded at response headers without waiting for the body. |
+
+HTTP error responses count as Connection usage; the timestamp does not prove that the server accepted the credentials. Failed network requests,
+requests cancelled before headers, and tests of unsaved or replacement configurations do not count. AuthenticatedFetch uses the same Vault
+Connection path. Metadata reads, management, password authentication, enrollment, and realm identity checks do not record usage.
+
+Vault records the first qualifying usage in each newer UTC calendar minute, preserving the actual seconds and milliseconds. Activity in the same
+minute or an older minute does not overwrite that timestamp. Two uses seconds apart can therefore both qualify if they cross a minute boundary.
+A fresh record snapshot can skip the write transaction entirely. Otherwise, a protected IndexedDB read/modify/write rechecks the entity identity
+and minute against the current record and merges only `lastUsedAt`, preserving current ciphertext and configuration. This reduces writes without
+timers, background flushing, extra stores, or extra credential decryption.
+
+Recording is best effort. Usage does not change `createdAt`, `modifiedAt`, `revision`, Connection mutation preconditions, routing state, or the
+session deadline. It does not emit `vault:changed` or any usage event; normal metadata reads and Preferences refreshes show committed values.
+Renames and configuration replacements preserve usage; removing and recreating an entity starts with `null`.
+
+The timestamp is plaintext local metadata, so code with database access can observe patterns of activity. It is not tamper-proof or a complete
+audit history. Earlier alpha records that lack required usage metadata are incompatible; Vault neither migrates nor deletes them.
+
 ### Secrets
 
 ```js
@@ -110,7 +140,7 @@ An unset label is reported as an empty string. A custom label survives a rename.
 Labels are for display. Lookup uses the exact name. Renaming removes the old name without creating an alias, so application references to it must be updated.
 
 `vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `name`, decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
-and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
+nullable `lastUsedAt`, and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
 Every successful `vault.secrets.set()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
 unchanged. A successful `vault.secrets.rename()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
 name owned by another secret fails atomically without changing either record.
@@ -166,7 +196,7 @@ await vault.keys.remove("production-signing");
 
 Names must contain a non-whitespace character. They are case-sensitive and unique within Keys. A Key and a Secret can share the same name. The
 returned metadata includes the immutable UUID `id`, `name`, display `label` and `description` as strings (empty by default), `algorithm`,
-`usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, and `revision`. The public key is standard Base64-encoded
+`usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, nullable `lastUsedAt`, and `revision`. The public key is standard Base64-encoded
 DER SubjectPublicKeyInfo (SPKI). The fingerprint is the lowercase hexadecimal SHA-256 digest of the DER bytes before Base64 encoding. Both
 timestamps start with the creation time. A committed update or rename advances the revision from its initial value of 1 and sets `modifiedAt`.
 ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and `hash`. Ed25519 has only the `algorithm` identifier.
@@ -202,7 +232,8 @@ const valid = await vault.keys.verify("document-signing", data, signature);
 
 An invalid binary signature, including one with an incorrect length, returns `false`. Invalid arguments, a missing Key, a damaged Key identity
 or required key material, browser algorithm errors, and a locked or expired session reject. Removing, renaming, or replacing the selected Key
-during an operation also causes rejection. Signing and verification are read-only. They emit no mutation events and leave the session deadline fixed.
+during an operation also causes rejection. Signing and valid verification can record usage, but they do not change Key configuration,
+emit mutation events, or move the session deadline.
 
 ### Passkeys
 
@@ -215,15 +246,15 @@ await vault.passkeys.remove(registration.id);
 
 Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
 optional single hyphens between groups. `vault.passkeys.add()` and `vault.passkeys.list()` return `id`, `label`, `description`, `createdAt`,
-`modifiedAt`, and `revision` for each registration. Listing is safe while locked.
+`modifiedAt`, `lastUsedAt`, and `revision` for each registration. Listing is safe while locked.
 Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
 
 `vault.passkeys.add()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
 the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `vault.passkeys.update()` accepts a label,
 a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
 
-Revision starts at 1. Each committed metadata update sets `modifiedAt` and advances the revision. Older registrations start at revision 1
-with their creation time as `modifiedAt`. Their next edit persists both fields. The Passkey editor shows all three fields under **Advanced**.
+Revision starts at 1. Each committed metadata update sets `modifiedAt` and advances the revision. The Passkey editor shows the timestamps and
+revision under **Advanced**.
 
 Updating or removing a passkey also requires an unlocked vault.
 
@@ -278,7 +309,7 @@ A Connection is a named configuration, not a live socket or an authentication se
 | `test(options, { signal }?)` | Tests an explicitly selected saved Connection or unsaved configuration with a GET within its realm and returns diagnostics. Requires an unlocked vault. |
 
 All methods are asynchronous. Except for `has()` and `listProviders()`, they require an unlocked vault. Connection metadata contains
-`id`, `name`, `label`, `description`, `type`, `realm`, `createdAt`, `modifiedAt`, and `revision`. It never contains `data`.
+`id`, `name`, `label`, `description`, `type`, `realm`, `createdAt`, `modifiedAt`, `lastUsedAt`, and `revision`. It never contains `data`.
 Committed mutations publish `vault:changed` with `kind: "connection"` and `action: "saved"` or `"removed"`. Fetch does not publish a mutation.
 
 Pass `{ expectedId: info.id, expectedRevision: info.revision }` to act on a record observed through `getInfo()` or `list()`. Both fields
@@ -559,7 +590,7 @@ The `secrets`, `keys`, `certificates`, and `connections` stores each have a uniq
 | Store | Contents |
 | --- | --- |
 | `metadata` | Format version, configured session duration, non-sensitive vault/WebAuthn user identity, PBKDF2 parameters, and the password-wrapped DEK with its IV. |
-| `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, plaintext label and description, creation and modification timestamps, current revision, PRF salt, and that credential's wrapped DEK with its IV. |
+| `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, plaintext label and description, creation, modification, and usage timestamps, current revision, PRF salt, and that credential's wrapped DEK with its IV. |
 | `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
 | `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
 | `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |

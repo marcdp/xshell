@@ -30,6 +30,7 @@ export default {
                 <x-datafields columns="2" x-if="state.editing">
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
                 <section aria-label="Test connection">
@@ -52,7 +53,7 @@ export default {
 
     state: {
         ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"", realm:"", type:"",
-        createdDisplay:"", modifiedDisplay:"", revision:null,
+        createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null,
         providerDomain:[], providerLabel:"", configMode:"keep", editors:[], testUrl:"", fallbackTestUrl:"", testing:false, testResult:null,
         configModes:[{value:"keep", label:"Keep current configuration"}, {value:"replace", label:"Replace entire configuration"}]
     },
@@ -94,9 +95,10 @@ export default {
                     state.providerDomain = available.map(({id, label}) => ({value:id, label}));
                     original = info;
                     if (info) {
-                        const {name, label, description, realm, type, createdAt, modifiedAt, revision} = info;
+                        const {name, label, description, realm, type, createdAt, modifiedAt, lastUsedAt, revision} = info;
                         Object.assign(state, {name, label, description, realm, type, revision,
                             createdDisplay:new Date(createdAt).toLocaleString(), modifiedDisplay:new Date(modifiedAt).toLocaleString(),
+                            lastUsedDisplay:lastUsedAt == null ? "Never" : new Date(lastUsedAt).toLocaleString(),
                             providerLabel:providers.find(provider => provider.id === type)?.label ?? type});
                     }
                     this.refreshFallbackTestUrl();
@@ -237,7 +239,7 @@ export default {
                 original = undefined;
                 Object.assign(state, {ready:false, busy:false, error:message, name:"", label:"", description:"", realm:"",
                     type:"", providerLabel:"", configMode:"keep", testUrl:"", fallbackTestUrl:"", testing:false,
-                    createdDisplay:"", modifiedDisplay:"", revision:null});
+                    createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null});
             },
 
             onStatusChanged(event) {

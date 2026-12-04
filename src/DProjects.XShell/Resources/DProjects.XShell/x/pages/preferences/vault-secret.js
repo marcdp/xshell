@@ -29,6 +29,7 @@ export default {
                     <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy" columns="2"></x-datafield>
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
@@ -48,6 +49,7 @@ export default {
         description: "",
         createdDisplay: "",
         modifiedDisplay: "",
+        lastUsedDisplay: "",
         revision: null,
         valueType: "text",
         editorValue: "",
@@ -73,7 +75,9 @@ export default {
 
                     // Load the selected value without opening an authentication dialog.
                     if (state.editing) {
-                        const [value, info] = await Promise.all([vault.secrets.get(name, {interactive:false}), vault.secrets.getInfo(name)]);
+                        const value = await vault.secrets.get(name, {interactive:false});
+                        if (!this.canAccessVault()) return;
+                        const info = await vault.secrets.getInfo(name);
                         if (!this.canAccessVault()) return;
                         if (value === undefined || !info) throw new Error("Secret not found.");
 
@@ -83,6 +87,7 @@ export default {
                         Object.assign(state, original, {
                             createdDisplay:new Date(info.createdAt).toLocaleString(),
                             modifiedDisplay:new Date(info.modifiedAt).toLocaleString(),
+                            lastUsedDisplay:info.lastUsedAt == null ? "Never" : new Date(info.lastUsedAt).toLocaleString(),
                             revision:info.revision
                         });
                     }
@@ -101,7 +106,7 @@ export default {
                 original = null;
                 Object.assign(state, {
                     ready:false, busy:false, error:"", secretName:"", name:"", label:"", description:"",
-                    createdDisplay:"", modifiedDisplay:"", revision:null, valueType:"text", editorValue:""
+                    createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null, valueType:"text", editorValue:""
                 });
             },
 

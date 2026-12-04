@@ -872,7 +872,7 @@ test("Connection testing selects the named configuration and validates before ne
     const url = root + "docs/status";
     const sent = [];
     const changed = () => events.filter(({event}) => event === "vault:changed").length;
-    const count = changed(), before = database.records("connections");
+    const count = changed(), initial = database.records("connections");
     setGlobal("fetch", async request => {
         sent.push(request.headers.get("authorization"));
         return new Response(null, {status:204});
@@ -880,6 +880,11 @@ test("Connection testing selects the named configuration and validates before ne
     await vault.connections.fetch(url);
     await vault.connections.test({name:"broad", ...expectRecord(broad), url});
     assert.deepEqual(sent, ["Bearer synth-narrow", "Bearer synth-broad"]);
+    const before = database.records("connections");
+    for (const [index, record] of before.entries()) {
+        assert.equal(new Date(record.lastUsedAt).toISOString(), record.lastUsedAt);
+        assert.deepEqual(record, {...initial[index], lastUsedAt:record.lastUsedAt});
+    }
     for (const candidate of [
         {name:"broad", ...bearer()}, {...bearer(), method:"POST"}, {...bearer(), headers:{}}, {...bearer(), body:"data"},
         {name:"broad", expectedId:broad.id}, {name:"broad", ...expectRecord(broad), expectedRevision:0},
@@ -1057,4 +1062,146 @@ test("Secret ciphertext failures are wrapped only while the admitted session rem
     ciphertext[0] ^= 1;
     database.putRecord("secrets", {...record, ciphertext});
     await assert.rejects(vault.secrets.get("token", {interactive:false}), /Secret cannot be decrypted or is damaged/);
+});
+
+test("Connection usage: 600 responses in one UTC minute write once and skip redundant transactions", async t => {
+    const {database, make, events} = fixture();
+    const writes = t.mock.method(VaultStorage.prototype, "write");
+    const names = observeRouting(t);
+    const minute = Date.parse("2026-12-04T15:30:00Z");
+    let now = minute;
+    t.mock.method(Date, "now", () => now);
+    const vault = make(), remote = make();
+    await vault.initialize({password});
+    const selected = await vault.connections.create("selected", bearer(root + "docs"));
+    await vault.connections.create("parent", bearer());
+    const changes = () => events.filter(({event}) => event === "vault:changed").length;
+    const before = changes(), expires = vault.sessionExpiresAt;
+    writes.mock.resetCalls();
+    setGlobal("fetch", async () => new Response(null, {status:401}));
+    const use = async () => assert.equal((await vault.connections.fetch(root + "docs/item")).status, 401);
+
+    // Advance a deterministic clock by 100 ms per response, without waiting in real time.
+    for (let i = 0; i < 600; i++) {
+        now = minute + 45 + i * 100;
+        await use();
+    }
+    const first = new Date(minute + 45).toISOString();
+    assert.equal(database.putCount("connections"), 1);
+    assert.equal(writes.mock.callCount(), 1);
+    assert.equal(names.length, 2, "usage did not invalidate the authenticated routing identities");
+    assert.deepEqual(await remote.connections.getInfo("selected"), {...selected, lastUsedAt:first});
+    assert.equal((await vault.connections.getInfo("parent")).lastUsedAt, null);
+
+    // Exercise the first event of the new minute and then a regressed clock.
+    now = minute + 60_002;
+    await use();
+    assert.equal(database.putCount("connections"), 2);
+    assert.equal(writes.mock.callCount(), 2);
+    assert.equal((await vault.connections.getInfo("selected")).lastUsedAt, new Date(now).toISOString());
+    now = minute - 1;
+    await use();
+    assert.equal(writes.mock.callCount(), 2);
+    assert.equal(changes(), before);
+    assert.equal(vault.sessionExpiresAt, expires);
+    await remote.connections.update("selected", {label:"Still current"}, expectRecord(selected));
+});
+
+test("Concurrent Connection responses recheck usage inside the write transaction", async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    const now = Date.parse("2026-12-04T15:30:59.983Z");
+    t.mock.method(Date, "now", () => now);
+    await vault.initialize({password});
+    await vault.connections.create("shared", bearer());
+    const original = database.records("connections")[0];
+    const gate = Promise.withResolvers(), both = Promise.withResolvers();
+    let requests = 0;
+    setGlobal("fetch", async () => {
+        if (++requests === 2) both.resolve();
+        await gate.promise;
+        return new Response(null, {status:500});
+    });
+    const first = vault.connections.fetch(root);
+    const second = vault.connections.fetch(root);
+    await both.promise;
+    gate.resolve();
+    assert.deepEqual((await Promise.all([first, second])).map(response => response.status), [500, 500]);
+    assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:new Date(now).toISOString()}]);
+    assert.equal(database.putCount("connections"), 1, "both preflight snapshots saw null, but only one put was attempted");
+});
+
+test("Only a saved Connection test updates usage; fetch metadata failures are best effort", async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    let now = Date.parse("2026-12-04T15:30:59.983Z");
+    t.mock.method(Date, "now", () => now);
+    await vault.initialize({password});
+    const created = await vault.connections.create("saved", bearer());
+    const [original] = database.records("connections");
+    assert.equal(created.lastUsedAt, null);
+    await assert.rejects(vault.connections.create("other", {...bearer(), lastUsedAt:null}), /Invalid Connection options/u);
+    await assert.rejects(vault.connections.update("saved", {lastUsedAt:null}), /Invalid Connection options/u);
+    setGlobal("fetch", async () => new Response(null, {status:403}));
+    assert.equal((await vault.connections.test(bearer(root, "unsaved-replacement"))).status, 403);
+    assert.deepEqual(database.records("connections"), [original]);
+    setGlobal("fetch", async () => { throw new Error("offline"); });
+    await assert.rejects(vault.connections.fetch(root), /network request failed/u);
+    await assert.rejects(vault.connections.fetch("https://outside.example/"), /No Vault Connection/u);
+    assert.equal(database.putCount("connections"), 0);
+
+    // Saved tests count even on HTTP errors. A storage failure cannot hide a valid remote response.
+    setGlobal("fetch", async () => new Response(null, {status:404}));
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    const write = VaultStorage.prototype.write;
+    t.mock.method(VaultStorage.prototype, "write", async function (...args) {
+        entered.resolve();
+        await resume.promise;
+        return write.apply(this, args);
+    });
+    const pending = vault.connections.test({name:"saved", ...expectRecord(created)});
+    await entered.promise;
+    const first = new Date(now).toISOString();
+    now += 20;
+    resume.resolve();
+    assert.equal((await pending).status, 404);
+    assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
+    database.failNextPut("connections");
+    assert.equal((await vault.connections.fetch(root)).status, 404);
+    assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
+});
+
+test("Connection usage survives body cancellation, but locking or aborting cancels a pending usage write", async t => {
+    const {database, make} = fixture();
+    const vault = make(), remote = make();
+    let now = Date.parse("2026-12-04T15:30:59.983Z");
+    t.mock.method(Date, "now", () => now);
+    await vault.initialize({password});
+    const saved = await vault.connections.create("saved", bearer());
+    setGlobal("fetch", async () => new Response(new ReadableStream({}, {highWaterMark:0}), {status:200}));
+    const response = await vault.connections.fetch(root);
+    const first = new Date(now).toISOString();
+    assert.deepEqual(await remote.connections.getInfo("saved"), {...saved, lastUsedAt:first});
+    await response.body.cancel();
+    assert.equal((await remote.connections.getInfo("saved")).lastUsedAt, first);
+
+    // Stop the qualifying transaction after its put request but before commit.
+    for (const lock of [false, true]) {
+        now += 60_000;
+        const controller = new AbortController();
+        const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+        database.beforeNextCommit("connections", commit => {
+            entered.resolve();
+            void resume.promise.then(commit);
+        });
+        const pending = vault.connections.fetch(root, {signal:controller.signal});
+        const rejected = assert.rejects(pending, {name:"AbortError"});
+        await entered.promise;
+        if (lock) await remote.lock();
+        else controller.abort();
+        resume.resolve();
+        await rejected;
+        if (lock) await vault.unlock({password});
+        assert.equal((await vault.connections.getInfo("saved")).lastUsedAt, first);
+    }
 });

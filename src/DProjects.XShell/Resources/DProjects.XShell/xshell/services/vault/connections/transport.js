@@ -155,10 +155,15 @@ export function guardedFetch(request, realm, signal, check) {
     });
 }
 
+export function isHttpResponse(response) {
+    // Recognize only native, visible HTTP responses, including HTTP error statuses.
+    return response instanceof Response && response.status >= 200 && response.status <= 599 &&
+        ["basic", "cors", "default"].includes(response.type);
+}
+
 export function transferResponse(response, signal, check, finish, head = false) {
     // Return only native filtered response metadata and a bounded, pull-driven stream.
-    if (!(response instanceof Response) || response.status < 200 || response.status > 599 ||
-        ["opaque", "opaqueredirect", "error"].includes(response.type)) {
+    if (!isHttpResponse(response)) {
         void response?.body?.cancel().catch(() => {});
         throw new TypeError("Unsupported Connection response.");
     }

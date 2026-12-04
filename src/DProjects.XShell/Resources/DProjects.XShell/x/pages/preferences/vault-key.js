@@ -38,6 +38,7 @@ export default {
                 <x-datafields columns="2" x-if="state.editing" >
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
+                    <x-datafield type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
@@ -67,6 +68,7 @@ export default {
         publicKey: "",
         createdDisplay: "",
         modifiedDisplay: "",
+        lastUsedDisplay: "",
         revision: null
     },
 
@@ -97,7 +99,8 @@ export default {
                             algorithm:info.algorithm, namedCurve:info.namedCurve ?? "", modulusLength:info.modulusLength ?? null, hash:info.hash ?? "",
                             fingerprint:info.fingerprint, publicKey:info.publicKey,
                             createdDisplay:new Date(info.createdAt).toLocaleString(),
-                            modifiedDisplay:new Date(info.modifiedAt).toLocaleString(), revision:info.revision
+                            modifiedDisplay:new Date(info.modifiedAt).toLocaleString(),
+                            lastUsedDisplay:info.lastUsedAt == null ? "Never" : new Date(info.lastUsedAt).toLocaleString(), revision:info.revision
                         });
                     }
                     state.ready = true;
@@ -116,7 +119,7 @@ export default {
                 Object.assign(state, {
                     ready:false, busy:false, editing:false, error:"", keyName:"", name:"", label:"", description:"",
                     algorithm:"", namedCurve:"", modulusLength:null, hash:"",
-                    fingerprint:"", publicKey:"", createdDisplay:"", modifiedDisplay:"", revision:null
+                    fingerprint:"", publicKey:"", createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null
                 });
             },
 

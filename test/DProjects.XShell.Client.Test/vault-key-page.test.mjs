@@ -131,10 +131,10 @@ test("Key editor loads the stored algorithm and shows only its immutable paramet
         assert.deepEqual(calls.update, [[key.name, {description:"Edited"}]]);
         assert.deepEqual(calls.create, []);
     }
-    assert.match(KeyPage.template, /x-if="state.editing"[^>]+label="Algorithm"[^>]+x-prop:value="state.algorithm"[^>]+readonly/u);
-    assert.match(KeyPage.template, /x-if="state.editing && state.algorithm == 'ECDSA'"[^>]+x-prop:value="state.namedCurve" readonly/u);
+    assert.match(KeyPage.template, /x-if="state.editing"[^>]+label="Algorithm"[^>]+x-prop:value="state.algorithm"[^>]+disabled/u);
+    assert.match(KeyPage.template, /x-if="state.editing && state.algorithm == 'ECDSA'"[^>]+x-prop:value="state.namedCurve" disabled/u);
     for (const field of ["modulusLength", "hash"]) {
-        assert.match(KeyPage.template, new RegExp(`x-if="state.editing && \\(state.algorithm == 'RSA-PSS' \\|\\| state.algorithm == 'RSASSA-PKCS1-v1_5'\\)"[^>]+x-prop:value="state\\.${field}" readonly`, "u"));
+        assert.match(KeyPage.template, new RegExp(`x-if="state.editing && \\(state.algorithm == 'RSA-PSS' \\|\\| state.algorithm == 'RSASSA-PKCS1-v1_5'\\)"[^>]+x-prop:value="state\\.${field}" disabled`, "u"));
     }
 });
 

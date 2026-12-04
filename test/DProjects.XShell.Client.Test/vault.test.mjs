@@ -221,6 +221,20 @@ test("Vault contract validates and exposes only the declared Service and entity 
     ]) {
         assert.equal(name in vault, false, name);
     }
+    // Each projection declares the same required, nullable usage metadata.
+    const validator = new JsonValidator();
+    for (const [type, api] of [["secretInfo", "secretsApi"], ["keyInfo", "keysApi"], ["certificateInfo", "certificatesApi"],
+        ["passkeyInfo", "passkeysApi"], ["connectionInfo", "connectionsApi"]]) {
+        const {required, properties} = contract.types[type].schema;
+        assert.ok(required.includes("lastUsedAt"), type);
+        for (const [value, valid] of [[null, true], ["2026-12-04T15:31:00.002Z", true], ["invalid", false], [1, false]]) {
+            assert.equal(validator.validate(value, properties.lastUsedAt).valid, valid, type);
+        }
+        const items = contract.types[api].methods.list.returns.schema.items;
+        assert.ok(items.required.includes("lastUsedAt"), api);
+        assert.deepEqual(items.properties.lastUsedAt, properties.lastUsedAt);
+    }
+
     assert.deepEqual(Object.keys(contract.events), ["vault:changed", "vault:settings-changed", "vault:status-changed"]);
     assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "connection"]);
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);
@@ -550,13 +564,14 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
         description:"Production API token",
         createdAt:"2026-11-17T10:00:00.000Z",
         modifiedAt:"2026-11-17T10:00:00.000Z",
+        lastUsedAt:null,
         revision:1
     });
     assert.match(originalInfo.id, UUID_PATTERN);
     assert.equal(await vault.secrets.get("api-token"), "first", "secrets.get() continues to return only the decrypted value");
     assert.equal(JSON.stringify(originalRecord).includes("Production API token"), false);
     assert.equal(JSON.stringify(originalRecord).includes("Production token"), false);
-    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "iv", "label", "modifiedAt", "name", "revision", "version"]);
+    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "iv", "label", "lastUsedAt", "modifiedAt", "name", "revision", "version"]);
 
     now = Date.parse("2026-11-17T10:05:00.000Z");
     await vault.secrets.set("api-token", "first");
@@ -565,6 +580,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     assert.deepEqual(await vault.secrets.getInfo("api-token"), {
         ...originalInfo,
         modifiedAt:"2026-11-17T10:05:00.000Z",
+        lastUsedAt:originalInfo.createdAt,
         revision:2
     });
 
@@ -574,6 +590,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
         ...originalInfo,
         description:"Rotated token",
         modifiedAt:"2026-11-17T10:10:00.000Z",
+        lastUsedAt:originalInfo.createdAt,
         revision:3
     });
     assert.deepEqual(await vault.secrets.list(), [await vault.secrets.getInfo("api-token")]);
@@ -605,6 +622,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
         description:"",
         createdAt:"2026-11-17T10:20:00.000Z",
         modifiedAt:"2026-11-17T10:20:00.000Z",
+        lastUsedAt:null,
         revision:1
     });
     assert.match(recreated.id, UUID_PATTERN);
@@ -736,15 +754,15 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.equal(webauthn.calls.create.length, 2);
     assert.equal(webauthn.calls.get.length, 2, "registration without PRF output must obtain an assertion");
     assert.deepEqual(await vault.passkeys.list(), [
-        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, revision:1 },
-        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, revision:1 }
+        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, lastUsedAt:null, revision:1 },
+        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, lastUsedAt:null, revision:1 }
     ]);
     assert.deepEqual([laptop.modifiedAt, laptop.revision, phone.modifiedAt, phone.revision], [laptop.createdAt, 1, phone.createdAt, 1]);
     assert.deepEqual(database.records("secrets")[0], encryptedSecret);
 
     const [laptopRegistration, phoneRegistration] = database.records("passkeys");
     assert.deepEqual(Object.keys(laptopRegistration).sort(),
-        ["createdAt", "credentialId", "description", "id", "label", "modifiedAt", "prfSalt", "revision", "version", "wrappedDek"]);
+        ["createdAt", "credentialId", "description", "id", "label", "lastUsedAt", "modifiedAt", "prfSalt", "revision", "version", "wrappedDek"]);
     const credentialIds = [...webauthn.credentials.keys()];
     assert.deepEqual([laptopRegistration.credentialId, phoneRegistration.credentialId], credentialIds);
     assert.deepEqual(webauthn.calls.create[0].publicKey.excludeCredentials, []);
@@ -784,16 +802,21 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual((await vault.passkeys.list()).find(item => item.id === laptop.id),
         {...updatedLabel, description:"Primary workstation", modifiedAt:updatedLaptop.modifiedAt, revision:3});
 
+    const clock = installClock(Date.parse("2027-01-01T10:15:05.321Z"));
     await vault.lock();
     await vault.unlockWithPasskey({ id: laptop.id });
+    const firstUse = new Date().toISOString();
+    assert.deepEqual((await vault.passkeys.list()).map(item => item.lastUsedAt), [firstUse, null]);
     const laptopRequest = webauthn.calls.get.at(-1).publicKey;
     assert.deepEqual(laptopRequest.allowCredentials.map(item => base64url(item.id)), [laptopRegistration.credentialId]);
     assert.deepEqual(laptopRequest.extensions.prf.eval.first, laptopRegistration.prfSalt);
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
     await vault.lock();
+    clock.advance(60_000);
     webauthn.selectedId = phoneRegistration.credentialId;
     await vault.unlockWithPasskey();
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
+    assert.deepEqual((await vault.passkeys.list()).map(item => item.lastUsedAt), [firstUse, new Date().toISOString()]);
     const lastRequest = webauthn.calls.get.at(-1).publicKey;
     assert.deepEqual(lastRequest.allowCredentials.map(item => base64url(item.id)), credentialIds);
     assert.deepEqual(lastRequest.extensions.prf.evalByCredential, {
@@ -811,47 +834,35 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
         {name:"vault:changed", detail:{kind:"passkey", action:"removed"}}
     ]);
     assert.deepEqual((await vault.passkeys.list()).map(item => item.id), [phone.id]);
-    assert.deepEqual(database.records("secrets")[0], encryptedSecret);
+    assert.deepEqual(database.records("secrets")[0], {...encryptedSecret, lastUsedAt:new Date().toISOString()});
     await vault.lock();
     await assert.rejects(vault.unlockWithPasskey({ id: laptop.id }), /not registered/u);
     await vault.unlockWithPasskey({ id: phone.id });
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
     await vault.lock();
+    const registrationBeforePassword = await vault.passkeys.list();
+    clock.advance(60_000);
     await vault.unlock({ password: "synthetic master passphrase" });
+    assert.deepEqual(await vault.passkeys.list(), registrationBeforePassword);
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
 });
 
-test("legacy passkeys can unlock and start tracking revisions on their first metadata update", async () => {
+test("incompatible passkey records are rejected without rewriting them", async () => {
     const database = createIndexedDB();
     installEnvironment(database, createWebAuthn({registrationResult:true}));
-    const vault = new Vault(), remote = new Vault();
-    await Promise.all([vault.ready(), remote.ready()]);
+    const vault = new Vault();
     const password = "synthetic master passphrase";
     await vault.initialize({password});
-    const registration = await vault.passkeys.add({id:"legacy", label:"Legacy passkey", password});
-    const [{modifiedAt, revision, ...legacy}] = database.records("passkeys");
-    database.putRecord("passkeys", legacy);
-
-    // Both locked discovery and passkey unlock must work without rewriting the legacy registration.
+    const {id} = await vault.passkeys.add({id:"old", label:"Old passkey", password});
+    const [fresh] = database.records("passkeys");
     await vault.lock();
-    assert.deepEqual(await remote.passkeys.list(), [registration]);
-    assert.deepEqual(database.records("passkeys"), [legacy]);
-    await vault.unlockWithPasskey({id:registration.id});
-
-    // Independent edits commit against the current revision, preserving the original wrapped key.
-    const NativeDate = globalThis.Date;
-    const updatedAt = new NativeDate(NativeDate.parse(registration.createdAt) + 60_000).toISOString();
-    setGlobal("Date", class extends NativeDate {
-        constructor(...args) { super(...(args.length ? args : [updatedAt])); }
-    });
-    await Promise.all([
-        vault.passkeys.update(registration.id, {label:"New label"}),
-        remote.passkeys.update(registration.id, {description:"New description"})
-    ]);
-    const expected = {label:"New label", description:"New description", modifiedAt:updatedAt, revision:3};
-    assert.deepEqual(database.records("passkeys"), [{...legacy, ...expected}]);
-    await vault.lock();
-    assert.deepEqual(await remote.passkeys.list(), [{...registration, ...expected}]);
+    for (const field of ["lastUsedAt", "modifiedAt", "revision"]) {
+        const { [field]: omitted, ...old } = fresh;
+        database.putRecord("passkeys", old);
+        await assert.rejects(vault.passkeys.list(), /damaged|revision metadata/u);
+        await assert.rejects(vault.unlockWithPasskey({id}), /damaged|revision metadata/u);
+        assert.deepEqual(database.records("passkeys"), [old]);
+    }
 });
 
 test("passkey enrollment validates application IDs and passwords before prompting", async () => {
@@ -1126,6 +1137,7 @@ test("Authentication stays in memory; reopening discovers metadata without authe
     const database = createIndexedDB();
     const webauthn = installEnvironment(database);
     const password = "synthetic master passphrase";
+    installClock(Date.parse("2026-11-17T10:05:01.153Z"));
     const source = makeCore({logger});
     await source.initialize({password});
     await source.secrets.set("token", "value");
@@ -1152,6 +1164,7 @@ test("Authentication stays in memory; reopening discovers metadata without authe
     await assert.rejects(reopened.secrets.get("token"), /locked/u);
     assert.deepEqual(wrapRequests, []);
     assert.deepEqual(webauthn.calls, browserCalls);
+    assert.deepEqual(snapshot(), before);
     assert.equal(await source.secrets.get("token"), "value");
 
     await reopened.unlock({password});
@@ -1163,7 +1176,8 @@ test("Authentication stays in memory; reopening discovers metadata without authe
     await locking;
     await reopened.unlockWithPasskey({id:"laptop"});
     assert.equal(await reopened.secrets.get("token"), "value");
-    assert.deepEqual(snapshot(), before);
+    const lastUsedAt = new Date().toISOString();
+    assert.deepEqual(snapshot(), {...before, secrets:[{...before.secrets[0], lastUsedAt}], passkeys:[{...before.passkeys[0], lastUsedAt}]});
     assert.deepEqual(wrapRequests, ["PBKDF2", "HKDF"]);
     assert.equal(reads, 0);
 });
@@ -1198,6 +1212,7 @@ async function unwrapTestDek(database, password) {
 }
 
 test("Keys use the vault DEK to store valid native signing pairs and authenticated metadata", async () => {
+    installClock(Date.parse("2026-11-17T10:05:01.153Z"));
     const database = createIndexedDB();
     installEnvironment(database);
     const vault = makeCore({logger});
@@ -1302,7 +1317,8 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
         await assert.rejects(decryptField(record.privateKey, "key-description:" + identity));
         await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(record.id, crypto.randomUUID())));
         await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(info.publicKey, "other-public-key")));
-        infos.push(info);
+        assert.equal(info.lastUsedAt, null);
+        infos.push({...info, lastUsedAt:new Date().toISOString()});
     }
 
     // Reopen the mixed collection and verify the version, ordering, and list contract.
@@ -1316,7 +1332,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
     assert.deepEqual(contract.types.keysApi.methods.list.returns.schema.items, contract.types.keyInfo.schema);
 });
 
-test("Key signing and verification snapshot exact input ranges and are read-only", async () => {
+test("Key signing and verification snapshot exact input ranges and change only usage metadata", async () => {
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const database = createIndexedDB();
     installEnvironment(database);
@@ -1329,7 +1345,7 @@ test("Key signing and verification snapshot exact input ranges and are read-only
     await vault.keys.create("signing", {algorithm:"Ed25519"});
     const records = database.records("keys");
     const events = changes.slice();
-    clock.advance(59 * 60_000);
+    clock.advance(58 * 60_000);
 
     // Mutate the caller's typed-array view immediately after signing begins.
     const bytes = Uint8Array.of(9, 8, 1, 2, 3, 4, 7, 6);
@@ -1341,6 +1357,10 @@ test("Key signing and verification snapshot exact input ranges and are read-only
     const repeated = await vault.keys.sign("Signing", message);
     assert.notEqual(signature, repeated);
     assert.deepEqual(signature, repeated);
+
+    clock.advance(60_000);
+    assert.equal(await vault.keys.verify("Signing", Uint8Array.of(0), signature), false);
+    assert.equal((await vault.keys.getInfo("Signing")).lastUsedAt, "2026-01-01T00:58:00.000Z");
 
     // Verify offset DataView and typed-array inputs before mutating both backing buffers.
     bytes.set(new Uint8Array(message), 3);
@@ -1358,8 +1378,8 @@ test("Key signing and verification snapshot exact input ranges and are read-only
     const empty = new ArrayBuffer(0);
     assert.equal(await vault.keys.verify("Signing", empty, await vault.keys.sign("Signing", new DataView(bytes.buffer, 4, 0))), true);
 
-    // Records and notifications stay unchanged, and the original deadline still applies.
-    assert.deepEqual(database.records("keys"), records);
+    // Only the used Key gains a timestamp, without events or a change to the original deadline.
+    assert.deepEqual(database.records("keys"), [{...records[0], lastUsedAt:"2026-01-01T00:59:00.000Z"}, records[1]]);
     assert.deepEqual(changes, events);
     clock.advance(60_000, {runTimers:false});
     await assert.rejects(vault.keys.sign("Signing", message), /locked/u);
@@ -1580,7 +1600,7 @@ test("ECDSA P-256 records use the documented authenticated identity", async () =
     const record = {
         id:crypto.randomUUID(), name:"previous", version:2, algorithm:"ECDSA", namedCurve:"P-256",
         publicKey:Buffer.from(spki).toString("base64"), fingerprint:Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"),
-        createdAt:timestamp, modifiedAt:timestamp, revision:1
+        createdAt:timestamp, modifiedAt:timestamp, lastUsedAt:null, revision:1
     };
     const encryptField = async (field, bytes) => {
         const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -2021,6 +2041,7 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
         assert.equal(info.size, opaqueFile.length);
         assert.equal(info.fingerprint, fingerprint);
         assert.equal(info.createdAt, info.modifiedAt);
+        assert.equal(info.lastUsedAt, null);
         assert.equal(info.revision, 1);
         assert.equal(validator.validate(info, contract.types.certificateInfo.schema).valid, true);
         const record = records.find(item => item.id === info.id);
@@ -2711,4 +2732,131 @@ test("an aborted core request clears a late Secret plaintext and retains the sha
     assert.ok(plaintext.every(byte => byte === 0));
     assert.equal(vault.sessionEpoch(), epoch);
     assert.equal(await vault.secrets.get("token"), "protected value");
+});
+
+test("Secret usage counts decoded null, preserves replacements and renames, and rejects damaged metadata", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const clock = installClock(Date.parse("2026-12-04T15:30:59.983Z"));
+    const vault = makeCore({logger});
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    await assert.rejects(vault.secrets.set("token", null, {lastUsedAt:null}), /unknown property/u);
+    await vault.secrets.set("token", null);
+    const [original] = database.records("secrets");
+    assert.equal(original.lastUsedAt, null);
+    assert.equal(await vault.secrets.get("missing"), undefined);
+    assert.equal(database.putCount("secrets"), 0);
+
+    // Usage failures are best effort; a later successful retrieval can still record this minute.
+    database.failNextPut("secrets");
+    assert.equal(await vault.secrets.get("token"), null);
+    assert.deepEqual(database.records("secrets"), [original]);
+    assert.equal(await vault.secrets.get("token"), null);
+    const first = new Date().toISOString();
+    assert.deepEqual(database.records("secrets"), [{...original, lastUsedAt:first}]);
+
+    // Restart the core, then record a new use just across the calendar-minute boundary.
+    vault.lock();
+    installEnvironment(database);
+    const restarted = new Vault();
+    await restarted.ready();
+    await restarted.unlock({password});
+    assert.equal(await restarted.secrets.get("token"), null);
+    assert.equal(database.putCount("secrets"), 2, "one failed put, one persisted put, and no new attempt after restart");
+    clock.advance(31);
+    assert.equal(await restarted.secrets.get("token"), null);
+    const lastUsedAt = new Date().toISOString();
+    await restarted.secrets.set("token", "updated");
+    await restarted.secrets.rename("token", "renamed");
+    const info = await restarted.secrets.getInfo("renamed");
+    assert.equal(info.id, original.id);
+    assert.equal(info.lastUsedAt, lastUsedAt);
+    const [record] = database.records("secrets");
+
+    // Neither broken ciphertext nor an invalid or missing stored timestamp can create a usage record.
+    clock.advance(60_000);
+    database.putRecord("secrets", {...record, ciphertext:record.label.ciphertext});
+    await assert.rejects(restarted.secrets.get("renamed"), /cannot be decrypted/u);
+    assert.equal(database.records("secrets")[0].lastUsedAt, lastUsedAt);
+    for (const invalid of ["invalid", "2026-02-30T12:00:00.000Z", 0, undefined]) {
+        database.putRecord("secrets", {...record, lastUsedAt:invalid});
+        await assert.rejects(restarted.secrets.getInfo("renamed"), /damaged/u);
+    }
+    const {lastUsedAt: omitted, ...old} = record;
+    database.putRecord("secrets", old);
+    await assert.rejects(restarted.secrets.set("renamed", "no implicit migration"), /damaged/u);
+    assert.deepEqual(database.records("secrets"), [old]);
+});
+
+test("Secret usage merges concurrent edits by UUID and cannot mark an entity recreated under the same name", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const clock = installClock(Date.parse("2026-12-04T15:30:59.983Z"));
+    const vault = makeCore({logger});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.secrets.set("token", "original");
+
+    // Pause decryption after the original record has been read and authenticated.
+    let entered, resume;
+    interceptCrypto({
+        async decrypt(decrypt, ...args) {
+            const value = await decrypt(...args);
+            if (entered && new TextDecoder().decode(args[0].additionalData).startsWith("xshell-vault:v2:secret:")) {
+                entered.resolve();
+                await resume.promise;
+            }
+            return value;
+        }
+    });
+    for (const recreate of [false, true]) {
+        entered = Promise.withResolvers();
+        resume = Promise.withResolvers();
+        const pending = vault.secrets.get("token");
+        await entered.promise;
+        if (recreate) await vault.secrets.remove("token");
+        await vault.secrets.set("token", "replacement", {label:"New label"});
+        if (!recreate) await vault.secrets.rename("token", "renamed");
+        const [current] = database.records("secrets");
+        const usedAt = new Date().toISOString();
+        resume.resolve();
+        assert.equal(await pending, recreate ? "replacement" : "original");
+        assert.deepEqual(database.records("secrets"), [recreate ? current : {...current, lastUsedAt:usedAt}]);
+        if (!recreate) await vault.secrets.rename("renamed", "token");
+        clock.advance(60_000);
+    }
+});
+
+test("Passkey usage cannot mark a replacement registration that reuses the XShell ID", async t => {
+    const database = createIndexedDB();
+    const authentication = installEnvironment(database, createWebAuthn({registrationResult:true}));
+    installClock(Date.parse("2026-12-04T15:30:59.983Z"));
+    const vault = makeCore({logger}), remote = makeCore({logger});
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    const {id} = await vault.passkeys.add({id:"reused", label:"Original", password});
+    await assert.rejects(vault.passkeys.update(id, {lastUsedAt:null}), /metadata/u);
+    await remote.unlock({password});
+    vault.lock();
+
+    // Pause after WebAuthn selected the original credential, then replace the registration.
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    const get = authentication.credentialsContainer.get;
+    t.mock.method(authentication.credentialsContainer, "get", async options => {
+        const assertion = await get(options);
+        entered.resolve();
+        await resume.promise;
+        return assertion;
+    });
+    const pending = vault.unlockWithPasskey({id});
+    await entered.promise;
+    await remote.passkeys.remove(id);
+    const replacement = await remote.passkeys.add({id, label:"Replacement", password});
+    const current = database.records("passkeys");
+    resume.resolve();
+    await pending;
+    assert.equal(vault.status, "unlocked");
+    assert.equal(replacement.lastUsedAt, null);
+    assert.deepEqual(await vault.passkeys.list(), [replacement]);
+    assert.deepEqual(database.records("passkeys"), current);
 });

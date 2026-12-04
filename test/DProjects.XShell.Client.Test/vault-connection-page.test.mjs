@@ -54,7 +54,7 @@ test("the Connection editor validates as an XShell Page and builds fields for re
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /<x-schema[\s\S]*x-prop:schema="editor.schema"/);
     assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|apiKey|username|token/);
-    assert.ok(Manager.template.indexOf('label="Connections"') > Manager.template.indexOf('label="Certificates"'));
+    assert.ok(Manager.template.indexOf("x-attr:label=\"'Connections'") > Manager.template.indexOf("x-attr:label=\"'Certificates'"));
     const f = fixture();
     await f.controller.load();
     assert.deepEqual(f.calls, [["providers"]]);

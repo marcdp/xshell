@@ -195,7 +195,7 @@ export default {
             padding-left: var(--x-datafield-padding);
         }
 
-        
+       
 
 
         .input.object {padding-right:var(--x-datafield-padding-left);}
@@ -352,7 +352,8 @@ export default {
         @container datafield style(--x-datafield-error-display: none) {
             div.error.error-inline, div.error.error-label {display:none;}
         }
-            
+
+
         /* collapsible */
         .label-container:has(label.collapsed) ~ .input {display:none;}
         label.collapsible span.caption {cursor:pointer;}
@@ -361,30 +362,39 @@ export default {
             transition:transform var(--x-transition-duration) ease;
         }
         label.collapsible:not(.collapsed) .icon-collapsible {transform:rotate(90deg);}
-        @supports (interpolate-size: allow-keywords) {
-            .label-container:has(label.collapsible) ~ .input.slot {
-                display:block;
-                interpolate-size:allow-keywords;
-                height:auto;
-                overflow:clip;
-                visibility:visible;
-                transition:height .25s ease, padding-block .25s ease, border-block-width .25s ease, visibility .25s;
-            }
-
-            .label-container:has(label.collapsed) ~ .input.slot {
-                height:0;
-                min-height:0;
-                padding-block:0;
-                border-block-width:0;
-                visibility:hidden;
-            }
+        
+        /* collapse animation */
+        .label-container:has(label.collapsible) ~ .input.slot {
+            display:grid;
+            grid-template-rows:1fr;
+            visibility:visible;
+            transition:grid-template-rows .25s ease, padding-block .25s ease, border-block-width .25s ease, visibility .25s;
         }
 
+        .label-container:has(label.collapsible) ~ .input.slot > slot {
+            display:block;
+            min-height:0;
+            overflow:hidden;
+        }
+
+        .label-container:has(label.collapsed) ~ .input.slot {
+            grid-template-rows:0fr;
+            min-height:0;
+            padding-block:0;
+            border-block-width:0;
+            visibility:hidden;
+        }
+
+        /* collapsible icon */
+        label.collapsible .icon-collapsible {
+            transition:transform .25s ease;
+        }
+
+        /* reduced motion */
         @media (prefers-reduced-motion: reduce) {
             .label-container:has(label.collapsible) ~ .input.slot,
             label.collapsible .icon-collapsible {transition:none;}
-        }
-
+        }                
     `,
     template: `
         <div class="label-container" x-class:error="state.errors.length" >

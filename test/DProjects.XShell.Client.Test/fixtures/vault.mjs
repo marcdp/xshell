@@ -3,6 +3,7 @@ function copy(value) { return structuredClone(value); }
 export function createIndexedDB(seed = {}) {
     const stores = new Map();
     const opens = [];
+    const puts = new Map();
     let version = seed.version || 0;
     let writeActive = false;
     const writeQueue = [];
@@ -171,6 +172,7 @@ export function createIndexedDB(seed = {}) {
                         });
                     },
                     put(value) {
+                        puts.set(definition, (puts.get(definition) ?? 0) + 1);
                         return operation(() => {
                             if (definition.failNextPut) {
                                 definition.failNextPut = false;
@@ -256,6 +258,9 @@ export function createIndexedDB(seed = {}) {
         putRecord(name, value) {
             const definition = stores.get(name);
             definition.records.set(value[definition.keyPath], copy(value));
+        },
+        putCount(name) {
+            return puts.get(stores.get(name)) ?? 0;
         },
         failNextPut(name) {
             stores.get(name).failNextPut = true;

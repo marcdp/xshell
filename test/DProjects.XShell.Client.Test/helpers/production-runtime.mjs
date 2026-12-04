@@ -219,6 +219,10 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             const response = await authenticatedFetch(new Request(realm + "items"), {interactive:false});
             const explicit = await service.fetch(new URL(realm + "items"));
             const communication = [response instanceof Response, response.status, await response.json(), explicit.status, await explicit.json()];
+            const usage = await vault.connections.getInfo("authenticated-fetch-test");
+            if (!usage.lastUsedAt || usage.revision !== 1 || usage.modifiedAt !== usage.createdAt) {
+                throw new Error("AuthenticatedFetch did not record usage independently of the Connection revision.");
+            }
             await vault.connections.remove("authenticated-fetch-test");
             // Check the localhost policy through the actual framework asset mapping.
             const localOptions = {type:"httpBearer", realm:"http://localhost:5000/service1/", data:{token:"fixture-bearer"}};
@@ -272,6 +276,7 @@ async function verifyVaultPreferences(page) {
     assert.equal(await page.evaluate(`!${select}`), true);
     await page.evaluate("vaultTest.unlock()");
     await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
+    await waitFor(page, `(${domMatches})('x-listview-column[label="Last used"]', "")`, "The unlocked Vault did not display usage columns");
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
     // Hold the first save until the field and its options have rendered the busy state.
     await page.evaluate(`(() => {
@@ -385,6 +390,7 @@ async function verifyConnectionPreferences(page) {
         advanced.expand();
         return advanced.open;
     })()`), true);
+    assert.equal(await page.evaluate(`${control("Last used")}?.readOnly && ${control("Last used")}.value === "Never"`), true);
     assert.deepEqual(await metadata(), [true, true, true]);
     assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL https://example.invalid/package/")`), true);
     assert.equal(await page.evaluate(`${testUrl}.dispatchEvent(new KeyboardEvent("keydown", {

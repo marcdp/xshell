@@ -9,7 +9,7 @@ import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STOR
 import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, record as isEnvelope} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
-import {guardedFetch, makeRequest} from "./connections/transport.js";
+import {guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -95,6 +95,19 @@ function recordRevision(record, kind = "Secret") {
         throw new Error(`${kind} revision metadata must be a positive safe integer.`);
     }
     return record.revision;
+}
+
+function validLastUsedAt(value) {
+    // Require null or a valid UTC timestamp; reject dates the parser would normalize.
+    if (value === null) return true;
+    const match = typeof value === "string" && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z$/u.exec(value);
+    const time = match ? Date.parse(value) : NaN;
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === match[1];
+}
+
+function shouldUpdateLastUsedAt(previous, now) {
+    // Record the first qualifying usage in a newer UTC calendar minute.
+    return previous === null || (typeof previous === "string" && Math.floor(now / 60_000) > Math.floor(Date.parse(previous) / 60_000));
 }
 
 function newRecordId() {
@@ -205,13 +218,9 @@ function validatePasskey(record) {
     if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
         typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
         typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" || !Number.isFinite(Date.parse(record.createdAt)) ||
-        typeof record.description !== "string" ||
+        typeof record.description !== "string" || !validLastUsedAt(record.lastUsedAt) ||
         !bytes(record.prfSalt, 32) || !bytes(record.wrappedDek?.iv, 12) || !bytes(record.wrappedDek?.ciphertext, 48)) {
         throw new Error("A passkey registration is damaged.");
-    }
-    // Older registrations begin revision tracking at their creation time, with no write until an edit.
-    if (!Object.hasOwn(record, "modifiedAt") && !Object.hasOwn(record, "revision")) {
-        return {...record, modifiedAt:record.createdAt, revision:1};
     }
     if (typeof record.modifiedAt !== "string" || !Number.isFinite(Date.parse(record.modifiedAt))) {
         throw new Error("Passkey modification timestamp is damaged.");
@@ -220,9 +229,9 @@ function validatePasskey(record) {
     return record;
 }
 
-function passkeyInfo({id, label, description, createdAt, modifiedAt, revision}) {
+function passkeyInfo({id, label, description, createdAt, modifiedAt, lastUsedAt, revision}) {
     // Expose public registration metadata without the credential ID or wrapping material.
-    return {id, label, description, createdAt, modifiedAt, revision};
+    return {id, label, description, createdAt, modifiedAt, lastUsedAt, revision};
 }
 
 function getCredentialId(credential) {
@@ -497,11 +506,11 @@ export default class VaultCore {
 
         // Match the assertion before deriving a wrapping key; clear PRF bytes on every exit.
         const assertion = await this.#requestAssertion(authentication, allowCredentials, extensions);
-        let rawDek;
+        let rawDek, registration, usageSession, usedAt;
         try {
             check();
             const credentialId = getCredentialId(assertion);
-            const registration = registrationsByCredentialId.get(credentialId);
+            registration = registrationsByCredentialId.get(credentialId);
             if (!registration) throw new Error("WebAuthn returned a credential that is not registered in this local vault.");
             if (!assertion.prfOutput) throw new Error("The passkey assertion did not return a WebAuthn PRF result.");
             const passkeyKey = await derivePasskeyKey(assertion.prfOutput, metadata, credentialId);
@@ -512,11 +521,16 @@ export default class VaultCore {
                 check();
                 throw new Error("The passkey could not unlock this vault or its wrapped key is damaged.", {cause:error});
             }
-            await this.#activate(rawDek, metadata, epoch, "passkey unlocking", signal);
+            usageSession = await this.#activate(rawDek, metadata, epoch, "passkey unlocking", signal);
+            usedAt = Date.now();
         } finally {
             assertion.prfOutput?.fill(0);
             rawDek?.fill(0);
         }
+
+        // Authentication installed a new epoch; only it can authorize the usage update.
+        await this.#recordUsage(PASSKEY_STORE, registration, usedAt, usageSession);
+        this.assertSession(usageSession);
     }
 
     async #discover() {
@@ -591,7 +605,7 @@ export default class VaultCore {
                     if (current) {
                         this.#validateNamedRecord(current);
                         this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
-                        Object.assign(record, {createdAt:current.createdAt}, this.#nextNamedRevision(current, "Secret"));
+                        Object.assign(record, {createdAt:current.createdAt, lastUsedAt:current.lastUsedAt}, this.#nextNamedRevision(current, "Secret"));
                     } else {
                         if (existing) this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
                         Object.assign(record, this.#newNamedRevision());
@@ -618,17 +632,23 @@ export default class VaultCore {
         this.#validateNamedRecord(record);
         await this.#authenticateName(record, session, secretNamePurpose, "Secret");
         this.assertSession(session);
-        let plaintext;
+        let plaintext, value, usedAt;
         try {
             plaintext = await decrypt(session.key, record, `secret:${record.id}`);
             this.assertSession(session);
-            return JSON.parse(DECODER.decode(plaintext));
+            value = JSON.parse(DECODER.decode(plaintext));
+            usedAt = Date.now();
         } catch (error) {
             this.assertSession(session);
             throw new Error("Secret cannot be decrypted or is damaged.", { cause: error });
         } finally {
             plaintext?.fill(0);
         }
+
+        // A decoded JSON null is a successful retrieval, just like any other value.
+        await this.#recordUsage(SECRET_STORE, record, usedAt, session);
+        this.assertSession(session);
+        return value;
     }
 
     async #getSecretInfo(name, request) {
@@ -838,10 +858,13 @@ export default class VaultCore {
 
             // Return the native signature only while the same session and named identity are current.
             const signature = await sign(operation, privateKey, message);
+            const usedAt = Date.now();
             this.assertSession(session);
             const current = await this.#findNamedRecord(KEY_STORE, name, session);
             this.assertSession(session);
             this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+            await this.#recordUsage(KEY_STORE, current, usedAt, session);
+            this.assertSession(session);
             return signature;
         } finally {
             message.fill(0);
@@ -867,12 +890,15 @@ export default class VaultCore {
             const publicKey = await importVerificationKey(record.publicKey, keyAlgorithm);
             this.assertSession(session);
             const valid = await verify(operation, publicKey, signatureBytes, message);
+            const usedAt = Date.now();
 
             // Guard either verification result against a stale session or named identity.
             this.assertSession(session);
             const current = await this.#findNamedRecord(KEY_STORE, name, session);
             this.assertSession(session);
             this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+            if (valid) await this.#recordUsage(KEY_STORE, current, usedAt, session);
+            this.assertSession(session);
             return valid;
         } finally {
             message.fill(0);
@@ -1138,12 +1164,12 @@ export default class VaultCore {
         return this.#connectionInfo(record, fields);
     }
 
-    #connectionInfo({id, name, type, realm, createdAt, modifiedAt, revision}, [label, description]) {
+    #connectionInfo({id, name, type, realm, createdAt, modifiedAt, lastUsedAt, revision}, [label, description]) {
         // Keep invalid stored timestamps out of Connection metadata returned to callers.
         if (!Number.isFinite(Date.parse(createdAt)) || !Number.isFinite(Date.parse(modifiedAt))) {
             throw new Error("Connection timestamp metadata is damaged.");
         }
-        return {id, name, label, description, type, realm, createdAt, modifiedAt, revision};
+        return {id, name, label, description, type, realm, createdAt, modifiedAt, lastUsedAt, revision};
     }
 
     #clearConnectionIdentities() {
@@ -1220,11 +1246,11 @@ export default class VaultCore {
                     !sameBytes(current.record.data.iv, record.data.iv) || !sameBytes(current.record.data.ciphertext, record.data.ciphertext)) {
                     throw new Error("Connection changed during admission.");
                 }
-                return current.routing;
+                return current;
             };
             const assertRouting = selected => {
                 check();
-                if (selected !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
+                if (selected.routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
             };
             assertRouting(await assertSelected());
             const native = makeRequest(metadata, body, session.signal);
@@ -1238,11 +1264,21 @@ export default class VaultCore {
                 check();
                 throw new Error("Connection configuration cannot be validated or is damaged.", {cause:error});
             }
+            let usedRecord, usedAt;
             const result = await provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
                 fetch:async outbound => {
-                    assertRouting(await assertSelected());
-                    return guardedFetch(outbound, record.realm, session.signal, check);
+                    const selected = await assertSelected();
+                    assertRouting(selected);
+                    const response = await guardedFetch(outbound, record.realm, session.signal, check);
+                    // Capture the headers-time event and reuse the freshest admission snapshot.
+                    usedRecord = selected.record;
+                    usedAt = Date.now();
+                    return response;
                 }}));
+            data = undefined;
+            if (usedRecord && isHttpResponse(result)) {
+                await this.#recordUsage(CONNECTION_STORE, usedRecord, usedAt, session);
+            }
             if (session.signal.aborted) void result?.body?.cancel().catch(() => {});
             check();
             return result;
@@ -1299,30 +1335,37 @@ export default class VaultCore {
         // Recheck the selected record at the network boundary, without routing to another Connection.
         const native = makeRequest({url:target.href, method:"GET", mode:"cors"}, undefined, session.signal);
         const now = () => globalThis.performance?.now() ?? Date.now();
-        let started, preflightError, response;
+        let started, preflightError, response, usedRecord, usedAt;
         try {
             response = await provider.fetch(native, data, Object.freeze({realm, signal:session.signal, check, fetch:async outbound => {
                 if (record) {
-                    try { await this.#assertTestConnectionCurrent(record, session); }
+                    try { usedRecord = await this.#assertTestConnectionCurrent(record, session); }
                     catch (error) { preflightError = error; throw error; }
                 }
                 check();
                 if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
                 started = now();
-                return guardedFetch(outbound, realm, session.signal, check);
+                const result = await guardedFetch(outbound, realm, session.signal, check);
+                usedAt = Date.now();
+                return result;
             }}));
         } catch {
             check();
             throw preflightError ?? new TypeError("Unable to complete the connection test.");
+        } finally {
+            data = undefined;
         }
 
         // Release the body immediately and return only local diagnostics.
         const duration = Math.max(0, Math.round(now() - started));
         if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
         check();
-        if (!(response instanceof Response) || response.status < 200 || response.status > 599 || !Number.isSafeInteger(duration)) {
+        if (!isHttpResponse(response) || !Number.isSafeInteger(duration)) {
             throw new TypeError("Unable to complete the connection test.");
         }
+        // Draft tests never resolve or update a persisted Connection.
+        if (usedRecord) await this.#recordUsage(CONNECTION_STORE, usedRecord, usedAt, session);
+        check();
         return {status:response.status, statusText:"", duration};
     }
 
@@ -1334,6 +1377,8 @@ export default class VaultCore {
         if (!sameBytes(current.data?.iv, record.data.iv) || !sameBytes(current.data?.ciphertext, record.data.ciphertext)) {
             throw new Error("This Connection changed. Reload it before continuing.");
         }
+        this.#validateConnectionRecord(current);
+        return current;
     }
 
     async #addPasskey(options, request) {
@@ -1491,7 +1536,7 @@ export default class VaultCore {
         // Validate the UUID-backed record shape before using encrypted fields.
         if (!record || record.version !== FORMAT_VERSION) throw new Error(`${kind} uses an unsupported encrypted format.`);
         if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
-            typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string" ||
+            typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string" || !validLastUsedAt(record.lastUsedAt) ||
             !["label", "description"].every(field => bytes(record[field]?.iv, 12) && bytes(record[field]?.ciphertext)?.length >= 16)) {
             throw new Error(`${kind} identity metadata is damaged.`);
         }
@@ -1511,6 +1556,7 @@ export default class VaultCore {
             description,
             createdAt: record.createdAt,
             modifiedAt: record.modifiedAt,
+            lastUsedAt: record.lastUsedAt,
             revision: recordRevision(record)
         };
     }
@@ -1559,7 +1605,7 @@ export default class VaultCore {
     #newNamedRevision() {
         // Start new records with one shared creation and modification timestamp.
         const timestamp = new Date().toISOString();
-        return {createdAt:timestamp, modifiedAt:timestamp, revision:1};
+        return {createdAt:timestamp, modifiedAt:timestamp, lastUsedAt:null, revision:1};
     }
 
     #nextNamedRevision(record, kind) {
@@ -1625,8 +1671,8 @@ export default class VaultCore {
 
     #keyInfo(record, parameters, label, description) {
         // Project only contract fields and return a fresh usages array.
-        const { id, name, publicKey, fingerprint, createdAt, modifiedAt, revision } = record;
-        return { id, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, revision };
+        const { id, name, publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision } = record;
+        return { id, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision };
     }
 
     #validateKeyRecord(record) {
@@ -1686,8 +1732,8 @@ export default class VaultCore {
 
     #certificateInfo(record, [fileName, label, description]) {
         // Project metadata without exposing internal encrypted fields.
-        const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, revision} = record;
-        return {id, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, revision};
+        const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        return {id, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision};
     }
 
     async #changeCertificate(name, unchanged, change, request) {
@@ -1735,6 +1781,7 @@ export default class VaultCore {
         if (current.vaultId !== metadata.vaultId) throw new Error("Vault identity changed during authentication.");
         this.#metadata = current;
         this.#startSession(dek);
+        return {epoch:epoch + 1, signal};
     }
 
     #assertAuthentication(epoch, operation, signal) {
@@ -1828,6 +1875,26 @@ export default class VaultCore {
     #readRecord(storeName, read, session) {
         // Make confidential reads abortable throughout their transaction.
         return this.#storage.read(storeName, read, () => this.assertSession(session), session.signal);
+    }
+
+    async #recordUsage(storeName, record, usedAt, session) {
+        // Skip the transaction entirely when the available snapshot already covers this minute.
+        if (!shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) return;
+        try {
+            await this.#writeRecord(storeName, session, store => store.get(record.id), (store, current) => {
+                // Use the stable UUID, or match the original registration when the ID is caller-assigned.
+                if (!current || current.id !== record.id || current.version !== record.version || current.createdAt !== record.createdAt) return;
+                if (storeName === PASSKEY_STORE && (current.credentialId !== record.credentialId ||
+                    !sameBytes(current.prfSalt, record.prfSalt) || !sameBytes(current.wrappedDek?.iv, record.wrappedDek.iv) ||
+                    !sameBytes(current.wrappedDek?.ciphertext, record.wrappedDek.ciphertext))) return;
+
+                // Recheck against committed data and preserve all current configuration and ciphertext.
+                if (!validLastUsedAt(current.lastUsedAt) || !shouldUpdateLastUsedAt(current.lastUsedAt, usedAt)) return;
+                return store.put({...current, lastUsedAt:new Date(usedAt).toISOString()});
+            });
+        } catch {
+            // Usage is best effort; callers still enforce their original session and cancellation checks.
+        }
     }
 
     #writeRecord(storeName, session, read, write) {
