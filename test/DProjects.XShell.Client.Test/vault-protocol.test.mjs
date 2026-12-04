@@ -4,7 +4,7 @@ import {afterEach, test} from "node:test";
 
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
-import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, requiresSession} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 
 const origin = "https://vault.test";
 const url = origin + "/_assets/xshell/generation/services/vault/worker.js";
@@ -31,9 +31,10 @@ function rawPort(host, receive) {
     // Capture messages before handling so the test can inspect the buffers the worker actually received.
     const {left, right} = controlledPorts(receive);
     const queued = [], waiting = [];
-    let instance, sequence = 0;
+    let instance, revision, sequence = 0;
     left.onmessage = ({data}) => {
         if (data.type === "welcome") instance = data.instance;
+        if (data.state) revision = data.state.revision;
         const index = waiting.findIndex(item => item.matches(data));
         if (index >= 0) waiting.splice(index, 1)[0].resolve(data);
         else queued.push(data);
@@ -48,12 +49,14 @@ function rawPort(host, receive) {
     const post = data => left.postMessage({instance, ...data});
     const invoke = (method, args = [], extra) => {
         const id = ++sequence;
-        post({type:"request", id, method, args, ...extra});
+        const request = {type:"request", id, method, args, ...(requiresSession(method) && {revision}), ...extra};
+        if (request.revision === undefined) delete request.revision;
+        post(request);
         return {id, result:next(message => message.id === id && ["result", "failure"].includes(message.type))};
     };
     // Handshake does not carry an instance yet.
     const open = options => { left.postMessage({...hello, ...options}); return next(message => ["welcome", "hello-error"].includes(message.type)); };
-    return {left, queued, open, next, post, invoke, instance:() => instance};
+    return {left, right, queued, open, next, post, invoke, instance:() => instance, revision:() => revision};
 }
 
 function host(database = createIndexedDB()) {
@@ -70,7 +73,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
     assert.deepEqual(database.opens, [{name:"xshell-vault", version:1}]);
-    for (const options of [{version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
+    for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
         const rejected = await rawPort(worker).open(options);
         assert.equal(rejected.type, "hello-error");
@@ -329,3 +332,245 @@ test("an activity message for an old revision and ordinary requests cannot renew
     now += 15_000;
     assert.equal((await b.invoke("ready").result).value, "locked");
 });
+
+test("late protected requests cannot use a replacement session or worker instance", async () => {
+    const database = createIndexedDB();
+    const worker = host(database);
+    const a = rawPort(worker), b = rawPort(worker);
+    await Promise.all([a.open(), b.open()]);
+    const {state:original} = await a.invoke("initialize", [{password}]).result;
+    const valid = [a.invoke("secrets.set", ["token", "first"]), b.invoke("keys.create", ["signing"])];
+    assert.ok((await Promise.all(valid.map(call => call.result))).every(message =>
+        message.type === "result" && message.state.revision === original.revision));
+    const [before] = database.records("secrets");
+
+    // Missing and malformed revisions fail before any protected dispatch.
+    assert.equal((await a.invoke("keys.list", [], {revision:undefined}).result).error.name, "TypeError");
+    for (const revision of [-1, null, String(original.revision), Number.MAX_SAFE_INTEGER + 1]) {
+        assert.equal((await a.invoke("secrets.get", ["token"], {revision}).result).error.name, "TypeError");
+    }
+    await b.invoke("lock").result;
+    const {state:current} = await b.invoke("unlock", [{password}]).result;
+    const native = crypto;
+    const invoked = [];
+    setGlobal("crypto", {randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native),
+        subtle:new Proxy(native.subtle, {get(target, key) {
+        return (...args) => { invoked.push(key); return target[key](...args); };
+    }})});
+
+    for (const [method, args] of [["secrets.set", ["token", "stale"]], ["keys.sign", ["signing", Uint8Array.of(1)]], ["secrets.get", ["token"]]]) {
+        const response = await a.invoke(method, args, {revision:original.revision}).result;
+        assert.equal(response.type, "failure");
+        assert.equal(response.error.code, STALE_SESSION);
+        assert.equal(Object.hasOwn(response, "value"), false);
+        assert.equal(response.state.revision, current.revision);
+    }
+    assert.deepEqual(invoked, []);
+    assert.deepEqual(database.records("secrets"), [before]);
+
+    // Old-worker messages are discarded before they can execute or advance this connection's request IDs.
+    const differentWorker = host(database);
+    const previous = await rawPort(differentWorker).open();
+    a.post({type:"request", instance:previous.instance, id:900, method:"secrets.remove", revision:current.revision, args:["token"]});
+    assert.equal((await a.invoke("secrets.has", ["token"]).result).value, true);
+    assert.equal(a.queued.some(message => message.id === 900), false);
+    assert.deepEqual(database.records("secrets"), [before]);
+
+    // Global lock is available even when a client has missed a session change.
+    const receive = a.left.onmessage;
+    a.left.onmessage = event => { if (event.data.type !== "event") receive(event); };
+    setGlobal("crypto", native);
+    await b.invoke("lock").result;
+    await b.invoke("unlock", [{password}]).result;
+    assert.equal(a.revision(), current.revision);
+    assert.equal((await a.invoke("lock").result).state.status, "locked");
+});
+
+test("Vault proxy captures the handshake revision and the revision at call entry", async () => {
+    const connections = [];
+    setGlobal("location", {origin});
+    setGlobal("SharedWorker", class SharedWorker extends EventTarget {
+        constructor() {
+            super();
+            const {left, right} = controlledPorts();
+            const instance = "worker-" + connections.length;
+            const requests = [];
+            connections.push({left, right, requests, instance});
+            this.port = left;
+            right.onmessage = ({data}) => {
+                if (data.type === "hello") {
+                    left.onmessage({data:{type:"welcome", version:VERSION, instance, state:unlocked}});
+                    left.onmessage({data:{type:"event", instance, event:"vault:status-changed", state:{...unlocked, revision:3}}});
+                }
+                if (data.type === "request") {
+                    requests.push(data);
+                    right.postMessage({type:"result", id:data.id, instance, state:{...unlocked, revision:5}, value:true});
+                }
+            };
+            dispose.push(() => { left.close(); right.close(); });
+        }
+    });
+    const vault = new Vault({});
+    const first = vault.keys.list();
+    assert.equal(await first, true);
+    const {left, requests, instance} = connections[0];
+    assert.equal(requests[0].revision, unlocked.revision);
+    const value = {get observed() {
+        left.onmessage({data:{type:"event", instance, event:"vault:status-changed", state:{...unlocked, revision:6}}});
+        return 42;
+    }};
+    await assert.rejects(vault.secrets.set("token", value), /locked during access/i);
+    assert.equal(requests[1].revision, 5);
+
+    // Reentrant disconnection during argument capture may not send the work over a replacement port.
+    const disconnecting = {get observed() { left.onmessageerror(); return 42; }};
+    await assert.rejects(vault.secrets.set("never-replayed", disconnecting), {message:DISCONNECTED});
+    assert.equal(connections.length, 1);
+    await vault.secrets.has("token");
+    assert.deepEqual(connections[1].requests.map(({method}) => method), ["secrets.has"]);
+});
+
+test("remote authentication resumes a pending Secret read only in the resulting session", async () => {
+    setGlobal("indexedDB", createIndexedDB().indexedDB);
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const dialogs = [];
+    const a = new Vault({dialog:{open() {
+        return new Promise(resolve => dialogs.push(resolve));
+    }}}, {pageUnlock:"/unlock.js"});
+    const b = new Vault({});
+    await a.initialize({password});
+    await a.secrets.set("token", "value");
+    await b.lock();
+
+    const pending = a.secrets.get("token");
+    await flush();
+    assert.equal(dialogs.length, 1);
+    await b.unlock({password});
+    dialogs.shift()();
+    assert.equal(await pending, "value");
+
+    await b.lock();
+    const replaced = assert.rejects(a.secrets.get("token"), /session changed/i);
+    await flush();
+    assert.equal(dialogs.length, 1);
+    await b.unlock({password});
+    await b.unlock({password});
+    dialogs.shift()();
+    await replaced;
+    assert.equal(dialogs.length, 0);
+});
+
+test("a disconnected port discards late encryption and signing while other clients keep their requests and session", async () => {
+    const database = createIndexedDB();
+    setGlobal("indexedDB", database.indexedDB);
+    const messages = [];
+    const environment = createWorkerEnvironment(setGlobal, (source, message) => messages.push({source, message}));
+    dispose.push(() => environment.close());
+    const policy = {idleLockMinutes:0, maxSessionMinutes:1};
+    const a = new Vault({}, policy), b = new Vault({}, policy);
+    await a.initialize({password});
+    await b.keys.create("signing");
+    await b.secrets.set("token", "protected value");
+    const expires = b.sessionExpiresAt;
+    const encryption = Promise.withResolvers(), signing = Promise.withResolvers(), reading = Promise.withResolvers();
+    const survivingWrite = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const native = crypto;
+    setGlobal("crypto", {
+        randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native),
+        subtle:new Proxy(native.subtle, {get(target, method) {
+            if (method === "encrypt") return async (params, key, data) => {
+                const result = await target.encrypt(params, key, data);
+                if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                    const value = new TextDecoder().decode(data);
+                    (value.includes("discard") ? encryption : survivingWrite).resolve(data);
+                    await proceed.promise;
+                }
+                return result;
+            };
+            if (method === "decrypt") return async (params, key, data) => {
+                const result = await target.decrypt(params, key, data);
+                if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                    reading.resolve(new Uint8Array(result));
+                    await proceed.promise;
+                }
+                return result;
+            };
+            if (method === "sign") return async (params, key, data) => {
+                const result = await target.sign(params, key, data);
+                signing.resolve(data);
+                await proceed.promise;
+                return result;
+            };
+            return target[method].bind(target);
+        }})
+    });
+    messages.length = 0;
+    const write = assert.rejects(a.secrets.set("abandoned", "discard this plaintext"), {message:DISCONNECTED});
+    const sign = assert.rejects(a.keys.sign("signing", Uint8Array.of(9)), {message:DISCONNECTED});
+    const read = assert.rejects(a.secrets.get("token"), {message:DISCONNECTED});
+    const survivor = b.secrets.set("survivor", "still active");
+    const buffers = await Promise.all([encryption.promise, signing.promise, reading.promise]);
+    await survivingWrite.promise;
+
+    // Release native work only after the initiating port disconnects with the other client still active.
+    const old = environment.connections[0];
+    const requestIds = messages.filter(({source, message}) => source === old.left && message.type === "request").map(({message}) => message.id);
+    old.left.onmessageerror();
+    await Promise.all([write, sign, read]);
+    proceed.resolve();
+    await survivor;
+    assert.equal(await b.secrets.get("survivor"), "still active");
+    assert.ok(buffers.every(buffer => buffer.every(byte => byte === 0)));
+    assert.equal(b.status, "unlocked");
+    assert.equal(b.sessionExpiresAt, expires);
+    assert.deepEqual(database.records("secrets").map(record => record.name).sort(), ["survivor", "token"]);
+    assert.equal(messages.some(({source, message}) =>
+        source === old.right && message.type === "result" && requestIds.includes(message.id)), false);
+    assert.equal(messages.filter(({source, message}) =>
+        source === environment.connections[1].right && message.event === "vault:changed").length, 1);
+    assert.equal(await a.ready(), "unlocked");
+    assert.equal(await a.secrets.has("abandoned"), false);
+    assert.deepEqual(messages.filter(({source, message}) =>
+        source === environment.connections[2].left && message.type === "request").map(({message}) => message.method), ["ready", "secrets.has"]);
+});
+
+for (const stage of ["abortable", "timeout", "committed"]) {
+    test(`client loss at the ${stage} boundary preserves transaction ownership and committed notifications`, async () => {
+        const database = createIndexedDB();
+        const worker = host(database);
+        const a = rawPort(worker), b = rawPort(worker);
+        await Promise.all([a.open(), b.open()]);
+        await a.invoke("initialize", [{password}]).result;
+        const closed = Promise.withResolvers(), canCommit = Promise.withResolvers();
+        a.left.addEventListener("close", closed.resolve, {once:true});
+        const loseConnection = () => a.right.dispatchEvent(new Event("close"));
+        const committed = stage === "committed";
+        if (committed) database.onNextCommit("secrets", loseConnection);
+        else database.beforeNextCommit("secrets", canCommit.resolve);
+
+        let expire;
+        if (stage === "timeout") {
+            const native = setTimeout;
+            setGlobal("setTimeout", (callback, delay) => {
+                if (delay !== REQUEST_TIMEOUT) return native(callback, delay);
+                expire = callback;
+                return {unref() {}};
+            });
+        }
+        a.invoke("secrets.set", ["target", "value"]);
+        if (!committed) {
+            const complete = await canCommit.promise;
+            if (stage === "timeout") expire();
+            else loseConnection();
+            // The final write request already succeeded. Only the signal can abort the held transaction.
+            complete();
+        }
+        await closed.promise;
+        await flush();
+        assert.deepEqual(database.records("secrets").map(record => record.name), committed ? ["target"] : []);
+        assert.equal(b.queued.filter(({event}) => event === "vault:changed").length, committed ? 1 : 0);
+        assert.equal((await b.invoke("ready").result).value, "unlocked");
+        assert.equal((await b.invoke("secrets.set", ["other", 2]).result).type, "result");
+    });
+}

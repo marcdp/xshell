@@ -162,6 +162,37 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
             await eventually(() => b.evaluate('fixture.vault.status === "locked"'), "Tab B did not observe the lock from Tab A");
             await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
 
+            // Delay real MessagePort requests from Tab A until Tab B replaces its observed session.
+            await eventually(() => a.evaluate('fixture.vault.status === "unlocked"'), "Tab A did not observe the new session");
+            const before = await b.evaluate('fixture.vault.secrets.getInfo("token")');
+            await a.evaluate(`(() => {
+                const post = MessagePort.prototype.postMessage;
+                const waiting = [];
+                MessagePort.prototype.postMessage = function (message, ...args) {
+                    if (message.type === "request" && ["secrets.set", "secrets.get"].includes(message.method)) {
+                        waiting.push(() => post.call(this, message, ...args));
+                        return;
+                    }
+                    return post.call(this, message, ...args);
+                };
+                globalThis.queuedVaultRequests = waiting;
+                globalThis.releaseVaultRequests = () => {
+                    MessagePort.prototype.postMessage = post;
+                    for (const send of waiting) send();
+                };
+                const {vault} = fixture;
+                const outcome = promise => promise.then(value => ({value}), error => ({error:error.message}));
+                globalThis.staleRequests = Promise.all([outcome(vault.secrets.set("token", "stale")), outcome(vault.secrets.get("token"))]);
+            })()`);
+            await eventually(() => a.evaluate("queuedVaultRequests.length === 2"), "Tab A did not queue its Vault requests");
+            await b.evaluate("fixture.vault.lock()");
+            await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            await a.evaluate("releaseVaultRequests()");
+            const stale = await a.evaluate("staleRequests");
+            assert.ok(stale.every(result => /session changed/i.test(result.error)));
+            assert.deepEqual(await b.evaluate('fixture.vault.secrets.getInfo("token")'), before);
+            assert.equal(await b.evaluate('fixture.vault.secrets.get("token")'), "browser value");
+
             // The same database identity cannot activate a second generation.
             await assert.rejects(a.evaluate(`(async () => {
                 const {default: OtherGeneration} = await import("/_assets/xshell/2.0.0.dev/services/vault.js");
@@ -179,7 +210,39 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 await other.lock();
                 return [before, exists, fixture.vault.status];
             })()`), ["uninitialized", false, "unlocked"]);
+            // Close Tab A while its protected mutation is waiting for Web Crypto.
+            await a.evaluate("fixture.vault.ready()");
+            const changeCount = await b.evaluate('fixture.signals.filter(signal => signal.event === "vault:changed").length');
+            const deadline = await b.evaluate("fixture.vault.sessionExpiresAt");
+            await worker.evaluate(`(() => {
+                globalThis.disconnectObserved = Promise.withResolvers();
+                globalThis.mutationStarted = Promise.withResolvers();
+                globalThis.releaseMutation = Promise.withResolvers();
+                const close = MessagePort.prototype.close;
+                const encrypt = SubtleCrypto.prototype.encrypt;
+                MessagePort.prototype.close = function () {
+                    disconnectObserved.resolve(true);
+                    return close.call(this);
+                };
+                SubtleCrypto.prototype.encrypt = async function (params, key, data) {
+                    const value = await encrypt.call(this, params, key, data);
+                    if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                        globalThis.mutationPlaintext = data;
+                        mutationStarted.resolve(true);
+                        await releaseMutation.promise;
+                    }
+                    return value;
+                };
+            })()`);
+            await a.evaluate(`fixture.vault.secrets.set("abandoned", "worker plaintext").catch(() => {}); true`);
+            await worker.evaluate("mutationStarted.promise");
             assert.equal((await a.browserCommand("Target.closeTarget", {targetId:a.targetId})).success, true);
+            await worker.evaluate("disconnectObserved.promise");
+            await worker.evaluate("releaseMutation.resolve()");
+            await eventually(() => worker.evaluate("mutationPlaintext.every(byte => byte === 0)"), "The worker retained plaintext after disconnect");
+            assert.equal(await b.evaluate('fixture.vault.secrets.has("abandoned")'), false);
+            assert.equal(await b.evaluate('fixture.signals.filter(signal => signal.event === "vault:changed").length'), changeCount);
+            assert.equal(await b.evaluate("fixture.vault.sessionExpiresAt"), deadline);
             assert.equal(await b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "browser value");
 
             // Use native binary inputs and signing results, and exercise Certificate metadata management.

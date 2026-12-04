@@ -4,8 +4,8 @@ import {indexedDBName} from "../../utils/urls.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
 import {
-    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_ACCESS,
-    STATUS_EVENT, CHANGE_EVENT, record, sequence, sessionPolicy, interactiveAccess, binaryView, wireError, readError, timeout
+    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
+    STATUS_EVENT, CHANGE_EVENT, record, sequence, requiresSession, sessionPolicy, interactiveAccess, binaryView, wireError, readError, timeout
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -15,33 +15,33 @@ const operations = Object.freeze({
     unlock: [0, 1, (c, a, r) => c.unlock(a[0], r.signal)],
     unlockWithPasskey: [0, 1, (c, a, r) => c.unlockWithPasskey(a[0], r.authentication, r.signal)],
     lock: [0, 0, c => c.lock()],
-    "secrets.set": [2, 3, (c, a) => c.secrets.set(...a), true],
+    "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], a[2], r)],
     "secrets.has": [1, 1, (c, a) => c.secrets.has(...a)],
-    "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r.epoch), true],
-    "secrets.getInfo": [1, 1, (c, a) => c.secrets.getInfo(...a), true],
-    "secrets.list": [0, 0, c => c.secrets.list(), true],
-    "secrets.rename": [2, 2, (c, a) => c.secrets.rename(...a), true],
-    "secrets.remove": [1, 1, (c, a) => c.secrets.remove(...a), true],
-    "keys.create": [1, 2, (c, a) => c.keys.create(...a), true],
+    "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r)],
+    "secrets.getInfo": [1, 1, (c, a, r) => c.secrets.getInfo(a[0], r)],
+    "secrets.list": [0, 0, (c, a, r) => c.secrets.list(r)],
+    "secrets.rename": [2, 2, (c, a, r) => c.secrets.rename(a[0], a[1], r)],
+    "secrets.remove": [1, 1, (c, a, r) => c.secrets.remove(a[0], r)],
+    "keys.create": [1, 2, (c, a, r) => c.keys.create(a[0], a[1], r)],
     "keys.has": [1, 1, (c, a) => c.keys.has(...a)],
-    "keys.getInfo": [1, 1, (c, a) => c.keys.getInfo(...a), true],
-    "keys.list": [0, 0, c => c.keys.list(), true],
-    "keys.update": [2, 2, (c, a) => c.keys.update(...a), true],
-    "keys.rename": [2, 2, (c, a) => c.keys.rename(...a), true],
-    "keys.remove": [1, 1, (c, a) => c.keys.remove(...a), true],
-    "keys.sign": [2, 2, (c, a) => c.keys.sign(...a), true],
-    "keys.verify": [3, 3, (c, a) => c.keys.verify(...a), true],
-    "certificates.import": [3, 3, (c, a) => c.certificates.import(...a), true],
+    "keys.getInfo": [1, 1, (c, a, r) => c.keys.getInfo(a[0], r)],
+    "keys.list": [0, 0, (c, a, r) => c.keys.list(r)],
+    "keys.update": [2, 2, (c, a, r) => c.keys.update(a[0], a[1], r)],
+    "keys.rename": [2, 2, (c, a, r) => c.keys.rename(a[0], a[1], r)],
+    "keys.remove": [1, 1, (c, a, r) => c.keys.remove(a[0], r)],
+    "keys.sign": [2, 2, (c, a, r) => c.keys.sign(a[0], a[1], r)],
+    "keys.verify": [3, 3, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
+    "certificates.import": [3, 3, (c, a, r) => c.certificates.import(a[0], a[1], a[2], r)],
     "certificates.has": [1, 1, (c, a) => c.certificates.has(...a)],
-    "certificates.getInfo": [1, 1, (c, a) => c.certificates.getInfo(...a), true],
-    "certificates.list": [0, 0, c => c.certificates.list(), true],
-    "certificates.update": [2, 2, (c, a) => c.certificates.update(...a), true],
-    "certificates.rename": [2, 2, (c, a) => c.certificates.rename(...a), true],
-    "certificates.remove": [1, 1, (c, a) => c.certificates.remove(...a), true],
-    "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r.authentication, r.signal), true],
+    "certificates.getInfo": [1, 1, (c, a, r) => c.certificates.getInfo(a[0], r)],
+    "certificates.list": [0, 0, (c, a, r) => c.certificates.list(r)],
+    "certificates.update": [2, 2, (c, a, r) => c.certificates.update(a[0], a[1], r)],
+    "certificates.rename": [2, 2, (c, a, r) => c.certificates.rename(a[0], a[1], r)],
+    "certificates.remove": [1, 1, (c, a, r) => c.certificates.remove(a[0], r)],
+    "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
-    "passkeys.update": [2, 2, (c, a) => c.passkeys.update(...a), true],
-    "passkeys.remove": [1, 1, (c, a) => c.passkeys.remove(...a), true]
+    "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
+    "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)]
 });
 
 function ownDatabase(name, start) {
@@ -169,47 +169,53 @@ export class VaultWorkerHost {
 
     async #request(client, message) {
         // Never execute a replay and never traverse request-supplied property paths.
-        const {id, method, args, resume} = message;
+        const {id, method, args, revision, resume} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
         const controller = new AbortController();
         const timer = timeout(() => this.#close(client, true), REQUEST_TIMEOUT);
         client.requests.set(id, {controller, timer});
-        let authRequired = false;
+        let code;
         try {
-            if (!record(message, ["type", "instance", "id", "method", "args"], ["resume"]) || typeof method !== "string" ||
+            if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume"]) || typeof method !== "string" ||
                 !Object.hasOwn(operations, method)) throw new TypeError("Unsupported Vault request.");
-            const [minimum, maximum, dispatch, protectedOperation] = operations[method];
+            const [minimum, maximum, dispatch] = operations[method];
+            const protectedOperation = requiresSession(method);
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
-                (resume !== undefined && (method !== "secrets.get" || !sequence(resume)))) {
+                (Object.hasOwn(message, "resume") && (method !== "secrets.get" || resume !== true))) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
+            if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
+                throw new TypeError("Invalid Vault request session revision.");
+            }
 
-            // Only initial Secret retrieval can ask for authentication. An interrupted or resumed read never asks again.
+            // Expiration can advance the revision. Reject old observations before dispatching any protected work.
             const epoch = protectedOperation ? this.#core.sessionEpoch() : null;
+            if (protectedOperation && (revision !== this.#revision || (resume && epoch === null))) {
+                code = STALE_SESSION;
+                throw new Error(STALE_ACCESS);
+            }
+
+            // Only initial Secret retrieval in the observed locked state can ask for authentication.
             if (method === "secrets.get") {
                 checkName(args[0]);
                 const interactive = interactiveAccess(args[1]);
-                if (resume !== undefined && (resume !== this.#revision || epoch === null)) throw new Error(STALE_ACCESS);
-                if (epoch === null) {
-                    authRequired = interactive;
-                    throw new Error("Vault is locked.");
-                }
+                if (epoch === null && interactive) code = AUTH_REQUIRED;
             }
+            if (protectedOperation && epoch === null) throw new Error("Vault is locked.");
             const authentication = method === "passkeys.add" || method === "unlockWithPasskey" ? {
                 requireSupport() { /* Browser capability is checked by the initiating document. */ },
                 create: options => this.#interact(client, id, controller, "create", options),
                 get: options => this.#interact(client, id, controller, "get", options)
             } : undefined;
-            const value = await dispatch(this.#core, args, {epoch, authentication, signal:controller.signal});
+            const request = {epoch, authentication, signal:controller.signal};
+            const value = await dispatch(this.#core, args, request);
             if (controller.signal.aborted) return;
-            if (protectedOperation && (epoch === null || this.#core.sessionEpoch() !== epoch)) {
-                throw new Error("Vault was locked during the operation.");
-            }
+            if (protectedOperation) this.#core.assertSession(request);
             this.#send(client, {type:"result", id, value, state:this.#snapshot()}, value instanceof ArrayBuffer ? [value] : []);
         } catch (error) {
             if (!controller.signal.aborted) this.#send(client, {type:"failure", id, state:this.#snapshot(),
-                error:{...wireError(error), ...(authRequired && {code:AUTH_REQUIRED})}});
+                error:{...wireError(error), ...(code && {code})}});
         } finally {
             clearTimeout(timer);
             client.requests.delete(id);

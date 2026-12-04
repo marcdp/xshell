@@ -61,12 +61,12 @@ export default class VaultStorage {
         });
     }
 
-    read(name, read, checkCurrent) {
-        return this.#run(name, read, null, checkCurrent);
+    read(name, read, checkCurrent, signal) {
+        return this.#run(name, read, null, checkCurrent, signal);
     }
 
-    write(name, read, write, checkCurrent) {
-        return this.#run(name, read, write, checkCurrent);
+    write(name, read, write, checkCurrent, signal) {
+        return this.#run(name, read, write, checkCurrent, signal);
     }
 
     abortProtected() {
@@ -76,7 +76,7 @@ export default class VaultStorage {
     }
 
     // methods private
-    #run(name, read, write, checkCurrent) {
+    #run(name, read, write, checkCurrent, signal) {
         // Queue a single request or an atomic read/modify/write and settle at transaction completion.
         return new Promise((resolve, reject) => {
             let transaction, result, failure;
@@ -84,11 +84,19 @@ export default class VaultStorage {
                 failure = error;
                 abort(transaction);
             };
+            const cancel = () => fail(signal.reason);
+            const cleanup = () => {
+                signal?.removeEventListener("abort", cancel);
+                this.#protected.delete(transaction);
+            };
             try {
+                // Global locking can abort all protected transactions. A request signal aborts only its own transaction.
+                signal?.throwIfAborted();
                 checkCurrent?.();
                 transaction = this.#database.transaction(name, write ? "readwrite" : "readonly");
                 if (checkCurrent) this.#protected.add(transaction);
-                const cleanup = () => this.#protected.delete(transaction);
+                signal?.addEventListener("abort", cancel, {once:true});
+                // Completion confirms a commit even if a late abort attempt could no longer stop it.
                 transaction.oncomplete = () => { cleanup(); resolve(result); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
                 transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
@@ -104,13 +112,13 @@ export default class VaultStorage {
                 const commit = current => {
                     checkCurrent();
                     const request = write(store, current);
-                    // Recheck the deadline while a completed request can still be rolled back.
+                    // Recheck the session and cancellation while the successful write request is still abortable.
                     if (request) observe(request, checkCurrent);
                 };
                 if (read) observe(read(store), write ? commit : value => { checkCurrent?.(); result = value; });
                 else commit();
             } catch (error) {
-                this.#protected.delete(transaction);
+                cleanup();
                 fail(error);
                 reject(error);
             }

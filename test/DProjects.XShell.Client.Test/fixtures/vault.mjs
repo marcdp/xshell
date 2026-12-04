@@ -13,7 +13,7 @@ export function createIndexedDB(seed = {}) {
             indexes: new Map((definition.indexes || []).map(index => [index.name, { keyPath:index.keyPath, unique:index.unique === true }])),
             failNextPut: false,
             failNextDelete: false,
-            nextAdd: null
+            nextAdd: null, beforeCommit: null, nextCommit: null
         });
     }
 
@@ -47,6 +47,7 @@ export function createIndexedDB(seed = {}) {
         let active = mode !== "readwrite";
         let ownsWriteLock = false;
         const deferred = [];
+        const written = new Set();
         const releaseWriteLock = () => {
             if (!ownsWriteLock) return;
             ownsWriteLock = false;
@@ -114,11 +115,26 @@ export function createIndexedDB(seed = {}) {
                         }
                         if (!completionQueued && pending === 0) {
                             completionQueued = true;
-                            queueMicrotask(() => {
+                            const complete = () => {
                                 if (finished || aborted || pending !== 0) return;
                                 finished = true;
                                 releaseWriteLock();
+                                // Run test hooks after the write can no longer be aborted.
+                                for (const definition of written) {
+                                    const committed = definition.nextCommit;
+                                    definition.nextCommit = null;
+                                    committed?.();
+                                }
                                 transaction.oncomplete?.();
+                            };
+                            queueMicrotask(() => {
+                                if (finished || aborted || pending !== 0) return;
+                                // A write can be paused after request success while its transaction remains abortable.
+                                const gated = [...written].find(definition => definition.beforeCommit);
+                                if (!gated) return complete();
+                                const pause = gated.beforeCommit;
+                                gated.beforeCommit = null;
+                                pause(complete);
                             });
                         }
                     };
@@ -146,6 +162,7 @@ export function createIndexedDB(seed = {}) {
                             if (definition.records.has(key)) throw new DOMException("Key already exists.", "ConstraintError");
                             checkUniqueIndexes(value, key);
                             definition.records.set(key, copy(value));
+                            written.add(definition);
                             const nextAdd = definition.nextAdd;
                             definition.nextAdd = null;
                             nextAdd?.();
@@ -161,6 +178,7 @@ export function createIndexedDB(seed = {}) {
                             const key = keyFor(value);
                             checkUniqueIndexes(value, key);
                             definition.records.set(key, copy(value));
+                            written.add(definition);
                             return key;
                         });
                     },
@@ -171,6 +189,7 @@ export function createIndexedDB(seed = {}) {
                                 throw new Error("Injected private storage details.");
                             }
                             definition.records.delete(key);
+                            written.add(definition);
                         });
                     },
                     index(name) {
@@ -200,7 +219,7 @@ export function createIndexedDB(seed = {}) {
                     onversionchange: null,
                     objectStoreNames: { contains(name) { return stores.has(name); } },
                     createObjectStore(name, { keyPath }) {
-                        if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), failNextPut: false, failNextDelete: false, nextAdd:null });
+                        if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), failNextPut: false, failNextDelete: false, nextAdd:null, beforeCommit:null, nextCommit:null });
                         return schemaStore(stores.get(name));
                     },
                     transaction(name, mode) { return createTransaction(name, mode); },
@@ -244,6 +263,12 @@ export function createIndexedDB(seed = {}) {
         },
         onNextAdd(name, callback) {
             stores.get(name).nextAdd = callback;
+        },
+        beforeNextCommit(name, callback) {
+            stores.get(name).beforeCommit = callback;
+        },
+        onNextCommit(name, callback) {
+            stores.get(name).nextCommit = callback;
         },
         hasIndex(name, index) {
             return stores.get(name)?.indexes.has(index) === true;

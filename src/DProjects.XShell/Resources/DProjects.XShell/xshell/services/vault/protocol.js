@@ -1,6 +1,6 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -12,7 +12,8 @@ export const INCOMPATIBLE = "Incompatible Vault worker or session policy. Close 
 export const UNAVAILABLE = "Vault SharedWorker could not be started. Check browser support, or close other application tabs and reload.";
 export const DISCONNECTED = "Vault worker connection was lost. The operation was not retried.";
 export const AUTH_REQUIRED = "authentication-required";
-export const STALE_ACCESS = "Vault was locked during access.";
+export const STALE_SESSION = "stale-session";
+export const STALE_ACCESS = "Vault was locked during access or the session changed.";
 export const STATUS_EVENT = "vault:status-changed";
 export const CHANGE_EVENT = "vault:changed";
 
@@ -27,6 +28,13 @@ export function record(value, required, optional = []) {
 }
 
 export function sequence(value) { return Number.isSafeInteger(value) && value >= 0; }
+
+const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list"]);
+
+export function requiresSession(method) {
+    // Only the listed entity operations can run while locked. Lifecycle methods manage their own admission.
+    return method.includes(".") && !lockedEntityMethods.has(method);
+}
 
 export function sessionPolicy(idleLockMinutes, maxSessionMinutes) {
     // Validate the effective worker policy independently of the Service options schema.

@@ -5,7 +5,7 @@ import {vaultAuthentication} from "./vault/authentication.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_IDLE_LOCK_MINUTES, DEFAULT_MAX_SESSION_MINUTES, MAX_IDLE_LOCK_MINUTES,
     MAX_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED, AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT,
-    record, sequence, checkCredentials, interactiveAccess, binaryView, validSnapshot, wireError, readError, timeout
+    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, validSnapshot, wireError, readError, timeout
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
@@ -186,14 +186,23 @@ export default class Vault {
     }
 
     async #invoke(method, args) {
-        // Validate credential objects before cloning and snapshot input even while startup is pending.
-        if (["initialize", "unlock", "unlockWithPasskey", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
-        const input = snapshotArguments(method, args);
-        const connection = await this.#connect();
-        return (await this.#request(connection, method, input)).value;
+        return (await this.#submit(method, args)).response.value;
     }
 
-    #request(connection, method, {args, indexes = []}, resume) {
+    async #submit(method, args) {
+        // Capture the session and port before cloning inputs or yielding to any worker messages.
+        const observed = this.#connection;
+        const revision = this.#state?.revision;
+        if (["initialize", "unlock", "unlockWithPasskey", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
+        const interactive = method === "secrets.get" && interactiveAccess(args[1]);
+        const input = snapshotArguments(method, args);
+        const connection = await (observed ? observed.startup.promise : this.#connect());
+        const expected = requiresSession(method) ? revision ?? connection.initialRevision : undefined;
+        const response = await this.#request(connection, method, input, expected);
+        return {connection, input, interactive, response};
+    }
+
+    #request(connection, method, {args, indexes = []}, revision, resume = false) {
         // Correlate results with this connection and do not replay on a timeout or transport failure.
         if (this.#connection !== connection) return Promise.reject(new Error(DISCONNECTED));
         const id = ++connection.sequence;
@@ -202,7 +211,7 @@ export default class Vault {
             connection.requests.set(id, {resolve, reject, timer, method});
             try {
                 connection.port.postMessage({type:"request", instance:connection.instance, id, method, args,
-                    ...(resume !== undefined && {resume})}, indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
+                    ...(revision !== undefined && {revision}), ...(resume && {resume})}, indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
             } catch (error) {
                 if (error?.name === "DataCloneError") {
                     connection.requests.delete(id);
@@ -224,6 +233,7 @@ export default class Vault {
             }
             clearTimeout(connection.timer);
             connection.instance = message.instance;
+            connection.initialRevision = message.state.revision;
             this.#apply(message.state, true);
             connection.startup.resolve(connection);
             return;
@@ -282,6 +292,7 @@ export default class Vault {
         this.#state = next;
         this.#trackActivity(next.status === "unlocked");
         if (previous && previous.barrier !== next.barrier) this.#cancelUnlock(new Error(STALE_ACCESS));
+        if (this.#unlock && next.status === "unlocked") this.#unlock.revision ??= next.revision;
         if (statusEvent || previous?.status !== next.status || previous?.sessionExpiresAt !== next.sessionExpiresAt) {
             this.#emit(STATUS_EVENT, {status:next.status, sessionExpiresAt:next.sessionExpiresAt});
         }
@@ -289,10 +300,7 @@ export default class Vault {
 
     async #getSecret(args) {
         // Ask the worker to distinguish a pre-admission authentication requirement from an interrupted read.
-        const interactive = interactiveAccess(args[1]);
-        const input = snapshotArguments("secrets.get", args);
-        const connection = await this.#connect();
-        const first = await this.#request(connection, "secrets.get", input);
+        const {connection, input, interactive, response:first} = await this.#submit("secrets.get", args);
         if (!first.required) return first.value;
         if (!interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
         const {barrier} = first.state;
@@ -301,7 +309,7 @@ export default class Vault {
         // A remote unlock may have arrived before the dialog was needed.
         const revision = this.status === "unlocked" ? this.#state.revision : await this.#authenticate(connection, barrier);
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        return (await this.#request(connection, "secrets.get", input, revision)).value;
+        return (await this.#request(connection, "secrets.get", input, revision, true)).value;
     }
 
     #authenticate(connection, barrier) {
@@ -324,7 +332,7 @@ export default class Vault {
             await this.#openDialog;
             if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
             if (this.status !== "unlocked") throw new DOMException("Vault access cancelled.", "AbortError");
-            return this.#state.revision;
+            return flight.revision ?? this.#state.revision;
         };
         flight.promise = Promise.race([Promise.resolve().then(open), cancelled.promise]).finally(() => {
             if (this.#unlock === flight) this.#unlock = null;

@@ -65,8 +65,10 @@ await vault.lock();
 
 All five lifecycle methods are asynchronous. Explicit locking applies to every tab. Inside the worker, lock immediately invalidates the epoch
 and authentication attempts, clears the DEK reference and deadlines, and aborts active protected IndexedDB transactions. The document's
-`vault.lock()` Promise resolves after worker acknowledgement; call `await vault.lock()` before depending on the new state. Protected operations
-check the epoch and deadlines around asynchronous work. Interrupted operations cannot return plaintext or resume against a newly unlocked session.
+`vault.lock()` Promise resolves after worker acknowledgement. Call `await vault.lock()` before depending on the new state.
+Protected entity calls carry the session revision observed by their tab when the call began. The worker checks expiration and rejects stale revisions
+before admitting those calls. Once admitted, the request stays bound to its session epoch through asynchronous work. Explicit lock remains available
+to tabs with an outdated snapshot.
 
 `vault.status` and `vault.sessionExpiresAt` are read-only local snapshots, not authorization. The Service updates them and its activity listeners
 before emitting `vault:status-changed` on its local Bus. The worker broadcasts changes to every connected tab, including the initiator. Successful
@@ -332,9 +334,16 @@ key, and persists enrollment. Lock, connection loss, and timeouts invalidate out
 
 Vault requires a secure context with native module SharedWorker, Web Locks, IndexedDB and Web Crypto support; passkeys also require WebAuthn PRF.
 Closing or navigating away from one tab does not lock other tabs. The browser manages worker lifetime; it need not terminate the worker immediately
-when the last document closes, and Vault does not keep it alive artificially. On a connection failure, requests reject, the proxy invalidates its
-snapshot and removes activity listeners. A later call can reconnect only by a fresh handshake; submitted operations are not replayed. Startup
-failures, unsupported browsers and mismatches have no window or persistent-session fallback.
+when the last document closes, and Vault does not keep it alive artificially. On a connection failure, requests reject and the proxy invalidates its
+snapshot and removes activity listeners. The worker cancels that connection's requests, including on request timeout. Each request can abort only
+its own active IndexedDB transactions. The shared session and other tabs' requests remain active. Native cryptographic work may finish after
+cancellation. Vault discards those results and clears temporary confidential buffers.
+
+A communication failure can leave the outcome of a mutation unknown to its caller. The worker aborts the transaction if it observes cancellation
+while IndexedDB can still abort it. Once a mutation commits, other connected tabs receive the change notification even when the response is lost.
+After reconnecting through a fresh handshake, inspect the current record before deciding whether to retry. Vault never replays mutations automatically.
+
+Startup failures, unsupported browsers and mismatches have no window or persistent-session fallback.
 
 ## Passkey wrapping
 

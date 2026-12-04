@@ -1464,7 +1464,7 @@ test("Key signing and verification reject when lock or expiration interrupts nat
                     return result;
                 }
             });
-            const pending = vault.keys[operation]("selected", data, signature);
+            const pending = operation === "sign" ? vault.keys.sign("selected", data) : vault.keys.verify("selected", data, signature);
             await completed.promise;
             if (interruption === "lock") {
                 await vault.lock();
@@ -1509,7 +1509,7 @@ test("Key signing and verification reject concurrent identity changes and allow 
                     return result;
                 }
             });
-            const pending = vault.keys[operation](name, data, signature);
+            const pending = operation === "sign" ? vault.keys.sign(name, data) : vault.keys.verify(name, data, signature);
             if (edit === "metadata") {
                 const result = await pending;
                 if (operation === "sign") {
@@ -2550,4 +2550,32 @@ test("Certificate filenames reject Windows devices with superscript digits", asy
     }
     await vault.certificates.import("test", Uint8Array.of(1), {...options, fileName:"document\u00B9.der"});
     assert.equal((await vault.certificates.getInfo("test")).fileName, "document\u00B9.der");
+});
+
+test("an aborted core request clears a late Secret plaintext and retains the shared session", async () => {
+    installEnvironment(createIndexedDB());
+    const vault = makeCore({logger});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.secrets.set("token", "protected value");
+
+    const decrypted = Promise.withResolvers(), resume = Promise.withResolvers();
+    interceptCrypto({
+        async decrypt(method, parameters, ...args) {
+            const result = await method(parameters, ...args);
+            if (!new TextDecoder().decode(parameters.additionalData).startsWith("xshell-vault:v2:secret:")) return result;
+            decrypted.resolve(new Uint8Array(result));
+            await resume.promise;
+            return result;
+        }
+    });
+    const controller = new AbortController();
+    const epoch = vault.sessionEpoch();
+    const pending = vault.secrets.get("token", {epoch, signal:controller.signal});
+    const plaintext = await decrypted.promise;
+    controller.abort();
+    resume.resolve();
+    await assert.rejects(pending, {name:"AbortError"});
+    assert.ok(plaintext.every(byte => byte === 0));
+    assert.equal(vault.sessionEpoch(), epoch);
+    assert.equal(await vault.secrets.get("token"), "protected value");
 });
