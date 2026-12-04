@@ -160,6 +160,34 @@ the hook is returned directly. Ordinary `resolve(name)` calls, including explici
 Service. Initialization and inspection use the actual Service. Its existing owner handles caching and disposal. The hook result has no
 container-managed lifecycle and can be created again on each resolution.
 
+#### Authenticated Fetch
+
+The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [Vault Connections](../30-subsystems/100-vault.md#connections)
+using the existing Vault singleton. Consumers that only make requests can inject the callable capability without depending on Vault.
+The `authenticated-fetch` instance contract declares `fetch(input, init?)`; Service validation checks
+that instance, not the facade.
+
+```js
+controller({state, authenticatedFetch}) {
+    return {
+        async load() {
+            const response = await authenticatedFetch("https://storage.example/items");
+            if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+            state.items = await response.json();
+        }
+    };
+}
+```
+
+Services can likewise use `constructor({authenticatedFetch})`. Module, Command, and Query controllers receive the same stable callable facade.
+Explicit resolution returns the instance: `await services.resolve("authenticatedFetch").fetch(url, init)`.
+The facade passes arguments, results, errors, and cancellation through unchanged. It neither intercepts global Fetch nor falls back to it.
+
+An application can replace the implementation through `xshell.services.authenticatedFetch` at configuration time. A replacement must satisfy
+the instance contract and provide the `serviceForConsumer` hook for clients that inject a callable. Unit tests can supply a function such as
+`async () => Response.json({items: []})` without initializing Vault. The facade exposes no credential-management operations, but does not confer
+a new security boundary: the consumer descriptor is context, not authorization, and same-origin code can still resolve Vault.
+
 ### Initialization
 
 Registration, construction, and asynchronous initialization are separate operations:

@@ -365,11 +365,13 @@ test("Chromium tests authenticated HTTPS, rejected credentials, redirects, body 
         ]);
     });
 
-test("Chromium fetches and tests an explicitly configured HTTP Basic realm", chromiumOnly, async () => {
+test("Chromium fetches and tests an HTTP Basic localhost realm in production", chromiumOnly, async () => {
     const received = [];
     const crossOrigin = [];
     await withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
-        assert.equal(await setup(page, origin), "uninitialized");
+        const localhost = origin.replace("127.0.0.1", "localhost");
+        const generation = "1.0.0";
+        assert.equal(await setup(page, localhost, {generation}), "uninitialized");
         assert.deepEqual(await page.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
@@ -378,13 +380,22 @@ test("Chromium fetches and tests an explicitly configured HTTP Basic realm", chr
             const response = await vault.connections.fetch(realm + "/fetch", {mode:"same-origin"});
             const test = await vault.connections.test({name:"loopback", url:realm + "/test", expectedId:saved.id, expectedRevision:saved.revision});
             const draft = await vault.connections.test({type:"httpBasic", realm, data:{username:"fixture", password:"draft"}});
-            const cross = "http://localhost:" + location.port + "/basic/cross/";
+            return [response.status, test.status, draft.status, test.statusText];
+        })()`), [204, 204, 204, ""]);
+
+        // A separate origin can reach localhost only when the endpoint permits the CORS preflight.
+        const other = await page.createPage();
+        assert.equal(await setup(other, origin, {generation}), "uninitialized");
+        assert.deepEqual(await other.evaluate(`(async () => {
+            const {vault} = fixture;
+            await vault.initialize({password:${literal(password)}});
+            const cross = ${literal(localhost + "/basic/cross/")};
             const draftCross = {type:"httpBasic", realm:cross, data:{username:"fixture", password:"draft"}};
             const denied = await vault.connections.test({...draftCross, url:cross + "denied"})
                 .then(() => "response", error => error.message);
             const allowed = await vault.connections.test({...draftCross, url:cross + "allowed"});
-            return [response.status, test.status, draft.status, test.statusText, denied, allowed.status];
-        })()`), [204, 204, 204, "", "Unable to complete the connection test.", 204]);
+            return [denied, allowed.status];
+        })()`), ["Unable to complete the connection test.", 204]);
     }), {serve(request, response) {
         if (!request.url.startsWith("/basic/")) return false;
         if (request.url.startsWith("/basic/cross/")) {
@@ -471,29 +482,36 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
     });
 
 test("Chromium rejects an older Vault worker at the same development asset URL", {...chromiumOnly, timeout:30_000}, async () => {
-    // Keep serving the same .dev generation while simulating the previous protocol and realm policy.
+    // Keep serving the same .dev generation while simulating the previous protocol and HTTP Basic policy.
     const protocol = await readFile(new URL("xshell/services/vault/protocol.js", resources), "utf8");
-    const worker = await readFile(new URL("xshell/services/vault/worker.js", resources), "utf8");
-    const oldProtocol = protocol.replace(/export const VERSION = \d+;/, "export const VERSION = 8;");
-    const oldWorker = worker.replace(/const allowHttpLocalhost = [^\r\n]+;/, "const allowHttpLocalhost = false;");
+    const core = await readFile(new URL("xshell/services/vault/core.js", resources), "utf8");
+    const oldProtocol = protocol.replace(/export const VERSION = \d+;/, "export const VERSION = 9;");
+    const oldCore = core.replace("checkRealmTransport(realm, provider.allowHttpLocalhost || this.#allowHttpLocalhost);",
+        "if (!provider.allowHttpLocalhost) checkRealmTransport(realm, this.#allowHttpLocalhost);");
     assert.notEqual(protocol, oldProtocol);
-    assert.notEqual(worker, oldWorker);
+    assert.notEqual(core, oldCore);
     let updated = false;
+    let networkCalls = 0;
     const serve = (request, response) => {
+        if (request.url === "/legacy/basic/") {
+            networkCalls++;
+            response.writeHead(204).end();
+            return true;
+        }
         const path = request.url.split("/").at(-1);
         const source = path === "protocol.js" ? (updated ? protocol : oldProtocol)
-            : path === "worker.js" ? (updated ? worker : oldWorker) : undefined;
+            : path === "core.js" ? (updated ? core : oldCore) : undefined;
         if (!source) return false;
         response.writeHead(200, {"Content-Type":"text/javascript", "Cache-Control":"no-store"}).end(source);
         return true;
     };
-    const options = literal({type:"httpBearer", realm:"http://localhost:5000/service1/", data:{token:"fixture-bearer"}});
     await withVaultBrowserFixture(async ({origin, profile}) => {
+        const realm = origin + "/legacy/basic/";
+        const options = literal({type:"httpBasic", realm, data:{username:"fixture", password:"synthetic"}});
         await withChromiumPage(profile, async a => {
             assert.equal(await setup(a, origin), "uninitialized");
             await a.evaluate(`fixture.vault.initialize({password:${literal(password)}})`);
-            assert.match(await a.evaluate(`fixture.vault.connections.create("localhost", ${options})
-                .then(() => "created", error => error.message)`), /requires an HTTPS realm/);
+            await a.evaluate(`fixture.vault.connections.create("legacy", ${options})`);
 
             updated = true;
             const b = await a.createPage();
@@ -502,8 +520,14 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
         await withChromiumPage(profile, async page => {
             assert.equal(await setup(page, origin), "locked");
             await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
-            const result = await page.evaluate(`fixture.vault.connections.create("localhost", ${options})`);
-            assert.equal(result.realm, "http://localhost:5000/service1/");
+            assert.equal((await page.evaluate(`fixture.vault.connections.getInfo("legacy")`)).realm, realm);
+            for (const expression of [`fetch(${literal(realm)})`, `test({name:"legacy"})`, `test(${options})`]) {
+                assert.match(await page.evaluate(`fixture.vault.connections.${expression}
+                    .then(() => "response", error => error.message)`), /requires an HTTPS realm/);
+            }
+            assert.equal(networkCalls, 0);
+            await page.evaluate(`fixture.vault.connections.remove("legacy")`);
+            assert.deepEqual(await page.evaluate(`fixture.vault.connections.list()`), []);
         });
     }, {serve});
 });

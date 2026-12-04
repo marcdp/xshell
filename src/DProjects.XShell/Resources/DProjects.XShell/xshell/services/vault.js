@@ -32,7 +32,7 @@ const entityMethods = Object.freeze({
     keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
     certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
     passkeys:["add", "list", "update", "remove"],
-    connections:["create", "has", "getInfo", "list", "listProviders", "update", "rename", "remove", "fetch", "test"]
+    connections:["create", "has", "getInfo", "list", "listProviders", "update", "remove", "fetch", "test"]
 });
 
 function snapshotArguments(method, args) {
@@ -42,8 +42,7 @@ function snapshotArguments(method, args) {
         throw new TypeError("Connection options must be JSON serializable.");
     }
     // Do not let structured cloning silently drop unknown precondition fields.
-    const expected = method === "connections.remove" ? args[1] :
-        method === "connections.update" || method === "connections.rename" ? args[2] : undefined;
+    const expected = method === "connections.remove" ? args[1] : method === "connections.update" ? args[2] : undefined;
     if (expected !== undefined && !isJsonValue(expected)) throw new TypeError("Connection preconditions must be JSON serializable.");
     const indexes = method === "keys.verify" ? [1, 2] : method === "keys.sign" || method === "certificates.import" ? [1] : [];
     const transfers = [];

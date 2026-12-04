@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
+import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/authenticated-fetch.js";
 
 import Services, {serviceForConsumer} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
@@ -93,6 +94,9 @@ function createRuntime({ order = [], scopedDispose, logger = new Logger({}) } = 
     const modules = { getModuleById() { return { controller: {} }; } };
     root.register("logger", logger);
     root.register("identity", {[serviceForConsumer]: consumer => consumer});
+    root.register("authenticatedFetch", new AuthenticatedFetch({vault:{connections:{
+        async fetch(input) { return Response.json({input}); }
+    }}}));
     root.register("config", config);
     root.register("loader", loader);
     root.register("modules", modules);
@@ -134,12 +138,13 @@ function createPageHost(src = "/pages/test.js") {
     return { nodeName: "X-PAGE", dispatchEvent() {}, getAttribute() { return src; }, getRootNode() { return root; } };
 }
 
-function ownerController({ services, singleton, session, formatter, identity }) {
+function ownerController({ services, singleton, session, formatter, identity, authenticatedFetch }) {
     const secondTransient = services.resolve("formatter");
     return {
         services,
         singleton,
         identity,
+        authenticatedFetch,
         session,
         transients: [formatter, secondTransient]
     };
@@ -255,6 +260,9 @@ test("Page and Component scopes are independent even when the Component is rende
     assert.notStrictEqual(page._servicesScope, component._servicesScope);
     assert.notStrictEqual(pageControllers.get(page).session, component._controller.session);
     assert.strictEqual(pageControllers.get(page).singleton, component._controller.singleton);
+    const fetch = pageControllers.get(page).authenticatedFetch;
+    assert.equal(fetch, component._controller.authenticatedFetch);
+    assert.deepEqual(await (await fetch("https://example.test/items")).json(), {input:"https://example.test/items"});
 
     await page.unload();
     assertScopeActive(component._servicesScope);

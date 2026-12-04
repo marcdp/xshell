@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import TempContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/temp.json" with { type: "json" };
+import AuthenticatedFetchContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/authenticated-fetch.json" with { type: "json" };
+import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/authenticated-fetch.js";
 import ToastContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/toast.json" with { type: "json" };
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
@@ -425,6 +427,67 @@ test("service configuration schema accepts object options and rejects other JSON
     for (const options of ["invalid", ["invalid"], null]) {
         assert.equal(validator.validate({ ...service, options }).valid, false, JSON.stringify(options));
     }
+});
+
+test("configured AuthenticatedFetch resolves lazily and injects one transparent callable facade", async () => {
+    const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
+    const {xshell} = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
+    const registration = xshell.services.authenticatedFetch;
+    assert.deepEqual(registration, {contract:"authenticated-fetch", implementation:"/services/authenticated-fetch.js", lifetime:"singleton"});
+    assert.equal(new Validator(ConfigSchema.$defs.xshellService, "2020-12").validate(registration).valid, true);
+    await validateContract("authenticated-fetch.json", AuthenticatedFetchContract);
+
+    // Load the authored registration and inject the facade into another Service through the container.
+    class Consumer {
+        static optionsSchema = {type:"object", additionalProperties:false};
+        constructor({authenticatedFetch}) { this.fetch = authenticatedFetch; }
+    }
+    const configure = definition => createServices(
+        {authenticatedFetch:definition, consumer:{contract:"consumer", implementation:"/services/consumer.js"}},
+        {"esm:/services/authenticated-fetch.js":AuthenticatedFetch, "esm:/services/consumer.js":Consumer},
+        {"authenticated-fetch":{...createContractItem("authenticated-fetch"), contract:AuthenticatedFetchContract}, consumer:createContractItem("consumer")}
+    ).services;
+    const services = configure({...registration, options:{}});
+    const calls = [];
+    const response = new Response("denied", {status:403});
+    let result = Promise.resolve(response);
+    services.register("vault", {connections:{fetch(input, init) { calls.push([input, init]); return result; }}});
+    await services.init();
+    assert.equal(services.getServiceInfo("authenticatedFetch").state, "");
+    const instance = services.resolve("authenticatedFetch");
+    const injected = services.resolve("consumer").fetch;
+    assert.ok(instance instanceof AuthenticatedFetch);
+    assert.equal(typeof injected, "function");
+    assert.equal(services.beginScope().resolve("authenticatedFetch"), instance);
+    for (const type of ["page", "component", "module", "command", "query"]) {
+        assert.equal(services.resolve("authenticatedFetch", {type, id:"example"}), injected);
+    }
+    assert.equal(injected.connections, undefined);
+    assert.equal(injected.fetch, undefined);
+
+    // Preserve native input identity, unconsumed bodies, the AbortSignal, and the original Promise.
+    const controller = new AbortController();
+    const input = new Request("https://example.test/items", {method:"POST", body:"synthetic"});
+    const init = {body:new Blob(["synthetic"]), signal:controller.signal, interactive:false};
+    assert.equal(injected(input, init), result);
+    assert.equal(await result, response);
+    assert.equal(calls[0][0], input);
+    assert.equal(calls[0][1], init);
+    assert.equal(input.bodyUsed, false);
+    assert.equal(input.body.locked, false);
+    assert.equal(instance.fetch(input), result);
+    assert.equal(calls[1][1], undefined);
+    const failure = new Error("Vault has no matching realm");
+    result = Promise.reject(failure);
+    await assert.rejects(injected(input), error => error === failure);
+    result = new Promise((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {once:true}));
+    const aborted = injected(input, init);
+    controller.abort();
+    await assert.rejects(aborted, error => error === controller.signal.reason);
+
+    const invalid = configure({...registration, options:{retry:true}});
+    await invalid.init();
+    assert.throws(() => invalid.resolve("authenticatedFetch"), /authenticatedFetch.*invalid options|invalid options.*authenticatedFetch/i);
 });
 
 test("service options require a valid static JSON Schema object", async () => {

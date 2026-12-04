@@ -17,8 +17,8 @@ export default {
                     x-prop:domain="state.providerDomain" x-model="state.type" x-on:change="providerChanged"
                     x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="Provider" disabled x-prop:value="state.providerLabel"></x-datafield>
-                <x-datafield x-if="state.editing" type="select" label="Provider configuration" x-prop:domain="state.configModes" x-model="state.configMode" x-on:change="configModeChanged" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield type="url" label="Realm URL" required x-model="state.realm" x-on:change="resetTest" x-attr:readonly="state.editing" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
+                <x-datafield x-if="state.editing" type="select" label="Provider configuration" x-prop:domain="state.configModes" x-model="state.configMode" x-on:change="configModeChanged" x-attr:disabled="state.busy || state.testing "></x-datafield>
             </x-datafields>
             <x-schema x-for="editor in state.editors" x-key="revision" ref="configuration" x-attr:data-revision="editor.revision"
                 x-prop:schema="editor.schema" x-on:change="resetTest" x-attr:disabled="state.busy || state.testing"></x-schema>
@@ -151,7 +151,7 @@ export default {
                 // Preview the normalized address. The worker applies the selected provider's transport policy when testing.
                 let fallback = "";
                 if (normalizeRealm && state.realm && !state.testUrl.trim()) {
-                    try { fallback = normalizeRealm(state.realm, true); }
+                    try { fallback = normalizeRealm(state.realm); }
                     catch { /* Wait for a valid realm before showing a preview. */ }
                 }
                 state.fallbackTestUrl = fallback;

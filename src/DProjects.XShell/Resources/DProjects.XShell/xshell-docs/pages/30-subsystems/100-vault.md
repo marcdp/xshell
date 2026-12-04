@@ -267,13 +267,12 @@ A Connection is a named configuration, not a live socket or an authentication se
 
 | Method | Behavior |
 | --- | --- |
-| `create(name, { type, realm, data, label?, description? })` | Creates a Connection and returns its metadata. Names and normalized realms are unique. Provider and realm are immutable. |
+| `create(name, { type, realm, data, label?, description? })` | Creates a Connection and returns its metadata. Names and normalized realms are unique. Name, provider, and realm are immutable. |
 | `has(name)` | Checks the name index, including while locked. Does not authenticate the name or prompt. |
 | `getInfo(name)` | Returns metadata, or `undefined` if absent. |
 | `list()` | Lists metadata sorted by name. |
 | `listProviders()` | Returns cloned `{ id, label, description, optionsSchema }` objects, even while locked. It does not disclose implementations, functions, or any saved values. |
 | `update(name, { label?, description?, data? }, preconditions?)` | Preserves omitted fields. An explicit `data` object replaces the entire confidential configuration. |
-| `rename(oldName, newName, preconditions?)` | Changes the management name without replacing the UUID, realm, or configuration. |
 | `remove(name, preconditions?)` | Removes the Connection and its configuration if present. |
 | `fetch(input, init?)` | Runs authenticated Fetch in the worker and returns a native Response. It is the only Connections method that can prompt for authentication. |
 | `test(options, { signal }?)` | Tests an explicitly selected saved Connection or unsaved configuration with a GET within its realm and returns diagnostics. Requires an unlocked vault. |
@@ -287,8 +286,7 @@ are required if preconditions are supplied. The worker checks both in the same I
 replacement under the same name, or different revision rejects the call with a reload message and emits no mutation event. Omitting
 preconditions keeps the existing name-based behavior. Configuration replacement is whole-object only; there is no field-by-field merge.
 
-A nonempty update and a rename to a different name each advance the revision by one. The editor checks the original UUID and revision
-when saving changes to a Connection.
+A nonempty update advances the revision by one. The editor checks the original UUID and revision when saving changes to a Connection.
 
 #### Providers and realms
 
@@ -304,10 +302,10 @@ or are not represented in the schema. Each implementation owns its Fetch operati
 provider in `xshell/services/vault/connections/providers/` and register it by static import in `connections/registry.js`. No editor change
 is needed for schemas supported by `x-schema`; mark strings that need password controls with `writeOnly: true`. The schema is not stored as options.
 
-HTTP Basic supports absolute HTTP and HTTPS realm URLs. HTTP Bearer and HTTP API key require HTTPS, except that a Vault worker loaded
-from an XShell development generation (`<version>.dev`) accepts `http://localhost` with any port for creation, Fetch, and tests.
-The exception matches the exact hostname `localhost`. Production workers can list and remove these development Connections,
-and require HTTPS to send Bearer or API key requests. HTTP sends provider credentials without transport encryption.
+HTTP Basic requires HTTPS for creation, Fetch, and tests, with an exception for `http://localhost` on any port. HTTP Bearer and HTTP API key
+allow the same exception only when the Vault worker loads from an XShell development generation (`<version>.dev`). The exception matches the exact
+hostname `localhost`. HTTP sends provider credentials without transport encryption. Connections with a saved realm that the current transport
+policy disallows can still be listed and removed. Create a Connection with an HTTPS realm to use HTTP Basic with a remote host.
 Existing HTTP Basic Connections with an empty password need a replacement configuration before they can be used for Fetch.
 
 Realms normalize to a path ending in one slash. Credentials, fragments, realm queries, and ambiguous paths such as encoded separators
@@ -316,7 +314,24 @@ and respects whole path segments: `https://example.com/app/` matches `/app` and 
 affect routing. The worker authenticates stored realm identities before selection and chooses the longest match. No match or invalid
 identity fails the request. The worker never falls back to unauthenticated Fetch or a broader realm on error.
 
+The worker builds a memory-only routing identity index lazily on the first Connection Fetch in each authenticated session. It reads the
+current persisted inventory before body handoff, after handoff, and immediately before guarded outbound Fetch. Each pass still validates
+record structure and checks all identities, including unrelated realms. It skips cryptographic verification only if the UUID, indexed name,
+format version, creation metadata, provider type, normalized realm, name-authentication purpose, and authenticated-name IV and ciphertext
+match a previously verified identity exactly. The selected Connection's credential ciphertext is rechecked and its provider data is decrypted
+for the individual operation, never cached in the index.
+
+A committed create is visible on the next inventory read, and a committed remove evicts the identity. Changed authenticated names are verified
+again (there is no public Connection rename method). Descriptive edits and no-ops do not invalidate unchanged identities. Credential replacement
+still invalidates admission and cancels in-flight operations for that Connection, even when its routing identity is unchanged. Lock, expiry, a new
+session, worker termination, and a storage version change discard the index. Failed scans do not publish partial results. The index is not
+an authorization source and does not add protection against storage deletion, rollback, or arbitrary same-origin code.
+
 #### Requests, responses, and cancellation
+
+Prefer the injectable [Authenticated Fetch Service](../10-architecture/100-services.md#authenticated-fetch) when a consumer only needs to make
+requests. It forwards calls to the API below without modifying their arguments or results. Vault Connections still owns authentication,
+routing, worker execution, and cancellation.
 
 ```js
 // Use a configured realm you control; this example sends no real credentials.
@@ -562,8 +577,8 @@ Secrets, Keys, Certificates, and Connections always store both `label` and `desc
 empty strings on creation and preserve the current value on update. An explicit empty string clears the field by encrypting empty text with a
 fresh IV. A missing encrypted field is an invalid current-format record. Passkey metadata is stored as plaintext.
 
-A rename atomically commits the new plaintext name, a freshly encrypted `authenticatedName`, `modifiedAt`, and the next revision.
-It preserves the UUID, creation timestamp, and independently encrypted payload and metadata. Before writing or deleting a record, the
+Renaming a Secret, Key, or Certificate atomically commits the new plaintext name, a freshly encrypted `authenticatedName`, `modifiedAt`, and the
+next revision. It preserves the UUID, creation timestamp, and independently encrypted payload and metadata. Before writing or deleting a record, the
 transaction compares the UUID, immutable identity, and encrypted name bytes with the verified record. Updates merge with the current
 revision so independent edits are preserved.
 

@@ -198,7 +198,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
         passkeys:["add", "list", "remove", "update"],
-        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "rename", "test", "update"]
+        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "test", "update"]
     })) {
         const api = vault[property];
         const type = contract.types[contract.properties[property].ref];

@@ -64,6 +64,20 @@ function host(database = createIndexedDB()) {
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
 }
 
+test("the worker rejects the removed Connection rename request", async () => {
+    const port = rawPort(host());
+    await port.open();
+    await port.invoke("initialize", [{password}]).result;
+    const created = await port.invoke("connections.create", ["original", {type:"httpBearer", realm:origin, data:{token:"synthetic"}}]).result;
+    assert.equal(created.type, "result");
+
+    // A client sending the obsolete RPC cannot change the name or revision.
+    const result = await port.invoke("connections.rename", ["original", "other"]).result;
+    assert.equal(result.type, "failure");
+    assert.equal(result.error.message, "Unsupported Vault request.");
+    assert.deepEqual((await port.invoke("connections.list").result).value, [created.value]);
+});
+
 test("Connection body handoff requires its exact port, instance, revision and one-use admission ticket", async () => {
     const worker = host();
     const a = rawPort(worker), b = rawPort(worker);

@@ -4,6 +4,7 @@ import {setImmediate as flush} from "node:timers/promises";
 import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
+import {encryptText} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/crypto.js";
 import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-bearer.js";
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
@@ -37,6 +38,253 @@ function fixture(onMessage) {
         dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
     return {database, make, events};
 }
+
+function observeRouting(t, beforeDecrypt) {
+    // Count only Connection identity authentication, not Vault unlocks or per-request credential decryption.
+    const calls = [];
+    const decrypt = crypto.subtle.decrypt;
+    t.mock.method(crypto.subtle, "decrypt", async function (algorithm, key, data) {
+        const purpose = new TextDecoder().decode(algorithm.additionalData);
+        if (purpose.includes('["connection","name",')) {
+            calls.push({purpose, key});
+            await beforeDecrypt?.();
+        }
+        return decrypt.call(this, algorithm, key, data);
+    });
+    return calls;
+}
+
+test("routing reuses verified identity bytes but reads the inventory at all three admission boundaries", async t => {
+    const {database, make} = fixture();
+    const reads = t.mock.method(VaultStorage.prototype, "read");
+    const names = observeRouting(t);
+    const vault = make();
+    await vault.initialize({password});
+    await vault.connections.create("root", bearer());
+    await vault.connections.create("nested", bearer(root + "docs", "nested-token"));
+    assert.equal(names.length, 0);
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    const fetchToken = async (path = "docs/item") => (await vault.connections.fetch(root + path)).text();
+    const check = async (expected, authentications, path) => {
+        names.length = 0;
+        reads.mock.resetCalls();
+        assert.equal(await fetchToken(path), "Bearer " + expected);
+        assert.equal(names.length, authentications);
+        assert.equal(reads.mock.calls.filter(call => call.arguments[0] === "connections").length, 3);
+    };
+
+    await check("nested-token", 2);
+    await check("nested-token", 0);
+    await check("synthetic-token", 0, "docs-other/item");
+    await vault.connections.update("nested", {label:"A label", description:"A description"});
+    await vault.connections.update("nested", {});
+    await check("nested-token", 0);
+    await vault.connections.update("nested", {data:{token:"replacement"}});
+    await check("replacement", 0);
+    database.failNextPut("connections");
+    await assert.rejects(vault.connections.update("nested", {data:{token:"uncommitted"}}));
+    await check("replacement", 0);
+
+    // There is no public Connection rename API. A changed, valid authenticated name must still be verified.
+    const stored = database.records("connections").find(record => record.name === "nested");
+    await vault.lock();
+    await vault.unlock({password});
+    await check("replacement", 2);
+    const {key, purpose} = names.find(call => call.purpose.includes(stored.id));
+    const authenticatedName = await encryptText(key, JSON.stringify("renamed"), purpose.slice("xshell-vault:v2:".length));
+    database.putRecord("connections", {...stored, name:"renamed", authenticatedName});
+    await check("replacement", 1);
+    await vault.connections.remove("renamed");
+    await check("synthetic-token", 0);
+    await vault.connections.create("new", bearer(root + "docs", "new-token"));
+    await check("new-token", 1);
+});
+
+test("a warm routing index does not hide changed or corrupted identities, even outside the requested realm", async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    await vault.connections.create("broad", bearer());
+    await vault.connections.create("narrow", bearer(root + "docs", "narrow"));
+    const names = observeRouting(t);
+    const outbound = t.mock.fn(async () => new Response(null, {status:204}));
+    setGlobal("fetch", outbound);
+    const store = "connections";
+    const record = database.records(store).find(record => record.name === "narrow");
+    const flip = value => {
+        const copy = new Uint8Array(value).slice();
+        copy[0] ^= 1;
+        return copy;
+    };
+    for (const [fields, path, attempts] of [
+        [{name:"other"}, "docs", 1], [{type:"httpBasic"}, "docs", 1], [{realm:root + "elsewhere/"}, "docs", 1],
+        [{id:crypto.randomUUID()}, "docs", 1], [{version:0}, "docs", 0],
+        [{authenticatedName:{...record.authenticatedName, iv:flip(record.authenticatedName.iv)}}, "docs", 1],
+        [{authenticatedName:{...record.authenticatedName, ciphertext:flip(record.authenticatedName.ciphertext)}}, "unrelated", 1]
+    ]) {
+        // Rewarm after each failed scan so each corruption is actually tested against a cached identity.
+        await vault.connections.fetch(root + "docs");
+        const before = outbound.mock.callCount();
+        names.length = 0;
+        database.deleteRecord(store, record.id);
+        database.putRecord(store, {...record, ...fields});
+        await assert.rejects(vault.connections.fetch(root + path), /damaged|unsupported encrypted format/);
+        assert.equal(names.length, attempts);
+        assert.equal(outbound.mock.callCount(), before);
+        database.deleteRecord(store, fields.id ?? record.id);
+        database.putRecord(store, record);
+    }
+    await vault.connections.fetch(root);
+    names.length = 0;
+    database.putRecord(store, {...record, createdAt:"changed creation metadata"});
+    await vault.connections.fetch(root);
+    assert.equal(names.length, 1);
+});
+
+test("a cancelled cold scan cannot publish across requests or sessions", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make(), other = make();
+    await vault.initialize({password});
+    await vault.connections.create("root", bearer());
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    let gate;
+    const names = observeRouting(t, async () => {
+        const pending = gate;
+        gate = undefined;
+        if (!pending) return;
+        pending.entered.resolve();
+        await pending.release.promise;
+        pending.finished.resolve();
+    });
+    const pause = () => gate = {entered:Promise.withResolvers(), release:Promise.withResolvers(), finished:Promise.withResolvers()};
+    const controller = new AbortController();
+    const first = pause();
+    const cancelled = assert.rejects(vault.connections.fetch(root, {signal:controller.signal}), {name:"AbortError"});
+    await first.entered.promise;
+    controller.abort();
+    await cancelled;
+    first.release.resolve();
+    await first.finished.promise;
+    await flush();
+    await other.connections.fetch(root);
+    assert.equal(names.length, 2, "a cancelled scan must not warm the index");
+    await other.connections.fetch(root);
+    assert.equal(names.length, 2);
+
+    // Hold an old-session verification while another tab replaces the session and warms its own index.
+    await vault.lock();
+    await other.unlock({password});
+    const second = pause();
+    const obsolete = assert.rejects(other.connections.fetch(root), /lock|session|abort/i);
+    await second.entered.promise;
+    await vault.lock();
+    await vault.unlock({password});
+    await vault.connections.fetch(root);
+    assert.equal(names.length, 4);
+    second.release.resolve();
+    await second.finished.promise;
+    await obsolete;
+    await other.connections.fetch(root);
+    assert.equal(names.length, 4);
+});
+
+test("the outbound guard rejects a newly committed, more-specific realm after provider preparation", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make(), other = make();
+    await vault.initialize({password});
+    await vault.connections.create("broad", bearer());
+    const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+    const providerFetch = HttpBearerProvider.fetch;
+    t.mock.method(HttpBearerProvider, "fetch", async function (...args) {
+        entered.resolve();
+        await resume.promise;
+        return providerFetch.apply(this, args);
+    });
+    const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
+    setGlobal("fetch", outbound);
+    const pending = assert.rejects(vault.connections.fetch(root + "docs/item"), /Connection changed during admission/);
+    await entered.promise;
+    await other.connections.create("narrow", bearer(root + "docs", "narrow-token"));
+    resume.resolve();
+    await pending;
+    assert.equal(outbound.mock.callCount(), 0);
+    assert.equal(await (await vault.connections.fetch(root + "docs/item")).text(), "Bearer narrow-token");
+    assert.equal((await vault.connections.test({name:"broad", url:root + "docs/item"})).status, 200);
+    assert.equal(outbound.mock.calls.at(-1).arguments[0].headers.get("authorization"), "Bearer synthetic-token");
+});
+
+test("body handoff rechecks persisted ciphertext and routing before entering the provider", async t => {
+    let change;
+    const {database, make} = fixture((_source, message) => {
+        if (message.type === "fetch-body") change?.();
+    });
+    const vault = make();
+    await vault.initialize({password});
+    await vault.connections.create("root", bearer());
+    await vault.connections.create("nested", bearer(root + "docs", "nested-token"));
+    const provider = t.mock.method(HttpBearerProvider, "fetch");
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    await vault.connections.fetch(root + "docs");
+    const record = database.records("connections").find(record => record.name === "nested");
+    for (const mutate of [
+        () => database.putRecord("connections", {...record, data:record.description}),
+        () => database.deleteRecord("connections", record.id)
+    ]) {
+        change = mutate;
+        await assert.rejects(vault.connections.fetch(root + "docs", {method:"POST", body:"synthetic"}), /Connection changed during admission/);
+        assert.equal(provider.mock.callCount(), 1);
+        database.putRecord("connections", record);
+    }
+});
+
+test("a failed inventory read cannot authorize Fetch or retain routing state", async t => {
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    await vault.connections.create("root", bearer());
+    const names = observeRouting(t);
+    const outbound = t.mock.fn(async () => new Response(null, {status:204}));
+    setGlobal("fetch", outbound);
+    await vault.connections.fetch(root);
+    assert.equal(names.length, 1);
+
+    // Fail one protected read without changing the existing session or database contents.
+    const read = VaultStorage.prototype.read;
+    t.mock.method(VaultStorage.prototype, "read", function (store, ...args) {
+        if (store === "connections") throw new Error("Synthetic storage failure.");
+        return read.call(this, store, ...args);
+    }, {times:1});
+    await assert.rejects(vault.connections.fetch(root), /Synthetic storage failure/);
+    assert.equal(outbound.mock.callCount(), 1);
+    await vault.connections.fetch(root);
+    assert.equal(names.length, 2);
+});
+
+test("a credential replacement committed before client loss still cancels old requests", {timeout:10_000}, async t => {
+    const {database, make} = fixture();
+    const editor = make(), caller = make();
+    await editor.initialize({password});
+    await caller.ready();
+    await editor.connections.create("root", bearer());
+    const names = observeRouting(t);
+    const entered = Promise.withResolvers();
+    setGlobal("fetch", request => new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+        entered.resolve();
+    }));
+    const old = assert.rejects(caller.connections.fetch(root), {name:"AbortError"});
+    await entered.promise;
+    assert.equal(names.length, 1);
+    database.onNextCommit("connections", () => worker.connections[0].right.dispatchEvent(new Event("close")));
+    await assert.rejects(editor.connections.update("root", {data:{token:"committed"}}), /connection.*lost/i);
+    await old;
+
+    // The other tab reads the committed data, while the verified routing identity remains reusable.
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    names.length = 0;
+    assert.equal(await (await caller.connections.fetch(root)).text(), "Bearer committed");
+    assert.equal(names.length, 0);
+});
 
 test("locked provider discovery returns only cloned schemas; the worker enforces those schemas and semantic constraints", async () => {
     const {make} = fixture();
@@ -79,7 +327,7 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     assert.equal(again[1].optionsSchema.properties.token.writeOnly, true);
     assert.equal(await vault.connections.has("basic"), true);
     for (const action of [() => vault.connections.getInfo("basic"), () => vault.connections.list(),
-        () => vault.connections.update("basic", {}), () => vault.connections.rename("basic", "new"), () => vault.connections.remove("basic"),
+        () => vault.connections.update("basic", {}), () => vault.connections.remove("basic"),
         () => vault.connections.create("new", bearer()), () => vault.connections.fetch(root, {interactive:false})]) {
         await assert.rejects(action(), /locked/i);
     }
@@ -104,7 +352,8 @@ test("Connection mutations preserve encrypted identity, enforce atomic uniquenes
     assert.equal(new Set(["authenticatedName", "label", "description", "data"].map(field => Buffer.from(persisted[field].iv).toString("hex"))).size, 4);
     assert.equal(persisted.name, created.name);
     assert.equal("data" in created, false);
-    for (const options of [{type:"httpBearer"}, {realm:root}, {id:created.id}, {data:{}}, {description:5}, {options:{}}]) {
+    assert.equal("rename" in vault.connections, false);
+    for (const options of [{name:"other"}, {type:"httpBearer"}, {realm:root}, {id:created.id}, {data:{}}, {description:5}, {options:{}}]) {
         await assert.rejects(vault.connections.update(created.name, options), {name:"TypeError"});
     }
     await assert.rejects(remote.connections.create("same realm", bearer(root + "docs/")), /already exists/i);
@@ -115,24 +364,20 @@ test("Connection mutations preserve encrypted identity, enforce atomic uniquenes
     ]);
     assert.equal(competing.filter(x => x.status === "fulfilled").length, 1);
     await remote.connections.update("storage", {});
-    await remote.connections.rename("storage", "storage");
     assert.equal((await remote.connections.getInfo("storage")).revision, 1);
-    await remote.connections.rename("storage", "A");
-    const renamed = database.records(store).find(x => x.id === persisted.id);
-    assert.deepEqual(renamed.data, persisted.data);
-    assert.notDeepEqual(renamed.authenticatedName, persisted.authenticatedName);
-    assert.equal(renamed.revision, 2);
     await Promise.all([
-        vault.connections.update("A", {label:"New label", data:{token:"replacement"}}),
-        remote.connections.update("A", {description:"New description"})
+        vault.connections.update("storage", {label:"New label", data:{token:"replacement"}}),
+        remote.connections.update("storage", {description:"New description"})
     ]);
-    const safe = await vault.connections.getInfo("A");
-    assert.deepEqual(safe, {...created, name:"A", label:"New label", description:"New description", modifiedAt:safe.modifiedAt, revision:4});
-    assert.equal((await vault.connections.list())[0].id, created.id);
-    assert.notDeepEqual(database.records(store).find(x => x.id === persisted.id).data, persisted.data);
-    await remote.connections.remove("A");
-    await remote.connections.remove("A");
-    assert.equal(await vault.connections.has("A"), false);
+    const safe = await vault.connections.getInfo("storage");
+    assert.deepEqual(safe, {...created, label:"New label", description:"New description", modifiedAt:safe.modifiedAt, revision:3});
+    assert.deepEqual((await vault.connections.list()).find(item => item.id === created.id), safe);
+    const current = database.records(store).find(x => x.id === persisted.id);
+    assert.deepEqual(current.authenticatedName, persisted.authenticatedName);
+    assert.notDeepEqual(current.data, persisted.data);
+    await remote.connections.remove("storage");
+    await remote.connections.remove("storage");
+    assert.equal(await vault.connections.has("storage"), false);
     const changes = events.filter(({event}) => event === "vault:changed");
     assert.equal(changes.filter(({detail}) => detail.action === "removed").length, 2);
     assert.ok(changes.every(({detail}) => Object.keys(detail).join(",") === "kind,action"));
@@ -157,20 +402,19 @@ test("Connection metadata tracks creation and modification across public reads a
 
     timestamp = stamps[1];
     await vault.connections.update("example", {});
-    await vault.connections.rename("example", "example");
     assert.deepEqual(await vault.connections.getInfo("example"), created);
     await vault.connections.update("example", {label:"New label"});
     const updated = await vault.connections.getInfo("example");
     assert.deepEqual([updated.createdAt, updated.modifiedAt, updated.revision], [stamps[0], stamps[1], 2]);
 
     timestamp = stamps[2];
-    await vault.connections.rename("example", "renamed");
-    const renamed = await vault.connections.getInfo("renamed");
-    assert.deepEqual([renamed.id, renamed.createdAt, renamed.modifiedAt, renamed.revision], [created.id, stamps[0], stamps[2], 3]);
-    assert.deepEqual(await vault.connections.list(), [renamed]);
+    await vault.connections.update("example", {data:{token:"replacement"}});
+    const replaced = await vault.connections.getInfo("example");
+    assert.deepEqual(replaced, {...updated, modifiedAt:stamps[2], revision:3});
+    assert.deepEqual(await vault.connections.list(), [replaced]);
     const [persisted] = database.records("connections");
     database.putRecord("connections", {...persisted, modifiedAt:"invalid timestamp"});
-    await assert.rejects(vault.connections.getInfo("renamed"), /timestamp metadata is damaged/);
+    await assert.rejects(vault.connections.getInfo("example"), /timestamp metadata is damaged/);
 });
 
 test("conditional mutations reject missing, replaced, and revised Connections without emitting events", async () => {
@@ -185,7 +429,6 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
     let count = events.filter(({event}) => event === "vault:changed").length;
     await assert.rejects(vault.connections.remove(name, original), conflict);
     await assert.rejects(vault.connections.update(name, {data:{token:"for-original-realm-only"}}, original), conflict);
-    await assert.rejects(vault.connections.rename(name, "new", original), conflict);
     assert.equal(events.filter(({event}) => event === "vault:changed").length, count);
 
     // The same name and revision now identify a different realm; even valid replacement data must not be written.
@@ -193,7 +436,6 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
     const before = database.records("connections");
     count = events.filter(({event}) => event === "vault:changed").length;
     await assert.rejects(vault.connections.update(name, {data:{token:"for-original-realm-only"}}, original), conflict);
-    await assert.rejects(vault.connections.rename(name, "new", original), conflict);
     await assert.rejects(vault.connections.remove(name, original), conflict);
     assert.deepEqual(database.records("connections"), before);
     assert.equal(events.filter(({event}) => event === "vault:changed").length, count);
@@ -205,21 +447,17 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
         await assert.rejects(vault.connections.remove(name, invalid), {name:"TypeError"});
     }
     await vault.connections.update(name, {}, expected);
-    await vault.connections.rename(name, name, expected);
     assert.equal(events.filter(({event}) => event === "vault:changed").length, count);
     await vault.connections.update(name, {label:"New label"}, expected);
     count = events.filter(({event}) => event === "vault:changed").length;
     await assert.rejects(remote.connections.update(name, {label:"Stale label"}, expected), conflict);
     await assert.rejects(remote.connections.update(name, {}, expected), conflict);
-    await assert.rejects(remote.connections.rename(name, name, expected), conflict);
-    await assert.rejects(remote.connections.rename(name, "new", expected), conflict);
     await assert.rejects(remote.connections.remove(name, expected), conflict);
     assert.equal(events.filter(({event}) => event === "vault:changed").length, count);
-    await vault.connections.rename(name, "new", {...expected, expectedRevision:expected.expectedRevision + 1});
-    const renamed = await remote.connections.getInfo("new");
-    assert.deepEqual([renamed.id, renamed.revision, renamed.realm, renamed.label],
-        [replacement.id, replacement.revision + 2, replacement.realm, "New label"]);
-    await remote.connections.remove("new", expectRecord(renamed));
+    const updated = await remote.connections.getInfo(name);
+    assert.deepEqual([updated.id, updated.revision, updated.realm, updated.label],
+        [replacement.id, replacement.revision + 1, replacement.realm, "New label"]);
+    await remote.connections.remove(name, expectRecord(updated));
     assert.deepEqual(await vault.connections.list(), []);
 });
 
@@ -245,7 +483,6 @@ test("conditional writes recheck identity and revision at the transaction bounda
     const countChanges = () => events.filter(({event}) => event === "vault:changed").length;
     for (const mutate of [
         expected => vault.connections.update("storage", {label:"Stale label"}, expected),
-        expected => vault.connections.rename("storage", "stale-name", expected),
         expected => vault.connections.remove("storage", expected)
     ]) {
         const snapshot = await vault.connections.getInfo("storage");
@@ -332,8 +569,8 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const http = "http://storage.example:8080/";
-    const https = "https://storage.example:8080/";
+    const http = "http://localhost:8080/";
+    const https = "https://localhost:8080/";
     const basic = (realm, password) => ({type:"httpBasic", realm, data:{username:"test", password}});
     const secure = await vault.connections.create("secure", basic(https + "docs", "secure"));
     assert.equal(secure.realm, https + "docs/");
@@ -363,15 +600,19 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
         [http + "docs/", "GET", null, "Basic " + Buffer.from("test:draft").toString("base64")],
         [https + "docs/test", "GET", null, "Basic " + Buffer.from("test:secure").toString("base64")]
     ]);
-    for (const url of [https + "docs/test", http + "docs-other/test", "http://storage.example:8081/docs/test", "http://other.example:8080/docs/test"]) {
+    for (const url of [https + "docs/test", http + "docs-other/test", "http://localhost:8081/docs/test", "http://other.example:8080/docs/test"]) {
         await assert.rejects(vault.connections.test({name:"plain", url}), /within the Connection's realm/);
         await assert.rejects(vault.connections.test({...basic(http + "docs", "draft"), url}), /within the Connection's realm/);
     }
     await assert.rejects(vault.connections.test(bearer(http)), /requires an HTTPS realm/);
     await assert.rejects(vault.connections.test({type:"httpApiKey", realm:http, data:{headerName:"X-API-Key", apiKey:"test"}}),
         /requires an HTTPS realm/);
-    await assert.rejects(vault.connections.create("local", bearer("http://localhost:8080/")), /requires an HTTPS realm/);
-    await assert.rejects(vault.connections.test(bearer("http://localhost:8080/")), /requires an HTTPS realm/);
+    // IP addresses and related hostnames do not qualify for the localhost exception.
+    for (const hostname of ["storage.example", "127.0.0.1", "[::1]", "localhost.example", "localhost."]) {
+        const options = basic(`http://${hostname}:8080/docs`, "synthetic");
+        await assert.rejects(vault.connections.create("remote-http", options), /requires an HTTPS realm/);
+        await assert.rejects(vault.connections.test(options), /requires an HTTPS realm/);
+    }
     assert.equal(outbound.length, 5);
 });
 

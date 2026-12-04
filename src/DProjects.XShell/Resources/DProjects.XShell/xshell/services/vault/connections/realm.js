@@ -26,16 +26,21 @@ function parseTarget(value, realm) {
     catch { throw new TypeError("Connection URL has an invalid origin or path encoding."); }
 }
 
-export function normalizeRealm(realm, allowHttp = false, allowHttpLocalhost = false) {
-    // Outside the localhost development exception, only providers that opt in may use HTTP.
+export function normalizeRealm(realm) {
+    // Keep a canonical origin and path for matching and storage.
     const url = parseTarget(realm, true);
-    if (url.protocol === "http:" && !allowHttp && !(allowHttpLocalhost && url.hostname === "localhost")) {
-        throw new TypeError("This Connection provider requires an HTTPS realm.");
-    }
     return url.origin + url.pathname.replace(/\/$/, "") + "/";
 }
 
 export default normalizeRealm;
+
+export function checkRealmTransport(realm, allowHttpLocalhost) {
+    // The HTTP exception applies only to the exact localhost hostname.
+    const {protocol, hostname} = new URL(realm);
+    if (protocol !== "https:" && !(protocol === "http:" && allowHttpLocalhost && hostname === "localhost")) {
+        throw new TypeError("This Connection provider requires an HTTPS realm.");
+    }
+}
 
 export function requestTarget(url) { return parseTarget(url, false); }
 

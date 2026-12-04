@@ -5,7 +5,7 @@ const controls = /[\x00-\x1f\x7f]/;
 // class
 export default class HttpBasicProvider {
     // static
-    static allowHttp = true;
+    static allowHttpLocalhost = true;
 
     // options schema
     static optionsSchema = {

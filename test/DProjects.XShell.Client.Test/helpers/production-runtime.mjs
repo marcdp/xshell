@@ -33,6 +33,15 @@ function staticServer(repositoryOnly) {
             record.status = status;
             response.writeHead(status, headers).end(request.method === "HEAD" ? undefined : body);
         };
+        // Keep the controlled authenticated endpoint separate from the framework asset routes.
+        if (path === (repositoryOnly ? "" : site.prefix) + "/authenticated-fetch/items") {
+            const headers = {"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"};
+            if (request.method === "OPTIONS") return finish(204, headers);
+            if (request.headers.authorization !== "Basic " + Buffer.from("package-test:synthetic").toString("base64")) {
+                return finish(401, headers);
+            }
+            return finish(200, {...headers, "Content-Type":"application/json"}, '{"items":["authenticated"]}');
+        }
         try {
             let file;
             if (/^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:manifest\.json|module\.zip)))$/.test(path)) {
@@ -48,7 +57,7 @@ function staticServer(repositoryOnly) {
             if (!file) return finish(404);
             const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
             const headers = {"Content-Type": types[extname(file)], "Cache-Control": "no-store"};
-            if (repositoryOnly) headers["Access-Control-Allow-Origin"] = origin(appServer);
+            if (repositoryOnly) headers["Access-Control-Allow-Origin"] = localhostOrigin(appServer);
             finish(200, headers, await readFile(file));
         } catch (error) {
             finish(error.code === "ENOENT" ? 404 : 500);
@@ -59,6 +68,7 @@ function staticServer(repositoryOnly) {
 const appServer = staticServer(false);
 const repoServer = staticServer(true);
 const origin = server => `http://127.0.0.1:${server.address().port}`;
+const localhostOrigin = server => `http://localhost:${server.address().port}`;
 async function listen(server) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -183,6 +193,7 @@ async function effectiveConfig(page) {
 
 async function verifyVault(page, xshellUrl, exercisePreferences = false) {
     // Resolve the registered Service from the live XShell instance created by bootstrap.
+    const realm = (exercisePreferences ? localhostOrigin(repoServer) : xshellUrl.split("/_assets/")[0]) + "/authenticated-fetch/";
     const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
         awaitPromise:true});
     const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
@@ -196,9 +207,19 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             await vault.initialize({password});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
-            await vault.connections.create("package-connection", {type:"httpBasic", realm:"http://example.invalid/package",
+            await vault.connections.create("package-connection", {type:"httpBasic", realm:"https://example.invalid/package",
                 data:{username:"package-test", password:"synthetic"}});
             const connection = await vault.connections.getInfo("package-connection");
+            // Exercise the configured facade and explicit Service through the same Vault singleton.
+            const realm = ${JSON.stringify(realm)};
+            await vault.connections.create("authenticated-fetch-test", {type:"httpBasic", realm,
+                data:{username:"package-test", password:"synthetic"}});
+            const service = services.resolve("authenticatedFetch");
+            const authenticatedFetch = services.resolve("authenticatedFetch", {type:"service", id:"browser-fixture"});
+            const response = await authenticatedFetch(new Request(realm + "items"), {interactive:false});
+            const explicit = await service.fetch(new URL(realm + "items"));
+            const communication = [response instanceof Response, response.status, await response.json(), explicit.status, await explicit.json()];
+            await vault.connections.remove("authenticated-fetch-test");
             // Check the localhost policy through the actual framework asset mapping.
             const localOptions = {type:"httpBearer", realm:"http://localhost:5000/service1/", data:{token:"fixture-bearer"}};
             let localRealm;
@@ -223,13 +244,14 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                     })
                 };
             }
-            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline, localRealm,
+            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline, localRealm, communication,
                 connection.realm, Object.hasOwn(connection, "data"), providers.map(p => p.id), providers[0].optionsSchema.properties.password.writeOnly];
         }`});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true,
         exercisePreferences ? "http://localhost:5000/service1/" : "This Connection provider requires an HTTPS realm.",
-        "http://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
+        [true, 200, {items:["authenticated"]}, 200, {items:["authenticated"]}],
+        "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
 }
 
 function vaultControl(selector, label) {
@@ -364,18 +386,18 @@ async function verifyConnectionPreferences(page) {
         return advanced.open;
     })()`), true);
     assert.deepEqual(await metadata(), [true, true, true]);
-    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL http://example.invalid/package/")`), true);
+    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL https://example.invalid/package/")`), true);
     assert.equal(await page.evaluate(`${testUrl}.dispatchEvent(new KeyboardEvent("keydown", {
         key:"Enter", bubbles:true, composed:true, cancelable:true
     }))`), false);
     await page.evaluate(`(async () => {
         const input = ${testUrl};
-        input.value = "http://example.invalid/package-other/test";
+        input.value = "https://example.invalid/package-other/test";
         input.dispatchEvent(new Event("change", {bubbles:true}));
         await new Promise(requestAnimationFrame);
         ${test}.click();
     })()`);
-    await waitFor(page, destinationError, "Testing outside the configured HTTP realm did not display the destination error");
+    await waitFor(page, destinationError, "Testing outside the configured HTTPS realm did not display the destination error");
     assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL")`), false);
     await showReplacement();
     assert.equal(await page.evaluate(`${password}.value === "" && ${password}.required && ${password}.validity.valueMissing`), true);
@@ -413,7 +435,9 @@ async function runDevelopment() {
             {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory:resources}},
             {path:"/temp", handler:"DProjects.XShell.Middlewares.TempMiddleware", options:{directory:"./temp"}},
             {path:"/", handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
-                options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"]}}
+                options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"],
+                    contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
+                        "connect-src 'self' " + localhostOrigin(repoServer) + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}}
         ]
     }));
     const host = spawn("dotnet", [assembly, "server", "--config", configPath], {windowsHide:true,
@@ -439,7 +463,7 @@ async function runDevelopment() {
             await verifyVaultPreferences(page);
             await verifyConnectionPreferences(page);
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-                params.response.url.endsWith(config.xshell.assets.path + "/services/vault.js") && params.response.fromServiceWorker));
+                params.response.url.endsWith(config.xshell.assets.path + "/services/authenticated-fetch.js") && params.response.fromServiceWorker));
             assertBrowserHealthy(page);
         });
     } finally {
@@ -470,7 +494,7 @@ function countDownloads(url) {
 async function runSite(packages, name, prefix) {
     site = {name, prefix};
     requests.length = 0;
-    const app = origin(appServer);
+    const app = localhostOrigin(appServer);
     const packageOrigin = name === "cross" ? origin(repoServer) : app;
     const base = app + prefix;
     const first = packages.get("x-demo");
@@ -529,6 +553,7 @@ async function runSite(packages, name, prefix) {
         const xshellAssets = assets("xshell", packages.get("xshell"));
         await verifyVault(page, app + xshellAssets + "/xshell.js");
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault.js" && response.fromServiceWorker));
+        assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/authenticated-fetch.js" && response.fromServiceWorker));
         // The host never serves virtual asset files directly, including the worker and its imports.
         assert.equal(requests.some(request => request.url.startsWith(app + xshellAssets + "/services/vault/")), false);
 

@@ -1,0 +1,15 @@
+{
+    "$schema": "../schemas/contract.schema.json",
+    "label": "Authenticated Fetch",
+    "description": "Delegates to Vault Connections without modifying the input, options, result or errors. Explicit Service resolution returns an instance with fetch(); dependency injection exposes that method as a stable callable function through serviceForConsumer.",
+    "methods": {
+        "fetch": {
+            "description": "Uses the most specific authenticated Vault Connection realm. Authenticates Vault interactively when needed unless interactive is false. Rejects if no Connection matches; never falls back to unauthenticated Fetch.",
+            "parameters": [
+                {"name":"input", "type":"any", "required":true, "description":"Absolute HTTP(S) URL string, native URL or native Request. Vault's provider and destination policies apply."},
+                {"name":"init", "type":"object", "description":"Vault's RequestInit subset: method, headers, body, signal, mode (cors or same-origin), integrity, duplex (half for streaming uploads), credentials, redirect, cache, referrer, referrerPolicy and keepalive (false only). Vault overrides credentials to omit, redirect to error, cache to no-store and referrer to none. Native Request inheritance follows Vault Connections. AbortSignal cancels the request and response stream. The Vault-specific interactive boolean defaults to true."}
+            ],
+            "returns": {"type":"any", "description":"Promise of a native Response, including HTTP error responses and a streamed body when present. Vault reconstructs the Response; url, type and redirected are read-only own values and are not preserved by clone(). Headers may be mutable, unlike a network Fetch response."}
+        }
+    }
+}

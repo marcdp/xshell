@@ -574,7 +574,7 @@
         ],
         "properties": {
           "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
-          "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An immutable realm URL, normalized with a trailing slash. HTTP Basic supports HTTP and HTTPS. Other providers allow HTTP at localhost in development." },
+          "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An immutable realm URL, normalized with a trailing slash. HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development." },
           "label": { "type": "string" },
           "description": { "type": "string" },
           "data": {
@@ -634,14 +634,14 @@
         ],
         "properties": {
           "id": { "type": "string", "format": "uuid" },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
           "label": { "type": "string" },
           "description": { "type": "string" },
           "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
           "realm": { "type": "string", "pattern": "^https?://", "description": "An immutable destination scope, normalized with a trailing slash." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
-          "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated or renamed." },
-          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update or rename." }
+          "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
+          "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
         }
       }
     },
@@ -692,7 +692,7 @@
             "required": ["type", "realm", "data"],
             "properties": {
               "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
-              "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "HTTP Basic supports HTTP and HTTPS. Other providers require HTTPS except at localhost in development." },
+              "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development." },
               "data": { "type": "object", "writeOnly": true, "description": "Confidential configuration validated without storing it." },
               "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the supplied realm, including its scheme." }
             }
@@ -770,7 +770,7 @@
                 ],
                 "properties": {
                   "id": { "type": "string", "format": "uuid" },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
                   "label": { "type": "string" },
                   "description": { "type": "string" },
                   "type": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by listProviders()." },
@@ -780,8 +780,8 @@
                     "description": "An immutable destination scope, normalized with a trailing slash."
                   },
                   "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
-                  "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated or renamed." },
-                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update or rename." }
+                  "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
+                  "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
                 }
               }
             }
@@ -817,15 +817,6 @@
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "connectionUpdate", "required": true },
-            { "name": "preconditions", "ref": "connectionPreconditions" }
-          ],
-          "returns": { "type": "void" }
-        },
-        "rename": {
-          "description": "Changes the management name without changing the UUID, realm or configuration. Requires an unlocked vault.",
-          "parameters": [
-            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "preconditions", "ref": "connectionPreconditions" }
           ],
           "returns": { "type": "void" }

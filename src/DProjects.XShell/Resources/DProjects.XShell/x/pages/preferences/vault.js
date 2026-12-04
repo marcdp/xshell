@@ -30,7 +30,7 @@ export default {
 
         <x-datafields x-if="state.ready">
 
-            <x-datafield label="Status" classs="no-padding">
+            <x-datafield label="Session" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
                     <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, keys, and certificates.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
@@ -59,8 +59,7 @@ export default {
             </p>
 
 
-
-            <x-datafield label="Certificates" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield x-attr:label="'Certificates' + (state.certificates.length > 0 ? ' (' + state.certificates.length + ')' : '')" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.certificates.length == 0">
                 <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
                 <x-listview x-elseif="state.certificates.length > 0" view="details" x-on:activate="editCertificate">
                     <x-listview-head>
@@ -91,7 +90,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield label="Connections" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield x-attr:label="'Connections' + (state.connections.length > 0 ? ' (' + state.connections.length + ')' : '')" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.connections.length == 0">
                 <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
                 <x-listview x-elseif="state.connections.length > 0" view="details" x-on:activate="editConnection">
                     <x-listview-head>
@@ -121,7 +120,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield label="Keys" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield x-attr:label="'Keys' + (state.keys.length > 0 ? ' (' + state.keys.length + ')' : '')" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.keys.length == 0">
                 <x-notice x-if="state.keysError" type="error" label="Unable to load keys" x-attr:message="state.keysError"></x-notice>
                 <x-listview x-if="!state.keysError && state.keys.length > 0" view="details" x-on:activate="editKey">
                     <x-listview-head>
@@ -148,7 +147,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield label="Passkeys" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : '')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
                 <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
                 <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
                     <x-listview-head>
@@ -173,7 +172,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield label="Secrets" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'">
+            <x-datafield x-attr:label="'Secrets' + (state.items.length > 0 ? ' (' + state.items.length + ')' : '')" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.items.length == 0">
                 <x-listview view="details" x-on:activate="edit" x-if="state.items.length > 0">
                     <x-listview-head>
                         <x-listview-column label="Secret"></x-listview-column>

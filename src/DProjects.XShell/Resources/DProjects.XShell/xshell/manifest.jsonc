@@ -138,6 +138,11 @@
                     "pageManager": null
                 }
             },
+            "authenticatedFetch": {
+                "contract": "authenticated-fetch",
+                "implementation": "/services/authenticated-fetch.js",
+                "lifetime": "singleton"
+            },
             "search": {
                 "contract": "search",
                 "implementation": "/services/search.js",

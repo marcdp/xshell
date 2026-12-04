@@ -84,11 +84,19 @@ await vault.secrets.remove("x-demo:vault-example");</x-code>
         <h2>Vault Connections</h2>
         <p>Discover provider schemas even when locked. Configure a Connection in Vault Preferences, then request a URL in its realm.
         This example is illustrative and does not send a request.</p>
-        <x-code language="javascript" x-pre>const providers = await vault.connections.listProviders();
-
-// Use a configured HTTPS realm you control.
-const response = await vault.connections.fetch("https://storage.example/files", {interactive: false});
-const files = await response.json();</x-code>
+        <x-code language="javascript" x-pre>export default {
+    state: {files: []},
+    controller({state, authenticatedFetch}) {
+        return {
+            async load() {
+                // Use a configured HTTPS realm you control.
+                const response = await authenticatedFetch("https://storage.example/files", {interactive: false});
+                if (!response.ok) throw new Error("Request failed: " + response.status);
+                state.files = await response.json();
+            }
+        };
+    }
+};</x-code>
 
         <h2>Lifecycle events</h2>
         <p>The <code>vault:status-changed</code> Bus event reports vault

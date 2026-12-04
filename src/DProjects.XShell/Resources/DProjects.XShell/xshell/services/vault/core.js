@@ -8,7 +8,7 @@ import {
 import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
 import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, record as isEnvelope} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
-import {matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
+import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {guardedFetch, makeRequest} from "./connections/transport.js";
 
 const FORMAT_VERSION = 2;
@@ -249,6 +249,8 @@ export default class VaultCore {
     #expirationTimer = null;
     #epoch = 0;
     #connectionRouting = 0;
+    #connectionIdentities = new Map();
+    #connectionScan = null;
     #connectionOperations = new Map();
     #allowHttpLocalhost;
 
@@ -295,7 +297,6 @@ export default class VaultCore {
         list: request => this.#listConnections(request),
         listProviders: async () => listProviders(),
         update: (name, options, expected, request) => this.#updateConnection(name, options, expected, request),
-        rename: (name, newName, expected, request) => this.#renameConnection(name, newName, expected, request),
         remove: (name, expected, request) => this.#removeConnection(name, expected, request),
         fetch: (metadata, request) => this.#fetchConnection(metadata, request),
         test: (options, request) => this.#testConnection(options, request)
@@ -539,6 +540,7 @@ export default class VaultCore {
         this.#epoch++;
         this.#attempt = null;
         this.#key = null;
+        this.#clearConnectionIdentities();
         this.#expiresAt = null;
         this.#stopExpirationTimer();
         this.#storage.abortProtected();
@@ -984,7 +986,8 @@ export default class VaultCore {
         const session = await this.#session(request);
         const {type, realm:rawRealm, data} = options;
         const provider = getProvider(type);
-        const realm = normalizeRealm(rawRealm, provider.allowHttp, this.#allowHttpLocalhost);
+        const realm = normalizeRealm(rawRealm);
+        this.#checkConnectionTransport(realm, provider);
         const metadata = namedMetadata(options, "Connection", ["type", "realm", "data"]);
         const serialized = JSON.stringify(validateData(provider, data));
         const record = {id:newRecordId(), version:FORMAT_VERSION, name, type, realm, ...this.#newNamedRevision()};
@@ -1044,25 +1047,6 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    async #renameConnection(name, newName, expected, request) {
-        checkName(name, "Connection");
-        checkName(newName, "Connection");
-        checkConnectionPreconditions(expected);
-        const session = await this.#session(request);
-        const record = await this.#requiredConnection(name, session, expected);
-        if (name === newName) {
-            if (expected) await this.#writeConnection(record, session, expected);
-            return;
-        }
-
-        // Keep the existing identity and bind the new authenticated name to it.
-        const authenticatedName = await encryptName(session.key, newName, connectionNamePurpose(record));
-        await this.#saveIndexedName(newName, () => this.#updateConnectionRecord(record, session, expected, {name:newName, authenticatedName}),
-            "connection");
-        this.#notifyChanged("connection", "saved");
-        this.assertSession(session);
-    }
-
     async #removeConnection(name, expected, request) {
         checkName(name, "Connection");
         checkConnectionPreconditions(expected);
@@ -1078,6 +1062,7 @@ export default class VaultCore {
             this.#validateNamedRecord(current, "Connection");
             return store.delete(current.id);
         });
+        this.#connectionIdentities.delete(record.id);
         this.#invalidateConnection(record.id);
         this.#notifyChanged("connection", "removed");
         this.assertSession(session);
@@ -1092,7 +1077,7 @@ export default class VaultCore {
     }
 
     #writeConnection(record, session, expected, mutate) {
-        // Check the caller's snapshot and authenticated identity in the transaction that mutates the name.
+        // Check the caller's snapshot and authenticated identity in the write transaction.
         return this.#writeRecord(CONNECTION_STORE, session, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
             assertExpectedConnection(current, expected);
             this.#assertNamedSnapshot(current, record, connectionNamePurpose, "Connection");
@@ -1118,12 +1103,18 @@ export default class VaultCore {
     }
 
     #validateConnectionRecord(record) {
-        // Keep development realms manageable after switching generations. Check dispatch policy separately.
+        // Keep previously saved realms manageable while applying the current transport policy at admission.
         this.#validateNamedRecord(record, "Connection");
-        if (typeof record.type !== "string" || normalizeRealm(record.realm, getProvider(record.type).allowHttp, true) !== record.realm ||
+        getProvider(record.type);
+        if (normalizeRealm(record.realm) !== record.realm ||
             !bytes(record.data?.iv, 12) || !(bytes(record.data?.ciphertext)?.length >= 16)) {
             throw new Error("Connection identity or encrypted configuration is damaged.");
         }
+    }
+
+    #checkConnectionTransport(realm, provider) {
+        // HTTP on localhost is available when the provider or worker generation allows it.
+        checkRealmTransport(realm, provider.allowHttpLocalhost || this.#allowHttpLocalhost);
     }
 
     async #authenticateConnection(record, session) {
@@ -1155,16 +1146,57 @@ export default class VaultCore {
         return {id, name, label, description, type, realm, createdAt, modifiedAt, revision};
     }
 
+    #clearConnectionIdentities() {
+        // Forget all verified identities and disown pending scans when the session changes.
+        this.#connectionIdentities.clear();
+        this.#connectionScan = null;
+    }
+
+    #routingIdentity(record, cached, session) {
+        // Validate the fresh record even on a hit; only exact authenticated-name inputs may bypass crypto.
+        this.#validateConnectionRecord(record);
+        const {id, name, version, createdAt, type, realm, authenticatedName} = record;
+        const purpose = connectionNamePurpose(record);
+        if (cached?.id === id && cached.name === name && cached.version === version && cached.createdAt === createdAt &&
+            cached.type === type && cached.realm === realm && cached.purpose === purpose &&
+            sameBytes(cached.iv, authenticatedName?.iv) && sameBytes(cached.ciphertext, authenticatedName?.ciphertext)) return cached;
+
+        // Retain only the authenticated identity, not the record or any credential ciphertext.
+        return this.#authenticateName(record, session, connectionNamePurpose, "Connection").then(() => ({
+            id, name, version, createdAt, type, realm, purpose,
+            iv:bytes(authenticatedName.iv).slice(), ciphertext:bytes(authenticatedName.ciphertext).slice()
+        }));
+    }
+
     async #selectConnection(target, session) {
-        // Authenticate every realm before filtering, so tampering cannot silently widen the selected scope.
+        // Check the persisted inventory before filtering, so tampering cannot silently widen the selected scope.
         const routing = this.#connectionRouting;
-        const records = await this.#readRecord(CONNECTION_STORE, store => store.getAll(), session);
-        const candidates = await Promise.all(records.map(record => this.#authenticateConnection(record, session)));
-        this.assertSession(session);
+        const scan = this.#connectionScan = {};
+        const cached = this.#connectionIdentities;
+        let records, identities;
+        try {
+            records = await this.#readRecord(CONNECTION_STORE, store => store.getAll(), session);
+            this.assertSession(session);
+            const candidates = records.map(async record => this.#routingIdentity(record, cached.get(record.id), session));
+            identities = await Promise.all(candidates);
+            this.assertSession(session);
+        } catch (error) {
+            // Never publish a partial scan or let a failed/cancelled older request clear newer state.
+            if (scan === this.#connectionScan && routing === this.#connectionRouting && !session.signal?.aborted) {
+                this.#clearConnectionIdentities();
+            }
+            throw error;
+        }
         if (routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
-        const record = candidates.filter(record => matchesRealm(target, record.realm)).sort((a, b) => b.realm.length - a.realm.length)[0];
+        if (scan === this.#connectionScan) this.#connectionIdentities = new Map(identities.map(identity => [identity.id, identity]));
+
+        // Select the longest whole-segment match without sorting the inventory.
+        let record;
+        for (const candidate of records) {
+            if ((!record || candidate.realm.length > record.realm.length) && matchesRealm(target, candidate.realm)) record = candidate;
+        }
         if (!record) throw new Error("No Vault Connection matches this destination.");
-        normalizeRealm(record.realm, getProvider(record.type).allowHttp, this.#allowHttpLocalhost);
+        this.#checkConnectionTransport(record.realm, getProvider(record.type));
         return {record, routing};
     }
 
@@ -1172,12 +1204,13 @@ export default class VaultCore {
         // Admit against an authenticated realm before requesting a one-shot body or reading credentials.
         const session = await this.#session(request);
         const target = requestTarget(metadata.url);
-        const {record} = await this.#selectConnection(target, session);
+        const {record, routing} = await this.#selectConnection(target, session);
         this.assertSession(session);
+        if (routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
         this.#trackConnectionOperation(record.id, request);
         const body = await request.body();
         try {
-            // Confirm the same identity and ciphertext after asynchronous preparation; allow descriptive edits and renames.
+            // Confirm the same Connection and ciphertext after body handoff and again at outbound Fetch.
             const check = () => this.assertSession(session);
             const assertSelected = async () => {
                 const current = await this.#selectConnection(target, session);
@@ -1199,7 +1232,7 @@ export default class VaultCore {
             let data;
             try {
                 const serialized = await decryptText(session.key, record.data, connectionPurpose(record, "data"));
-                assertRouting(await assertSelected());
+                check();
                 data = validateData(provider, JSON.parse(serialized));
             } catch (error) {
                 check();
@@ -1237,7 +1270,8 @@ export default class VaultCore {
 
         // Use the selected provider's transport policy and enforce the exact realm before opening credentials.
         const provider = getProvider(record?.type ?? options.type);
-        const realm = normalizeRealm(record?.realm ?? options.realm, provider.allowHttp, this.#allowHttpLocalhost);
+        const realm = record?.realm ?? normalizeRealm(options.realm);
+        this.#checkConnectionTransport(realm, provider);
         let target;
         try {
             target = requestTarget(Object.hasOwn(options, "url") ? options.url : realm);
@@ -1713,6 +1747,7 @@ export default class VaultCore {
     #startSession(dek) {
         // Invalidate the old session and establish the new deadline when the key is installed.
         this.#epoch++;
+        this.#clearConnectionIdentities();
         this.#storage.abortProtected();
         this.#invalidate("session", true);
         this.#stopExpirationTimer();

@@ -1,6 +1,6 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 9;
+export const VERSION = 11;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

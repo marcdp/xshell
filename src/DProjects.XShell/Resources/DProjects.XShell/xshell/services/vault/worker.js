@@ -50,7 +50,6 @@ const operations = Object.freeze({
     "connections.list": [0, 0, (c, a, r) => c.connections.list(r)],
     "connections.listProviders": [0, 0, c => c.connections.listProviders()],
     "connections.update": [2, 3, (c, a, r) => c.connections.update(a[0], a[1], a[2], r)],
-    "connections.rename": [2, 3, (c, a, r) => c.connections.rename(a[0], a[1], a[2], r)],
     "connections.remove": [1, 2, (c, a, r) => c.connections.remove(a[0], a[1], r)],
     "connections.fetch": [1, 1, (c, a, r) => c.connections.fetch(a[0], r)],
     "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
