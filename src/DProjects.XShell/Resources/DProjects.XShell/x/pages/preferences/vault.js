@@ -68,7 +68,7 @@ export default {
                         <x-listview-column label="Format" width="6em"></x-listview-column>
                         <x-listview-column label="Size" width="8em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="12em"></x-listview-column>
+                        <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -100,7 +100,7 @@ export default {
                         <x-listview-column label="Realm"></x-listview-column>
                         <x-listview-column label="Provider" width="9em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="12em"></x-listview-column>
+                        <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -131,7 +131,7 @@ export default {
                         <x-listview-column label="Key"></x-listview-column>
                         <x-listview-column label="Algorithm" width="16em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="12em"></x-listview-column>
+                        <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -159,7 +159,7 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="12em"></x-listview-column>
+                        <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
                         </x-listview-column>
@@ -185,7 +185,7 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Secret"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="12em"></x-listview-column>
+                        <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
