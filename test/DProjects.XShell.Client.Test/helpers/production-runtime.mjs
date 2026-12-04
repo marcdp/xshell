@@ -224,39 +224,38 @@ function vaultControl(selector, label) {
 }
 
 async function verifyVaultPreferences(page) {
-    // Exercise the real Preferences Page and its selection and save commands.
+    // Exercise automatic duration saving through the real Preferences selector.
     const select = `(${vaultControl})("x-datafield", "Session duration")`;
     const save = `(${vaultControl})("x-button", "Save duration")`;
     await page.evaluate("vaultTest.open()");
-    await waitFor(page, `${select}?.disabled && ${select}.value === "240"`, "The locked Vault duration was not displayed");
+    assert.equal(await page.evaluate(`!${select}`), true);
     await page.evaluate("vaultTest.unlock()");
-    await waitFor(page, `${select}?.disabled === false`, "The unlocked Vault duration was not editable");
+    await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
     await page.evaluate(`(() => {
         const control = ${select};
         control.value = "120";
         control.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
-    await waitFor(page, `!!${save}`, "The Vault duration save button did not appear");
-    assert.equal(await page.evaluate("vaultTest.vault.sessionMinutes"), 240);
-    await page.evaluate(`${save}.click()`);
-    await waitFor(page, "vaultTest.vault.sessionMinutes === 120", "The Vault duration did not save");
+    await waitFor(page, "vaultTest.vault.sessionMinutes === 120", "The Vault duration did not save automatically");
+    assert.equal(await page.evaluate(`!${save}`), true);
     assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
     await page.evaluate("vaultTest.vault.lock()");
-    await waitFor(page, `${select}?.disabled && ${select}.value === "120"`, "The locked Vault did not display the new duration");
+    await waitFor(page, `!${select}`, "The locked Vault still displayed the duration selector");
 
     // Display a custom persisted value, then save an unlimited duration from the real selector.
-    await page.evaluate("vaultTest.unlock().then(() => vaultTest.vault.setSessionMinutes(61))");
+    await page.evaluate("vaultTest.unlock()");
+    await waitFor(page, `${select}?.value === "120"`, "The unlocked Vault did not display the saved duration");
+    await page.evaluate("vaultTest.vault.setSessionMinutes(61)");
     await waitFor(page, `${select}?.selectedOptions[0]?.textContent === "61 minutes"`, "The Vault did not display the custom duration");
     await page.evaluate(`(() => {
         const control = ${select};
         control.value = "0";
         control.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
-    await waitFor(page, `!!${save} && (${domMatches})("p", "Vault remains unlocked until explicitly locked or its SharedWorker terminates.")`,
+    await waitFor(page, `(${domMatches})("p", "Vault remains unlocked until explicitly locked or its SharedWorker terminates.")`,
         "The Vault did not explain the unlimited duration");
-    await page.evaluate(`${save}.click()`);
-    await waitFor(page, "vaultTest.vault.sessionMinutes === 0", "The Vault did not save the unlimited duration");
+    await waitFor(page, "vaultTest.vault.sessionMinutes === 0", "The Vault did not save the unlimited duration automatically");
     await page.evaluate("vaultTest.vault.lock().then(() => vaultTest.unlock())");
     await waitFor(page, `(${domMatches})("span", "(automatic locking disabled)") && !(${domMatches})("x-countdown")`,
         "The unlimited session still displayed a countdown");

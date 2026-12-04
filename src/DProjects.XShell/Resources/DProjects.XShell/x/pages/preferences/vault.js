@@ -51,20 +51,12 @@ export default {
                 </p>
             </x-datafield>
 
-            <x-form x-if="state.status == 'unlocked'" command="saveSessionMinutes">
-                <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault."
-                    x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft"
-                    x-attr:disabled="state.status != 'unlocked' || state.busy" required></x-datafield>
-                <p class="description" x-if="state.sessionMinutesDraft == '0'">
-                    Vault remains unlocked until explicitly locked or its SharedWorker terminates.
-                </p>
-                <p class="description" x-if="state.sessionMinutesDraft != state.sessionMinutes">
-                    Current setting is {{ state.sessionMinutesLabel }}.
-                </p>
-                <x-button slot="footer" label="Save duration" command="submit"
-                    x-if="state.status == 'unlocked' && state.sessionMinutesDraft != state.sessionMinutes"
-                    x-attr:disabled="state.busy"></x-button>
-            </x-form>
+            <x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration"
+                description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations"
+                x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required></x-datafield>
+            <p class="description" x-if="state.status == 'unlocked' && state.sessionMinutesDraft == '0'">
+                Vault remains unlocked until explicitly locked or its SharedWorker terminates.
+            </p>
 
             <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-listview view="details" x-on:activate="edit">
@@ -176,7 +168,6 @@ export default {
         sessionDurations: [],
         sessionMinutes: "",
         sessionMinutesDraft: "",
-        sessionMinutesLabel: "",
         items: [],
         passkeys: [],
         keys: [],
@@ -230,21 +221,20 @@ export default {
                 if (!alive) return;
                 const current = String(vault.sessionMinutes);
                 const preset = sessionDurations.find(option => option.value === current);
-                const selected = preset ?? {value:current, label:formatVaultSessionDuration(vault.sessionMinutes)};
-                state.sessionDurations = preset ? sessionDurations : [...sessionDurations, selected];
+                state.sessionDurations = preset ? sessionDurations
+                    : [...sessionDurations, {value:current, label:formatVaultSessionDuration(vault.sessionMinutes)}];
                 state.sessionMinutes = current;
                 state.sessionMinutesDraft = current;
-                state.sessionMinutesLabel = selected.label;
             },
 
-            async saveSessionMinutes() {
-                // Keep the draft separate from the effective setting until the worker confirms the write.
+            async saveSessionMinutes({event}) {
+                // Skip changes emitted when the field reflects the synchronized setting.
                 if (!alive || state.busy || vault.status !== "unlocked") return;
-                const selected = state.sessionDurations.find(option => option.value === state.sessionMinutesDraft);
-                if (!selected || selected.value === state.sessionMinutes) return;
+                const value = event.detail?.newValue;
+                if (value === state.sessionMinutes || !state.sessionDurations.some(option => option.value === value)) return;
                 await this.runAction(async () => {
                     try {
-                        await vault.setSessionMinutes(Number(selected.value));
+                        await vault.setSessionMinutes(Number(value));
                     } finally {
                         this.syncSettings();
                     }

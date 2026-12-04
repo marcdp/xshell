@@ -149,18 +149,21 @@ test("management discovers an uninitialized or locked vault without reading its 
     }
 });
 
-test("management edits only while unlocked and displays the committed setting without resetting the countdown", async () => {
+test("management saves duration changes automatically while unlocked without resetting the countdown", async () => {
     const {state, vault, calls, controller, changeStatus, changeSettings} = createPage({sessionMinutes:30});
+    const select = value => {
+        state.sessionMinutesDraft = value;
+        return controller.saveSessionMinutes({event:{detail:{newValue:value}}});
+    };
     await controller.load();
     assert.equal(state.sessionMinutes, "30");
-    assert.equal(state.sessionMinutesLabel, "30 minutes");
     assert.deepEqual(state.sessionDurations.map(({value, label}) => [value, label]), [
         ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["480", "8 hours"],
         ["1440", "24 hours"], ["4320", "3 days"], ["10080", "7 days"], ["43200", "30 days"], ["0", "Never automatically lock"]
     ]);
-    assert.match(VaultPage.template, /x-prop:domain="state.sessionDurations"[\s\S]*?x-attr:disabled="state.status != 'unlocked' \|\| state.busy"/u);
-    state.sessionMinutesDraft = "240";
-    await controller.saveSessionMinutes();
+    assert.match(VaultPage.template, /<x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration"[\s\S]*?x-on:change="saveSessionMinutes" x-attr:disabled="state.busy"/u);
+    assert.doesNotMatch(VaultPage.template, /Save duration/u);
+    await select("240");
     assert.deepEqual(calls.setSessionMinutes, []);
     const deadline = "2026-12-01T10:00:00Z";
     await changeStatus("unlocked", deadline);
@@ -168,8 +171,7 @@ test("management edits only while unlocked and displays the committed setting wi
     const blocked = Promise.withResolvers();
     const save = vault.setSessionMinutes.bind(vault);
     vault.setSessionMinutes = async minutes => { await blocked.promise; return save(minutes); };
-    state.sessionMinutesDraft = "240";
-    const saving = controller.saveSessionMinutes();
+    const saving = select("240");
     assert.equal(state.sessionMinutes, "30");
     assert.equal(state.busy, true);
     blocked.resolve();
@@ -179,13 +181,15 @@ test("management edits only while unlocked and displays the committed setting wi
     assert.equal(state.sessionExpiresAt, deadline);
 
     vault.setSessionMinutes = async () => { throw new Error("Write failed."); };
-    state.sessionMinutesDraft = "15";
-    await controller.saveSessionMinutes();
+    await select("15");
     assert.equal(state.error, "Write failed.");
     assert.equal(state.sessionMinutesDraft, "240");
+    vault.setSessionMinutes = save;
     await changeSettings(120);
+    await select("120");
     assert.equal(state.sessionMinutes, "120");
-    assert.equal(state.sessionMinutesLabel, "2 hours");
+    assert.equal(state.sessionMinutesDraft, "120");
+    assert.deepEqual(calls.setSessionMinutes, [240]);
     assert.equal(state.sessionExpiresAt, deadline);
 });
 
@@ -194,13 +198,12 @@ test("management displays a persisted custom duration and allows switching to un
     await controller.load();
     assert.equal(state.sessionMinutesDraft, "61");
     assert.deepEqual(state.sessionDurations.at(-1), {value:"61", label:"61 minutes"});
-    assert.equal(state.sessionMinutesLabel, "61 minutes");
     const deadline = "2026-12-01T10:00:00Z";
     await changeStatus("unlocked", deadline);
     state.sessionMinutesDraft = "0";
-    await controller.saveSessionMinutes();
+    await controller.saveSessionMinutes({event:{detail:{newValue:"0"}}});
     assert.deepEqual(calls.setSessionMinutes, [0]);
-    assert.equal(state.sessionMinutesLabel, "Never automatically lock");
+    assert.equal(state.sessionMinutesDraft, "0");
     assert.equal(state.sessionExpiresAt, deadline);
     assert.equal(state.sessionDurations.some(({value}) => value === "61"), false);
     await changeStatus("unlocked");
@@ -243,7 +246,7 @@ test("management displays session expiration, secret metadata, and passkey metad
     assert.match(VaultPage.template, /x-attr:label="passkey\.id" x-attr:description="[^"]*passkey\.label[^"]*"/u);
     assert.equal(calls.get, 0);
     for (const field of ["editorValue", "password", "originalEditorValue"]) assert.equal(Object.hasOwn(state, field), false);
-    for (const label of ["Vault", "Secrets", "Passkeys", "Keys"]) {
+    for (const label of ["Status", "Secrets", "Passkeys", "Keys"]) {
         assert.equal([...VaultPage.template.matchAll(new RegExp(`<x-datafield label="${label}"`, "gu"))].length, 1);
     }
 });

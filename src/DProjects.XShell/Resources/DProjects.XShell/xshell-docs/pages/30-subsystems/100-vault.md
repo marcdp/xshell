@@ -310,8 +310,8 @@ uninitialized and while unlocked without a deadline. Use `vault.status` to disti
 
 **Preferences → Vault** offers **15 minutes**, **30 minutes**, **1 hour**, **2 hours**, **4 hours**, **8 hours**, **24 hours**, **3 days**, **7 days**,
 **30 days**, and **Never automatically lock**. It also displays a custom duration previously saved through `vault.setSessionMinutes(minutes)`.
-Set the duration while unlocked. Saving the current value is a no-op. A change applies at the next successful authentication. The active session
-retains its countdown or stays unlocked without a deadline according to the policy in effect when it began.
+Selecting a duration while unlocked saves it automatically. A change applies at the next successful authentication. The active session retains
+its countdown or stays unlocked without a deadline according to the policy in effect when it began.
 
 The worker updates the duration atomically in the existing IndexedDB metadata record. After a successful commit, each connected tab updates
 `vault.sessionMinutes` before emitting `vault:settings-changed` with `{sessionMinutes}`. The worker orders the final step of authentication
