@@ -27,16 +27,17 @@ const certificate = {
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
 
-function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
+function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
     // Record calls at the Vault, Navigation, Dialog, and Bus boundaries.
     const state = structuredClone(VaultPage.state);
     const calls = {
         list:0, listPasskeys:0, listKeys:0, listCertificates:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[],
-        removeCertificate:[], open:[], navigate:[], confirm:[], subscriptions:[]
+        removeCertificate:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
     };
     let controller;
     let onStatusChanged;
     let onChanged;
+    let onSettingsChanged;
     let keys = [key];
     let certificates = [certificate];
     const dispatch = async (listener, detail) => {
@@ -45,9 +46,15 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
     };
     const vault = {
         status,
-        options:{pageUnlock, idleLockMinutes:15, pageManager:"page:x:/pages/preferences/vault.js"},
+        options:{pageUnlock, pageManager:"page:x:/pages/preferences/vault.js"},
+        sessionMinutes,
         sessionExpiresAt:null,
         async ready() { return this.status; },
+        async setSessionMinutes(minutes) {
+            calls.setSessionMinutes.push(minutes);
+            this.sessionMinutes = minutes;
+            await dispatch(onSettingsChanged, {sessionMinutes:minutes});
+        },
         secrets: {
             async list() { calls.list++; return [secret]; },
             async get() { calls.get++; throw new Error("Management must not load decrypted values."); },
@@ -94,6 +101,7 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
             calls.subscriptions.push({event, listener});
             if (event === "vault:status-changed") onStatusChanged = listener;
             else if (event === "vault:changed") onChanged = listener;
+            else if (event === "vault:settings-changed") onSettingsChanged = listener;
             else assert.fail(`Unexpected event '${event}'.`);
         }}
     });
@@ -102,6 +110,10 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
         changeStatus(status, sessionExpiresAt = null) {
             Object.assign(vault, {status, sessionExpiresAt});
             return dispatch(onStatusChanged, {status, sessionExpiresAt});
+        },
+        changeSettings(minutes) {
+            vault.sessionMinutes = minutes;
+            return dispatch(onSettingsChanged, {sessionMinutes:minutes});
         },
         change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); }
     };
@@ -135,6 +147,67 @@ test("management discovers an uninitialized or locked vault without reading its 
         assert.deepEqual(state.keys, []);
         assert.equal(calls.list + calls.listPasskeys + calls.listKeys, 0);
     }
+});
+
+test("management edits only while unlocked and displays the committed setting without resetting the countdown", async () => {
+    const {state, vault, calls, controller, changeStatus, changeSettings} = createPage({sessionMinutes:30});
+    await controller.load();
+    assert.equal(state.sessionMinutes, "30");
+    assert.equal(state.sessionMinutesLabel, "30 minutes");
+    assert.deepEqual(state.sessionDurations.map(({value, label}) => [value, label]), [
+        ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["480", "8 hours"],
+        ["1440", "24 hours"], ["4320", "3 days"], ["10080", "7 days"], ["43200", "30 days"], ["0", "Never automatically lock"]
+    ]);
+    assert.match(VaultPage.template, /x-prop:domain="state.sessionDurations"[\s\S]*?x-attr:disabled="state.status != 'unlocked' \|\| state.busy"/u);
+    state.sessionMinutesDraft = "240";
+    await controller.saveSessionMinutes();
+    assert.deepEqual(calls.setSessionMinutes, []);
+    const deadline = "2026-12-01T10:00:00Z";
+    await changeStatus("unlocked", deadline);
+
+    const blocked = Promise.withResolvers();
+    const save = vault.setSessionMinutes.bind(vault);
+    vault.setSessionMinutes = async minutes => { await blocked.promise; return save(minutes); };
+    state.sessionMinutesDraft = "240";
+    const saving = controller.saveSessionMinutes();
+    assert.equal(state.sessionMinutes, "30");
+    assert.equal(state.busy, true);
+    blocked.resolve();
+    await saving;
+    assert.deepEqual(calls.setSessionMinutes, [240]);
+    assert.equal(state.sessionMinutes, "240");
+    assert.equal(state.sessionExpiresAt, deadline);
+
+    vault.setSessionMinutes = async () => { throw new Error("Write failed."); };
+    state.sessionMinutesDraft = "15";
+    await controller.saveSessionMinutes();
+    assert.equal(state.error, "Write failed.");
+    assert.equal(state.sessionMinutesDraft, "240");
+    await changeSettings(120);
+    assert.equal(state.sessionMinutes, "120");
+    assert.equal(state.sessionMinutesLabel, "2 hours");
+    assert.equal(state.sessionExpiresAt, deadline);
+});
+
+test("management displays a persisted custom duration and allows switching to unlimited", async () => {
+    const {state, calls, controller, changeStatus, changeSettings} = createPage({sessionMinutes:61});
+    await controller.load();
+    assert.equal(state.sessionMinutesDraft, "61");
+    assert.deepEqual(state.sessionDurations.at(-1), {value:"61", label:"61 minutes"});
+    assert.equal(state.sessionMinutesLabel, "61 minutes");
+    const deadline = "2026-12-01T10:00:00Z";
+    await changeStatus("unlocked", deadline);
+    state.sessionMinutesDraft = "0";
+    await controller.saveSessionMinutes();
+    assert.deepEqual(calls.setSessionMinutes, [0]);
+    assert.equal(state.sessionMinutesLabel, "Never automatically lock");
+    assert.equal(state.sessionExpiresAt, deadline);
+    assert.equal(state.sessionDurations.some(({value}) => value === "61"), false);
+    await changeStatus("unlocked");
+    await changeSettings(17);
+    assert.equal(state.sessionExpiresAt, null);
+    assert.equal(state.sessionMinutesDraft, "17");
+    assert.deepEqual(state.sessionDurations.at(-1), {value:"17", label:"17 minutes"});
 });
 
 test("management delegates creation or unlock to the configured authentication Page", async () => {

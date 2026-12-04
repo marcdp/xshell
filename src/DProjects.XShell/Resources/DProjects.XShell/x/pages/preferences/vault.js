@@ -1,3 +1,10 @@
+import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
+
+const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
+    value:String(minutes),
+    label:minutes === 0 ? "Never automatically lock" : minutes === 1440 ? "24 hours" : formatVaultSessionDuration(minutes)
+}));
+
 export default {
     contract: {
         description: "Manage the vault, secrets, passkeys, keys, and certificates."
@@ -23,7 +30,7 @@ export default {
 
         <x-datafields x-if="state.ready">
 
-            <x-datafield label="Vault" classs="no-padding">
+            <x-datafield label="Status" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
                     <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, keys, and certificates.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
@@ -40,10 +47,24 @@ export default {
                     <span class="description" x-if="state.sessionExpiresAt">
                         (session expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
                     </span>
-                    <span class="description" x-if="!state.sessionExpiresAt">(no absolute expiration; reload locks the vault)</span>
+                    <span class="description" x-if="!state.sessionExpiresAt">(automatic locking disabled)</span>
                 </p>
-                <p class="description" x-text="state.idlePolicy"></p>
             </x-datafield>
+
+            <x-form x-if="state.status == 'unlocked'" command="saveSessionMinutes">
+                <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault."
+                    x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft"
+                    x-attr:disabled="state.status != 'unlocked' || state.busy" required></x-datafield>
+                <p class="description" x-if="state.sessionMinutesDraft == '0'">
+                    Vault remains unlocked until explicitly locked or its SharedWorker terminates.
+                </p>
+                <p class="description" x-if="state.sessionMinutesDraft != state.sessionMinutes">
+                    Current setting is {{ state.sessionMinutesLabel }}.
+                </p>
+                <x-button slot="footer" label="Save duration" command="submit"
+                    x-if="state.status == 'unlocked' && state.sessionMinutesDraft != state.sessionMinutes"
+                    x-attr:disabled="state.busy"></x-button>
+            </x-form>
 
             <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
                 <x-listview view="details" x-on:activate="edit">
@@ -152,7 +173,10 @@ export default {
         error: "",
         status: "locked",
         sessionExpiresAt: null,
-        idlePolicy: "",
+        sessionDurations: [],
+        sessionMinutes: "",
+        sessionMinutesDraft: "",
+        sessionMinutesLabel: "",
         items: [],
         passkeys: [],
         keys: [],
@@ -172,10 +196,9 @@ export default {
                 // Observe lifecycle changes and detect support for new registrations.
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 events.on(bus, "vault:changed", "onChanged");
+                events.on(bus, "vault:settings-changed", () => this.syncSettings());
                 const credentials = globalThis.navigator?.credentials;
                 state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
-                const idle = vault.options.idleLockMinutes;
-                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity.` : "Automatic locking due to inactivity is disabled.";
                 await this.refresh();
             },
 
@@ -198,7 +221,34 @@ export default {
                 // Reflect session changes before waiting for any list requests.
                 state.status = vault.status;
                 state.sessionExpiresAt = vault.sessionExpiresAt;
+                if (state.sessionMinutes !== String(vault.sessionMinutes) || state.status !== "unlocked") this.syncSettings();
                 if (state.status !== "unlocked") this.clearLists();
+            },
+
+            syncSettings() {
+                // Include custom persisted values in the selection domain.
+                if (!alive) return;
+                const current = String(vault.sessionMinutes);
+                const preset = sessionDurations.find(option => option.value === current);
+                const selected = preset ?? {value:current, label:formatVaultSessionDuration(vault.sessionMinutes)};
+                state.sessionDurations = preset ? sessionDurations : [...sessionDurations, selected];
+                state.sessionMinutes = current;
+                state.sessionMinutesDraft = current;
+                state.sessionMinutesLabel = selected.label;
+            },
+
+            async saveSessionMinutes() {
+                // Keep the draft separate from the effective setting until the worker confirms the write.
+                if (!alive || state.busy || vault.status !== "unlocked") return;
+                const selected = state.sessionDurations.find(option => option.value === state.sessionMinutesDraft);
+                if (!selected || selected.value === state.sessionMinutes) return;
+                await this.runAction(async () => {
+                    try {
+                        await vault.setSessionMinutes(Number(selected.value));
+                    } finally {
+                        this.syncSettings();
+                    }
+                });
             },
 
             async onStatusChanged(event) {

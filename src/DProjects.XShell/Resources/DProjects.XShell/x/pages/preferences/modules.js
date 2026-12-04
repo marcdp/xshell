@@ -225,7 +225,7 @@ export default {
                         const name = repository.label || repository.id;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
-                        message = `Install ${moduleId} ${version} from ${source}? Modules execute within this application. The application will reload to apply the change.`;
+                        message = `Install ${moduleId} ${version} from ${source}?`;
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";
                         message = `Remove ${id} ${row.selectedVersion} from your saved selection?`;

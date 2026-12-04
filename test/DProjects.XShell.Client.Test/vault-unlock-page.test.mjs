@@ -13,13 +13,13 @@ function deferred() {
     return {promise, resolve, reject};
 }
 
-function createPage({status = "locked", maxSessionMinutes = 60, idleLockMinutes = 15} = {}) {
+function createPage({status = "locked", sessionMinutes = 60} = {}) {
     // Create lightweight service and Page doubles while retaining observable lifecycle calls.
     const state = structuredClone(VaultUnlockPage.state);
     const calls = {get:0, initialize:[], addPasskey:[], unlock:[], unlockWithPasskey:[], postRender:[], close:[], lock:0};
     const vault = {
         status,
-        options: {idleLockMinutes, maxSessionMinutes, pageUnlock:null, pageManager:null},
+        sessionMinutes,
         async ready() { return this.status; },
         passkeys: {
             async list() {
@@ -35,15 +35,20 @@ function createPage({status = "locked", maxSessionMinutes = 60, idleLockMinutes 
         async unlockWithPasskey(options) { calls.unlockWithPasskey.push(options); this.status = "unlocked"; },
         async lock() { calls.lock++; this.status = "locked"; }
     };
+    const listeners = new Map();
     const controller = VaultUnlockPage.controller({
         state,
         vault,
         postRender(name) { calls.postRender.push(name); },
         page:{async close(result) { calls.close.push(result); }},
         bus:{},
-        events:{on() {}}
+        events:{on(target, event, method) { listeners.set(event, method); }}
     });
-    return {state, vault, calls, controller};
+    const changeSettings = minutes => {
+        vault.sessionMinutes = minutes;
+        controller[listeners.get("vault:settings-changed")]();
+    };
+    return {state, vault, calls, controller, changeSettings};
 }
 
 async function withWebAuthn(callback, {create = true, get = true} = {}) {
@@ -72,11 +77,25 @@ async function loadInitializationPage(options = {}) {
     return page;
 }
 
-test("Vault authentication Page validates initialization input and displays the effective policies", async () => {
-    const page = createPage({status:"uninitialized", maxSessionMinutes:480});
-    await page.controller.load();
-    assert.match(page.state.idlePolicy, /15 minutes of inactivity/u);
-    assert.match(page.state.sessionPolicy, /480 minutes.*even with activity/u);
+test("Vault authentication Page validates initialization input and displays the worker duration", async () => {
+    const page = createPage({status:"uninitialized", sessionMinutes:480});
+    const ready = Promise.withResolvers();
+    page.vault.ready = () => ready.promise;
+    const loading = page.controller.load();
+    assert.equal(page.state.sessionDescription, "");
+    ready.resolve("uninitialized");
+    await loading;
+    assert.equal(page.state.sessionDescription, "Vault will automatically lock after 8 hours.");
+    page.changeSettings(15);
+    assert.equal(page.state.sessionDescription, "Vault will automatically lock after 15 minutes.");
+    page.changeSettings(10_080);
+    assert.equal(page.state.sessionDescription, "Vault will automatically lock after 7 days.");
+    page.changeSettings(1);
+    assert.equal(page.state.sessionDescription, "Vault will automatically lock after 1 minute.");
+    page.changeSettings(61);
+    assert.equal(page.state.sessionDescription, "Vault will automatically lock after 61 minutes.");
+    page.changeSettings(0);
+    assert.equal(page.state.sessionDescription, "Vault will remain unlocked until explicitly locked or its SharedWorker terminates.");
 
     await page.controller.initialize();
     assert.equal(page.state.error, "Enter a master password.");
@@ -92,12 +111,11 @@ test("Vault authentication Page validates initialization input and displays the 
 });
 
 test("Vault creation accepts 12 Unicode code points and keeps the submitted passphrase exact", async () => {
-    const {controller, state, calls} = await loadInitializationPage({idleLockMinutes:0, maxSessionMinutes:0});
+    const {controller, state, calls} = await loadInitializationPage();
     const password = " " + "🔑".repeat(9) + "e\u0301";
     state.password = state.confirmPassword = password;
     await controller.initialize();
-    assert.match(state.idlePolicy, /inactivity is disabled/u);
-    assert.match(state.sessionPolicy, /No absolute session expiration/u);
+    assert.equal(state.sessionDescription, "Vault will automatically lock after 1 hour.");
     assert.deepEqual(calls.initialize, [{password}]);
     assert.equal(state.password, "");
     assert.equal(state.confirmPassword, "");
@@ -121,7 +139,7 @@ test("Vault authentication Page initializes memory-only without a second passwor
 });
 
 test("Vault authentication Page does not close early on its own initialization status event", async () => {
-    const page = await loadInitializationPage({maxSessionMinutes:60});
+    const page = await loadInitializationPage({sessionMinutes:60});
     page.state.createPasskey = false;
     page.vault.initialize = async options => {
         page.calls.initialize.push(options);
@@ -300,7 +318,7 @@ test("Vault authentication Page clears sensitive enrollment state on unload", as
 });
 
 test("Vault authentication Page preserves password and passkey unlock flows", async () => {
-    const password = createPage({maxSessionMinutes:480});
+    const password = createPage({sessionMinutes:480});
     let attempts = 0;
     password.vault.unlock = async options => {
         password.calls.unlock.push(options);
@@ -321,7 +339,7 @@ test("Vault authentication Page preserves password and passkey unlock flows", as
     assert.deepEqual(password.calls.close, [{unlocked:true}]);
 
     await withWebAuthn(async () => {
-        const passkey = createPage({maxSessionMinutes:15});
+        const passkey = createPage({sessionMinutes:15});
         await passkey.controller.load();
         assert.deepEqual(passkey.calls.postRender, ["authenticate"]);
         passkey.state.credential = "passkey:passkey";

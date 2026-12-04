@@ -24,6 +24,7 @@ export default {
         <code>vault.secrets.get()</code> automatically opens the authentication Page.</p>
 
         <h2>Vault status</h2>
+        <p>Set the duration for future Vault sessions in Preferences. When automatic locking is enabled, unlocking sets a fixed deadline.</p>
         <x-datafields columns="2">
             <x-datafield label="Status">{{ state.status }}</x-datafield>
             <x-datafield label="Session expires">{{ state.expires }}</x-datafield>
@@ -116,7 +117,7 @@ await vault.secrets.remove("x-demo:vault-example");</x-code>
         const sync = () => {
             if (!alive) return;
             state.status = vault.status;
-            state.expires = vault.sessionExpiresAt || "None";
+            state.expires = vault.sessionExpiresAt ?? (vault.status === "unlocked" ? "Automatic locking disabled" : "None");
 
             if (vault.status !== "unlocked") {
                 state.exists = "Unknown";

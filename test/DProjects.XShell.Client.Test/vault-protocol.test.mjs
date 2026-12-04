@@ -4,14 +4,14 @@ import {afterEach, test} from "node:test";
 
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
-import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, requiresSession} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 
 const origin = "https://vault.test";
 const url = origin + "/_assets/xshell/generation/services/vault/worker.js";
-const hello = {type:"hello", version:VERSION, url, basePath:"", idleLockMinutes:0, maxSessionMinutes:0};
+const hello = {type:"hello", version:VERSION, url, basePath:""};
 const password = "protocol-test master password";
-const locked = {status:"locked", sessionExpiresAt:null, revision:1, barrier:0};
-const unlocked = {...locked, status:"unlocked", revision:2};
+const locked = {status:"locked", sessionExpiresAt:null, sessionMinutes:60, revision:1, barrier:0};
+const unlocked = {...locked, status:"unlocked", sessionExpiresAt:"2026-12-01T10:00:00Z", revision:2};
 const globals = new Map();
 const dispose = [];
 function setGlobal(name, value) {
@@ -72,6 +72,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.equal(welcomeA.instance, welcomeB.instance);
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
+    assert.equal(welcomeA.state.sessionMinutes, 60);
     assert.deepEqual(database.opens, [{name:"xshell-vault", version:1}]);
     for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
@@ -102,7 +103,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     const saving = a.invoke("secrets.set", ["token", {test:true}]);
     a.post({type:"request", id:saving.id, method:"secrets.remove", args:["token"]});
     const response = await saving.result;
-    assert.deepEqual(Object.keys(response.state).sort(), ["barrier", "revision", "sessionExpiresAt", "status"]);
+    assert.deepEqual(Object.keys(response.state).sort(), ["barrier", "revision", "sessionExpiresAt", "sessionMinutes", "status"]);
     assert.deepEqual(Object.keys(response).sort(), ["id", "instance", "state", "type", "value"]);
     assert.deepEqual((await b.invoke("secrets.get", ["token", {interactive:false}]).result).value, {test:true});
     assert.equal(a.queued.some(message => message.id === saving.id), false);
@@ -116,14 +117,17 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
         constructor(address, options) {
             super();
             assert.equal(address.href, url);
-            assert.deepEqual(options, {type:"module", name:"xshell-vault"});
+            assert.deepEqual(options, {type:"module", name:"xshell-vault", extendedLifetime:true});
             const instance = "worker-" + connections.length;
             const {left, right} = controlledPorts();
             const requests = [];
             connections.push({left, right, requests, instance, worker:this});
             this.port = left;
             right.onmessage = ({data}) => {
-                if (data.type === "hello") right.postMessage({type:"welcome", version:VERSION, instance, state:unlocked});
+                if (data.type === "hello") {
+                    assert.deepEqual(Object.keys(data).sort(), ["basePath", "type", "url", "version"]);
+                    right.postMessage({type:"welcome", version:VERSION, instance, state:unlocked});
+                }
                 if (data.type === "request") {
                     requests.push(data);
                     if (data.method === "ready") right.postMessage({type:"result", id:data.id, instance, state:unlocked, value:"unlocked"});
@@ -133,12 +137,10 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
         }
     });
     const seen = [];
-    const listeners = new Map();
-    setGlobal("PointerEvent", class PointerEvent {});
-    setGlobal("document", {addEventListener:(type, handler) => listeners.set(type, handler), removeEventListener:type => listeners.delete(type)});
-    const vault = new Vault({bus:{emit(event, detail) { seen.push([event, detail.status, vault.status, listeners.size]); }}});
+    const vault = new Vault({bus:{emit(event, detail) { seen.push([event, detail.status, vault.status]); }}});
     assert.equal(await vault.ready(), "unlocked");
-    assert.deepEqual(seen, [["vault:status-changed", "unlocked", "unlocked", 2]]);
+    assert.deepEqual(seen, [["vault:status-changed", "unlocked", "unlocked"]]);
+    assert.equal(vault.sessionMinutes, 60);
 
     // Independent completions can arrive in any request order.
     const [first, second] = [vault.secrets.has("first"), vault.secrets.has("second")];
@@ -160,7 +162,7 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
     a.right.postMessage({type:"event", instance:a.instance, event:"vault:status-changed", detail:{}, state:lockState});
     send(a.requests.at(-1).id, undefined, lockState);
     await locking;
-    assert.deepEqual(seen.at(-1), ["vault:status-changed", "locked", "locked", 0]);
+    assert.deepEqual(seen.at(-1), ["vault:status-changed", "locked", "locked"]);
     const stale = vault.secrets.has("stale");
     const staleRejection = assert.rejects(stale, /locked during access/i);
     await flush();
@@ -228,6 +230,18 @@ test("WebAuthn responses and cancellation are bound to the initiating request an
     assert.equal((await one.result).value.id, "a");
     assert.equal((await two.result).value.id, "b");
     assert.ok(prfs.every(output => output.every(byte => byte === 0)));
+
+    // A settings change must not interrupt a pending assertion or renew the active deadline.
+    const reauthentication = a.invoke("unlockWithPasskey", [{id:"a"}]);
+    const pending = await interaction(a);
+    const {state:before} = await b.invoke("ready").result;
+    const {state:changed} = await b.invoke("setSessionMinutes", [0]).result;
+    assert.deepEqual(changed, {...before, sessionMinutes:0});
+    reply(a, pending, 1, 21);
+    const replacement = await reauthentication.result;
+    assert.equal(replacement.type, "result");
+    assert.equal(replacement.state.sessionMinutes, 0);
+    assert.equal(replacement.state.sessionExpiresAt, null);
     await b.invoke("lock").result;
 
     const assertion = a.invoke("unlockWithPasskey", [{id:"a"}]);
@@ -316,20 +330,19 @@ test("global lock invalidates pending interactive reads without opening dialogs 
     assert.equal(prompts, 1);
 });
 
-test("an activity message for an old revision and ordinary requests cannot renew the current session", async () => {
+test("obsolete activity messages and ordinary requests cannot renew the current session", async () => {
     const native = Date;
     let now = native.now();
     setGlobal("Date", class extends native { static now() { return now; } });
     const worker = host();
     const a = rawPort(worker), b = rawPort(worker);
-    await Promise.all([a.open({idleLockMinutes:1}), b.open({idleLockMinutes:1})]);
-    const first = (await a.invoke("initialize", [{password}]).result).state;
-    await a.invoke("lock").result;
-    await b.invoke("unlock", [{password}]).result;
-    now += 45_000;
-    a.post({type:"activity", revision:first.revision});
-    assert.equal((await a.invoke("ready").result).value, "unlocked");
-    now += 15_000;
+    await Promise.all([a.open(), b.open()]);
+    const {state:initial} = await a.invoke("initialize", [{password}]).result;
+    now += 59 * 60_000;
+    a.post({type:"activity", revision:initial.revision});
+    await a.next(message => message.type === "closed");
+    assert.equal((await b.invoke("ready").result).state.sessionExpiresAt, initial.sessionExpiresAt);
+    now += 60_000;
     assert.equal((await b.invoke("ready").result).value, "locked");
 });
 
@@ -358,13 +371,15 @@ test("late protected requests cannot use a replacement session or worker instanc
         return (...args) => { invoked.push(key); return target[key](...args); };
     }})});
 
-    for (const [method, args] of [["secrets.set", ["token", "stale"]], ["keys.sign", ["signing", Uint8Array.of(1)]], ["secrets.get", ["token"]]]) {
+    for (const [method, args] of [["secrets.set", ["token", "stale"]], ["keys.sign", ["signing", Uint8Array.of(1)]],
+        ["secrets.get", ["token"]], ["setSessionMinutes", [240]]]) {
         const response = await a.invoke(method, args, {revision:original.revision}).result;
         assert.equal(response.type, "failure");
         assert.equal(response.error.code, STALE_SESSION);
         assert.equal(Object.hasOwn(response, "value"), false);
         assert.equal(response.state.revision, current.revision);
     }
+    assert.equal(database.records("metadata")[0].sessionMinutes, 60);
     assert.deepEqual(invoked, []);
     assert.deepEqual(database.records("secrets"), [before]);
 
@@ -467,8 +482,7 @@ test("a disconnected port discards late encryption and signing while other clien
     const messages = [];
     const environment = createWorkerEnvironment(setGlobal, (source, message) => messages.push({source, message}));
     dispose.push(() => environment.close());
-    const policy = {idleLockMinutes:0, maxSessionMinutes:1};
-    const a = new Vault({}, policy), b = new Vault({}, policy);
+    const a = new Vault({}), b = new Vault({});
     await a.initialize({password});
     await b.keys.create("signing");
     await b.secrets.set("token", "protected value");
@@ -572,5 +586,108 @@ for (const stage of ["abortable", "timeout", "committed"]) {
         assert.equal(b.queued.filter(({event}) => event === "vault:changed").length, committed ? 1 : 0);
         assert.equal((await b.invoke("ready").result).value, "unlocked");
         assert.equal((await b.invoke("secrets.set", ["other", 2]).result).type, "result");
+    });
+}
+
+test("ordered settings events synchronize an unchanged session and stale snapshots cannot undo them", async () => {
+    const database = createIndexedDB();
+    setGlobal("indexedDB", database.indexedDB);
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const events = [];
+    const a = new Vault({bus:{emit(event, detail) { events.push([event, detail, a.sessionMinutes]); }}});
+    const b = new Vault({});
+    await a.initialize({password});
+    const expires = a.sessionExpiresAt;
+    await a.secrets.set("token", "ready");
+    const aPort = environment.connections[0];
+    const received = [];
+    const receive = aPort.left.onmessage;
+    let staleResultState;
+    aPort.left.onmessage = event => {
+        received.push(event.data);
+        if (staleResultState && event.data.type === "result") {
+            receive({data:{...event.data, state:staleResultState}});
+            staleResultState = null;
+        } else receive(event);
+    };
+    assert.equal(await a.secrets.has("token"), true);
+    const previous = received.find(({type}) => type === "result");
+    const startingStatusCount = events.filter(([event]) => event === "vault:status-changed").length;
+    const queuedRead = Promise.withResolvers();
+    const bPort = environment.connections[1].left;
+    const post = bPort.postMessage.bind(bPort);
+    bPort.postMessage = (message, transfers) => {
+        if (message.method === "secrets.get") queuedRead.resolve(() => post(message, transfers));
+        else post(message, transfers);
+    };
+    const read = b.secrets.get("token");
+    const releaseRead = await queuedRead.promise;
+    await a.setSessionMinutes(0);
+    releaseRead();
+    assert.equal(await read, "ready");
+    assert.equal(a.sessionMinutes, 0);
+    assert.equal(b.sessionMinutes, 0);
+    assert.deepEqual(events.filter(([event]) => event === SETTINGS_EVENT), [[SETTINGS_EVENT, {sessionMinutes:0}, 0]]);
+    const committed = received.find(({event}) => event === SETTINGS_EVENT);
+    assert.deepEqual(committed.state, {...previous.state, sessionMinutes:0});
+    assert.equal(a.sessionExpiresAt, expires);
+    assert.equal(events.filter(([event]) => event === "vault:status-changed").length, startingStatusCount);
+
+    // Probe a pending request with an older same-revision result and replay a previous lifecycle snapshot.
+    staleResultState = previous.state;
+    assert.equal(await a.secrets.has("token"), true);
+    assert.equal(staleResultState, null);
+    assert.equal(a.sessionMinutes, 0);
+    const latest = received.at(-1);
+    aPort.left.onmessage({data:{...latest, type:"event", event:"vault:status-changed", state:{...latest.state, sessionMinutes:60}}});
+    aPort.left.onmessage({data:{...committed, detail:{sessionMinutes:60}, state:{...committed.state, sessionMinutes:60, revision:committed.state.revision - 1}}});
+    aPort.left.onmessage({data:{...committed, detail:{sessionMinutes:60}, state:{...committed.state, sessionMinutes:60, status:"locked", sessionExpiresAt:null}}});
+    aPort.left.onmessage({data:committed});
+    assert.equal(a.sessionMinutes, 0);
+    assert.equal(a.status, "unlocked");
+    assert.equal(events.filter(([event]) => event === SETTINGS_EVENT).length, 1);
+    await a.setSessionMinutes(0);
+    assert.equal(events.filter(([event]) => event === SETTINGS_EVENT).length, 1);
+    aPort.left.onmessageerror();
+    assert.equal(a.sessionMinutes, 0);
+    await b.lock();
+    await b.unlock({password});
+    await b.setSessionMinutes(120);
+    assert.equal(await a.ready(), "unlocked");
+    assert.equal(a.sessionMinutes, 120);
+    assert.equal(a.sessionExpiresAt, null);
+    assert.equal(b.sessionExpiresAt, null);
+});
+
+for (const committed of [false, true]) {
+    test(`a disconnect ${committed ? "after" : "before"} a duration commit synchronizes only persisted values`, async () => {
+        const database = createIndexedDB();
+        const worker = host(database);
+        const a = rawPort(worker), b = rawPort(worker);
+        await Promise.all([a.open(), b.open()]);
+        assert.equal((await a.invoke("setSessionMinutes", [240]).result).error.message, "Vault is locked.");
+        const {state:before} = await a.invoke("initialize", [{password}]).result;
+        assert.equal((await a.invoke("setSessionMinutes", [240], {revision:undefined}).result).error.name, "TypeError");
+        const closed = Promise.withResolvers(), canCommit = Promise.withResolvers();
+        a.left.addEventListener("close", closed.resolve, {once:true});
+        const loseConnection = () => a.right.dispatchEvent(new Event("close"));
+        if (committed) database.onNextCommit("metadata", loseConnection);
+        else database.beforeNextCommit("metadata", canCommit.resolve);
+        a.invoke("setSessionMinutes", [240]);
+        if (!committed) {
+            const complete = await canCommit.promise;
+            loseConnection();
+            complete();
+        }
+        await closed.promise;
+        // The surviving client can continue using the same session and observe the committed value.
+        const {state} = await b.invoke("ready").result;
+        const minutes = committed ? 240 : 60;
+        assert.deepEqual(state, {...before, sessionMinutes:minutes});
+        assert.equal(database.records("metadata")[0].sessionMinutes, minutes);
+        assert.equal(b.queued.filter(({event}) => event === SETTINGS_EVENT).length, committed ? 1 : 0);
+        const restarted = rawPort(host(database));
+        assert.deepEqual((await restarted.open()).state, {...locked, sessionMinutes:minutes, revision:0});
     });
 }

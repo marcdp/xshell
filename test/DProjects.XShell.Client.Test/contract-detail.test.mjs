@@ -221,14 +221,14 @@ test("Diagnostics displays qualified type methods without constructing the Servi
     assert.equal(loader.load.mock.callCount(), 0);
 });
 
-test("Diagnostics displays Vault lifecycle and entity methods in their respective sections", async t => {
+test("Diagnostics displays Vault lifecycle, settings and entity methods in their respective sections", async t => {
     const {controller, state} = inspect(t, {kind:"service", id:"vault"}, {
         services:{vault:{contractId:"vault", moduleId:"xshell"}}, contracts:{vault:VaultContract}
     });
     await controller.load();
     assert.equal(state.error, "");
     assert.deepEqual(section(state.detail, "Methods").map(entry => entry.name),
-        ["ready()", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "lock()"]);
+        ["ready()", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "setSessionMinutes(minutes)", "lock()"]);
     assert.deepEqual(section(state.detail, "Type methods").map(entry => entry.name), [
         "secretsApi.set(name, value, options)", "secretsApi.has(name)", "secretsApi.get(name, options)", "secretsApi.getInfo(name)",
         "secretsApi.list()", "secretsApi.rename(oldName, newName)", "secretsApi.remove(name)",

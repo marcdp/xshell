@@ -1,5 +1,7 @@
 const MIN_PASSWORD_LENGTH = 12;
 
+import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
+
 export default {
     meta: {
         title:"Unlock vault",
@@ -9,8 +11,7 @@ export default {
     template: `
         <x-notice x-if="!state.ready || state.busy" type="working" x-attr:label="state.message"></x-notice>
         <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
-        <p x-if="state.ready && !state.busy" x-text="state.idlePolicy"></p>
-        <p x-if="state.ready && !state.busy" x-text="state.sessionPolicy"></p>
+        <p x-if="state.ready && !state.busy && state.sessionDescription" x-text="state.sessionDescription"></p>
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
             <p x-text="state.passwordPolicy"></p>
@@ -59,8 +60,7 @@ export default {
         createPasskey: true,
         credential: "password",
         credentials: [],
-        idlePolicy: "",
-        sessionPolicy: ""
+        sessionDescription: ""
     },
 
     controller({state, page, vault, bus, events, postRender}) {
@@ -115,12 +115,8 @@ export default {
                 // Observe vault lifecycle changes.
                 events.on(bus, "vault:status-changed", "onStatusChanged");
 
-                // Show the effective policies without offering per-authentication overrides.
-                const {idleLockMinutes:idle, maxSessionMinutes:maximum} = vault.options;
-                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity.`
-                    : "Automatic locking due to inactivity is disabled.";
-                state.sessionPolicy = maximum ? `The session expires after ${maximum} ${maximum === 1 ? "minute" : "minutes"}, even with activity.`
-                    : "No absolute session expiration.";
+                events.on(bus, "vault:settings-changed", "syncSessionDescription");
+
                 // Detect browser support for WebAuthn authentication and enrollment.
                 state.passkeySupported = globalThis.isSecureContext === true && typeof globalThis.navigator?.credentials?.get === "function";
                 state.passkeyEnrollmentSupported = state.passkeySupported && typeof globalThis.navigator?.credentials?.create === "function";
@@ -129,6 +125,7 @@ export default {
                     // Wait for the vault to discover its state.
                     await vault.ready();
                     if (!alive || closing || await this.closeUnlocked()) return;
+                    this.syncSessionDescription();
                     state.status = vault.status;
 
                     // Load registered vault passkeys and append the master-password alternative.
@@ -162,6 +159,14 @@ export default {
                     state.error = error?.message || "Unable to load the vault.";
                     state.ready = true;
                 }
+            },
+
+            syncSessionDescription() {
+                // Read the synchronized duration from Vault after the worker handshake or a settings event.
+                if (!alive || closing) return;
+                const minutes = vault.sessionMinutes;
+                state.sessionDescription = minutes === 0 ? "Vault will remain unlocked until explicitly locked or its SharedWorker terminates."
+                    : `Vault will automatically lock after ${formatVaultSessionDuration(minutes)}.`;
             },
 
             unload() {

@@ -6,7 +6,7 @@ import {
     sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
 } from "./crypto.js";
 import {CERTIFICATE_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
-import {checkCredentials} from "./protocol.js";
+import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes} from "./protocol.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -138,6 +138,11 @@ function checkCertificateFileName(fileName) {
     return fileName;
 }
 
+function validateMetadataDuration(metadata) {
+    // Existing records must contain the current layout's bounded plaintext setting.
+    if (!validSessionMinutes(metadata.sessionMinutes)) throw new Error("Vault metadata contains an invalid session duration.");
+}
+
 function validateMetadata(metadata) {
     // Validate the persisted vault metadata shape and cryptographic fields.
     if (!metadata || metadata.id !== VAULT_ID) throw new Error("Vault is not initialized.");
@@ -157,6 +162,7 @@ function validateMetadata(metadata) {
         !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
         throw new Error("Vault version 2 metadata is damaged.");
     }
+    validateMetadataDuration(metadata);
     return metadata;
 }
 
@@ -189,12 +195,10 @@ export default class VaultCore {
     #invalidate;
     #attempt = null;
     #ready;
-    #options;
     #status = "locked";
     #metadata = null;
     #key = null;
     #expiresAt = null;
-    #lastActivityAt = null;
     #expirationTimer = null;
     #epoch = 0;
 
@@ -236,18 +240,18 @@ export default class VaultCore {
     });
 
     // ctor
-    constructor({storage, authentication, notify = () => {}, invalidate = () => {}}, options) {
+    constructor({storage, authentication, notify = () => {}, invalidate = () => {}}) {
         // Discover the persistent Vault without authenticating.
         this.#storage = storage;
         this.#authentication = authentication;
         this.#notify = notify;
         this.#invalidate = invalidate;
-        this.#options = options;
         this.#ready = this.#discover();
     }
 
     // props
     get status() { return this.#status; }
+    get sessionMinutes() { return this.#metadata ? this.#metadata.sessionMinutes : DEFAULT_SESSION_MINUTES; }
     get sessionExpiresAt() { return this.#expiresAt === null ? null : new Date(this.#expiresAt).toISOString(); }
     get secrets() { return this.#secrets; }
     get keys() { return this.#keys; }
@@ -284,8 +288,28 @@ export default class VaultCore {
 
     lock() { this.#lock(); }
 
+    async setSessionMinutes(minutes, request) {
+        // Compare and update the latest record in a single protected transaction.
+        if (!validSessionMinutes(minutes)) throw new TypeError("Unsupported Vault session duration.");
+        const session = await this.#session(request);
+        let saved;
+        await this.#writeRecord(META_STORE, session, store => store.get(VAULT_ID), (store, current) => {
+            validateMetadata(current);
+            if (current.sessionMinutes === minutes) return;
+            saved = {...current, sessionMinutes:minutes};
+            return store.put(saved);
+        });
+
+        // Publish only committed changes, even when the requesting port can no longer receive a response.
+        if (saved) {
+            this.#metadata = saved;
+            this.#notify(SETTINGS_EVENT, {sessionMinutes:minutes});
+        }
+        this.assertSession(session);
+    }
+
     sessionEpoch() {
-        // Guard admissions and activity against the current authoritative session.
+        // Guard admissions against the current authoritative session.
         if (this.#lockIfExpired() || this.#status !== "unlocked" || !this.#key) return null;
         return this.#epoch;
     }
@@ -294,12 +318,6 @@ export default class VaultCore {
         // Check the admitted epoch, deadline and request ownership together.
         signal?.throwIfAborted();
         this.#assertCurrent(epoch);
-    }
-
-    recordActivity(expectedEpoch = this.#epoch) {
-        // Extend inactivity only, and never revive a session with an elapsed deadline.
-        if (this.sessionEpoch() !== expectedEpoch || this.#lastActivityAt === null) return;
-        this.#lastActivityAt = Math.max(this.#lastActivityAt, Date.now());
     }
 
     // methods private
@@ -347,6 +365,7 @@ export default class VaultCore {
             id: VAULT_ID,
             version: FORMAT_VERSION,
             vaultId,
+            sessionMinutes: DEFAULT_SESSION_MINUTES,
             user: {
                 id: randomBytes(32),
                 name: "xshell-vault",
@@ -439,8 +458,10 @@ export default class VaultCore {
         // Check the cryptographic capability and open storage without authenticating.
         if (!globalThis.crypto?.subtle) throw new Error("Vault requires IndexedDB and Web Crypto.");
         await this.#storage.open(() => this.#lock());
-        this.#metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID)) || null;
-        this.#setStatus(this.#metadata ? "locked" : "uninitialized");
+        const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
+        if (metadata) validateMetadataDuration(metadata);
+        this.#metadata = metadata ?? null;
+        this.#setStatus(metadata ? "locked" : "uninitialized");
     }
 
     #lock() {
@@ -449,7 +470,7 @@ export default class VaultCore {
         this.#attempt = null;
         this.#key = null;
         this.#expiresAt = null;
-        this.#stopSessionTracking();
+        this.#stopExpirationTimer();
         this.#storage.abortProtected();
         const changed = Boolean(this.#metadata && this.#status !== "locked");
         this.#invalidate("lock", changed);
@@ -1275,10 +1296,16 @@ export default class VaultCore {
 
     async #activate(rawDek, metadata, epoch, operation, signal) {
         // Install a non-extractable DEK only if authentication is still current.
-        this.#assertAuthentication(epoch, operation, signal);
+        const check = () => this.#assertAuthentication(epoch, operation, signal);
+        check();
         const dek = await importDek(rawDek);
-        this.#assertAuthentication(epoch, operation, signal);
-        this.#metadata = metadata;
+        check();
+
+        // Read after any queued metadata writes to select the duration at session installation.
+        const current = await this.#loadMetadata(check, signal);
+        check();
+        if (current.vaultId !== metadata.vaultId) throw new Error("Vault identity changed during authentication.");
+        this.#metadata = current;
         this.#startSession(dek);
     }
 
@@ -1290,47 +1317,35 @@ export default class VaultCore {
     }
 
     #startSession(dek) {
-        // Invalidate operations from the old session and reset both deadlines atomically.
+        // Invalidate the old session and establish the new deadline when the key is installed.
         this.#epoch++;
         this.#storage.abortProtected();
         this.#invalidate("session", true);
-        this.#stopSessionTracking();
-        const now = Date.now();
+        this.#stopExpirationTimer();
         this.#key = dek;
-        this.#expiresAt = this.#options.maxSessionMinutes ? now + this.#options.maxSessionMinutes * 60_000 : null;
-        this.#lastActivityAt = this.#options.idleLockMinutes ? now : null;
-        this.#scheduleExpiration();
+        const minutes = this.sessionMinutes;
+        this.#expiresAt = minutes === 0 ? null : Date.now() + minutes * 60_000;
+        if (this.#expiresAt !== null) this.#scheduleExpiration();
         this.#setStatus("unlocked", true);
     }
 
-    #sessionDeadline() {
-        // Keep the public absolute expiry independent of the inactivity deadline.
-        const absolute = this.#expiresAt ?? Infinity;
-        const idle = this.#lastActivityAt === null ? Infinity : this.#lastActivityAt + this.#options.idleLockMinutes * 60_000;
-        return Math.min(absolute, idle);
-    }
-
     #lockIfExpired() {
-        // Enforce deadlines even when the browser has suspended timers.
-        if (this.#sessionDeadline() > Date.now()) return false;
+        // Enforce the deadline even when the browser has suspended the timer.
+        if (this.#expiresAt === null || this.#expiresAt > Date.now()) return false;
         this.#lock();
         return true;
     }
 
     #scheduleExpiration() {
-        // Wake at the earlier deadline, rechecking activity before locking.
-        const delay = this.#sessionDeadline() - Date.now();
-        if (!Number.isFinite(delay)) return;
+        // Recheck the deadline when the timer fires, including after clock changes.
         this.#expirationTimer = globalThis.setTimeout(() => {
             this.#expirationTimer = null;
             if (!this.#lockIfExpired()) this.#scheduleExpiration();
-        }, Math.min(delay, 2_147_483_647));
+        }, Math.min(this.#expiresAt - Date.now(), 2_147_483_647));
         this.#expirationTimer?.unref?.();
     }
 
-    #stopSessionTracking() {
-        // Cancel the pending deadline timer and reset activity.
-        this.#lastActivityAt = null;
+    #stopExpirationTimer() {
         if (this.#expirationTimer !== null) globalThis.clearTimeout(this.#expirationTimer);
         this.#expirationTimer = null;
     }
@@ -1360,9 +1375,7 @@ export default class VaultCore {
             this.#setStatus("uninitialized");
             throw new Error("Vault is not initialized.");
         }
-        validateMetadata(metadata);
-        this.#metadata = metadata;
-        return metadata;
+        return validateMetadata(metadata);
     }
 
     async #session(request) {

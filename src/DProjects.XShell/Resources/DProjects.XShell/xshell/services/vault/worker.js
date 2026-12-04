@@ -5,7 +5,7 @@ import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
-    STATUS_EVENT, CHANGE_EVENT, record, sequence, requiresSession, sessionPolicy, interactiveAccess, binaryView, wireError, readError, timeout
+    STATUS_EVENT, CHANGE_EVENT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -15,6 +15,7 @@ const operations = Object.freeze({
     unlock: [0, 1, (c, a, r) => c.unlock(a[0], r.signal)],
     unlockWithPasskey: [0, 1, (c, a, r) => c.unlockWithPasskey(a[0], r.authentication, r.signal)],
     lock: [0, 0, c => c.lock()],
+    setSessionMinutes: [1, 1, (c, a, r) => c.setSessionMinutes(a[0], r)],
     "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], a[2], r)],
     "secrets.has": [1, 1, (c, a) => c.secrets.has(...a)],
     "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r)],
@@ -79,7 +80,6 @@ export class VaultWorkerHost {
     #clients = new Set();
     #core;
     #startup;
-    #config;
     #revision = 0;
     #barrier = 0;
     #interactionId = 0;
@@ -122,36 +122,27 @@ export class VaultWorkerHost {
         }
         switch (message.type) {
             case "request": void this.#request(client, message); break;
-            case "activity":
-                if (record(message, ["type", "instance", "revision"]) && message.revision === this.#revision) {
-                    const epoch = this.#core.sessionEpoch();
-                    if (epoch !== null) this.#core.recordActivity(epoch);
-                }
-                break;
             case "interaction-result": this.#interactionResult(client, message); break;
             default: this.#close(client, true);
         }
     }
 
     async #hello(client, message) {
-        // The worker has one startup operation, database identity and immutable session policy.
+        // Validate the worker identity before starting the database and discovering Vault metadata.
         client.opening = true;
         try {
-            if (!record(message, ["type", "version", "url", "basePath", "idleLockMinutes", "maxSessionMinutes"]) || message.version !== VERSION ||
-                message.url !== this.#url || typeof message.basePath !== "string" || !sessionPolicy(message.idleLockMinutes, message.maxSessionMinutes)) {
+            if (!record(message, ["type", "version", "url", "basePath"]) || message.version !== VERSION ||
+                message.url !== this.#url || typeof message.basePath !== "string") {
                 throw new Error(INCOMPATIBLE);
             }
             const database = indexedDBName("vault", message.basePath);
-            const {idleLockMinutes, maxSessionMinutes} = message;
-            if (database !== this.#name || (this.#config && (this.#config.idleLockMinutes !== idleLockMinutes ||
-                this.#config.maxSessionMinutes !== maxSessionMinutes))) throw new Error(INCOMPATIBLE);
+            if (database !== this.#name) throw new Error(INCOMPATIBLE);
             if (!this.#startup) {
-                this.#config = Object.freeze({idleLockMinutes, maxSessionMinutes});
                 this.#startup = this.#claimDatabase(database, async () => {
                     this.#core = new VaultCore({
                         storage:new VaultStorage(database), notify:(event, detail) => this.#publish(event, detail),
                         invalidate:(reason, changed) => this.#invalidate(reason, changed)
-                    }, this.#config);
+                    });
                     await this.#core.ready();
                 });
             }
@@ -273,7 +264,8 @@ export class VaultWorkerHost {
     }
 
     #snapshot() {
-        return {revision:this.#revision, barrier:this.#barrier, status:this.#core.status, sessionExpiresAt:this.#core.sessionExpiresAt};
+        return {revision:this.#revision, barrier:this.#barrier, status:this.#core.status,
+            sessionExpiresAt:this.#core.sessionExpiresAt, sessionMinutes:this.#core.sessionMinutes};
     }
 
     #publish(event, detail) {

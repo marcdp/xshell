@@ -3,8 +3,8 @@
 import {indexedDBName} from "../utils/urls.js";
 import {vaultAuthentication} from "./vault/authentication.js";
 import {
-    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_IDLE_LOCK_MINUTES, DEFAULT_MAX_SESSION_MINUTES, MAX_IDLE_LOCK_MINUTES,
-    MAX_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED, AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT,
+    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
+    AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
     record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, validSnapshot, wireError, readError, timeout
 } from "./vault/protocol.js";
 
@@ -12,7 +12,7 @@ const workerUrl = new URL("./vault/worker.js", import.meta.url);
 
 function effectiveOptions(options = {}) {
     // Accept canonical Page references and paths produced by manifest URL normalization.
-    if (Object.keys(options).some(name => !["idleLockMinutes", "maxSessionMinutes", "pageUnlock", "pageManager"].includes(name))) {
+    if (Object.keys(options).some(name => !["pageUnlock", "pageManager"].includes(name))) {
         throw new TypeError("xshell.services.vault.options contains an unknown option.");
     }
     for (const name of ["pageUnlock", "pageManager"]) {
@@ -22,16 +22,7 @@ function effectiveOptions(options = {}) {
             throw new TypeError(`xshell.services.vault.options.${name} must be a non-empty Page resource reference or null.`);
         }
     }
-    const maxSessionMinutes = options.maxSessionMinutes === undefined ? DEFAULT_MAX_SESSION_MINUTES : options.maxSessionMinutes;
-    const idleLockMinutes = options.idleLockMinutes === undefined ? DEFAULT_IDLE_LOCK_MINUTES : options.idleLockMinutes;
-    if (!Number.isSafeInteger(maxSessionMinutes) || maxSessionMinutes < 0 || maxSessionMinutes > MAX_SESSION_MINUTES) {
-        throw new TypeError(`xshell.services.vault.options.maxSessionMinutes must be an integer from 0 through ${MAX_SESSION_MINUTES}.`);
-    }
-    if (!Number.isSafeInteger(idleLockMinutes) || idleLockMinutes < 0 || idleLockMinutes > MAX_IDLE_LOCK_MINUTES) {
-        throw new TypeError(`xshell.services.vault.options.idleLockMinutes must be an integer from 0 through ${MAX_IDLE_LOCK_MINUTES}.`);
-    }
-    return Object.freeze({ idleLockMinutes, maxSessionMinutes,
-        pageUnlock: options.pageUnlock ?? null, pageManager: options.pageManager ?? null });
+    return Object.freeze({pageUnlock:options.pageUnlock ?? null, pageManager:options.pageManager ?? null});
 }
 
 const entityMethods = Object.freeze({
@@ -62,8 +53,6 @@ export default class Vault {
     static optionsSchema = {
         type: "object",
         properties: {
-            idleLockMinutes: {type:"integer", minimum:0, maximum:MAX_IDLE_LOCK_MINUTES, default:DEFAULT_IDLE_LOCK_MINUTES},
-            maxSessionMinutes: {type:"integer", minimum:0, maximum:MAX_SESSION_MINUTES, default:DEFAULT_MAX_SESSION_MINUTES},
             pageUnlock: {anyOf:[{type:"string", pattern:"^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$"}, {type:"null"}]},
             pageManager: {anyOf:[{type:"string", pattern:"^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$"}, {type:"null"}]}
         },
@@ -79,10 +68,10 @@ export default class Vault {
     #entities;
     #connection = null;
     #state = null;
+    #lastSessionMinutes = DEFAULT_SESSION_MINUTES;
     #unlock = null;
     #openDialog = null;
     #suspended = false;
-    #removeActivityListeners = null;
 
     // ctor
     constructor({bus, dialog, config, logger} = {}, options) {
@@ -110,6 +99,7 @@ export default class Vault {
     // props
     get status() { return this.#state?.status ?? "locked"; }
     get options() { return this.#options; }
+    get sessionMinutes() { return this.#state?.sessionMinutes ?? this.#lastSessionMinutes; }
     get sessionExpiresAt() { return this.#state?.sessionExpiresAt ?? null; }
     get secrets() { return this.#entities.secrets; }
     get keys() { return this.#entities.keys; }
@@ -122,6 +112,7 @@ export default class Vault {
     async unlock(options) { return this.#invoke("unlock", [options]); }
     async unlockWithPasskey(options) { return this.#invoke("unlockWithPasskey", [options]); }
     async lock() { return this.#invoke("lock", []); }
+    async setSessionMinutes(minutes) { return this.#invoke("setSessionMinutes", [minutes]); }
 
     // methods private
     async #connect() {
@@ -131,7 +122,7 @@ export default class Vault {
         try {
             if (typeof globalThis.SharedWorker !== "function") throw new Error("Vault requires browser support for module SharedWorker.");
             if (!["http:", "https:"].includes(workerUrl.protocol) || workerUrl.origin !== globalThis.location?.origin) throw new Error(UNAVAILABLE);
-            const worker = new SharedWorker(workerUrl, {type:"module", name:indexedDBName("vault", this.#basePath)});
+            const worker = new SharedWorker(workerUrl, {type:"module", name:indexedDBName("vault", this.#basePath), extendedLifetime:true});
             const connection = {worker, port:worker.port, startup:Promise.withResolvers(), sequence:0, highestInteraction:0,
                 instance:null, requests:new Map(), interactions:new Map()};
             this.#connection = connection;
@@ -143,9 +134,7 @@ export default class Vault {
             connection.port.addEventListener("close", onError);
             connection.port.start();
             try {
-                const {idleLockMinutes, maxSessionMinutes} = this.#options;
-                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath,
-                    idleLockMinutes, maxSessionMinutes});
+                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath});
             } catch { onError(); }
             return connection.startup.promise;
         } catch (error) {
@@ -164,8 +153,8 @@ export default class Vault {
         if (connection !== this.#connection) return;
         this.#connection = null;
         const wasUnlocked = this.status === "unlocked";
+        this.#lastSessionMinutes = this.sessionMinutes;
         this.#state = null;
-        this.#trackActivity(false);
         this.#cancelUnlock(error);
         clearTimeout(connection.timer);
         connection.startup.reject(error);
@@ -234,7 +223,7 @@ export default class Vault {
             clearTimeout(connection.timer);
             connection.instance = message.instance;
             connection.initialRevision = message.state.revision;
-            this.#apply(message.state, true);
+            this.#apply(message.state, STATUS_EVENT);
             connection.startup.resolve(connection);
             return;
         }
@@ -245,7 +234,9 @@ export default class Vault {
             case "failure": this.#complete(connection, message); break;
             case "event":
                 if (!validSnapshot(message.state) || (this.#state && message.state.revision < this.#state.revision)) return;
-                this.#apply(message.state, message.event === STATUS_EVENT);
+                const settings = message.event === SETTINGS_EVENT;
+                if (settings && (!record(message.detail, ["sessionMinutes"]) || message.detail.sessionMinutes !== message.state.sessionMinutes)) return;
+                this.#apply(message.state, message.event);
                 if (message.event === CHANGE_EVENT && record(message.detail, ["kind", "action"]) &&
                     ["secret", "key", "certificate", "passkey"].includes(message.detail.kind) &&
                     ["saved", "removed"].includes(message.detail.action)) this.#emit(CHANGE_EVENT, message.detail);
@@ -285,16 +276,27 @@ export default class Vault {
         }
     }
 
-    #apply(next, statusEvent = false) {
-        // Synchronize the snapshot and activity listeners before invoking any Bus listener.
+    #apply(next, event) {
+        // Allow ordered settings events within a revision to update only the duration.
         const previous = this.#state;
-        if (previous && (next.revision <= previous.revision || next.barrier < previous.barrier)) return;
+        if (previous && (next.revision < previous.revision || next.barrier < previous.barrier)) return;
+        if (previous && next.revision === previous.revision) {
+            if (event !== SETTINGS_EVENT || previous.sessionMinutes === next.sessionMinutes ||
+                previous.barrier !== next.barrier || previous.status !== next.status || previous.sessionExpiresAt !== next.sessionExpiresAt) return;
+            this.#state = {...previous, sessionMinutes:next.sessionMinutes};
+            this.#emit(SETTINGS_EVENT, {sessionMinutes:next.sessionMinutes});
+            return;
+        }
+
+        // Apply lifecycle snapshots before notifying consumers of the session or its settings.
         this.#state = next;
-        this.#trackActivity(next.status === "unlocked");
         if (previous && previous.barrier !== next.barrier) this.#cancelUnlock(new Error(STALE_ACCESS));
         if (this.#unlock && next.status === "unlocked") this.#unlock.revision ??= next.revision;
-        if (statusEvent || previous?.status !== next.status || previous?.sessionExpiresAt !== next.sessionExpiresAt) {
+        if (event === STATUS_EVENT || previous?.status !== next.status || previous?.sessionExpiresAt !== next.sessionExpiresAt) {
             this.#emit(STATUS_EVENT, {status:next.status, sessionExpiresAt:next.sessionExpiresAt});
+        }
+        if (event === SETTINGS_EVENT && previous?.sessionMinutes !== next.sessionMinutes) {
+            this.#emit(SETTINGS_EVENT, {sessionMinutes:next.sessionMinutes});
         }
     }
 
@@ -373,31 +375,10 @@ export default class Vault {
         }
     }
 
-    #trackActivity(unlocked) {
-        // Trust only native input from this document and tag it with the observed session revision.
-        if (!unlocked) {
-            this.#removeActivityListeners?.();
-            this.#removeActivityListeners = null;
-            return;
-        }
-        const document = globalThis.document;
-        if (!this.#options.idleLockMinutes || !document || this.#removeActivityListeners) return;
-        const types = typeof globalThis.PointerEvent === "function" ? ["keydown", "pointerdown"] : ["keydown", "mousedown", "touchstart"];
-        const onActivity = event => {
-            const connection = this.#connection;
-            if (!event.isTrusted || !connection?.instance || this.status !== "unlocked") return;
-            try { connection.port.postMessage({type:"activity", instance:connection.instance, revision:this.#state.revision}); }
-            catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
-        };
-        for (const type of types) document.addEventListener(type, onActivity, {capture:true, passive:true});
-        this.#removeActivityListeners = () => {
-            for (const type of types) document.removeEventListener(type, onActivity, true);
-        };
-    }
-
     #emit(type, detail) {
         try { this.#bus?.emit(type, detail); }
-        catch { this.#diagnostic("warn", type === CHANGE_EVENT ? "Vault: change notification failed" : "Vault: status notification failed"); }
+        catch { this.#diagnostic("warn", type === CHANGE_EVENT ? "Vault: change notification failed" :
+            type === SETTINGS_EVENT ? "Vault: settings notification failed" : "Vault: status notification failed"); }
     }
 
     #diagnostic(level, message) {

@@ -181,24 +181,85 @@ async function effectiveConfig(page) {
     return result.result.value;
 }
 
-async function verifyVault(page, xshellUrl) {
+async function verifyVault(page, xshellUrl, exercisePreferences = false) {
     // Resolve the registered Service from the live XShell instance created by bootstrap.
     const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
         awaitPromise:true});
     const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
     const result = await page.send("Runtime.callFunctionOn", {objectId:objects.objectId, awaitPromise:true, returnByValue:true,
         functionDeclaration: `async function () {
-            const vault = this.find(instance => instance._servicesInitialized)._services.resolve("vault");
+            const services = this.find(instance => instance._servicesInitialized)._services;
+            const vault = services.resolve("vault");
             const before = await vault.ready();
+            const defaultDuration = vault.sessionMinutes;
             const password = "production integration Vault passphrase";
             await vault.initialize({password});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
+            const deadline = vault.sessionExpiresAt;
+            await vault.setSessionMinutes(240);
+            const unchangedDeadline = deadline === vault.sessionExpiresAt;
             await vault.lock();
-            return [before, value, vault.status];
+            if (${exercisePreferences}) {
+                globalThis.vaultTest = {
+                    vault,
+                    unlock: () => vault.unlock({password}),
+                    open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"})
+                };
+            }
+            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline];
         }`});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked"]);
+    assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true]);
+}
+
+function vaultControl(selector, label) {
+    // Find a Vault control through the Page and Component shadow roots.
+    const roots = [document];
+    for (const root of roots) {
+        const match = [...root.querySelectorAll(selector)].find(element => element.getAttribute("label") === label);
+        if (match) return match.shadowRoot?.querySelector("select, button");
+        for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
+    }
+}
+
+async function verifyVaultPreferences(page) {
+    // Exercise the real Preferences Page and its selection and save commands.
+    const select = `(${vaultControl})("x-datafield", "Session duration")`;
+    const save = `(${vaultControl})("x-button", "Save duration")`;
+    await page.evaluate("vaultTest.open()");
+    await waitFor(page, `${select}?.disabled && ${select}.value === "240"`, "The locked Vault duration was not displayed");
+    await page.evaluate("vaultTest.unlock()");
+    await waitFor(page, `${select}?.disabled === false`, "The unlocked Vault duration was not editable");
+    const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
+    await page.evaluate(`(() => {
+        const control = ${select};
+        control.value = "120";
+        control.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await waitFor(page, `!!${save}`, "The Vault duration save button did not appear");
+    assert.equal(await page.evaluate("vaultTest.vault.sessionMinutes"), 240);
+    await page.evaluate(`${save}.click()`);
+    await waitFor(page, "vaultTest.vault.sessionMinutes === 120", "The Vault duration did not save");
+    assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
+    await page.evaluate("vaultTest.vault.lock()");
+    await waitFor(page, `${select}?.disabled && ${select}.value === "120"`, "The locked Vault did not display the new duration");
+
+    // Display a custom persisted value, then save an unlimited duration from the real selector.
+    await page.evaluate("vaultTest.unlock().then(() => vaultTest.vault.setSessionMinutes(61))");
+    await waitFor(page, `${select}?.selectedOptions[0]?.textContent === "61 minutes"`, "The Vault did not display the custom duration");
+    await page.evaluate(`(() => {
+        const control = ${select};
+        control.value = "0";
+        control.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await waitFor(page, `!!${save} && (${domMatches})("p", "Vault remains unlocked until explicitly locked or its SharedWorker terminates.")`,
+        "The Vault did not explain the unlimited duration");
+    await page.evaluate(`${save}.click()`);
+    await waitFor(page, "vaultTest.vault.sessionMinutes === 0", "The Vault did not save the unlimited duration");
+    await page.evaluate("vaultTest.vault.lock().then(() => vaultTest.unlock())");
+    await waitFor(page, `(${domMatches})("span", "(automatic locking disabled)") && !(${domMatches})("x-countdown")`,
+        "The unlimited session still displayed a countdown");
 }
 
 async function runDevelopment() {
@@ -208,6 +269,7 @@ async function runDevelopment() {
         server:{environment:"Development"},
         middlewares:[
             {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory:resources}},
+            {path:"/temp", handler:"DProjects.XShell.Middlewares.TempMiddleware", options:{directory:"./temp"}},
             {path:"/", handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
                 options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"]}}
         ]
@@ -231,7 +293,8 @@ async function runDevelopment() {
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, "Development");
             assert.match(config.xshell.assets.path, /\.dev$/);
-            await verifyVault(page, address + config.xshell.assets.path + "/xshell.js");
+            await verifyVault(page, address + config.xshell.assets.path + "/xshell.js", true);
+            await verifyVaultPreferences(page);
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url.endsWith(config.xshell.assets.path + "/services/vault.js") && params.response.fromServiceWorker));
             assertBrowserHealthy(page);

@@ -8,11 +8,9 @@
       "description": "Effective immutable Vault configuration.",
       "schema": {
         "type": "object",
-        "required": ["idleLockMinutes", "maxSessionMinutes", "pageUnlock", "pageManager"],
+        "required": ["pageUnlock", "pageManager"],
         "additionalProperties": false,
         "properties": {
-          "idleLockMinutes": { "type": "integer", "minimum": 0, "maximum": 1440, "default": 15, "description": "Inactivity timeout for all unlocked sessions. Zero disables inactivity locking." },
-          "maxSessionMinutes": { "type": "integer", "minimum": 0, "maximum": 43200, "default": 60, "description": "Absolute timeout for all unlocked sessions. Zero disables absolute expiration." },
           "pageUnlock": { "type": ["string", "null"], "minLength": 1 },
           "pageManager": { "type": ["string", "null"], "minLength": 1 }
         }
@@ -22,6 +20,11 @@
       "type": "string",
       "description": "Current vault lifecycle state.",
       "schema": { "enum": ["uninitialized", "locked", "unlocked"] }
+    },
+    "sessionMinutes": {
+      "type": "integer",
+      "description": "Configured session duration in minutes, measured from successful authentication. Zero disables automatic expiration.",
+      "schema": { "type": "integer", "minimum": 0, "maximum": 43200, "default": 60 }
     },
     "credentials": {
       "type": "object",
@@ -610,13 +613,18 @@
     "options": {
       "ref": "options",
       "readonly": true,
-      "description": "Effective immutable configuration, including the inactivity and absolute session limits, and optional authentication and management Pages."
+      "description": "Effective immutable configuration for the optional authentication and management Pages."
+    },
+    "sessionMinutes": {
+      "ref": "sessionMinutes",
+      "readonly": true,
+      "description": "Local snapshot of the worker's persisted duration. Changes apply at the next successful authentication."
     },
     "sessionExpiresAt": {
       "type": "any",
       "readonly": true,
       "schema": { "type": ["string", "null"], "format": "date-time" },
-      "description": "Local snapshot of the shared session's absolute UTC expiration, or null if locked or absolute expiration is disabled. Inactivity can lock the vault earlier."
+      "description": "Local snapshot of the shared session's absolute UTC expiration. Null means the vault is locked, uninitialized, or unlocked with automatic expiration disabled. Use status to distinguish these states."
     },
     "secrets": {
       "ref": "secretsApi",
@@ -655,6 +663,11 @@
       "parameters": [{ "name": "options", "ref": "passkeySelection", "required": false, "default": {} }],
       "returns": { "type": "void" }
     },
+    "setSessionMinutes": {
+      "description": "Persists the duration for future sessions and synchronizes it across connected tabs. Requires an unlocked vault. The active session keeps its existing expiration policy.",
+      "parameters": [{ "name": "minutes", "ref": "sessionMinutes", "required": true }],
+      "returns": { "type": "void" }
+    },
     "lock": {
       "description": "Locks the shared Vault. The Promise resolves after the worker invalidates the session, drops the active key reference, aborts protected transactions, and acknowledges the lock.",
       "returns": { "type": "void" }
@@ -667,6 +680,10 @@
         "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
       }
+    },
+    "vault:settings-changed": {
+      "description": "Forwarded to every connected tab after the session duration commits and its local setting is synchronized.",
+      "detail": { "sessionMinutes": { "ref": "sessionMinutes", "required": true } }
     },
     "vault:status-changed": {
       "description": "Forwarded to the tab's Bus after its read-only Vault snapshot is synchronized with the worker.",
