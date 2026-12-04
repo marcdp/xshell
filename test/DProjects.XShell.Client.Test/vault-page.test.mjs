@@ -74,7 +74,7 @@ function createPage({status = "locked", pageUnlock = "page:x:/pages/preferences/
                 await dispatch(onChanged, {kind:"certificate", action:"removed"});
             }
         },
-        lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
+        async lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
     };
     const dialog = {
         async open(options) {

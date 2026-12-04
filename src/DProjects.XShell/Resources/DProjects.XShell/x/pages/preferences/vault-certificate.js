@@ -107,7 +107,7 @@ export default {
             },
 
             canAccessVault() {
-                // Recheck the Page and remembered-session lifetime after asynchronous work.
+                // Recheck the Page and absolute session deadline after asynchronous work.
                 return alive && !closing && !locked && vault.status === "unlocked" &&
                     (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
             },

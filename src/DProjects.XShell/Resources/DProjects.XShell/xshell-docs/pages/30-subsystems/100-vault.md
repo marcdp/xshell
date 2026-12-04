@@ -12,8 +12,8 @@ XShell Core registers the Service under `xshell.services.vault`. Its implementat
 
 Vault uses envelope encryption. Vault creation generates a random 256-bit data encryption key (DEK). The DEK, imported as a non-extractable
 AES-GCM key for the active session, encrypts every secret. Each secret record has a fresh random 96-bit IV, authenticated ciphertext containing the
-JSON value, and additional authenticated data that binds the ciphertext to its immutable UUID and V2 purpose. Its optional description and custom
-label are encrypted independently with fresh IVs and distinct authenticated-data purposes. UUID-bound encryption lets a name change without
+JSON value, and additional authenticated data that binds the ciphertext to its immutable UUID and V2 purpose. Its description and label are always
+encrypted independently with fresh IVs and distinct authenticated-data purposes, even when either string is empty. UUID-bound encryption lets a name change without
 decrypting or re-encrypting the value or other encrypted metadata.
 
 Vault initialization requires a master password of at least 12 Unicode code points. Choose a long, unique passphrase. Spaces and Unicode are
@@ -26,8 +26,8 @@ unsupported persisted KDF metadata before invoking Web Crypto password derivatio
 of the random DEK. Password recovery remains available when passkeys are added or removed.
 
 During first-time vault creation, the authentication Page offers **Set up a default passkey** when the secure browser context exposes both WebAuthn
-credential creation and retrieval. The checkbox is selected by default. After the master-password vault is initialized and the selected **Keep
-unlocked** policy is established, the Page automatically attempts enrollment with ID `this-device`, label **This device**, and description
+credential creation and retrieval. The checkbox is selected by default. After the master-password vault is initialized, the Page automatically
+attempts enrollment with ID `this-device`, label **This device**, and description
 **Use this device to unlock vault**.
 The Page retains the initialization password in private controller closure state only for this optional step because
 `vault.passkeys.add()` reauthenticates against the master password; it does not expose the password through reactive Page state or the dialog result.
@@ -44,28 +44,26 @@ is stable and frozen. All four share the Vault Service's authentication lifecycl
 
 ### Vault lifecycle
 
-Construction remains synchronous while IndexedDB discovery, remembered-session cleanup, and an eligible restoration attempt run asynchronously.
-Consumers can use `await vault.ready()` to wait for these steps and read the resulting `uninitialized`, `locked`, or `unlocked` status. Restoration does not derive a
-password key or invoke WebAuthn. `restoreSession()` is an idempotent explicit attempt and reports whether it restored access.
+Construction is synchronous. Startup opens IndexedDB and discovers whether Vault metadata exists without attempting authentication.
+`await vault.ready()` waits for discovery and returns the current status: `uninitialized`, `locked`, or `unlocked`. An initialized Vault starts
+locked after every document reload. The unlocked DEK is kept only in memory and is never shared across tabs.
 
 ```js
 await vault.ready();
-await vault.initialize({ password });
-await vault.unlock({ password });
-await vault.unlock({ password, rememberMinutes: 60 });
-await vault.unlockWithPasskey(); // browser selection
-await vault.unlockWithPasskey({ id: "work-laptop", rememberMinutes: 60 });
-await vault.restoreSession();
+await vault.initialize({ password }); // first-time setup
+await vault.unlock({ password }); // or authenticate an existing vault with a password
+await vault.unlockWithPasskey({ id: "work-laptop" }); // or use WebAuthn; omit id for browser selection
 const status = vault.status;
 const expiration = vault.sessionExpiresAt; // ISO 8601 UTC string or null
-const { rememberMinutes, maxRememberMinutes, idleLockMinutes, pageUnlock, pageManager } = vault.options;
-vault.lock();
+const { idleLockMinutes, maxSessionMinutes, pageUnlock, pageManager } = vault.options;
+await vault.lock();
 ```
 
-`lock()` immediately invalidates the session epoch, clears the active DEK reference, revokes the current tab's remembered material, and aborts
-active IndexedDB writes. Operations verify the epoch after asynchronous cryptographic, WebAuthn, and storage work so a late completion cannot
-restore an unlocked session. `vault:status-changed` reports lifecycle changes and the current `sessionExpiresAt` on the Bus.
-Successful entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action` (`saved` or `removed`).
+All five lifecycle methods are asynchronous. Local `lock()` invalidates the session epoch, clears the active DEK reference, and aborts
+active protected writes before returning its promise. Protected operations verify the epoch and deadlines before processing and after
+asynchronous work, so an invalidated operation cannot disclose plaintext or install a stale key.
+`vault:status-changed` reports lifecycle changes and the current `sessionExpiresAt` on the Bus. Successful entity mutations emit
+`vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action` (`saved` or `removed`).
 
 ### Secrets
 
@@ -81,8 +79,8 @@ await vault.secrets.remove("api-token-production");
 ```
 
 Reading Secret values or metadata and changing Secrets require an unlocked vault. `vault.secrets.get()` can authenticate transparently.
-After the remembered-session restoration attempt, it opens the configured Page when the vault is locked or uninitialized, waits for initialization
-or unlocking, verifies the actual Service status, and continues the original lookup. A missing secret
+The Service opens the configured Page when the vault is locked or uninitialized, waits for initialization or unlocking, confirms the active
+session, and continues the original lookup. A missing secret
 still returns `undefined`, including after creating an empty vault. Cancellation rejects with an `AbortError`; it is never represented by
 `undefined`. Pass `{ interactive: false }` in automated Tasks, background work, or any call path where UI must not appear. Other methods retain their
 existing non-interactive unlock requirement.
@@ -155,7 +153,7 @@ await vault.keys.remove("production-signing");
 | `vault.keys.verify(name, data, signature)` | Uses the selected public key and returns `true` for a valid signature or `false` for an invalid signature. |
 
 Names must contain a non-whitespace character. They are case-sensitive and unique within Keys. A Key and a Secret can share the same name. The
-returned metadata includes the immutable UUID `id`, `name`, optional display `label` and `description` as strings, `algorithm`,
+returned metadata includes the immutable UUID `id`, `name`, display `label` and `description` as strings (empty by default), `algorithm`,
 `usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, and `revision`. The public key is standard Base64-encoded
 DER SubjectPublicKeyInfo (SPKI). The fingerprint is the lowercase hexadecimal SHA-256 digest of the DER bytes before Base64 encoding. Both
 timestamps start with the creation time. A committed update or rename advances the revision from its initial value of 1 and sets `modifiedAt`.
@@ -163,7 +161,7 @@ ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and 
 Irrelevant parameters are omitted from storage and returned metadata. Edits preserve the UUID, algorithm and its effective parameters, key pair,
 public key, fingerprint, and creation time.
 
-Key operations use the existing password, passkey, and remembered sessions. Every operation except `vault.keys.has()` requires an unlocked vault.
+Key operations use the current session, authenticated by password or passkey. Every operation except `vault.keys.has()` requires an unlocked vault.
 None opens the authentication Page. Lock or expiration invalidates in-flight Key operations and aborts active writes. Committed Key mutations
 emit `vault:changed` with `kind: "key"` and action `"saved"` or `"removed"`.
 
@@ -281,9 +279,8 @@ Removing a certificate deletes its locally stored original file after confirmati
 
 ```jsonc
 "options": {
-    "rememberMinutes": 0,
-    "maxRememberMinutes": 60,
     "idleLockMinutes": 15,
+    "maxSessionMinutes": 60,
     "pageUnlock": null,
     "pageManager": null
 }
@@ -294,30 +291,27 @@ by interactive `vault.secrets.get()` through the Dialog Service with an empty co
 identifies the Page for explicit management navigation. Either option may be null or a nonempty Page reference, including a path normalized from
 a module manifest. Page selection governs user interaction. Same-origin Services can use an unlocked vault directly.
 
-`rememberMinutes` is the duration used when an unlock call omits it. Zero keeps the non-extractable DEK in memory for the current page and
-requires authentication after reload. A positive duration remembers access in that tab and sets an absolute expiration. Applications can
-override these options. Both remembered durations are nonnegative integers up to 43,200 minutes (30 days). `rememberMinutes` must be at most
-`maxRememberMinutes`, and setting the maximum to zero disables remembered access.
+Both policies apply after successful initialization, password unlock, or passkey unlock. The first applicable deadline locks Vault:
 
-The authentication Page's **Keep unlocked** selector offers memory-only access and permitted remembered durations, including one hour with the
-default framework configuration. A positive duration during creation initializes the vault, then establishes the remembered session before
-optional passkey enrollment. If remembering fails, the vault remains initialized and the Page returns to locked authentication for a retry.
+- `idleLockMinutes` accepts integers from 0 through 1,440. Zero disables inactivity locking. Trusted keyboard and pointer input in the active
+  document extends this deadline. Browsers without Pointer Events use mouse and touch input. Synthetic events, pointer movement, activity in
+  other tabs, and background operations do not renew it.
+- `maxSessionMinutes` accepts integers from 0 through 43,200 (30 days). Zero disables absolute expiration. No activity can extend this
+  deadline; `sessionExpiresAt` reports the original absolute UTC deadline, or null when it does not apply or the vault is locked.
 
-`idleLockMinutes` applies to memory-only and remembered sessions. It accepts integers from 0 to 1,440 minutes. Zero disables inactivity locking.
-The Vault starts tracking after successful initialization, password unlock, passkey unlock, or restoration. Only trusted keyboard and pointer input
-in the current document extends the inactivity deadline. On browsers without Pointer Events, Vault listens for mouse and touch input. Synthetic
-events, pointer movement, background Vault calls, and activity in other tabs leave the deadline unchanged.
+The core enforces deadlines both by timer and around protected operations, including when a browser suspends timers. Long delays are split
+across supported timeouts. Locking clears the timers and document activity listeners; the `vault:status-changed` event invalidates open editors.
+Even with both policies disabled, an initialized Vault requires authentication after a reload.
 
-The first applicable deadline locks Vault. Activity renews the inactivity deadline only, and `sessionExpiresAt` always shows the original
-absolute remembered-session expiry. Vault uses a timer and checks deadlines when protected work starts and resumes after asynchronous steps.
-Locking invalidates the epoch, discards the active DEK reference, aborts tracked writes, removes activity listeners and timers, and revokes the
-tab's remembered access. The existing `vault:status-changed` event invalidates open editors.
+## Service and core
 
-Remembered access stays scoped to the current tab through `sessionStorage`. Reloading uses the persisted last-activity time and absolute
-expiration. Restoration rejects expired inactivity or an invalid last-activity time when inactivity locking is enabled, and checks both
-deadlines again before activating the key. If a trusted event cannot safely update this tab's stored activity, the Vault locks.
-Tabs normally have independent wrapping keys and sessions. Tab duplication and session restoration depend on browser policy, so closing a tab
-is insufficient to guarantee revocation.
+The registered Service (`xshell/services/vault.js`) remains in the window. It validates configuration, subscribes to trusted document input,
+coordinates the authentication Page, forwards events to the Bus and sanitized diagnostics to Logger, and exposes the frozen entity APIs.
+`vault/authentication.js` handles browser credential calls and returns only credential identity and PRF data needed by the core.
+
+`vault/core.js` owns the DEK, session epoch and deadlines, entity rules, and the password and passkey flows. It uses `vault/crypto.js` for Web
+Crypto and binary handling, and `vault/storage.js` for IndexedDB and abortable writes. The core does not use document APIs or XShell Services.
+This split does not move execution into a SharedWorker. Cross-tab session sharing is not implemented.
 
 ## Passkey wrapping
 
@@ -343,16 +337,15 @@ credential from an authenticator, alter other registrations, or change master-pa
 The Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
 separators become `-`, literal hyphens remain escaped to avoid path-boundary collisions, and empty segments remain encoded so names never start with
 `-` or contain `--`. The normalized prefix starts and ends with `/`; an empty base path is `/`. For example, `/admin` and `/admin/` both use
-`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create all six stores.
+`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create exactly five stores.
 The `secrets`, `keys`, and `certificates` stores each have a unique `name` index.
 
 | Store | Contents |
 | --- | --- |
 | `metadata` | Format version, non-sensitive vault/WebAuthn user identity, PBKDF2 parameters, and the password-wrapped DEK with its IV. |
 | `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, label, plaintext description, creation time, PRF salt, and that credential's wrapped DEK with its IV. |
-| `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and optional custom label. |
-| `sessions` | `{ id, key, vaultId, createdAt, expiresAt }` with a random session ID, a structured-cloned non-extractable AES-256-GCM wrapping key, the vault ID, and canonical UTC lifetime timestamps. |
-| `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and optional custom label. |
+| `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
+| `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
 | `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
 
 The plaintext name indexes for Secrets, Keys, and Certificates support exact lookup. Each record also has a mandatory encrypted
@@ -360,13 +353,17 @@ The plaintext name indexes for Secrets, Keys, and Certificates support exact loo
 authenticate the name under the DEK before proceeding. The three `has()` methods check only index existence, including while locked.
 Removal verifies the name without decrypting the Secret value, private key, or certificate file.
 
+Secrets, Keys, and Certificates always store both `label` and `description` as independently encrypted strings. Omitted fields default to
+empty strings on creation and preserve the current value on update. An explicit empty string clears the field by encrypting empty text with a
+fresh IV. A missing encrypted field is an invalid current-format record. Passkey metadata is unchanged.
+
 A rename atomically commits the new plaintext name, a freshly encrypted `authenticatedName`, `modifiedAt`, and the next revision.
 It preserves the UUID, creation timestamp, and independently encrypted payload and metadata. Before writing or deleting a record, the
 transaction compares the UUID, immutable identity, and encrypted name bytes with the verified record. Updates merge with the current
 revision so independent edits are preserved.
 
 Vault prefixes its authenticated data and passkey HKDF contexts with `xshell-vault:v2:`. The purpose binds each ciphertext to its password or
-passkey wrapping, Secret field, Key field, Certificate field, or remembered session. Secret names use `xshell-vault:v2:secret-name:<id>`.
+passkey wrapping, Secret field, Key field, or Certificate field. Secret names use `xshell-vault:v2:secret-name:<id>`.
 
 Key generation temporarily creates an extractable private key so Web Crypto can export PKCS#8 bytes. The vault DEK encrypts those bytes with
 AES-GCM before storage. Separate authenticated-data purposes bind the private key, description, label, and name to the Key UUID, algorithm, applicable
@@ -386,22 +383,12 @@ Each Certificate ciphertext uses `xshell-vault:v2:certificate-<field>:<id>:<type
 is `data`, `filename`, `label`, `description`, or `name`. Updates and renames also authenticate the encrypted filename.
 These operations and metadata reads leave the file ciphertext unopened.
 
-Secret values, Secret descriptions, custom Secret labels, passwords, raw DEKs, derived KEKs, and PRF outputs are never persisted as plaintext.
+Secret values, encrypted descriptive fields, passwords, raw DEKs, derived KEKs, and PRF outputs are never persisted as plaintext.
 Passkey descriptions are plaintext local metadata and must not contain sensitive information.
 
-The `xshell-vault:session:v1` entry in `sessionStorage` holds the version, random session ID, vault ID, creation and absolute expiration times,
-`lastActivityAt` in Unix milliseconds, and the AES-GCM-wrapped DEK with a fresh IV. Additional authenticated data binds the wrapping to its purpose,
-session ID, vault ID, creation time, and expiration. Restoration requires the IndexedDB wrapping key record to match that identity and lifetime.
-Vault publishes the tab metadata after saving the separate IndexedDB key record and cleans up interrupted attempts.
-
-During startup, one IndexedDB transaction validates the session records and deletes expired, malformed, or foreign-vault records. It preserves
-valid unexpired sessions from other tabs without consulting this tab's `sessionStorage` for ownership. If the selected database is uninitialized,
-startup removes orphaned wrapping keys. Cleanup and revocation failures report sanitized warnings. Logical deletion does not guarantee physical
-storage erasure.
-
 IndexedDB remains origin-scoped. Prefix-based names prevent accidental storage collisions between XShell applications at different paths on the
-same origin. Changing `config.app.basePath` selects a different database. Vault opens the version 1 database with all six stores and rejects
-earlier experimental layouts with missing stores. The existing database is preserved in that case.
+same origin. Changing `config.app.basePath` selects a different database. During alpha, use a fresh database for
+this layout. Vault does not migrate or automatically delete earlier layouts.
 
 ## Browser-local boundary
 
@@ -422,46 +409,39 @@ insecure unlock. Password initialization and unlocking do not require WebAuthn.
 This design is local encryption, not server-verified authentication. XShell does not validate assertion signatures against a server-side public
 key or make claims about the user's remote identity. WebAuthn origin and relying-party restrictions are enforced by the browser.
 
-Remembered sessions are weaker than fresh password or passkey authentication. A non-extractable `CryptoKey` cannot be exported through Web Crypto,
-but same-origin JavaScript can still ask it to decrypt; this mechanism does not protect against script execution in the application origin. Expiry
-depends on application logic and the local clock. The mutable last-activity timestamp is application metadata and provides no hardware-backed
-or cryptographically irreversible expiry. `sessionStorage` is tab-scoped by browser policy, but tab
-duplication, browser session restoration, and browser closing behavior vary and must not be treated as guaranteed deletion. Storage restrictions,
-missing Web Crypto, malformed metadata, policy changes, missing keys, and authentication failures leave the vault locked.
+Expiration is enforced by application logic and the local clock, not a hardware-backed or cryptographically irreversible guarantee.
+Locking drops Vault's key reference and prevents late Vault results; it cannot erase data already obtained by a caller or guarantee physical
+memory or storage erasure. Only the password- and passkey-wrapped DEKs persist.
 
 ## Release validation
 
 The client test suite covers password initialization and fixed KDF validation, password and mocked-PRF passkey unlock, optional automatic
-enrollment, remembered restoration, inactivity and absolute expiration, session cleanup, authenticated names, concurrent mutations, editor
+enrollment, locked startup after reload, inactivity and absolute expiration, authenticated names, concurrent mutations, editor
 cancellation, and Certificate metadata management. The Chromium scenario uses native IndexedDB, Web Crypto, and trusted pointer input.
 Key tests additionally validate the public contract and Pages, exercise signing and verification across the supported algorithms, and check
 the version 1 layout, authenticated storage, metadata editing, concurrent mutations, and session invalidation. Run these checks.
 
 ```sh
-node --test test/DProjects.XShell.Client.Test/vault.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-page.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-secret-page.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-passkey-page.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-key-page.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-certificate-page.test.mjs
-node --test test/DProjects.XShell.Client.Test/vault-unlock-page.test.mjs
-dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --filter FullyQualifiedName~VaultPageTemplatesCompile
-cd test/DProjects.XShell.Client.Test && npm test
+cd test/DProjects.XShell.Client.Test
+node --test --test-concurrency=1 vault*.test.mjs
+npm test
+
+# From the repository root:
+dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --filter-class '*XTemplateRepositoryTests'
 ```
 
 Mocked WebAuthn verifies XShell's request, response, error, and lifecycle handling but cannot prove browser, operating-system, or authenticator
 compatibility. Before release, serve XShell from its normal secure origin and complete this checklist with a real PRF-capable authenticator in each
 supported browser:
 
-- Create a fresh vault with **Set up a default passkey** enabled and a positive **Keep unlocked** duration. Complete automatic registration, confirm
-  that the dialog closes only after registration, and verify `this-device` appears in the Manager with the label **This device**.
+- Create a fresh vault with **Set up a default passkey** enabled. Complete automatic registration, confirm that the dialog closes only after
+  registration, and verify `this-device` appears in the Manager with the label **This device**.
 - Repeat after cancelling the browser ceremony and after reproducing a missing-user-activation rejection. Confirm the vault remains initialized,
   **Create passkey** retries from a fresh click, and **Not now** finishes without a passkey.
 - Clear **Set up a default passkey** and verify that vault creation completes without a WebAuthn prompt. Repeat where credential creation is
   unavailable and confirm password initialization and unlocking remain usable.
-- Lock and unlock with the registered passkey using zero and positive remembered durations. Then lock and recover with the master password.
-- Reload before remembered-session expiration and confirm restoration prompts for neither password nor passkey and does not extend
-  `sessionExpiresAt`. Verify inactivity across reloads, absolute expiration, and explicit Lock require authentication again in that tab.
+- Lock and unlock with the registered passkey, then lock and recover with the master password. Reload while unlocked and confirm the Vault
+  starts locked. Verify inactivity and absolute expiration separately and together. Confirm trusted input never extends `sessionExpiresAt`.
 - Create text and structured secrets; edit values, labels, and descriptions; rename and delete them; and verify revision and `modifiedAt` changes
   while immutable ids and `createdAt` remain stable.
 - Add a passkey with a unique ID through the Manager, edit its label and description, and remove it by ID. Verify the list refreshes after each change.
@@ -473,9 +453,8 @@ supported browser:
 - Import synthetic public and personal files from Certificates. Check the original filename and file fingerprint in metadata, edit the label
   or description, and confirm the list clears on lock and refreshes after removal.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.
-- Reload the application and verify vault discovery, remembered restoration when eligible, and locked password/passkey authentication otherwise.
-- Inspect IndexedDB and `sessionStorage`. Confirm they contain the documented records and wrapping material. Passwords, plaintext Secret values,
-  plaintext private keys, raw DEKs, KEKs, and PRF outputs must be absent.
+- Inspect IndexedDB for the five documented stores and confirm no authentication state is written to Web Storage. Passwords, plaintext Secret
+  values, plaintext private keys, raw DEKs, KEKs, and PRF outputs must be absent.
 
 Record the browser version, operating system, authenticator, whether automatic enrollment retained user activation, PRF registration result, and
 password/passkey unlock outcome. Chromium, Firefox, and WebKit/Safari may differ in WebAuthn PRF and user-activation behavior; a successful check in

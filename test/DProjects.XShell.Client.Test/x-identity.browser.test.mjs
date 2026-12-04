@@ -166,7 +166,7 @@ async function verifyIdentityStorage() {
         check((await vault.secrets.list()).length === before, "Failed registration retained a new vault entry");
         const {config: basicConfig} = await preferences.get("x-identity:" + basicRealm);
         const {config: ownedConfig} = await preferences.get("x-identity:" + ownedBearerRealm);
-        vault.lock();
+        await vault.lock();
         await rejects(() => principal.removeIdentity(basicRealm), /cleanup could not be completed/);
         check((await preferences.get("x-identity:" + basicRealm)).removing && await vault.secrets.has(basicConfig.secret), "Interrupted removal lost its reference");
         await rejects(() => principal.authenticate(new Request(basicRealm)), /unavailable/);
@@ -399,7 +399,7 @@ async function verifyIdentityEditor() {
     type(await until(() => host.querySelector('x-datafield[label="Realm URL"]')?.shadowRoot?.querySelector("input"), "Realm input did not render"), realm);
     type(await until(() => password(original), "Password input did not render"), "browser-pending-password");
     await until(() => original.value.password === "browser-pending-password", "Password input did not reach the schema value");
-    vault.lock();
+    await vault.lock();
     const replacement = await until(() => editor() !== original && password(editor()) && editor(), "Vault lock did not replace the credential editor");
     if (original.value.password || password(replacement).value) throw new Error("Vault lock retained the password");
     original.dispatchEvent(new CustomEvent("change", {detail: {newValue: {password: "stale-password"}}, bubbles: true}));

@@ -20,7 +20,7 @@ function effectiveConfig() {
                 vault: {
                     contract: "vault", implementation: "/services/vault.js", lifetime: "singleton",
                     options: {
-                        rememberMinutes: 15, maxRememberMinutes: 60,
+                        idleLockMinutes: 15, maxSessionMinutes: 60,
                         pageUnlock: "page:x:/pages/preferences/vault-unlock.js", pageManager: "page:x:/pages/preferences/vault.js"
                     }
                 }

@@ -244,10 +244,10 @@ await vault.secrets.remove("x-demo:vault-example");</x-code>
                 }, "Example deleted.");
             },
 
-            lock() {
+            async lock() {
                 if (!alive || state.busy) return;
 
-                vault.lock();
+                await vault.lock();
                 sync();
                 state.error = "";
                 state.message = "Vault locked.";

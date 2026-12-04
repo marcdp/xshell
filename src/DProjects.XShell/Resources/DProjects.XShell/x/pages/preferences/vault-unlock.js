@@ -10,6 +10,7 @@ export default {
         <x-notice x-if="!state.ready || state.busy" type="working" x-attr:label="state.message"></x-notice>
         <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
         <p x-if="state.ready && !state.busy" x-text="state.idlePolicy"></p>
+        <p x-if="state.ready && !state.busy" x-text="state.sessionPolicy"></p>
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
             <p x-text="state.passwordPolicy"></p>
@@ -17,10 +18,9 @@ export default {
                 <x-datafield type="password" label="Master password" autocomplete="new-password" required autofocus x-model="state.password"></x-datafield>
                 <x-datafield type="password" label="Confirm master password" autocomplete="new-password" required x-model="state.confirmPassword"></x-datafield>
             </x-datafields>
-            <x-details label="Advanced">
-                <x-datafields columns="2">
-                    <x-datafield x-if="state.passkeyEnrollmentSupported" type="checkbox" label="Set up a default passkey" x-model="state.createPasskey"></x-datafield>
-                    <x-datafield type="select" label="Keep unlocked" x-prop:domain="state.rememberOptions" x-model="state.rememberMinutes" required></x-datafield>
+            <x-details x-if="state.passkeyEnrollmentSupported" label="Advanced">
+                <x-datafields>
+                    <x-datafield type="checkbox" label="Set up a default passkey" x-model="state.createPasskey"></x-datafield>
                 </x-datafields>
             </x-details>
             <x-button slot="footer" class="submit" label="Create vault" command="submit" x-attr:disabled="state.busy"></x-button>
@@ -39,11 +39,6 @@ export default {
                 <x-datafield x-if="state.credentials.length > 1" type="radios" label="Method" x-prop:domain="state.credentials" x-model="state.credential" required></x-datafield>
                 <x-datafield x-if="state.credential == 'password'" type="password" label="Master password" autocomplete="current-password" required x-model="state.password"></x-datafield>
             </x-datafields>
-            <x-details label="Advanced">
-                <x-datafields>
-                    <x-datafield type="select" label="Keep unlocked" x-prop:domain="state.rememberOptions" x-model="state.rememberMinutes" required></x-datafield>
-                </x-datafields>
-            </x-details>
             <x-button slot="footer" class="submit" label="Unlock" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
@@ -64,9 +59,8 @@ export default {
         createPasskey: true,
         credential: "password",
         credentials: [],
-        rememberMinutes: "0",
-        rememberOptions: [],
-        idlePolicy: ""
+        idlePolicy: "",
+        sessionPolicy: ""
     },
 
     controller({state, page, vault, bus, events, postRender}) {
@@ -121,33 +115,18 @@ export default {
                 // Observe vault lifecycle changes.
                 events.on(bus, "vault:status-changed", "onStatusChanged");
 
-                // Build session-duration choices and respect the configured service maximum.
-                const maximum = vault.options.maxRememberMinutes;
-                const fallback = vault.options.rememberMinutes;
-                const durations = [
-                    {value:0, label:"This tab until reload"},
-                    {value:1, label:"1 minute"},
-                    {value:15, label:"15 minutes"},
-                    {value:60, label:"1 hour"},
-                    {value:480, label:"8 hours"},
-                    {value:10080, label:"7 days"},
-                    {value:43200, label:"30 days"}
-                ];
-                if (!durations.some(item => item.value === fallback)) durations.push({value:fallback, label:`${fallback} minutes`});
-                state.rememberOptions = durations.filter(item => item.value <= maximum)
-                    .sort((a, b) => a.value - b.value)
-                    .map(item => ({value:String(item.value), label:item.label}));
-                state.rememberMinutes = String(fallback);
-                const idle = vault.options.idleLockMinutes;
-                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity, even when access is remembered.`
+                // Show the effective policies without offering per-authentication overrides.
+                const {idleLockMinutes:idle, maxSessionMinutes:maximum} = vault.options;
+                state.idlePolicy = idle ? `The vault locks after ${idle} ${idle === 1 ? "minute" : "minutes"} of inactivity.`
                     : "Automatic locking due to inactivity is disabled.";
-
+                state.sessionPolicy = maximum ? `The session expires after ${maximum} ${maximum === 1 ? "minute" : "minutes"}, even with activity.`
+                    : "No absolute session expiration.";
                 // Detect browser support for WebAuthn authentication and enrollment.
                 state.passkeySupported = globalThis.isSecureContext === true && typeof globalThis.navigator?.credentials?.get === "function";
                 state.passkeyEnrollmentSupported = state.passkeySupported && typeof globalThis.navigator?.credentials?.create === "function";
 
                 try {
-                    // Restore an eligible session or discover the vault state.
+                    // Wait for the vault to discover its state.
                     await vault.ready();
                     if (!alive || closing || await this.closeUnlocked()) return;
                     state.status = vault.status;
@@ -211,7 +190,7 @@ export default {
             },
 
             async initialize() {
-                // Validate the master password and selected session duration.
+                // Validate the master password and confirmation.
                 if (!alive || closing || state.busy) return;
                 state.error = "";
                 if (!state.password) return void (state.error = "Enter a master password.");
@@ -220,12 +199,6 @@ export default {
                 }
                 if (state.password !== state.confirmPassword) return void (state.error = "Passwords do not match.");
 
-                const rememberMinutes = Number(state.rememberMinutes);
-                if (!state.rememberOptions.some(item => item.value === String(rememberMinutes))) {
-                    state.error = "Select a valid session duration.";
-                    return;
-                }
-
                 // Preserve the password temporarily for initialization and optional passkey enrollment.
                 const password = state.password;
                 const createPasskey = state.createPasskey && state.passkeyEnrollmentSupported;
@@ -233,14 +206,11 @@ export default {
                 this.clearPasswords();
                 initializing = true;
                 state.busy = true;
-                let vaultCreated = false;
 
                 try {
-                    // Initialize the vault and establish the requested remembered session.
+                    // Initialize the vault before offering passkey setup.
                     await vault.initialize({password});
-                    vaultCreated = true;
                     if (!alive || closing) return;
-                    if (rememberMinutes > 0) await vault.unlock({password, rememberMinutes});
                     if (vault.status !== "unlocked") throw new Error("The vault was locked during initialization.");
                     state.status = vault.status;
 
@@ -249,12 +219,8 @@ export default {
                 } catch (error) {
                     this.clearEnrollmentPassword();
                     if (alive && !closing) {
-                        // Keep a created vault retryable when remembered-session establishment fails.
-                        if (vaultCreated && vault.status === "unlocked") vault.lock();
                         state.status = vault.status;
-                        state.error = vaultCreated
-                            ? `Vault created, but the requested session could not be established: ${error?.message || error}`
-                            : error?.message || "Vault initialization failed.";
+                        state.error = error?.message || "Vault initialization failed.";
                     }
                 } finally {
                     initializing = false;
@@ -306,16 +272,10 @@ export default {
             },
 
             async authenticate() {
-                // Validate the selected credential and remembered-session duration.
+                // Validate the selected credential.
                 if (!alive || closing || state.busy) return;
                 state.error = "";
                 state.message = "Unlocking...";
-
-                const rememberMinutes = Number(state.rememberMinutes);
-                if (!state.rememberOptions.some(item => item.value === String(rememberMinutes))) {
-                    state.error = "Select a valid session duration.";
-                    return;
-                }
 
                 const credential = state.credentials.find(item => item.value === state.credential);
                 if (!credential) return void (state.error = "Select a valid authentication method.");
@@ -324,7 +284,7 @@ export default {
                 if (credential.value === "password") {
                     if (!state.password) return void (state.error = "Enter your master password.");
                     const password = state.password;
-                    await this.execute(() => vault.unlock({password, rememberMinutes}));
+                    await this.execute(() => vault.unlock({password}));
                     return;
                 }
 
@@ -335,7 +295,7 @@ export default {
                 }
 
                 const id = credential.value.substring("passkey:".length);
-                await this.execute(() => vault.unlockWithPasskey({id, rememberMinutes}));
+                await this.execute(() => vault.unlockWithPasskey({id}));
             },
 
             async cancel() {

@@ -1,0 +1,1327 @@
+// Vault state, authentication, and entity operations without document or XShell dependencies.
+
+import {
+    bytes, sameBytes, base64Encode, base64urlEncode, base64urlDecode, ENCODER, DECODER, KEY_USAGES,
+    copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, importSigningKey, importVerificationKey, sign, verify,
+    sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
+} from "./crypto.js";
+import {CERTIFICATE_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
+
+const FORMAT_VERSION = 2;
+const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
+const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
+const VAULT_ID = "vault";
+const KDF_ITERATIONS = 600_000;
+const MIN_PASSWORD_LENGTH = 12;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
+
+function checkPassword(options) {
+    // Validate the master password input.
+    const password = options?.password;
+    if (typeof password !== "string" || !password.length) {
+        throw new TypeError("A non-empty master password is required.");
+    }
+    return password;
+}
+
+function checkInitializationPassword(options) {
+    // Apply the minimum only when creating a master password.
+    const password = checkPassword(options);
+    let length = 0;
+    for (const character of password) {
+        if (++length === MIN_PASSWORD_LENGTH) return password;
+    }
+    throw new TypeError(`The master password must contain at least ${MIN_PASSWORD_LENGTH} Unicode code points.`);
+}
+
+function checkPasskeyId(id) {
+    // Validate the application-level passkey identifier.
+    if (typeof id !== "string" || !PASSKEY_ID_PATTERN.test(id)) {
+        throw new TypeError("Passkey ID must be a non-empty slug with lowercase ASCII letters or digits separated by single hyphens.");
+    }
+    return id;
+}
+
+export function checkName(name, kind = "Secret") {
+    // Validate a user-facing vault record name.
+    if (typeof name !== "string" || !name.trim()) throw new TypeError(`${kind} name must be a non-empty string.`);
+    return name;
+}
+
+function checkLabel(label) {
+    // Validate a passkey label.
+    if (typeof label !== "string" || !label.trim()) {
+        throw new TypeError("A non-empty passkey label is required.");
+    }
+    return label.trim();
+}
+
+function checkDescription(description) {
+    // Validate passkey description text.
+    if (typeof description !== "string") throw new TypeError("Description must be a string.");
+    return description;
+}
+
+function namedMetadata(options, kind = "Secret", parameterFields = []) {
+    // Validate writable metadata without accepting service-managed fields.
+    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options) ||
+        (kind !== "Secret" && ![null, Object.prototype].includes(Object.getPrototypeOf(options))))) {
+        throw new TypeError(`${kind} metadata must be an object.`);
+    }
+    const fields = ["label", "description", ...parameterFields];
+    if (options && (kind === "Certificate" ? Reflect.ownKeys(options) : Object.keys(options)).some(key => !fields.includes(key))) {
+        throw new TypeError(`${kind} metadata contains an unknown property.`);
+    }
+    const descriptionProvided = options !== undefined && Object.hasOwn(options, "description");
+    const labelProvided = options !== undefined && Object.hasOwn(options, "label");
+    const description = descriptionProvided ? checkDescription(options.description) : "";
+    const label = labelProvided ? options.label : "";
+    if (typeof label !== "string") throw new TypeError(`${kind} label must be a string.`);
+    return {
+        ...(labelProvided && {label}),
+        ...(descriptionProvided && {description})
+    };
+}
+
+function recordRevision(record, kind = "Secret") {
+    // Reject metadata that cannot be incremented safely.
+    if (!Number.isSafeInteger(record.revision) || record.revision < 1) {
+        throw new Error(`${kind} revision metadata must be a positive safe integer.`);
+    }
+    return record.revision;
+}
+
+function newRecordId() {
+    // Generate the stable storage identity with the browser's secure UUID API.
+    if (typeof crypto.randomUUID !== "function") throw new Error("Vault requires crypto.randomUUID().");
+    const id = crypto.randomUUID();
+    if (typeof id !== "string" || !UUID_PATTERN.test(id)) throw new Error("crypto.randomUUID() returned an invalid UUID.");
+    return id;
+}
+
+function keyPurpose(record, field) {
+    // Keep the original ECDSA purpose and bind the effective parameters for each algorithm.
+    const parameters = record.algorithm === "ECDSA" ? [record.namedCurve] : record.algorithm === "Ed25519" ? [] : [record.modulusLength, record.hash];
+    return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
+}
+
+function secretPurpose(record, field) { return `secret-${field}:${record.id}`; }
+function secretNamePurpose(record) { return secretPurpose(record, "name"); }
+function keyNamePurpose(record) { return keyPurpose(record, "name"); }
+function certificateNamePurpose(record) { return certificatePurpose(record, "name"); }
+
+function encryptName(key, name, purpose) {
+    // Preserve exact JavaScript strings through UTF-8 encoding, including unpaired surrogates.
+    return encryptText(key, JSON.stringify(name), purpose);
+}
+
+function certificatePurpose({id, type, format, size, fingerprint}, field) {
+    // Bind each encrypted field to the immutable file identity.
+    return `certificate-${field.toLowerCase()}:${id}:${type}:${format}:${size}:${fingerprint}`;
+}
+
+function isCertificateFormat(type, format) {
+    // Validate the selected classification independently of the file bytes.
+    return (type === "public" && (format === "pem" || format === "der")) || (type === "personal" && format === "pkcs12");
+}
+
+function checkCertificateFileName(fileName) {
+    // Require a basename suitable for downloads across platforms.
+    if (typeof fileName !== "string" || !fileName || fileName.trim() !== fileName || fileName.endsWith(".") ||
+        /[<>:"/\\|?*\p{Cc}\p{Bidi_Control}]/u.test(fileName) ||
+        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9Ã‚Â¹Ã‚Â²Ã‚Â³]|lpt[1-9Ã‚Â¹Ã‚Â²Ã‚Â³])\s*(?:\.|$)/iu.test(fileName)) {
+        throw new TypeError("Certificate requires a safe original filename.");
+    }
+    return fileName;
+}
+
+function validateMetadata(metadata) {
+    // Validate the persisted vault metadata shape and cryptographic fields.
+    if (!metadata || metadata.id !== VAULT_ID) throw new Error("Vault is not initialized.");
+    if (metadata.version !== FORMAT_VERSION) {
+        const version = Number.isSafeInteger(metadata.version) ? metadata.version : "unknown";
+        throw new Error(`Unsupported Vault format version ${version}; only version 2 is supported.`);
+    }
+    const kdf = metadata.password?.kdf;
+    const wrappedDek = metadata.password?.wrappedDek;
+    if (typeof metadata.vaultId !== "string" || !metadata.vaultId ||
+        typeof metadata.user?.name !== "string" || !metadata.user.name ||
+        typeof metadata.user?.displayName !== "string" || !metadata.user.displayName ||
+        !bytes(metadata.user?.id, 32) ||
+        kdf?.algorithm !== "PBKDF2-SHA-256" ||
+        kdf.iterations !== KDF_ITERATIONS ||
+        !bytes(kdf.salt, 16) ||
+        !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
+        throw new Error("Vault version 2 metadata is damaged.");
+    }
+    return metadata;
+}
+
+function validatePasskey(record) {
+    // Validate a persisted passkey registration.
+    if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
+        typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
+        typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" ||
+        typeof record.description !== "string" ||
+        !bytes(record.prfSalt, 32) || !bytes(record.wrappedDek?.iv, 12) || !bytes(record.wrappedDek?.ciphertext, 48)) {
+        throw new Error("A passkey registration is damaged.");
+    }
+    return record;
+}
+
+function getCredentialId(credential) {
+    // Extract a stable URL-safe credential identifier.
+    const rawId = bytes(credential?.rawId);
+    if (rawId?.length) return base64urlEncode(rawId);
+    if (!rawId && typeof credential?.id === "string" && /^[A-Za-z0-9_-]+$/u.test(credential.id)) return credential.id;
+    throw new Error("WebAuthn returned a credential without an identifier.");
+}
+
+// class
+export default class VaultCore {
+    // fields
+    #storage;
+    #authentication;
+    #notify;
+    #ready;
+    #options;
+    #status = "locked";
+    #metadata = null;
+    #key = null;
+    #expiresAt = null;
+    #lastActivityAt = null;
+    #expirationTimer = null;
+    #epoch = 0;
+
+    // Bind stable entity APIs to this vault's session-checked operations.
+    #secrets = Object.freeze({
+        set: (name, value, options) => this.#setSecret(name, value, options),
+        has: name => this.#hasNamedRecord(SECRET_STORE, name, "Secret"),
+        get: (name, epoch) => this.#getSecret(name, epoch),
+        getInfo: name => this.#getSecretInfo(name),
+        list: () => this.#listSecrets(),
+        rename: (oldName, newName) => this.#renameSecret(oldName, newName),
+        remove: name => this.#removeSecret(name)
+    });
+    #keys = Object.freeze({
+        create: (name, options) => this.#createKey(name, options),
+        has: name => this.#hasNamedRecord(KEY_STORE, name, "Key"),
+        getInfo: name => this.#getKeyInfo(name),
+        list: () => this.#listKeys(),
+        update: (name, options) => this.#updateKey(name, options),
+        rename: (oldName, newName) => this.#renameKey(oldName, newName),
+        remove: name => this.#deleteKey(name),
+        sign: (name, data) => this.#signKey(name, data),
+        verify: (name, data, signature) => this.#verifyKey(name, data, signature)
+    });
+    #certificates = Object.freeze({
+        import: (name, data, options) => this.#importCertificate(name, data, options),
+        has: name => this.#hasNamedRecord(CERTIFICATE_STORE, name, "Certificate"),
+        getInfo: name => this.#getCertificateInfo(name),
+        list: () => this.#listCertificates(),
+        update: (name, options) => this.#updateCertificate(name, options),
+        rename: (oldName, newName) => this.#renameCertificate(oldName, newName),
+        remove: name => this.#removeCertificate(name)
+    });
+    #passkeys = Object.freeze({
+        add: options => this.#addPasskey(options),
+        list: () => this.#listPasskeys(),
+        update: (id, options) => this.#updatePasskey(id, options),
+        remove: id => this.#removePasskey(id)
+    });
+
+    // ctor
+    constructor({storage, authentication, notify}, options) {
+        // Discover the persistent Vault without authenticating.
+        this.#storage = storage;
+        this.#authentication = authentication;
+        this.#notify = notify;
+        this.#options = options;
+        this.#ready = this.#discover();
+    }
+
+    // props
+    get status() { return this.#status; }
+    get sessionExpiresAt() { return this.#expiresAt === null ? null : new Date(this.#expiresAt).toISOString(); }
+    get secrets() { return this.#secrets; }
+    get keys() { return this.#keys; }
+    get certificates() { return this.#certificates; }
+    get passkeys() { return this.#passkeys; }
+    // methods
+    async ready() {
+        // Wait for database opening and metadata discovery.
+        await this.#ready;
+        this.#lockIfExpired();
+        return this.#status;
+    }
+
+    async initialize(options) {
+        // Create the vault and wrap its initial data-encryption key.
+        const password = checkInitializationPassword(options);
+        const epoch = this.#epoch;
+        await this.#ready;
+        this.#assertCurrent(epoch, false);
+        if (this.#metadata) throw new Error("Vault is already initialized.");
+
+        const rawDek = randomBytes(32);
+        const salt = randomBytes(16);
+        const vaultId = base64urlEncode(randomBytes(16));
+        let dek;
+        let passwordKey;
+        let wrappedDek;
+        try {
+            [dek, passwordKey] = await Promise.all([
+                importDek(rawDek),
+                derivePasswordKey(password, salt, KDF_ITERATIONS)
+            ]);
+            this.#assertCurrent(epoch, false);
+            wrappedDek = await encrypt(passwordKey, rawDek, `wrapped-dek:password:${vaultId}`);
+        } finally {
+            rawDek.fill(0);
+            passwordKey = null;
+        }
+
+        const metadata = {
+            id: VAULT_ID,
+            version: FORMAT_VERSION,
+            vaultId,
+            user: {
+                id: randomBytes(32),
+                name: "xshell-vault",
+                displayName: "XShell Vault"
+            },
+            password: {
+                kdf: { algorithm: "PBKDF2-SHA-256", iterations: KDF_ITERATIONS, salt },
+                wrappedDek
+            }
+        };
+
+        this.#assertCurrent(epoch, false);
+        await this.#storage.write(META_STORE, null, store => store.add(metadata), () => this.#assertCurrent(epoch, false));
+        this.#metadata = metadata;
+        if (epoch !== this.#epoch) {
+            this.#setStatus("locked");
+            throw new Error("Vault was locked during initialization; unlock it again.");
+        }
+        this.#startSession(dek);
+    }
+
+    async unlock(options) {
+        // Unlock the vault with the configured master password.
+        const password = checkPassword(options);
+        this.#lockIfExpired();
+        const epoch = ++this.#epoch;
+        await this.#ready;
+        const metadata = await this.#loadMetadata();
+        this.#assertAuthentication(epoch, "unlocking");
+        const rawDek = await this.#unwrapWithPassword(password, metadata);
+        try {
+            await this.#activate(rawDek, metadata, epoch, "unlocking");
+        } finally {
+            rawDek.fill(0);
+        }
+    }
+
+    async unlockWithPasskey(options = {}) {
+        // Unlock the vault through a registered WebAuthn passkey.
+        const id = options?.id === undefined ? undefined : checkPasskeyId(options.id);
+        this.#lockIfExpired();
+        const epoch = ++this.#epoch;
+        await this.#ready;
+        this.#authentication.requireSupport();
+        const metadata = await this.#loadMetadata();
+        let registrations;
+        if (id !== undefined) {
+            const record = await this.#storage.read(PASSKEY_STORE, store => store.get(id));
+            if (!record) throw new Error("The selected passkey is not registered in this local vault.");
+            registrations = [validatePasskey(record)];
+        } else {
+            registrations = await this.#loadPasskeys();
+            if (!registrations.length) throw new Error("No passkeys are registered in this local vault.");
+        }
+        this.#assertCurrent(epoch, false);
+
+        // Build WebAuthn requests from the internal credential identities.
+        const registrationsByCredentialId = new Map(registrations.map(record => [record.credentialId, record]));
+        const allowCredentials = registrations.map(record => ({ type: "public-key", id: base64urlDecode(record.credentialId) }));
+        const extensions = registrations.length === 1
+            ? { prf: { eval: { first: bytes(registrations[0].prfSalt, 32) } } }
+            : { prf: { evalByCredential: Object.fromEntries(registrations.map(record => [
+                record.credentialId,
+                { first: bytes(record.prfSalt, 32) }
+            ])) } };
+
+        // Match the assertion before deriving a wrapping key; clear PRF bytes on every exit.
+        const assertion = await this.#requestAssertion(allowCredentials, extensions);
+        let rawDek;
+        try {
+            this.#assertCurrent(epoch, false);
+            const credentialId = getCredentialId(assertion);
+            const registration = registrationsByCredentialId.get(credentialId);
+            if (!registration) throw new Error("WebAuthn returned a credential that is not registered in this local vault.");
+            if (!assertion.prfOutput) throw new Error("The passkey assertion did not return a WebAuthn PRF result.");
+            const passkeyKey = await derivePasskeyKey(assertion.prfOutput, metadata, credentialId);
+            this.#assertCurrent(epoch, false);
+            try {
+                rawDek = await decrypt(passkeyKey, registration.wrappedDek, `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
+            } catch (error) {
+                this.#assertCurrent(epoch, false);
+                throw new Error("The passkey could not unlock this vault or its wrapped key is damaged.", {cause:error});
+            }
+            await this.#activate(rawDek, metadata, epoch, "passkey unlocking");
+        } finally {
+            assertion.prfOutput?.fill(0);
+            rawDek?.fill(0);
+        }
+    }
+
+    lock() { this.#lock(); }
+
+    sessionEpoch() {
+        // Give the adapter a non-confidential token to guard an authenticated retrieval.
+        if (this.#lockIfExpired() || this.#status !== "unlocked" || !this.#key) return null;
+        return this.#epoch;
+    }
+
+    recordActivity() {
+        // Extend inactivity only, and never revive a session with an elapsed deadline.
+        if (!this.#key || this.#lockIfExpired() || this.#lastActivityAt === null) return;
+        this.#lastActivityAt = Math.max(this.#lastActivityAt, Date.now());
+    }
+
+    // methods private
+    async #discover() {
+        // Check the cryptographic capability and open storage without authenticating.
+        if (!globalThis.crypto?.subtle) throw new Error("Vault requires IndexedDB and Web Crypto.");
+        await this.#storage.open(() => this.#lock());
+        this.#metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID)) || null;
+        this.#setStatus(this.#metadata ? "locked" : "uninitialized");
+    }
+
+    #lock() {
+        // Invalidate current work and abort active writes before the caller can yield.
+        this.#epoch++;
+        this.#key = null;
+        this.#expiresAt = null;
+        this.#stopSessionTracking();
+        this.#storage.abortWrites();
+        if (this.#metadata && this.#status !== "locked") this.#setStatus("locked");
+    }
+
+    async #setSecret(name, value, options) {
+        // Encrypt and atomically create or update one named secret.
+        checkName(name);
+        const metadata = namedMetadata(options);
+        const { key, epoch } = await this.#session();
+        let json;
+        try {
+            json = JSON.stringify(value);
+        } catch {
+            throw new TypeError("Secret value must be JSON-serializable.");
+        }
+        if (typeof json !== "string") throw new TypeError("Secret value must be JSON-serializable.");
+        const plaintext = ENCODER.encode(json);
+        try {
+            // Retry a concurrent creation by authenticating the newly committed record.
+            let retry;
+            do {
+                const existing = await this.#findNamedRecord(SECRET_STORE, name);
+                this.#assertCurrent(epoch);
+                if (existing) {
+                    this.#validateNamedRecord(existing);
+                    await this.#authenticateName(existing, key, epoch, secretNamePurpose, "Secret");
+                }
+                const id = existing?.id ?? newRecordId();
+                const [encrypted, fields, authenticatedName] = await Promise.all([
+                    encrypt(key, plaintext, `secret:${id}`),
+                    this.#encryptFields(key, {id}, secretPurpose, this.#metadataFields(metadata, !existing)),
+                    existing ? existing.authenticatedName : encryptName(key, name, secretNamePurpose({id}))
+                ]);
+                this.#assertCurrent(epoch);
+                retry = false;
+                await this.#writeRecord(SECRET_STORE, epoch, store => store.index(NAME_INDEX).get(name), (store, current) => {
+                    this.#assertCurrent(epoch);
+                    if (!existing && current) {
+                        retry = true;
+                        return;
+                    }
+                    const record = {id, name, version:FORMAT_VERSION, authenticatedName, ...encrypted};
+                    if (current) {
+                        this.#validateNamedRecord(current);
+                        this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
+                        Object.assign(record, {createdAt:current.createdAt}, this.#nextNamedRevision(current, "Secret"));
+                    } else {
+                        if (existing) this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
+                        Object.assign(record, this.#newNamedRevision());
+                    }
+                    Object.assign(record, {label:current?.label, description:current?.description}, fields);
+                    return current ? store.put(record) : store.add(record);
+                });
+                this.#assertCurrent(epoch);
+            } while (retry);
+        } finally {
+            plaintext.fill(0);
+        }
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("secret", "saved");
+    }
+
+    async #getSecret(name, expectedEpoch) {
+        // Retrieve and decrypt one named secret.
+        checkName(name);
+        const { key, epoch } = await this.#session(expectedEpoch);
+        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+        let plaintext;
+        try {
+            plaintext = await decrypt(key, record, `secret:${record.id}`);
+            this.#assertCurrent(epoch);
+            return JSON.parse(DECODER.decode(plaintext));
+        } catch (error) {
+            if (epoch !== this.#epoch) throw error;
+            throw new Error("Secret cannot be decrypted or is damaged.", { cause: error });
+        } finally {
+            plaintext?.fill(0);
+        }
+    }
+
+    async #getSecretInfo(name) {
+        // Retrieve decrypted metadata for one named secret.
+        checkName(name);
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        const info = await this.#secretInfo(record, key, epoch);
+        this.#assertCurrent(epoch);
+        return info;
+    }
+
+    async #listSecrets() {
+        // List decrypted metadata for every stored secret.
+        const { key, epoch } = await this.#session();
+        const records = await this.#storage.read(SECRET_STORE, store => store.getAll());
+        this.#assertCurrent(epoch);
+        const items = await Promise.all(records.map(record => this.#secretInfo(record, key, epoch)));
+        this.#assertCurrent(epoch);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #renameSecret(oldName, newName) {
+        // Rename a secret while preserving its storage identity.
+        checkName(oldName);
+        checkName(newName);
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(SECRET_STORE, oldName);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Secret '${oldName}' was not found.`);
+        this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+        if (oldName === newName) return;
+        const authenticatedName = await encryptName(key, newName, secretNamePurpose(record));
+        this.#assertCurrent(epoch);
+
+        // Commit the new index value and its authentication field together.
+        await this.#saveIndexedName(newName, () => this.#updateNamedRecord(SECRET_STORE, record, {name:newName, authenticatedName},
+            secretNamePurpose, epoch, "Secret", current => this.#validateNamedRecord(current)), "secret");
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("secret", "saved");
+    }
+
+    async #removeSecret(name) {
+        // Delete one named secret from the vault.
+        checkName(name);
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        this.#assertCurrent(epoch);
+        if (record) {
+            this.#validateNamedRecord(record);
+            await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+            await this.#deleteNamedRecord(SECRET_STORE, record, secretNamePurpose, epoch, "Secret");
+        }
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("secret", "removed");
+    }
+
+    async #createKey(name, options = {}) {
+        // Check the requested identity and key parameters before generating anything.
+        checkName(name, "Key");
+        const metadata = this.#metadataFields(namedMetadata(options, "Key", KEY_PARAMETER_FIELDS), true);
+        const {label, description} = metadata;
+        const parameters = keyParameters(options, true);
+        const { key, epoch } = await this.#session();
+        const existing = await this.#namedRecordId(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (existing !== undefined) throw new Error(`A key named '${name}' already exists.`);
+        const record = { id:newRecordId(), name, version:FORMAT_VERSION, ...parameters };
+
+        // Export the public identity, then encrypt and clear the temporary PKCS#8 bytes.
+        let publicKey, privateKey;
+        let privateBytes;
+        try {
+            ({ publicKey, privateKey } = await generateSigningKey(parameters));
+            this.#assertCurrent(epoch);
+            const spki = await crypto.subtle.exportKey("spki", publicKey);
+            this.#assertCurrent(epoch);
+            record.publicKey = base64Encode(spki);
+            record.fingerprint = await sha256Hex(spki);
+            this.#assertCurrent(epoch);
+            privateBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
+            privateKey = null;
+            this.#assertCurrent(epoch);
+            record.privateKey = await encrypt(key, privateBytes, keyPurpose(record, "private"));
+            this.#assertCurrent(epoch);
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw error;
+        } finally {
+            privateKey = null;
+            privateBytes?.fill(0);
+        }
+
+        // Commit the complete encrypted record using the unique name index.
+        const [fields, authenticatedName] = await Promise.all([
+            this.#encryptFields(key, record, keyPurpose, metadata),
+            encryptName(key, name, keyNamePurpose(record))
+        ]);
+        Object.assign(record, fields, {authenticatedName});
+        this.#assertCurrent(epoch);
+        Object.assign(record, this.#newNamedRevision());
+        await this.#saveIndexedName(name, () => this.#writeRecord(KEY_STORE, epoch, null, store => store.add(record)));
+        this.#notifyChanged("key", "saved");
+        this.#assertCurrent(epoch);
+        return this.#keyInfo(record, parameters, label, description);
+    }
+
+    async #getKeyInfo(name) {
+        // Read a single Key's public and descriptive metadata in the current session.
+        checkName(name, "Key");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        const info = await this.#readKeyInfo(record, key, epoch);
+        this.#assertCurrent(epoch);
+        return info;
+    }
+
+    async #listKeys() {
+        // Read metadata for all Keys and sort using the same ordering as Secrets.
+        const { key, epoch } = await this.#session();
+        const records = await this.#storage.read(KEY_STORE, store => store.getAll());
+        this.#assertCurrent(epoch);
+        const items = await Promise.all(records.map(record => this.#readKeyInfo(record, key, epoch)));
+        this.#assertCurrent(epoch);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #updateKey(name, options) {
+        // Encrypt only the supplied fields for the selected immutable identity.
+        checkName(name, "Key");
+        if (options === undefined) throw new TypeError("Key metadata must be an object.");
+        const metadata = namedMetadata(options, "Key");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${name}' was not found.`);
+        await this.#authenticateKeyName(record, key, epoch);
+        if (!Object.keys(metadata).length) return;
+        await this.#readFields(record, key, epoch, keyPurpose, ["description"], "Key");
+        const fields = await this.#encryptFields(key, record, keyPurpose, metadata);
+        this.#assertCurrent(epoch);
+
+        // Merge with the current revision so independent concurrent edits are preserved.
+        await this.#updateNamedRecord(KEY_STORE, record, fields, keyNamePurpose, epoch, "Key", current => this.#validateKeyRecord(current));
+        this.#notifyChanged("key", "saved");
+        this.#assertCurrent(epoch);
+    }
+
+    async #renameKey(oldName, newName) {
+        // Authenticate the selected identity before changing its name.
+        checkName(oldName, "Key");
+        checkName(newName, "Key");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, oldName);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${oldName}' was not found.`);
+        await this.#authenticateKeyName(record, key, epoch);
+        if (oldName === newName) return;
+        await this.#readFields(record, key, epoch, keyPurpose, ["description"], "Key");
+        const authenticatedName = await encryptName(key, newName, keyNamePurpose(record));
+        this.#assertCurrent(epoch);
+
+        // Preserve the key pair and reject a name collision in the write transaction.
+        await this.#saveIndexedName(newName, () => this.#updateNamedRecord(KEY_STORE, record, {name:newName, authenticatedName},
+            keyNamePurpose, epoch, "Key", current => this.#validateKeyRecord(current)));
+        this.#notifyChanged("key", "saved");
+        this.#assertCurrent(epoch);
+    }
+
+    async #deleteKey(name) {
+        // Delete the complete record, including its encrypted PKCS#8.
+        checkName(name, "Key");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return;
+        await this.#authenticateKeyName(record, key, epoch);
+        await this.#deleteNamedRecord(KEY_STORE, record, keyNamePurpose, epoch, "Key");
+        this.#notifyChanged("key", "removed");
+        this.#assertCurrent(epoch);
+    }
+
+    async #signKey(name, data) {
+        // Snapshot the data before resolving the authenticated Key in the active session.
+        checkName(name, "Key");
+        const message = copySigningBytes(data, "data");
+        const {key, epoch} = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${name}' was not found.`);
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
+        this.#assertCurrent(epoch);
+        const {keyAlgorithm, operation} = keySigningAlgorithms(parameters);
+
+        // Import a signing-only handle and clear the decrypted PKCS#8 as soon as import finishes.
+        const privateKey = await importSigningKey(key, record.privateKey, keyPurpose(record, "private"), keyAlgorithm,
+            () => this.#assertCurrent(epoch));
+        this.#assertCurrent(epoch);
+
+        // Return the native signature only while the same session and named identity are current.
+        const signature = await sign(operation, privateKey, message);
+        this.#assertCurrent(epoch);
+        const current = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+        return signature;
+    }
+
+    async #verifyKey(name, data, signature) {
+        // Snapshot both inputs before resolving the authenticated Key in the active session.
+        checkName(name, "Key");
+        const message = copySigningBytes(data, "data");
+        const signatureBytes = copySigningBytes(signature, "signature");
+        const {key, epoch} = await this.#session();
+        const record = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${name}' was not found.`);
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
+        this.#assertCurrent(epoch);
+
+        // Import only the authenticated public key and verify the native signature.
+        const {keyAlgorithm, operation} = keySigningAlgorithms(parameters);
+        const publicKey = await importVerificationKey(record.publicKey, keyAlgorithm);
+        this.#assertCurrent(epoch);
+        const valid = await verify(operation, publicKey, signatureBytes, message);
+
+        // Guard either verification result against a stale session or named identity.
+        this.#assertCurrent(epoch);
+        const current = await this.#findNamedRecord(KEY_STORE, name);
+        this.#assertCurrent(epoch);
+        this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+        return valid;
+    }
+
+    async #importCertificate(name, data, options) {
+        // Validate the selected metadata and copy the exact byte range before yielding.
+        checkName(name, "Certificate");
+        const metadata = namedMetadata(options, "Certificate", CERTIFICATE_IMPORT_FIELDS);
+        if (!options || !CERTIFICATE_IMPORT_FIELDS.every(field => Object.hasOwn(options, field))) {
+            throw new TypeError("Certificate type, format, and original filename are required.");
+        }
+        const { type, format, fileName } = options;
+        if (!isCertificateFormat(type, format)) throw new TypeError("Invalid certificate type and format combination.");
+        checkCertificateFileName(fileName);
+        const source = bytes(data);
+        if (!source?.length || source.length > MAX_CERTIFICATE_SIZE) {
+            throw new RangeError("Certificate data must be binary and between 1 byte and 10 MiB.");
+        }
+        const plaintext = source.slice();
+        let key, epoch, record;
+        try {
+            // Encrypt the original bytes with authenticated file identity.
+            ({ key, epoch } = await this.#session());
+            this.#assertCurrent(epoch);
+            const fingerprint = await sha256Hex(plaintext);
+            this.#assertCurrent(epoch);
+            record = {id:newRecordId(), name, version:FORMAT_VERSION, type, format, size:plaintext.length, fingerprint};
+            record.data = await encrypt(key, plaintext, certificatePurpose(record, "data"));
+            this.#assertCurrent(epoch);
+        } finally {
+            plaintext.fill(0);
+        }
+
+        // Store the file and independently encrypted metadata in one unique-index write.
+        const fields = this.#metadataFields(metadata, true);
+        const [encryptedFields, authenticatedName] = await Promise.all([
+            this.#encryptFields(key, record, certificatePurpose, {fileName, ...fields}),
+            encryptName(key, name, certificateNamePurpose(record))
+        ]);
+        Object.assign(record, encryptedFields, {authenticatedName});
+        this.#assertCurrent(epoch);
+        Object.assign(record, this.#newNamedRevision());
+        await this.#saveIndexedName(name, () => this.#writeRecord(CERTIFICATE_STORE, epoch, null, store => store.add(record)), "certificate");
+        this.#notifyChanged("certificate", "saved");
+        this.#assertCurrent(epoch);
+        return this.#certificateInfo(record, [fileName, fields.label, fields.description]);
+    }
+
+    async #getCertificateInfo(name) {
+        // Read one certificate's metadata without decrypting the file.
+        checkName(name, "Certificate");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return undefined;
+        const fields = await this.#readCertificateInfoFields(record, key, epoch);
+        this.#assertCurrent(epoch);
+        return this.#certificateInfo(record, fields);
+    }
+
+    async #listCertificates() {
+        // Read certificate metadata and sort it by name.
+        const { key, epoch } = await this.#session();
+        const records = await this.#storage.read(CERTIFICATE_STORE, store => store.getAll());
+        this.#assertCurrent(epoch);
+        const items = await Promise.all(records.map(async record => this.#certificateInfo(record,
+            await this.#readCertificateInfoFields(record, key, epoch))));
+        this.#assertCurrent(epoch);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #updateCertificate(name, options) {
+        // Encrypt only the supplied fields, bound to the existing file identity.
+        checkName(name, "Certificate");
+        if (options === undefined) throw new TypeError("Certificate metadata must be an object.");
+        const metadata = namedMetadata(options, "Certificate");
+        await this.#changeCertificate(name, !Object.keys(metadata).length, (key, record) =>
+            this.#encryptFields(key, record, certificatePurpose, metadata));
+    }
+
+    async #renameCertificate(oldName, newName) {
+        // Change only the indexed name, its authentication field, and the revision.
+        checkName(oldName, "Certificate");
+        checkName(newName, "Certificate");
+        await this.#saveIndexedName(newName, () => this.#changeCertificate(oldName, oldName === newName, async (key, record) => ({
+            name:newName, authenticatedName:await encryptName(key, newName, certificateNamePurpose(record))
+        })), "certificate");
+    }
+
+    async #removeCertificate(name) {
+        // Verify the name without opening the certificate file or other metadata.
+        checkName(name, "Certificate");
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) return;
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
+        await this.#deleteNamedRecord(CERTIFICATE_STORE, record, certificateNamePurpose, epoch, "Certificate");
+        this.#notifyChanged("certificate", "removed");
+        this.#assertCurrent(epoch);
+    }
+
+    async #addPasskey(options) {
+        // Register a WebAuthn passkey that wraps the vault key.
+        const id = checkPasskeyId(options?.id);
+        const label = checkLabel(options?.label);
+        const description = options?.description === undefined ? "" : checkDescription(options.description);
+        const password = checkPassword(options);
+        const { epoch } = await this.#session();
+        this.#authentication.requireSupport(true);
+        const metadata = await this.#loadMetadata();
+        this.#assertCurrent(epoch);
+
+        const authenticatedDek = await this.#unwrapWithPassword(password, metadata);
+        authenticatedDek.fill(0);
+        this.#assertCurrent(epoch);
+
+        // Reject an occupied ID before prompting and exclude enrolled credentials.
+        const records = await this.#storage.read(PASSKEY_STORE, store => store.getAll());
+        this.#assertCurrent(epoch);
+        if (records.some(record => record.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
+        const existing = records.map(validatePasskey);
+        const prfSalt = randomBytes(32);
+        const credential = await this.#authentication.create({publicKey:{
+            challenge: randomBytes(32),
+            rp: {name:"XShell"},
+            user: {id:bytes(metadata.user.id, 32), name:metadata.user.name, displayName:metadata.user.displayName},
+            pubKeyCredParams: [{type:"public-key", alg:-7}, {type:"public-key", alg:-257}],
+            timeout: 60_000,
+            attestation: "none",
+            authenticatorSelection: {residentKey:"preferred", userVerification:"required"},
+            excludeCredentials: existing.map(record => ({type:"public-key", id:base64urlDecode(record.credentialId)})),
+            extensions: {prf:{eval:{first:prfSalt}}}
+        }});
+
+        // Confirm PRF support and fall back to an assertion when creation does not return an evaluation.
+        let prfOutput = credential.prfOutput;
+        let credentialId, passkeyKey;
+        try {
+            this.#assertCurrent(epoch);
+            credentialId = getCredentialId(credential);
+            if (existing.some(record => record.credentialId === credentialId)) {
+                throw new Error("This passkey is already registered for the local vault.");
+            }
+            if (!credential.prfEnabled) throw new Error("The new passkey does not support the WebAuthn PRF extension.");
+            if (!prfOutput) {
+                const assertion = await this.#requestAssertion([{type:"public-key", id:base64urlDecode(credentialId)}],
+                    {prf:{eval:{first:prfSalt}}});
+                prfOutput = assertion.prfOutput;
+                this.#assertCurrent(epoch);
+                if (getCredentialId(assertion) !== credentialId) {
+                    throw new Error("WebAuthn returned a different credential while confirming PRF support.");
+                }
+            }
+            if (!prfOutput) throw new Error("The new passkey did not return a WebAuthn PRF result.");
+            passkeyKey = await derivePasskeyKey(prfOutput, metadata, credentialId);
+        } finally {
+            prfOutput?.fill(0);
+        }
+
+        // Wrap the DEK in the newly authenticated credential's context.
+        this.#assertCurrent(epoch);
+        const rawDek = await this.#unwrapWithPassword(password, metadata);
+        let wrappedDek;
+        try {
+            this.#assertCurrent(epoch);
+            wrappedDek = await encrypt(passkeyKey, rawDek, `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
+        } finally {
+            passkeyKey = null;
+            rawDek.fill(0);
+        }
+        this.#assertCurrent(epoch);
+
+        const record = {
+            id,
+            credentialId,
+            version: FORMAT_VERSION,
+            label,
+            description,
+            prfSalt,
+            wrappedDek,
+            createdAt: new Date().toISOString()
+        };
+        // Check both identities and insert atomically across concurrent registrations.
+        await this.#writeRecord(PASSKEY_STORE, epoch, store => store.getAll(), (store, current) => {
+            this.#assertCurrent(epoch);
+            if (current.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
+            if (current.some(item => item.credentialId === credentialId)) {
+                throw new Error("This passkey is already registered for the local vault.");
+            }
+            return store.add(record);
+        });
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("passkey", "saved");
+        return { id, label, description, createdAt: record.createdAt };
+    }
+
+    async #listPasskeys() {
+        // List non-sensitive metadata for registered passkeys.
+        await this.#ready;
+        if (!this.#metadata) return [];
+        validateMetadata(this.#metadata);
+        const records = await this.#loadPasskeys();
+        return records
+            .map(({ id, label, description, createdAt }) => ({ id, label, description, createdAt }))
+            .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    }
+
+    async #updatePasskey(id, options) {
+        // Validate the editable metadata without accepting identity or cryptographic fields.
+        checkPasskeyId(id);
+        if (!options || typeof options !== "object" || Array.isArray(options)) {
+            throw new TypeError("Passkey metadata must be an object.");
+        }
+        const fields = Object.keys(options);
+        if (!fields.length || fields.some(key => key !== "label" && key !== "description")) {
+            throw new TypeError("Passkey metadata must contain only a label, a description, or both.");
+        }
+        const metadata = {};
+        if (Object.hasOwn(options, "label")) metadata.label = checkLabel(options.label);
+        if (Object.hasOwn(options, "description")) metadata.description = checkDescription(options.description);
+
+        // Keep omitted metadata and immutable fields from the current registration.
+        const { epoch } = await this.#session();
+        this.#assertCurrent(epoch);
+        await this.#writeRecord(PASSKEY_STORE, epoch, store => store.get(id), (store, existing) => {
+            this.#assertCurrent(epoch);
+            if (!existing) throw new Error("The selected passkey is not registered in this local vault.");
+            return store.put({ ...validatePasskey(existing), ...metadata });
+        });
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("passkey", "saved");
+    }
+
+    async #removePasskey(id) {
+        // Remove a registered passkey from the vault.
+        checkPasskeyId(id);
+        const { epoch } = await this.#session();
+        this.#assertCurrent(epoch);
+        await this.#writeRecord(PASSKEY_STORE, epoch, store => store.get(id), (store, existing) => {
+            this.#assertCurrent(epoch);
+            if (!existing) return;
+            validatePasskey(existing);
+            return store.delete(id);
+        });
+        this.#assertCurrent(epoch);
+        this.#notifyChanged("passkey", "removed");
+    }
+
+    #validateNamedRecord(record, kind = "Secret") {
+        // Validate the UUID-backed record shape before using encrypted fields.
+        if (!record || record.version !== FORMAT_VERSION) throw new Error(`${kind} uses an unsupported encrypted format.`);
+        if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
+            typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string" ||
+            !["label", "description"].every(field => bytes(record[field]?.iv, 12) && bytes(record[field]?.ciphertext)?.length >= 16)) {
+            throw new Error(`${kind} identity metadata is damaged.`);
+        }
+        recordRevision(record, kind);
+        return record;
+    }
+
+    async #secretInfo(record, key, epoch) {
+        // Authenticate the index entry and decrypt metadata for inspection.
+        this.#validateNamedRecord(record);
+        await this.#authenticateName(record, key, epoch, secretNamePurpose, "Secret");
+        const [label, description] = await this.#readFields(record, key, epoch, secretPurpose, ["label", "description"], "Secret");
+        return {
+            id: record.id,
+            name: record.name,
+            label,
+            description,
+            createdAt: record.createdAt,
+            modifiedAt: record.modifiedAt,
+            revision: recordRevision(record)
+        };
+    }
+
+    #findNamedRecord(storeName, name) {
+        // Resolve an exact, case-sensitive name.
+        return this.#storage.read(storeName, store => store.index(NAME_INDEX).get(name));
+    }
+
+    #namedRecordId(storeName, name) {
+        // Read only the indexed primary key, not the encrypted record.
+        return this.#storage.read(storeName, store => store.index(NAME_INDEX).getKey(name));
+    }
+
+    async #hasNamedRecord(storeName, name, kind) {
+        // Indexed existence checks do not require authentication.
+        checkName(name, kind);
+        await this.#ready;
+        return await this.#namedRecordId(storeName, name) !== undefined;
+    }
+
+    async #authenticateName(record, key, epoch, purpose, kind) {
+        // Authenticate the exact indexed name before relying on its identity.
+        try {
+            const name = await decryptText(key, record.authenticatedName, purpose(record));
+            if (name !== JSON.stringify(record.name)) throw new Error("Indexed name does not match.");
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw new Error(`${kind} authenticated name cannot be decrypted or is damaged.`, {cause:error});
+        }
+        this.#assertCurrent(epoch);
+    }
+
+    #assertNamedSnapshot(current, verified, purpose, kind) {
+        // Reject replacement or rename while allowing independently committed metadata changes.
+        if (!current || current.id !== verified.id || current.name !== verified.name || current.version !== verified.version ||
+            current.createdAt !== verified.createdAt || purpose(current) !== purpose(verified) ||
+            !sameBytes(verified.authenticatedName.iv, current.authenticatedName?.iv) ||
+            !sameBytes(verified.authenticatedName.ciphertext, current.authenticatedName?.ciphertext)) {
+            throw new Error(`${kind} '${verified.name}' changed during the operation.`);
+        }
+    }
+
+    #newNamedRevision() {
+        // Start new records with one shared creation and modification timestamp.
+        const timestamp = new Date().toISOString();
+        return {createdAt:timestamp, modifiedAt:timestamp, revision:1};
+    }
+
+    #nextNamedRevision(record, kind) {
+        // Advance the persisted revision using the current record in the transaction.
+        const revision = recordRevision(record, kind);
+        if (revision === Number.MAX_SAFE_INTEGER) throw new RangeError(`${kind} revision cannot exceed the maximum safe integer.`);
+        return {modifiedAt:new Date().toISOString(), revision:revision + 1};
+    }
+
+    #updateNamedRecord(storeName, record, fields, purpose, epoch, kind, validate) {
+        // Merge with the current revision only after confirming the immutable identity.
+        return this.#writeRecord(storeName, epoch, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
+            this.#assertNamedSnapshot(current, record, purpose, kind);
+            validate(current);
+            return store.put({...current, ...fields, ...this.#nextNamedRevision(current, kind)});
+        });
+    }
+
+    #deleteNamedRecord(storeName, record, purpose, epoch, kind) {
+        // Delete only the identity whose name was authenticated before this transaction.
+        return this.#writeRecord(storeName, epoch, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
+            this.#assertCurrent(epoch);
+            this.#assertNamedSnapshot(current, record, purpose, kind);
+            this.#validateNamedRecord(current, kind);
+            return store.delete(current.id);
+        });
+    }
+
+    async #saveIndexedName(name, write, kind = "key") {
+        // Translate unique-index conflicts after the write transaction fails.
+        try { await write(); }
+        catch (error) {
+            if (error?.name === "ConstraintError") throw new Error(`A ${kind} named '${name}' already exists.`, { cause:error });
+            throw error;
+        }
+    }
+
+    #metadataFields(metadata, creating) {
+        // Default both fields on creation; an update carries only explicitly supplied fields.
+        return creating ? {label:"", description:"", ...metadata} : metadata;
+    }
+
+    async #encryptFields(key, record, purpose, fields) {
+        // Independently encrypt selected fields, even when explicitly cleared.
+        return Object.fromEntries(await Promise.all(Object.entries(fields).map(async ([field, value]) =>
+            [field, await encryptText(key, value, purpose(record, field))])));
+    }
+
+    async #readFields(record, key, epoch, purpose, fields, kind) {
+        // Keep field-specific authentication and error context while sharing decryption and cleanup.
+        const values = await Promise.all(fields.map(async field => {
+            try { return await decryptText(key, record[field], purpose(record, field)); }
+            catch (error) {
+                this.#assertCurrent(epoch);
+                const context = kind === "Secret" ? `Secret ${field}` : `${kind} metadata`;
+                throw new Error(`${context} cannot be decrypted or is damaged.`, {cause:error});
+            }
+        }));
+        this.#assertCurrent(epoch);
+        return values;
+    }
+
+    #keyInfo(record, parameters, label, description) {
+        // Project only contract fields and return a fresh usages array.
+        const { id, name, publicKey, fingerprint, createdAt, modifiedAt, revision } = record;
+        return { id, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, revision };
+    }
+
+    #validateKeyRecord(record) {
+        // Require an explicit supported identity before using any persisted value as AAD.
+        this.#validateNamedRecord(record, "Key");
+        if (typeof record.publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(record.publicKey) ||
+            typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
+            throw new Error("Key public metadata is damaged.");
+        }
+        try { return keyParameters(record); }
+        catch (error) { throw new Error("Key algorithm parameters are damaged.", { cause:error }); }
+    }
+
+    async #authenticateKeyName(record, key, epoch) {
+        // Validate the public key identity bound to the indexed name.
+        const parameters = this.#validateKeyRecord(record);
+        await this.#authenticateName(record, key, epoch, keyNamePurpose, "Key");
+        return parameters;
+    }
+
+    async #readKeyInfo(record, key, epoch) {
+        // Return only public identity and descriptive metadata.
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
+        const [label, description] = await this.#readFields(record, key, epoch, keyPurpose, ["label", "description"], "Key");
+        this.#assertCurrent(epoch);
+        return this.#keyInfo(record, parameters, label, description);
+    }
+
+    #validateCertificateRecord(record) {
+        // Validate persisted fields before incorporating them into authenticated data.
+        this.#validateNamedRecord(record, "Certificate");
+        if (!isCertificateFormat(record.type, record.format) || !Number.isSafeInteger(record.size) ||
+            record.size < 1 || record.size > MAX_CERTIFICATE_SIZE ||
+            typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
+            throw new Error("Certificate file identity is damaged.");
+        }
+    }
+
+    async #readCertificateMetadata(record, key, epoch, fields) {
+        // Authenticate the selected metadata independently of the payload.
+        const values = await this.#readFields(record, key, epoch, certificatePurpose, fields, "Certificate");
+        try {
+            if (fields[0] === "fileName") checkCertificateFileName(values[0]);
+            return values;
+        } catch (error) {
+            this.#assertCurrent(epoch);
+            throw new Error("Certificate metadata cannot be decrypted or is damaged.", { cause:error });
+        }
+    }
+
+    async #readCertificateInfoFields(record, key, epoch) {
+        // Authenticate the selected name before reading the descriptive fields.
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
+        return this.#readCertificateMetadata(record, key, epoch, ["fileName", "label", "description"]);
+    }
+
+    #certificateInfo(record, [fileName, label, description]) {
+        // Project metadata without exposing internal encrypted fields.
+        const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, revision} = record;
+        return {id, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, revision};
+    }
+
+    async #changeCertificate(name, unchanged, change) {
+        // Verify the indexed name and mandatory filename before editing.
+        const { key, epoch } = await this.#session();
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Certificate '${name}' was not found.`);
+        this.#validateCertificateRecord(record);
+        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
+        if (unchanged) return;
+        await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
+        this.#assertCurrent(epoch);
+        const fields = await change(key, record);
+        this.#assertCurrent(epoch);
+
+        // Merge with the current revision so independent concurrent edits are preserved.
+        await this.#updateNamedRecord(CERTIFICATE_STORE, record, fields, certificateNamePurpose, epoch, "Certificate",
+            current => this.#validateCertificateRecord(current));
+        this.#notifyChanged("certificate", "saved");
+        this.#assertCurrent(epoch);
+    }
+
+    #requestAssertion(allowCredentials, extensions) {
+        // Require user verification for unlocking and fallback PRF evaluations alike.
+        return this.#authentication.get({publicKey:{challenge:randomBytes(32), allowCredentials, userVerification:"required", timeout:60_000, extensions}});
+    }
+
+    async #loadPasskeys() {
+        // Validate registrations before exposing metadata or using credentials.
+        const records = await this.#storage.read(PASSKEY_STORE, store => store.getAll());
+        return records.map(validatePasskey);
+    }
+
+    async #activate(rawDek, metadata, epoch, operation) {
+        // Install a non-extractable DEK only if authentication is still current.
+        this.#assertAuthentication(epoch, operation);
+        const dek = await importDek(rawDek);
+        this.#assertAuthentication(epoch, operation);
+        this.#metadata = metadata;
+        this.#startSession(dek);
+    }
+
+    #assertAuthentication(epoch, operation) {
+        // Cancellation is specific to the authentication operation even before there is an active key.
+        try { this.#assertCurrent(epoch, false); }
+        catch (error) { throw new Error(`Vault was locked during ${operation}.`, {cause:error}); }
+    }
+
+    #startSession(dek) {
+        // Set both deadlines from the same authentication instant.
+        this.#stopSessionTracking();
+        const now = Date.now();
+        this.#key = dek;
+        this.#expiresAt = this.#options.maxSessionMinutes ? now + this.#options.maxSessionMinutes * 60_000 : null;
+        this.#lastActivityAt = this.#options.idleLockMinutes ? now : null;
+        this.#scheduleExpiration();
+        this.#setStatus("unlocked", true);
+    }
+
+    #sessionDeadline() {
+        // Keep the public absolute expiry independent of the inactivity deadline.
+        const absolute = this.#expiresAt ?? Infinity;
+        const idle = this.#lastActivityAt === null ? Infinity : this.#lastActivityAt + this.#options.idleLockMinutes * 60_000;
+        return Math.min(absolute, idle);
+    }
+
+    #lockIfExpired() {
+        // Enforce deadlines even when the browser has suspended timers.
+        if (this.#sessionDeadline() > Date.now()) return false;
+        this.#lock();
+        return true;
+    }
+
+    #scheduleExpiration() {
+        // Wake at the earlier deadline, rechecking activity before locking.
+        const delay = this.#sessionDeadline() - Date.now();
+        if (!Number.isFinite(delay)) return;
+        this.#expirationTimer = globalThis.setTimeout(() => {
+            this.#expirationTimer = null;
+            if (!this.#lockIfExpired()) this.#scheduleExpiration();
+        }, Math.min(delay, 2_147_483_647));
+        this.#expirationTimer?.unref?.();
+    }
+
+    #stopSessionTracking() {
+        // Cancel the pending deadline timer and reset activity.
+        this.#lastActivityAt = null;
+        if (this.#expirationTimer !== null) globalThis.clearTimeout(this.#expirationTimer);
+        this.#expirationTimer = null;
+    }
+
+    async #unwrapWithPassword(password, metadata) {
+        // Unwrap the vault key with the persisted password-derived key.
+        const { kdf, wrappedDek } = validateMetadata(metadata).password;
+        const key = await derivePasswordKey(password, bytes(kdf.salt, 16), kdf.iterations);
+        let rawDek;
+        try {
+            rawDek = await decrypt(key, wrappedDek, `wrapped-dek:password:${metadata.vaultId}`);
+            if (rawDek.length !== 32) throw new Error("Invalid data encryption key length.");
+            return rawDek;
+        } catch (error) {
+            rawDek?.fill(0);
+            throw new Error("Invalid master password or damaged Vault.", { cause: error });
+        }
+    }
+
+    async #loadMetadata() {
+        // Load and validate the current vault metadata from IndexedDB.
+        const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
+        if (!metadata) {
+            this.#metadata = null;
+            this.#setStatus("uninitialized");
+            throw new Error("Vault is not initialized.");
+        }
+        validateMetadata(metadata);
+        this.#metadata = metadata;
+        return metadata;
+    }
+
+    async #session(expectedEpoch) {
+        // Return the active key and epoch for a guarded operation.
+        await this.#ready;
+        this.#lockIfExpired();
+        if (this.#status !== "unlocked" || !this.#key) throw new Error("Vault is locked.");
+        if (expectedEpoch !== undefined) this.#assertCurrent(expectedEpoch);
+        return { key: this.#key, epoch: this.#epoch };
+    }
+
+    #assertCurrent(epoch, requireKey = true) {
+        // Reject work that was invalidated by locking or a newer operation.
+        if (epoch === this.#epoch) this.#lockIfExpired();
+        if (epoch !== this.#epoch || (requireKey && !this.#key)) {
+            throw new Error("Vault was locked during the operation.");
+        }
+    }
+
+    #writeRecord(storeName, epoch, read, write) {
+        // Check the same authenticated session through the final abortable request.
+        return this.#storage.write(storeName, read, write, () => this.#assertCurrent(epoch));
+    }
+
+    #setStatus(status, force = false) {
+        // Publish the status and public deadline, never the active key or session token.
+        if (this.#status === status && !force) return;
+        this.#status = status;
+        this.#notify("vault:status-changed", {status, sessionExpiresAt:this.sessionExpiresAt});
+    }
+
+    #notifyChanged(kind, action) {
+        // Publish only the type of committed change.
+        this.#notify("vault:changed", {kind, action});
+    }
+}

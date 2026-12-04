@@ -8,6 +8,7 @@ import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import Vault from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault.js";
+import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
@@ -284,22 +285,8 @@ function createIndexedDB(seed = {}) {
     };
 }
 
-function createSessionStorage(seed = {}) {
-    const values = new Map(Object.entries(seed));
-    return {
-        failSet: false,
-        getItem(key) { return values.has(key) ? values.get(key) : null; },
-        setItem(key, value) {
-            if (this.failSet) throw new DOMException("Storage blocked.", "SecurityError");
-            values.set(key, String(value));
-        },
-        removeItem(key) { values.delete(key); },
-        value(key) { return values.get(key) ?? null; }
-    };
-}
-
-function vaultConfig(rememberMinutes = 0, maxRememberMinutes = 0, pageUnlock = null, pageManager = null) {
-    return { xshell: { services: { vault: { options: { pageUnlock, pageManager, rememberMinutes, maxRememberMinutes } } } } };
+function vaultConfig(maxSessionMinutes = 0, pageUnlock = null, pageManager = null) {
+    return {xshell:{services:{vault:{options:{pageUnlock, pageManager, maxSessionMinutes}}}}};
 }
 
 function createVault(config, dependencies = { config }) {
@@ -332,7 +319,8 @@ function installClock(initial) {
             }
         },
         get now() { return now; },
-        get pendingTimers() { return timers.size; }
+        get pendingTimers() { return timers.size; },
+        get nextDelay() { return Math.min(...[...timers.values()].map(timer => timer.at - now)); }
     };
 }
 
@@ -394,12 +382,10 @@ function createWebAuthn({ registrationEnabled = true, registrationResult = false
     return api;
 }
 
-function installEnvironment(database, webauthn = createWebAuthn(), storage = createSessionStorage()) {
+function installEnvironment(database, webauthn = createWebAuthn()) {
     setGlobal("indexedDB", database.indexedDB);
     setGlobal("isSecureContext", true);
     setGlobal("navigator", { credentials: webauthn.credentialsContainer });
-    setGlobal("sessionStorage", storage);
-    webauthn.sessionStorage = storage;
     return webauthn;
 }
 
@@ -418,14 +404,15 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.equal(contracts.getContractById("vault"), contract);
 
     // Match the exact public Service surface and reject assignment through read-only getters.
-    const lifecycle = ["initialize", "lock", "ready", "restoreSession", "unlock", "unlockWithPasskey"];
+    const lifecycle = ["initialize", "lock", "ready", "unlock", "unlockWithPasskey"];
     const properties = ["certificates", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
+    for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
     assert.deepEqual(Object.keys(contract.properties).sort(), properties);
     assert.deepEqual(Object.keys(descriptors).filter(name => name !== "constructor" && typeof descriptors[name].value === "function").sort(), lifecycle);
     assert.deepEqual(Object.keys(descriptors).filter(name => descriptors[name].get).sort(), properties);
-    assert.deepEqual(contract.types.options.schema.required, ["rememberMinutes", "maxRememberMinutes", "idleLockMinutes", "pageUnlock", "pageManager"]);
+    assert.deepEqual(contract.types.options.schema.required, ["idleLockMinutes", "maxSessionMinutes", "pageUnlock", "pageManager"]);
     assert.equal(contract.types.options.schema.additionalProperties, false);
 
     installEnvironment(createIndexedDB());
@@ -500,7 +487,7 @@ test("Detached entity methods stay bound to their Vault and follow its current s
     assert.deepEqual(await other.passkeys.list(), []);
 
     // Cached references enforce the locked policy and resume once their owner unlocks.
-    vault.lock();
+    await vault.lock();
     assert.equal(await has("token"), true);
     assert.equal(await keys.has("signing"), true);
     assert.deepEqual((await listPasskeys()).map(passkey => passkey.id), ["laptop"]);
@@ -521,7 +508,7 @@ test("framework registration and Core defaults point to the Vault resources", ()
     assert.equal(Object.hasOwn(core, "secrets"), false);
     assert.deepEqual(framework.vault, {
         contract:"vault", implementation:"/services/vault.js", lifetime:"singleton",
-        options:{rememberMinutes:0, maxRememberMinutes:60, idleLockMinutes:15, pageUnlock:null, pageManager:null}
+        options:{idleLockMinutes:15, maxSessionMinutes:60, pageUnlock:null, pageManager:null}
     });
     assert.deepEqual(core.vault.options, {pageUnlock:"/pages/preferences/vault-unlock.js", pageManager:"/pages/preferences/vault.js"});
 });
@@ -531,7 +518,7 @@ test("Vault Service options schema accepts normalized Pages and rejects obsolete
     for (const page of [null, "page:x:/pages/preferences/vault-unlock.js", "/_assets/x/pages/preferences/vault-unlock.js", "https://example.test/pages/unlock.js"]) {
         assert.equal(validator.validate({pageUnlock:page, pageManager:page}, Vault.optionsSchema).valid, true);
     }
-    for (const options of [{page:"page:x:/pages/preferences/vault-unlock.js"}, {pageUnlock:"page:"}, {pageManager:" "}, {rememberMinutes:-1}, {maxRememberMinutes:43201}]) {
+    for (const options of [{page:"page:x:/pages/preferences/vault-unlock.js"}, {pageUnlock:"page:"}, {pageManager:" "}, {idleLockMinutes:-1}, {maxSessionMinutes:43201}]) {
         assert.equal(validator.validate(options, Vault.optionsSchema).valid, false);
     }
 });
@@ -546,7 +533,7 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     const namedStore = {keyPath:"id", indexes:{name:{keyPath:"name", unique:true}}};
     const store = {keyPath:"id", indexes:{}};
     assert.deepEqual(database.opens, [{name:"xshell-vault", version:1}]);
-    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, sessions:store, certificates:namedStore});
+    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore});
     await vault.initialize({ password: "correct horse battery staple" });
     assert.equal(vault.status, "unlocked");
 
@@ -583,11 +570,11 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     const storedSecrets = database.records("secrets");
     assert.equal(storedSecrets.length, 2);
     assert.ok(storedSecrets.every(record => record.version === 2 && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
-    assert.ok(storedSecrets.every(record => !Object.hasOwn(record, "label")));
+    assert.ok(storedSecrets.every(record => record.label.iv.byteLength === 12 && record.label.ciphertext.byteLength === 16));
     assert.equal(storedSecrets.some(record => JSON.stringify(record).includes("sensitive value")), false);
     assert.notDeepEqual([...storedSecrets[0].iv], [...storedSecrets[1].iv]);
 
-    vault.lock();
+    await vault.lock();
     await assert.rejects(vault.secrets.get("text"), /locked/u);
     const reopened = new Vault({ logger, bus: { emit(name, detail) { events.push({ name, detail }); } } });
     assert.equal(await reopened.ready(), "locked");
@@ -633,7 +620,7 @@ test("secrets.has checks exact Secret names without decrypting, unlocking, or au
     const database = createIndexedDB();
     installEnvironment(database);
     let dialogCalls = 0;
-    const config = vaultConfig(0, 0, "page:x:/pages/preferences/vault-unlock.js");
+    const config = vaultConfig(0, "page:x:/pages/preferences/vault-unlock.js");
     const vault = createVault(config, {config, dialog:{async open() { dialogCalls++; throw new Error("must not authenticate"); }}});
 
     assert.equal(await vault.secrets.has("stored"), false);
@@ -643,7 +630,7 @@ test("secrets.has checks exact Secret names without decrypting, unlocking, or au
     assert.strictEqual(await vault.secrets.has("stored"), true);
     assert.strictEqual(await vault.secrets.has("missing"), false);
 
-    vault.lock();
+    await vault.lock();
     assert.strictEqual(await vault.secrets.has("stored"), true);
     assert.strictEqual(await vault.secrets.has("missing"), false);
     assert.equal(vault.status, "locked");
@@ -687,7 +674,7 @@ test("Vault rejects a damaged database without replacing records or creating sto
 test("secrets.get transparently shares one configured authentication dialog and resumes each caller", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const config = vaultConfig(0, 0, "page:x:/pages/preferences/vault-unlock.js", "page:x:/pages/preferences/vault.js");
+    const config = vaultConfig(0, "page:x:/pages/preferences/vault-unlock.js", "page:x:/pages/preferences/vault.js");
     let vault;
     const calls = [];
     const dialog = {
@@ -705,7 +692,7 @@ test("secrets.get transparently shares one configured authentication dialog and 
     await vault.secrets.set("second", "two");
     assert.equal(await vault.secrets.get("first"), "one");
     assert.deepEqual(calls, []);
-    vault.lock();
+    await vault.lock();
 
     assert.deepEqual(await Promise.all([vault.secrets.get("first"), vault.secrets.get("second")]), ["one", "two"]);
     assert.deepEqual(calls, [{href:"page:x:/pages/preferences/vault-unlock.js", context:{}}]);
@@ -714,15 +701,26 @@ test("secrets.get transparently shares one configured authentication dialog and 
 test("secrets.get distinguishes authentication cancellation, retries later, and honors non-interactive policy", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const config = vaultConfig(0, 0, "page:x:/pages/preferences/vault-unlock.js");
+    const config = vaultConfig(0, "page:x:/pages/preferences/vault-unlock.js");
     let opens = 0;
-    const vault = createVault(config, {config, dialog:{async open() { opens++; return null; }}});
+    const opened = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const vault = createVault(config, {config, dialog:{async open() {
+        opens++;
+        opened.resolve();
+        await release.promise;
+        return null;
+    }}});
     await vault.ready();
     await vault.initialize({password:"synthetic master passphrase"});
     await vault.secrets.set("token", "value");
-    vault.lock();
+    await vault.lock();
 
-    const cancelled = await Promise.allSettled([vault.secrets.get("token"), vault.secrets.get("token")]);
+    const pending = Promise.allSettled([vault.secrets.get("token"), vault.secrets.get("token")]);
+    await opened.promise;
+    try { await assert.rejects(vault.secrets.get("token", {interactive:false}), /locked/u); }
+    finally { release.resolve(); }
+    const cancelled = await pending;
     assert.equal(opens, 1);
     assert.ok(cancelled.every(result => result.status === "rejected" && result.reason.name === "AbortError"));
     await assert.rejects(vault.secrets.get("token"), error => error.name === "AbortError");
@@ -738,7 +736,7 @@ test("secrets.get distinguishes authentication cancellation, retries later, and 
 test("secrets.get supports dialog initialization without creating a missing secret and preserves dialog load failures", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const config = vaultConfig(0, 0, "page:x:/pages/preferences/vault-unlock.js");
+    const config = vaultConfig(0, "page:x:/pages/preferences/vault-unlock.js");
     let vault;
     let received;
     vault = createVault(config, {config, dialog:{async open(options) {
@@ -750,7 +748,7 @@ test("secrets.get supports dialog initialization without creating a missing secr
     assert.deepEqual(received.context, {});
     assert.equal(JSON.stringify(received).includes("synthetic master passphrase"), false);
 
-    vault.lock();
+    await vault.lock();
     const failure = new Error("Authentication Page could not be loaded.");
     const failing = createVault(config, {config, dialog:{async open() { throw failure; }}});
     assert.equal(await failing.ready(), "locked");
@@ -1011,13 +1009,13 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual((await vault.passkeys.list()).find(item => item.id === laptop.id),
         { ...laptop, label:"Workstation", description:"Primary workstation" });
 
-    vault.lock();
+    await vault.lock();
     await vault.unlockWithPasskey({ id: laptop.id });
     const laptopRequest = webauthn.calls.get.at(-1).publicKey;
     assert.deepEqual(laptopRequest.allowCredentials.map(item => base64url(item.id)), [laptopRegistration.credentialId]);
     assert.deepEqual(laptopRequest.extensions.prf.eval.first, laptopRegistration.prfSalt);
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
-    vault.lock();
+    await vault.lock();
     webauthn.selectedId = phoneRegistration.credentialId;
     await vault.unlockWithPasskey();
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
@@ -1039,11 +1037,11 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     ]);
     assert.deepEqual((await vault.passkeys.list()).map(item => item.id), [phone.id]);
     assert.deepEqual(database.records("secrets")[0], encryptedSecret);
-    vault.lock();
+    await vault.lock();
     await assert.rejects(vault.unlockWithPasskey({ id: laptop.id }), /not registered/u);
     await vault.unlockWithPasskey({ id: phone.id });
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
-    vault.lock();
+    await vault.lock();
     await vault.unlock({ password: "synthetic master passphrase" });
     assert.deepEqual(await vault.secrets.get("token"), { value: "unchanged" });
 });
@@ -1137,7 +1135,7 @@ test("passkey unlocking rejects cancellation, unexpected credentials, missing ou
     await vault.secrets.set("token", "value");
     const registration = await vault.passkeys.add({ id: "laptop", label: "Laptop", password: "synthetic master passphrase" });
     const [{credentialId}] = database.records("passkeys");
-    vault.lock();
+    await vault.lock();
 
     webauthn.getError = new DOMException("Cancelled", "NotAllowedError");
     await assert.rejects(vault.unlockWithPasskey({ id: registration.id }), /cancelled, timed out/u);
@@ -1166,10 +1164,10 @@ test("locking invalidates in-flight password unlock and encrypted writes", async
     const vault = new Vault({logger});
     await vault.ready();
     await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
+    await vault.lock();
 
     const unlocking = vault.unlock({ password: "synthetic master passphrase" });
-    vault.lock();
+    await vault.lock();
     await assert.rejects(unlocking, /locked during unlocking/u);
     assert.equal(vault.status, "locked");
     await vault.unlock({ password: "synthetic master passphrase" });
@@ -1200,7 +1198,7 @@ test("locking invalidates in-flight password unlock and encrypted writes", async
 
     const writing = vault.secrets.set("late", "must not persist");
     await started;
-    vault.lock();
+    await vault.lock();
     releaseEncryption();
     await assert.rejects(writing, /locked during the operation/u);
     assert.equal(database.records("secrets").some(record => record.id === "late"), false);
@@ -1236,7 +1234,7 @@ test("locking during an in-flight secrets.get never returns the decrypted value"
 
     const reading = vault.secrets.get("token");
     await started;
-    vault.lock();
+    await vault.lock();
     releaseDecryption();
     await assert.rejects(reading, /locked during the operation/u);
 });
@@ -1261,326 +1259,105 @@ test("locking during passkey registration does not persist a registration", asyn
 
     const enrollment = vault.passkeys.add({ id: "interrupted", label: "Interrupted", password: "synthetic master passphrase" });
     await started;
-    vault.lock();
+    await vault.lock();
     releaseCreation();
     await assert.rejects(enrollment, /locked during the operation/u);
     assert.deepEqual(database.records("passkeys"), []);
     assert.equal(vault.status, "locked");
 });
 
-test("remembered-session policy defaults to memory-only and validates durations", async () => {
-    const database = createIndexedDB();
-    const { sessionStorage } = installEnvironment(database);
-    const vault = new Vault({logger});
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
-    await vault.unlock({ password: "synthetic master passphrase" });
-    assert.equal(vault.sessionExpiresAt, null);
-    assert.equal(sessionStorage.value("xshell-vault:session:v1"), null);
-    assert.deepEqual(database.records("sessions"), []);
-
-    assert.throws(() => createVault(vaultConfig(15, 0)), /cannot exceed/u);
-    assert.throws(() => createVault(vaultConfig(-1, 60)), /integer from 0/u);
-    assert.throws(() => createVault(vaultConfig(0, 1.5)), /integer from 0/u);
-    assert.throws(() => createVault(vaultConfig(0, 43201)), /integer from 0/u);
-    assert.throws(() => createVault(vaultConfig(0, 0, "page:")), /Page resource reference/u);
-    assert.throws(() => createVault(vaultConfig(0, 0, " ")), /Page resource reference/u);
-    assert.throws(() => createVault(vaultConfig(0, 0, null, "page:")), /Page resource reference/u);
-    assert.throws(() => new Vault({logger}, {page:null}), /unknown option/u);
-
-    const configuredOptions = {rememberMinutes:15, maxRememberMinutes:60, idleLockMinutes:10, pageUnlock:"/_assets/x/pages/preferences/vault-unlock.js", pageManager:"page:x:/pages/preferences/vault.js"};
-    const configured = new Vault({logger}, configuredOptions);
-    assert.deepEqual(configured.options, configuredOptions);
-    assert.equal(Object.isFrozen(configured.options), true);
-    configuredOptions.rememberMinutes = 30;
-    assert.equal(configured.options.rememberMinutes, 15);
-    assert.throws(() => { configured.options.pageManager = null; }, TypeError);
-    assert.deepEqual(new Vault({logger}).options, {rememberMinutes:0, maxRememberMinutes:0, idleLockMinutes:15, pageUnlock:null, pageManager:null});
-
-    const configurable = createVault(vaultConfig(15, 60));
-    await configurable.ready();
-    await assert.rejects(configurable.unlock({ password: "synthetic master passphrase", rememberMinutes: -1 }), /nonnegative integer/u);
-    await assert.rejects(configurable.unlock({ password: "synthetic master passphrase", rememberMinutes: 1.5 }), /nonnegative integer/u);
-    await assert.rejects(configurable.unlock({ password: "synthetic master passphrase", rememberMinutes: "15" }), /nonnegative integer/u);
-    await assert.rejects(configurable.unlock({ password: "synthetic master passphrase", rememberMinutes: 61 }), /cannot exceed 60/u);
-});
-
-test("password unlock persists a non-extractable session key and restores without authentication", async () => {
-    const database = createIndexedDB();
-    const environment = installEnvironment(database);
-    const config = vaultConfig(15, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    await vault.secrets.set("token", "remembered");
-    vault.lock();
-    const waiting = createVault(config);
-    assert.equal(await waiting.ready(), "locked");
-    await vault.unlock({ password: "synthetic master passphrase" });
-
-    assert.match(vault.sessionExpiresAt, /Z$/u);
-    const session = JSON.parse(environment.sessionStorage.value("xshell-vault:session:v1"));
-    const [stored] = database.records("sessions");
-    assert.equal(stored.id, session.sessionId);
-    for (const field of ["createdAt", "expiresAt", "vaultId"]) assert.equal(stored[field], session[field]);
-    assert.ok(Number.isSafeInteger(session.lastActivityAt));
-    assert.ok(session.lastActivityAt >= Date.parse(session.createdAt) && session.lastActivityAt <= Date.now());
-    assert.equal(stored.key.type, "secret");
-    assert.equal(stored.key.algorithm.length, 256);
-    assert.deepEqual(Object.keys(stored).sort(), ["createdAt", "expiresAt", "id", "key", "vaultId"]);
-    assert.equal(stored.key.extractable, false);
-    assert.equal(stored.key.algorithm.name, "AES-GCM");
-    assert.deepEqual(stored.key.usages.sort(), ["decrypt", "encrypt"]);
-    assert.equal(Object.hasOwn(session, "password"), false);
-    assert.deepEqual(Object.keys(session).sort(), ["createdAt", "expiresAt", "lastActivityAt", "sessionId", "vaultId", "version", "wrappedDek"]);
-    assert.deepEqual(await waiting.restoreSession(), {
-        restored: true,
-        status: "unlocked",
-        sessionExpiresAt: vault.sessionExpiresAt
-    });
-
-    const nativeCrypto = globalThis.crypto;
-    const subtle = new Proxy(nativeCrypto.subtle, {
-        get(target, property) {
-            if (property === "deriveKey") return async () => { throw new Error("PBKDF2 or HKDF must not run during restoration."); };
-            const value = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-        }
-    });
-    setGlobal("crypto", { subtle, randomUUID() { return nativeCrypto.randomUUID(); }, getRandomValues(value) { return nativeCrypto.getRandomValues(value); } });
-    setGlobal("navigator", { credentials: { async get() { throw new Error("WebAuthn must not run during restoration."); } } });
-    const restored = createVault(config, {config, dialog:{async open() { throw new Error("restored access must not open a dialog"); }}});
-    assert.equal(await restored.ready(), "unlocked");
-    assert.equal(await restored.secrets.get("token"), "remembered");
-    assert.deepEqual(await restored.restoreSession(), {
-        restored: false,
-        status: "unlocked",
-        sessionExpiresAt: restored.sessionExpiresAt,
-        reason: "already-unlocked"
-    });
-});
-
-test("passkey unlock can create a remembered session", async () => {
-    const database = createIndexedDB();
-    const webauthn = installEnvironment(database, createWebAuthn());
-    const config = vaultConfig(0, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    const registration = await vault.passkeys.add({ id: "laptop", label: "Laptop", password: "synthetic master passphrase" });
-    vault.lock();
-    await vault.unlockWithPasskey({ id: registration.id, rememberMinutes: 60 });
-    assert.match(vault.sessionExpiresAt, /Z$/u);
-    assert.equal(webauthn.calls.get.length, 2);
-    const restored = createVault(config);
-    assert.equal(await restored.ready(), "unlocked");
-    assert.equal(webauthn.calls.get.length, 2, "restoration must not invoke WebAuthn");
-});
-
-test("remembered sessions retain an absolute expiration across reloads and expire while active", async () => {
-    const clock = installClock(Date.parse("2026-01-01T00:00:00.000Z"));
-    const database = createIndexedDB();
-    const environment = installEnvironment(database);
-    const config = vaultConfig(0, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    await vault.secrets.set("token", "value");
-    vault.lock();
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 15 });
-    const expiration = vault.sessionExpiresAt;
-
-    clock.advance(14 * 60_000);
-    const restored = createVault(config);
-    assert.equal(await restored.ready(), "unlocked");
-    assert.equal(restored.sessionExpiresAt, expiration);
-    assert.equal(await restored.secrets.get("token"), "value");
-
-    clock.advance(60_000);
-    assert.equal(vault.status, "locked");
-    assert.equal(restored.status, "locked");
-    assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
-    await assert.rejects(restored.secrets.get("token"), /locked/u);
-    const afterExpiration = createVault(config);
-    assert.equal(await afterExpiration.ready(), "locked");
-});
-
-test("explicit lock revokes remembered access and a memory-only unlock removes stale session material", async () => {
-    const database = createIndexedDB();
-    const environment = installEnvironment(database);
-    const config = vaultConfig(0, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 15 });
-    assert.notEqual(environment.sessionStorage.value("xshell-vault:session:v1"), null);
-    vault.lock();
-    vault.lock();
-    assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
-    assert.equal(vault.sessionExpiresAt, null);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(database.records("sessions"), []);
-    assert.equal(await createVault(config).ready(), "locked");
-
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 15 });
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 0 });
-    assert.equal(vault.status, "unlocked");
-    assert.equal(vault.sessionExpiresAt, null);
-    assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
-    assert.equal(await createVault(config).ready(), "locked");
-});
-
-test("remembering fails closed when session storage is unavailable or persistence is interrupted", async () => {
-    const database = createIndexedDB();
-    const environment = installEnvironment(database);
-    const config = vaultConfig(0, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
-
-    setGlobal("sessionStorage", undefined);
-    await assert.rejects(vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 15 }), /require sessionStorage/u);
-    assert.equal(vault.status, "locked");
-    assert.deepEqual(database.records("sessions"), []);
-
-    setGlobal("sessionStorage", environment.sessionStorage);
-    environment.sessionStorage.failSet = true;
-    await assert.rejects(vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 15 }), /could not be persisted/u);
-    assert.equal(vault.status, "locked");
-    assert.deepEqual(database.records("sessions"), []);
-});
-
-test("damaged remembered material, tampered metadata, and vault mismatches are discarded", async () => {
-    async function remembered() {
-        const database = createIndexedDB();
-        const environment = installEnvironment(database);
-        const config = vaultConfig(0, 60);
-        const vault = createVault(config);
-        await vault.ready();
-        await vault.initialize({ password: "synthetic master passphrase" });
-        vault.lock();
-        await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 60 });
-        return { database, environment, config };
+test("Vault options are immutable, defaulted, and validated independently", async () => {
+    installEnvironment(createIndexedDB());
+    const defaults = new Vault({logger});
+    assert.deepEqual(defaults.options, {idleLockMinutes:15, maxSessionMinutes:60, pageUnlock:null, pageManager:null});
+    const validator = new JsonValidator();
+    for (const maxSessionMinutes of [-1, 1.5, 43201, null, "60"]) {
+        assert.throws(() => new Vault({logger}, {maxSessionMinutes}), /maxSessionMinutes/u);
+        assert.equal(validator.validate({maxSessionMinutes}, Vault.optionsSchema).valid, false);
     }
-
-    {
-        const { database, environment, config } = await remembered();
-        const record = JSON.parse(environment.sessionStorage.value("xshell-vault:session:v1"));
-        database.deleteRecord("sessions", record.sessionId);
-        assert.equal(await createVault(config).ready(), "locked");
-        assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
+    for (const page of ["page:", " "]) {
+        assert.throws(() => new Vault({logger}, {pageUnlock:page}), /Page resource reference/u);
+        assert.throws(() => new Vault({logger}, {pageManager:page}), /Page resource reference/u);
     }
-    {
-        const { environment, config } = await remembered();
-        const record = JSON.parse(environment.sessionStorage.value("xshell-vault:session:v1"));
-        record.wrappedDek.ciphertext = record.wrappedDek.ciphertext.slice(0, -2) + "aa";
-        environment.sessionStorage.setItem("xshell-vault:session:v1", JSON.stringify(record));
-        assert.equal(await createVault(config).ready(), "locked");
-    }
-    {
-        const { environment, config } = await remembered();
-        const record = JSON.parse(environment.sessionStorage.value("xshell-vault:session:v1"));
-        record.expiresAt = new Date(Date.parse(record.expiresAt) - 60_000).toISOString();
-        environment.sessionStorage.setItem("xshell-vault:session:v1", JSON.stringify(record));
-        assert.equal(await createVault(config).ready(), "locked");
-    }
-    {
-        const { environment, config } = await remembered();
-        const record = JSON.parse(environment.sessionStorage.value("xshell-vault:session:v1"));
-        record.vaultId = "different-vault";
-        environment.sessionStorage.setItem("xshell-vault:session:v1", JSON.stringify(record));
-        assert.equal(await createVault(config).ready(), "locked");
-    }
+    const configured = {idleLockMinutes:0, maxSessionMinutes:43200, pageUnlock:"/_assets/x/pages/preferences/vault-unlock.js",
+        pageManager:"page:x:/pages/preferences/vault.js"};
+    const vault = new Vault({logger}, configured);
+    assert.deepEqual(vault.options, configured);
+    configured.maxSessionMinutes = 1;
+    assert.equal(vault.options.maxSessionMinutes, 43200);
+    assert.ok(Object.isFrozen(vault.options));
+    await Promise.all([defaults.ready(), vault.ready()]);
 });
 
-test("restoration enforces a more restrictive application policy", async () => {
-    const database = createIndexedDB();
-    const environment = installEnvironment(database);
-    const vault = createVault(vaultConfig(0, 60));
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 60 });
-    assert.equal(await createVault(vaultConfig(0, 15)).ready(), "locked");
-    assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 60 });
-    assert.equal(await createVault(vaultConfig(0, 0)).ready(), "locked");
-    assert.equal(environment.sessionStorage.value("xshell-vault:session:v1"), null);
+test("The WebAuthn adapter returns cloneable identity and PRF data only, and clears native PRF bytes", async () => {
+    const nativeOutput = new Uint8Array(32).fill(42);
+    const credential = {
+        rawId: Uint8Array.of(1, 2, 3).buffer,
+        id: "unused",
+        response: {clientDataJSON:new ArrayBuffer(16)},
+        getClientExtensionResults() { return {prf:{enabled:true, results:{first:nativeOutput.buffer}}, other:{}}; }
+    };
+    const request = {publicKey:{challenge:Uint8Array.of(1), userVerification:"required"}};
+    setGlobal("isSecureContext", true);
+    setGlobal("navigator", {credentials:{
+        async create(options) { assert.equal(options, request); return credential; },
+        async get(options) { assert.equal(options, request); return credential; }
+    }});
+    vaultAuthentication.requireSupport(true);
+    const expected = {rawId:Uint8Array.of(1, 2, 3), prfOutput:new Uint8Array(32).fill(42)};
+    assert.deepEqual(structuredClone(await vaultAuthentication.create(request)), {...expected, prfEnabled:true});
+    assert.deepEqual(nativeOutput, new Uint8Array(32));
+    nativeOutput.fill(42);
+    assert.deepEqual(structuredClone(await vaultAuthentication.get(request)), expected);
+    assert.deepEqual(nativeOutput, new Uint8Array(32));
+    setGlobal("isSecureContext", false);
+    assert.throws(() => vaultAuthentication.requireSupport(true), /secure context/u);
 });
 
-test("locking during asynchronous restoration cannot reactivate the vault", async () => {
+test("Authentication stays in memory; reopening discovers metadata without authentication or storage changes", async () => {
     const database = createIndexedDB();
-    installEnvironment(database);
-    const config = vaultConfig(0, 60);
-    const vault = createVault(config);
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
-    vault.lock();
-    await vault.unlock({ password: "synthetic master passphrase", rememberMinutes: 60 });
+    const webauthn = installEnvironment(database);
+    const password = "synthetic master passphrase";
+    const source = new Vault({logger});
+    await source.initialize({password});
+    await source.secrets.set("token", "value");
+    await source.passkeys.add({id:"laptop", label:"Laptop", password});
 
-    const nativeCrypto = globalThis.crypto;
-    let releaseDecryption;
-    let decryptionStarted;
-    const started = new Promise(resolve => { decryptionStarted = resolve; });
-    const gate = new Promise(resolve => { releaseDecryption = resolve; });
-    const subtle = new Proxy(nativeCrypto.subtle, {
-        get(target, property) {
-            if (property === "decrypt") return async (...args) => { decryptionStarted(); await gate; return target.decrypt(...args); };
-            const value = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-        }
+    // Keep the original session active while a second instance opens the same storage.
+    const wrapRequests = [];
+    interceptCrypto({
+        deriveKey(derive, ...args) { wrapRequests.push(args[0].name); return derive(...args); }
     });
-    setGlobal("crypto", { subtle, randomUUID() { return nativeCrypto.randomUUID(); }, getRandomValues(value) { return nativeCrypto.getRandomValues(value); } });
-    const restoring = createVault(config);
-    const ready = restoring.ready();
-    await started;
-    restoring.lock();
-    releaseDecryption();
-    assert.equal(await ready, "locked");
-    assert.equal(restoring.status, "locked");
-});
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    originalDescriptors.set("sessionStorage", descriptor);
+    let reads = 0;
+    Object.defineProperty(globalThis, "sessionStorage", {configurable:true, get() {
+        reads++;
+        throw new Error("Vault must not consult Web Storage.");
+    }});
+    const snapshot = () => Object.fromEntries(Object.keys(database.schema()).map(store => [store, database.records(store)]));
+    const before = snapshot();
+    const browserCalls = copy(webauthn.calls);
+    const reopened = new Vault({logger});
+    assert.equal(await reopened.ready(), "locked");
+    assert.equal(reopened.sessionExpiresAt, null);
+    await assert.rejects(reopened.secrets.get("token", {interactive:false}), /locked/u);
+    assert.deepEqual(wrapRequests, []);
+    assert.deepEqual(webauthn.calls, browserCalls);
+    assert.equal(await source.secrets.get("token"), "value");
 
-test("an explicit unlock supersedes a concurrent restoration attempt", async () => {
-    const database = createIndexedDB();
-    installEnvironment(database);
-    const config = vaultConfig(0, 60);
-    const source = createVault(config);
-    await source.ready();
-    await source.initialize({ password: "synthetic master passphrase" });
-    source.lock();
-
-    const target = createVault(config);
-    assert.equal(await target.ready(), "locked");
-    await source.unlock({ password: "synthetic master passphrase", rememberMinutes: 60 });
-
-    const nativeCrypto = globalThis.crypto;
-    let releaseDecryption;
-    let decryptionStarted;
-    let gated = false;
-    const started = new Promise(resolve => { decryptionStarted = resolve; });
-    const gate = new Promise(resolve => { releaseDecryption = resolve; });
-    const subtle = new Proxy(nativeCrypto.subtle, {
-        get(target, property) {
-            if (property === "decrypt") return async (...args) => {
-                if (!gated) { gated = true; decryptionStarted(); await gate; }
-                return target.decrypt(...args);
-            };
-            const value = Reflect.get(target, property, target);
-            return typeof value === "function" ? value.bind(target) : value;
-        }
-    });
-    setGlobal("crypto", { subtle, randomUUID() { return nativeCrypto.randomUUID(); }, getRandomValues(value) { return nativeCrypto.getRandomValues(value); } });
-    const restoring = target.restoreSession();
-    await started;
-    const unlocking = target.unlock({ password: "synthetic master passphrase", rememberMinutes: 0 });
-    await unlocking;
-    releaseDecryption();
-    assert.equal((await restoring).reason, "interrupted");
-    assert.equal(target.status, "unlocked");
-    assert.equal(target.sessionExpiresAt, null);
+    await reopened.unlock({password});
+    assert.equal(await reopened.secrets.get("token"), "value");
+    const locking = reopened.lock();
+    assert.ok(locking instanceof Promise);
+    assert.equal(reopened.status, "locked");
+    assert.equal(reopened.sessionExpiresAt, null);
+    await locking;
+    await reopened.unlockWithPasskey({id:"laptop"});
+    assert.equal(await reopened.secrets.get("token"), "value");
+    assert.deepEqual(snapshot(), before);
+    assert.deepEqual(wrapRequests, ["PBKDF2", "HKDF"]);
+    assert.equal(reads, 0);
 });
 
 function interceptCrypto(overrides) {
@@ -1723,7 +1500,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
     // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
     assert.deepEqual(database.opens, [{name:"xshell-vault", version:1}]);
-    vault.lock();
+    await vault.lock();
     await vault.unlock({password});
     const listed = await vault.keys.list();
     assert.deepEqual(listed, infos.sort((left, right) => left.name.localeCompare(right.name)));
@@ -1783,7 +1560,7 @@ test("Key signing and verification snapshot exact input ranges and are read-only
 
 test("Key signing and verification reject invalid arguments, missing Keys, and locked access without prompting", async () => {
     installEnvironment(createIndexedDB());
-    const config = vaultConfig(0, 0, "page:x:/preferences/vault-unlock.js");
+    const config = vaultConfig(0, "page:x:/preferences/vault-unlock.js");
     let prompts = 0;
     const vault = createVault(config, {config, dialog:{open() { prompts++; }}});
     await vault.initialize({password:"synthetic master passphrase"});
@@ -1808,7 +1585,7 @@ test("Key signing and verification reject invalid arguments, missing Keys, and l
     }
     await assert.rejects(vault.keys.sign("Named", data), /not found/u);
     await assert.rejects(vault.keys.verify("Named", data, signature), /not found/u);
-    vault.lock();
+    await vault.lock();
     await assert.rejects(vault.keys.sign("named", data), /locked/u);
     await assert.rejects(vault.keys.verify("named", data, signature), /locked/u);
     assert.equal(prompts, 0);
@@ -1895,7 +1672,7 @@ test("Key signing and verification reject when lock or expiration interrupts nat
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const database = createIndexedDB();
     installEnvironment(database);
-    const vault = createVault(vaultConfig(0, 60));
+    const vault = createVault(vaultConfig(60));
     const password = "synthetic master passphrase";
     await vault.initialize({password});
     await vault.keys.create("selected");
@@ -1907,7 +1684,7 @@ test("Key signing and verification reject when lock or expiration interrupts nat
     for (const operation of ["sign", "verify"]) {
         for (const interruption of ["lock", "expiration"]) {
             setGlobal("crypto", native);
-            await vault.unlock({password, rememberMinutes:15});
+            await vault.unlock({password});
             const completed = Promise.withResolvers();
             const resume = Promise.withResolvers();
             interceptCrypto({
@@ -1921,8 +1698,8 @@ test("Key signing and verification reject when lock or expiration interrupts nat
             const pending = vault.keys[operation]("selected", data, signature);
             await completed.promise;
             if (interruption === "lock") {
-                vault.lock();
-                await vault.unlock({password, rememberMinutes:15});
+                await vault.lock();
+                await vault.unlock({password});
             } else {
                 clock.advance(15 * 60_000, {runTimers:false});
             }
@@ -2107,10 +1884,10 @@ test("Keys have case-sensitive names and edit metadata without touching private 
     assert.deepEqual(changes, ["saved", "saved", "saved", "saved", "removed"].map(action => ({kind:"key", action})));
 });
 
-test("Keys persist across password, passkey, and remembered-session authentication", async () => {
+test("Keys persist across explicit password and passkey authentication", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const config = vaultConfig(0, 60, "page:x:/pages/preferences/vault-unlock.js");
+    const config = vaultConfig(60, "page:x:/pages/preferences/vault-unlock.js");
     const dependencies = {config, dialog:{open() { assert.fail("Key operations must never prompt for authentication."); }}};
     const vault = createVault(config, dependencies);
     assert.equal(await vault.keys.has("persisted"), false);
@@ -2118,7 +1895,7 @@ test("Keys persist across password, passkey, and remembered-session authenticati
     await vault.initialize({password:"synthetic master passphrase"});
     const original = await vault.keys.create("persisted");
     await vault.passkeys.add({id:"work-laptop", password:"synthetic master passphrase", label:"Work laptop"});
-    vault.lock();
+    await vault.lock();
 
     assert.equal(await vault.keys.has("persisted"), true);
     await assert.rejects(vault.keys.getInfo("persisted"), /locked/u);
@@ -2130,14 +1907,16 @@ test("Keys persist across password, passkey, and remembered-session authenticati
     const reopened = createVault(config, dependencies);
     await reopened.unlock({password:"synthetic master passphrase"});
     assert.deepEqual(await reopened.keys.list(), [original]);
-    reopened.lock();
-    await reopened.unlockWithPasskey({id:"work-laptop", rememberMinutes:15});
+    await reopened.lock();
+    await reopened.unlockWithPasskey({id:"work-laptop"});
     assert.deepEqual(await reopened.keys.getInfo("persisted"), original);
-    const restored = createVault(config, dependencies);
-    assert.equal(await restored.ready(), "unlocked");
-    assert.deepEqual(await restored.keys.getInfo("persisted"), original);
-    restored.lock();
-    reopened.lock();
+    const independent = createVault(config, dependencies);
+    assert.equal(await independent.ready(), "locked");
+    await assert.rejects(independent.keys.getInfo("persisted"), /locked/u);
+    await independent.unlockWithPasskey({id:"work-laptop"});
+    assert.deepEqual(await independent.keys.getInfo("persisted"), original);
+    await independent.lock();
+    await reopened.lock();
 });
 
 test("Keys reject invalid options, immutable properties, and invalid names", async () => {
@@ -2287,7 +2066,7 @@ test("Key operations reject late generation and metadata from a locked or expire
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const database = createIndexedDB();
     installEnvironment(database);
-    const vault = createVault(vaultConfig(0, 60));
+    const vault = createVault(vaultConfig(60));
     await vault.initialize({password:"synthetic master passphrase"});
     await vault.keys.create("stored", {description:"Preserved"});
     const generating = Promise.withResolvers();
@@ -2305,8 +2084,8 @@ test("Key operations reject late generation and metadata from a locked or expire
     });
     const creation = vault.keys.create("too-late");
     await generating.promise;
-    vault.lock();
-    await vault.unlock({password:"synthetic master passphrase", rememberMinutes:15});
+    await vault.lock();
+    await vault.unlock({password:"synthetic master passphrase"});
     resumeGeneration.resolve();
     await assert.rejects(creation, /locked/u);
     assert.equal(exported, 0);
@@ -2331,7 +2110,7 @@ test("Key operations reject late generation and metadata from a locked or expire
     assert.equal(await vault.keys.has("stored"), true);
 
     // Expiration during a different algorithm's generation also prevents persistence.
-    await vault.unlock({password:"synthetic master passphrase", rememberMinutes:15});
+    await vault.unlock({password:"synthetic master passphrase"});
     const generatingEd = Promise.withResolvers();
     const resumeEd = Promise.withResolvers();
     interceptCrypto({
@@ -2356,6 +2135,57 @@ const pemOptions = {type:"public", format:"pem", fileName:"original.pem"};
 const opaqueFile = Uint8Array.of(0xff, 0x00, 0x42, 0x13);
 const certificatePurpose = (record, field) =>
     ["certificate-" + field, record.id, record.type, record.format, record.size, record.fingerprint].join(":");
+
+test("Named records always encrypt both metadata fields and merge independent edits", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const vault = new Vault({logger});
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    const dek = await unwrapTestDek(database, password);
+    const name = "entry";
+    await vault.secrets.set(name, "value");
+    await vault.keys.create(name);
+    await vault.certificates.import(name, opaqueFile, pemOptions);
+
+    for (const [store, update, purpose] of [
+        ["secrets", options => vault.secrets.set(name, "value", options), (record, field) => `secret-${field}:${record.id}`],
+        ["keys", options => vault.keys.update(name, options), (record, field) =>
+            [`key-${field}`, record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":")],
+        ["certificates", options => vault.certificates.update(name, options), certificatePurpose]
+    ]) {
+        const api = vault[store];
+        const [created] = database.records(store);
+        const read = async (record, field) => new TextDecoder().decode(await crypto.subtle.decrypt(
+            vaultCipher(record[field], purpose(record, field)), dek, record[field].ciphertext));
+        assert.equal(await read(created, "label"), "");
+        assert.equal(await read(created, "description"), "");
+        assert.notDeepEqual(created.label.iv, created.description.iv);
+
+        await Promise.all([update({label:"Label"}), update({description:"Description"})]);
+        const [edited] = database.records(store);
+        assert.equal(await read(edited, "label"), "Label");
+        assert.equal(await read(edited, "description"), "Description");
+        assert.equal(edited.revision, 3);
+
+        await update({label:""});
+        const [cleared] = database.records(store);
+        assert.equal(await read(cleared, "label"), "");
+        assert.notDeepEqual(cleared.label.iv, edited.label.iv);
+        assert.deepEqual(cleared.description, edited.description);
+
+        for (const field of ["label", "description"]) {
+            const damaged = {...cleared};
+            delete damaged[field];
+            database.putRecord(store, damaged);
+            assert.equal(await api.has(name), true);
+            await assert.rejects(api.getInfo(name), /metadata is damaged/u);
+            await assert.rejects(api.remove(name), /metadata is damaged/u);
+            assert.deepEqual(database.records(store), [damaged]);
+        }
+        database.putRecord(store, cleared);
+    }
+});
 
 test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and preserve the original bytes", async () => {
     const database = createIndexedDB();
@@ -2445,7 +2275,7 @@ test("Certificate options validate before writing and only has works while locke
         await assert.rejects(update("stored", options), TypeError);
     }
 
-    vault.lock();
+    await vault.lock();
     assert.equal(await has("stored"), true);
     assert.equal(await has("Stored"), false);
     for (const operation of [
@@ -2539,7 +2369,7 @@ test("Certificate write failures and aborted transactions preserve existing reco
     const events = [];
     const vault = new Vault({logger, bus:{emit(event, detail) {
         if (event === "vault:changed") events.push(detail);
-    }}}, {maxRememberMinutes:60});
+    }}}, {maxSessionMinutes:60});
     await vault.initialize({password:"synthetic master passphrase"});
     const api = vault.certificates;
     database.onNextAdd("certificates", () => { throw new Error("Injected add failure."); });
@@ -2554,7 +2384,7 @@ test("Certificate write failures and aborted transactions preserve existing reco
     database.onNextAdd("certificates", () => vault.lock());
     await assert.rejects(api.import("aborted", opaqueFile, pemOptions), /aborted|locked/u);
     assert.equal(await api.has("aborted"), false);
-    await vault.unlock({password:"synthetic master passphrase", rememberMinutes:15});
+    await vault.unlock({password:"synthetic master passphrase"});
     database.onNextAdd("certificates", () => clock.advance(15 * 60_000, {runTimers:false}));
     await assert.rejects(api.import("expired-on-write", opaqueFile, pemOptions), /locked/u);
     assert.equal(await api.has("expired-on-write"), false);
@@ -2566,7 +2396,7 @@ for (const interruption of ["lock", "expiration"]) {
         const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
         const database = createIndexedDB();
         installEnvironment(database);
-        const vault = createVault(vaultConfig(0, 60));
+        const vault = createVault(vaultConfig(60));
         const password = "synthetic master passphrase";
         await vault.initialize({password});
         const api = vault.certificates;
@@ -2574,7 +2404,7 @@ for (const interruption of ["lock", "expiration"]) {
             if (interruption === "lock") vault.lock();
             else clock.advance(15 * 60_000, {runTimers:false});
         };
-        await vault.unlock({password, rememberMinutes:15});
+        await vault.unlock({password});
         const encrypting = Promise.withResolvers();
         const resumeEncryption = Promise.withResolvers();
         interceptCrypto({
@@ -2589,7 +2419,7 @@ for (const interruption of ["lock", "expiration"]) {
         const importing = api.import("late", opaqueFile, pemOptions);
         const ownedImportBytes = await encrypting.promise;
         interrupt();
-        if (interruption === "lock") await vault.unlock({password, rememberMinutes:15});
+        if (interruption === "lock") await vault.unlock({password});
         resumeEncryption.resolve();
         await assert.rejects(importing, /locked/u);
         assert.deepEqual(ownedImportBytes, new Uint8Array(opaqueFile.length));
@@ -2621,7 +2451,7 @@ test("initialization enforces the Unicode password policy before deriving a key"
     assert.equal(validator.validate({password:"🔑".repeat(12)}, schema).valid, true);
     assert.equal(validator.validate({password}, schema).valid, true);
     await vault.initialize({password});
-    vault.lock();
+    await vault.lock();
     await assert.rejects(vault.unlock({password:password.trim()}), /Invalid master password/u);
     await assert.rejects(vault.unlock({password:password.normalize()}), /Invalid master password/u);
     await vault.unlock({password});
@@ -2642,7 +2472,7 @@ test("Vault rejects every unsupported persisted KDF policy before Web Crypto der
     const vault = new Vault({logger});
     const password = "synthetic master passphrase";
     await vault.initialize({password});
-    vault.lock();
+    await vault.lock();
     const [valid] = database.records("metadata");
     let derivations = 0;
     interceptCrypto({
@@ -2666,7 +2496,6 @@ test("Vault rejects every unsupported persisted KDF policy before Web Crypto der
     assert.equal(derivations, 1);
 });
 
-const sessionStorageKey = "xshell-vault:session:v1";
 const minute = 60_000;
 
 function installActivityDocument() {
@@ -2688,19 +2517,18 @@ function installActivityDocument() {
     return {document, listeners};
 }
 
-test("memory-only inactivity uses only trusted input, locks automatically, and can be disabled", async () => {
+test("memory-only inactivity uses only trusted input, locks automatically, and both deadlines can be disabled", async () => {
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const {document, listeners} = installActivityDocument();
-    const {sessionStorage} = installEnvironment(createIndexedDB());
+    installEnvironment(createIndexedDB());
     const events = [];
-    const vault = new Vault({logger, bus:{emit(type, detail) { events.push({type, detail}); }}}, {idleLockMinutes:2});
+    const vault = new Vault({logger, bus:{emit(type, detail) { events.push({type, detail}); }}}, {idleLockMinutes:2, maxSessionMinutes:0});
     const password = "synthetic master passphrase";
     await vault.initialize({password});
     await vault.secrets.set("token", "value");
     assert.deepEqual([...listeners.keys()], ["keydown", "pointerdown"]);
     assert.equal(clock.pendingTimers, 1);
     assert.equal(vault.sessionExpiresAt, null);
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
 
     clock.advance(minute);
     document.interact("pointerdown", true);
@@ -2718,61 +2546,67 @@ test("memory-only inactivity uses only trusted input, locks automatically, and c
         assert.throws(() => new Vault({logger}, {idleLockMinutes}), /idleLockMinutes/u);
         assert.equal(new JsonValidator().validate({idleLockMinutes}, Vault.optionsSchema).valid, false);
     }
-    const disabled = new Vault({logger}, {idleLockMinutes:0, maxRememberMinutes:60});
+    const disabled = new Vault({logger}, {idleLockMinutes:0, maxSessionMinutes:0});
     await disabled.unlock({password});
-    clock.advance(15 * minute);
+    clock.advance(45_000 * minute);
     assert.equal(await disabled.secrets.get("token"), "value");
     assert.equal(listeners.size, 0);
     assert.equal(clock.pendingTimers, 0);
-    await disabled.unlock({password, rememberMinutes:1});
-    clock.advance(minute);
-    assert.equal(disabled.status, "locked");
+    assert.equal(disabled.sessionExpiresAt, null);
+    await disabled.lock();
 });
 
-test("remembered inactivity survives reload, wins before absolute expiry, and cannot extend it", async () => {
+test("The earlier session deadline wins and trusted activity cannot extend absolute expiration", async () => {
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
-    const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
-    const firstDocument = installActivityDocument().document;
-    const options = {maxRememberMinutes:60, idleLockMinutes:5};
+    installEnvironment(createIndexedDB());
+    const {document, listeners} = installActivityDocument();
     const password = "synthetic master passphrase";
-    const first = new Vault({logger}, options);
-    await first.initialize({password});
-    await first.unlock({password, rememberMinutes:60});
-    clock.advance(4 * minute);
-    firstDocument.interact("keydown", true);
-    const absolute = first.sessionExpiresAt;
-    assert.equal(JSON.parse(sessionStorage.value(sessionStorageKey)).lastActivityAt, clock.now);
-    clock.advance(minute);
-
-    // Model the new document with the same tab storage after navigation.
-    const reload = installActivityDocument();
-    const restored = new Vault({logger}, options);
-    assert.equal(await restored.ready(), "unlocked");
-    assert.equal(restored.sessionExpiresAt, absolute);
-    clock.advance(4 * minute);
-    assert.equal(restored.status, "locked");
-    assert.equal(reload.listeners.size, 0);
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
-    assert.equal(await new Vault({logger}, options).ready(), "locked");
-    assert.deepEqual(database.records("sessions"), []);
-
-    const next = new Vault({logger}, options);
-    await next.unlock({password, rememberMinutes:6});
-    const expiration = next.sessionExpiresAt;
-    clock.advance(4 * minute);
-    reload.document.interact("keydown", true);
-    assert.equal(next.sessionExpiresAt, expiration);
+    const vault = new Vault({logger}, {maxSessionMinutes:3, idleLockMinutes:2});
+    await vault.initialize({password});
+    const firstExpiry = new Date(clock.now + 3 * minute).toISOString();
+    assert.equal(vault.sessionExpiresAt, firstExpiry);
     clock.advance(2 * minute);
-    assert.equal(next.status, "locked");
+    assert.equal(vault.status, "locked");
+
+    await vault.unlock({password});
+    const expiration = new Date(clock.now + 3 * minute).toISOString();
+    assert.equal(vault.sessionExpiresAt, expiration);
+    clock.advance(minute);
+    document.interact("pointerdown", true);
+    clock.advance(minute);
+    document.interact("keydown", true);
+    assert.equal(vault.sessionExpiresAt, expiration);
+    assert.equal(vault.status, "unlocked");
+    clock.advance(minute);
+    assert.equal(vault.status, "locked");
+    assert.equal(vault.sessionExpiresAt, null);
+    assert.equal(listeners.size, 0);
 });
 
-test("suspended timers cannot permit data disclosure or restore expired inactivity", async () => {
+test("Absolute-only expiration handles timeouts beyond the browser maximum", async () => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    installEnvironment(createIndexedDB());
+    const {listeners} = installActivityDocument();
+    const vault = new Vault({logger}, {maxSessionMinutes:43200, idleLockMinutes:0});
+    const end = clock.now + 43200 * minute;
+    await vault.initialize({password:"synthetic master passphrase"});
+    assert.equal(vault.sessionExpiresAt, new Date(end).toISOString());
+    assert.equal(listeners.size, 0);
+    assert.equal(clock.nextDelay, 2_147_483_647);
+    clock.advance(clock.nextDelay);
+    assert.equal(vault.status, "unlocked");
+    assert.equal(clock.nextDelay, end - clock.now);
+    clock.advance(clock.nextDelay);
+    assert.equal(vault.status, "locked");
+    assert.equal(clock.pendingTimers, 0);
+});
+
+test("suspended timers cannot permit late data disclosure or revive an expired session", async () => {
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
+    installEnvironment(database);
     const password = "synthetic master passphrase";
-    const options = {idleLockMinutes:1, maxRememberMinutes:60};
+    const options = {idleLockMinutes:1, maxSessionMinutes:60};
     const vault = new Vault({logger}, options);
     await vault.initialize({password});
     await vault.secrets.set("token", "value");
@@ -2795,182 +2629,34 @@ test("suspended timers cannot permit data disclosure or restore expired inactivi
     assert.equal(vault.status, "locked");
     assert.equal(clock.pendingTimers, 0);
 
-    await vault.unlock({password, rememberMinutes:60});
+    await vault.unlock({password});
     clock.advance(minute, {runTimers:false});
     await assert.rejects(vault.keys.list(), /locked/u);
-    await vault.unlock({password, rememberMinutes:60});
+    await vault.unlock({password});
     clock.advance(minute, {runTimers:false});
     assert.equal(await new Vault({logger}, options).ready(), "locked");
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
 });
 
-test("remembered restoration rejects invalid activity metadata and rechecks deadlines after decryption", async () => {
+test("inactivity after passkey unlock aborts tracked writes and clears the active session", async () => {
     const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
     const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
-    const password = "synthetic master passphrase";
-    const options = {idleLockMinutes:1, maxRememberMinutes:60};
-    const vault = new Vault({logger}, options);
-    await vault.initialize({password});
-    for (const value of [undefined, "invalid", clock.now + 1, clock.now - 1]) {
-        await vault.unlock({password, rememberMinutes:60});
-        const record = JSON.parse(sessionStorage.value(sessionStorageKey));
-        record.lastActivityAt = value;
-        sessionStorage.setItem(sessionStorageKey, JSON.stringify(record));
-        assert.equal(await new Vault({logger}, options).ready(), "locked");
-        assert.equal(sessionStorage.value(sessionStorageKey), null);
-    }
-
-    await vault.unlock({password, rememberMinutes:60});
-    const started = Promise.withResolvers();
-    const gate = Promise.withResolvers();
-    interceptCrypto({
-        async decrypt(method, ...args) {
-            started.resolve();
-            await gate.promise;
-            return method(...args);
-        }
-    });
-    const restoring = new Vault({logger}, options).ready();
-    await started.promise;
-    clock.advance(minute, {runTimers:false});
-    gate.resolve();
-    assert.equal(await restoring, "locked");
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
-});
-
-test("remembered activity fails closed when storage fails or belongs to a different session", async () => {
-    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
-    const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
-    const {document, listeners} = installActivityDocument();
-    const warnings = [];
-    const diagnostics = {warn(message) { warnings.push(message); throw new Error("Logger unavailable"); }};
-    const password = "synthetic master passphrase";
-    const vault = new Vault({logger:diagnostics}, {maxRememberMinutes:60});
-    await vault.initialize({password});
-    await vault.unlock({password, rememberMinutes:60});
-    clock.advance(minute);
-    sessionStorage.failSet = true;
-    document.interact("pointerdown", true);
-    assert.equal(vault.status, "locked");
-    assert.equal(listeners.size, 0);
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
-    sessionStorage.failSet = false;
-
-    await vault.unlock({password, rememberMinutes:60});
-    const other = JSON.stringify({...JSON.parse(sessionStorage.value(sessionStorageKey)), sessionId:base64url(crypto.getRandomValues(new Uint8Array(16)))});
-    sessionStorage.setItem(sessionStorageKey, other);
-    clock.advance(minute);
-    document.interact("keydown", true);
-    assert.equal(vault.status, "locked");
-    assert.equal(sessionStorage.value(sessionStorageKey), other);
-    assert.deepEqual(warnings, Array(2).fill("Vault: remembered session activity persistence failed"));
-});
-
-test("inactivity after passkey unlock aborts tracked writes and revokes remembered access", async () => {
-    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
-    const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
+    installEnvironment(database);
     const {listeners} = installActivityDocument();
     const password = "synthetic master passphrase";
-    const vault = new Vault({logger}, {idleLockMinutes:1, maxRememberMinutes:60});
+    const vault = new Vault({logger}, {idleLockMinutes:1, maxSessionMinutes:60});
     await vault.initialize({password});
     await vault.passkeys.add({id:"test", label:"Test", password});
-    vault.lock();
-    await vault.unlockWithPasskey({id:"test", rememberMinutes:60});
+    await vault.lock();
+    await vault.unlockWithPasskey({id:"test"});
     assert.equal(listeners.size, 2);
+    assert.equal(vault.sessionExpiresAt, new Date(clock.now + 60 * minute).toISOString());
 
     database.onNextAdd("secrets", () => clock.advance(minute));
     await assert.rejects(vault.secrets.set("token", "value"), /aborted|locked/u);
     assert.equal(vault.status, "locked");
     assert.equal(listeners.size, 0);
     assert.equal(clock.pendingTimers, 0);
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
     assert.deepEqual(database.records("secrets"), []);
-    assert.deepEqual(database.records("sessions"), []);
-});
-
-test("startup prunes malformed and expired session keys while preserving other tabs", async () => {
-    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
-    const database = createIndexedDB();
-    const firstTab = installEnvironment(database).sessionStorage;
-    const password = "synthetic master passphrase";
-    const options = {maxRememberMinutes:60, idleLockMinutes:0};
-    const first = new Vault({logger}, options);
-    await first.initialize({password});
-    await first.unlock({password, rememberMinutes:60});
-    const [valid] = database.records("sessions");
-    const id = () => base64url(crypto.getRandomValues(new Uint8Array(16)));
-    const wrongSize = await crypto.subtle.generateKey({name:"AES-GCM", length:128}, false, ["encrypt", "decrypt"]);
-    const extractable = await crypto.subtle.generateKey({name:"AES-GCM", length:256}, true, ["encrypt", "decrypt"]);
-    const wrongUsage = await crypto.subtle.generateKey({name:"AES-GCM", length:256}, false, ["decrypt"]);
-    const wrongAlgorithm = await crypto.subtle.generateKey({name:"AES-CBC", length:256}, false, ["encrypt", "decrypt"]);
-    clock.advance(minute, {runTimers:false});
-    for (const fields of [
-        {expiresAt:new Date(clock.now).toISOString()}, {id:"malformed"}, {vaultId:"other"}, {createdAt:"bad"},
-        {expiresAt:valid.createdAt}, {key:wrongSize}, {key:extractable}, {key:wrongUsage}, {key:wrongAlgorithm},
-        {key:{type:"secret", algorithm:{name:"AES-GCM", length:256}, extractable:false, usages:["encrypt", "decrypt"]}}
-    ]) {
-        database.putRecord("sessions", {...valid, id:id(), ...fields});
-    }
-
-    // Startup and lock in a tab with independent sessionStorage leave the first tab's key intact.
-    setGlobal("sessionStorage", createSessionStorage());
-    const second = new Vault({logger}, options);
-    assert.equal(await second.ready(), "locked");
-    second.lock();
-    assert.deepEqual(database.records("sessions").map(record => record.id), [valid.id]);
-    setGlobal("sessionStorage", firstTab);
-    assert.equal(await new Vault({logger}, options).ready(), "unlocked");
-
-    // A valid key with different timestamps cannot replace the authenticated tab lifetime.
-    database.putRecord("sessions", {...valid, expiresAt:new Date(Date.parse(valid.expiresAt) - minute).toISOString()});
-    assert.equal(await new Vault({logger}, options).ready(), "locked");
-    assert.equal(firstTab.value(sessionStorageKey), null);
-
-    // Matching copies of modified lifetime fields still fail wrapping authentication.
-    await first.unlock({password, rememberMinutes:60});
-    const metadata = JSON.parse(firstTab.value(sessionStorageKey));
-    metadata.expiresAt = new Date(Date.parse(metadata.expiresAt) - minute).toISOString();
-    firstTab.setItem(sessionStorageKey, JSON.stringify(metadata));
-    const [modified] = database.records("sessions");
-    database.putRecord("sessions", {...modified, expiresAt:metadata.expiresAt});
-    assert.equal(await new Vault({logger}, options).ready(), "locked");
-
-    // Startup without vault metadata removes orphan wrapping records only.
-    database.putRecord("sessions", valid);
-    database.deleteRecord("metadata", "vault");
-    assert.equal(await new Vault({logger}, options).ready(), "uninitialized");
-    assert.deepEqual(database.records("sessions"), []);
-    assert.equal(Object.keys(database.schema()).length, 6);
-});
-
-test("session cleanup and revocation failures report only sanitized diagnostics", async () => {
-    const database = createIndexedDB();
-    const {sessionStorage} = installEnvironment(database);
-    const warnings = [];
-    const diagnostics = {warn(message) { warnings.push(message); throw new Error("Logger unavailable"); }};
-    const password = "synthetic master passphrase";
-    const options = {maxRememberMinutes:60};
-    const vault = new Vault({logger:diagnostics}, options);
-    await vault.initialize({password});
-    await vault.unlock({password, rememberMinutes:60});
-    const [valid] = database.records("sessions");
-
-    database.putRecord("sessions", {...valid, id:"invalid"});
-    database.failNextDelete("sessions");
-    assert.equal(await new Vault({logger:diagnostics}, options).ready(), "unlocked");
-    assert.equal(database.records("sessions").length, 2);
-    assert.deepEqual(warnings, ["Vault: remembered session cleanup failed"]);
-
-    database.failNextDelete("sessions");
-    vault.lock();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(vault.status, "locked");
-    assert.equal(sessionStorage.value(sessionStorageKey), null);
-    assert.equal(database.records("sessions").some(record => record.id === valid.id), true);
-    assert.deepEqual(warnings, ["Vault: remembered session cleanup failed", "Vault: remembered session key deletion failed"]);
 });
 
 test("Secrets, Keys, and Certificates authenticate exact names for every protected operation", async () => {
@@ -3025,7 +2711,7 @@ test("Secrets, Keys, and Certificates authenticate exact names for every protect
             modifiedAt:current.modifiedAt, authenticatedName:current.authenticatedName});
     }
 
-    vault.lock();
+    await vault.lock();
     for (const {store} of collections) assert.equal(await vault[store].has(newName), true);
     await vault.unlock({password});
     const purposes = [];

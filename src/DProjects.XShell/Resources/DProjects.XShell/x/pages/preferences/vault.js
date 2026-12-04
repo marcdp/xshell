@@ -38,10 +38,11 @@ export default {
                     <x-icon icon="x-unlock"></x-icon> 
                     Unlocked
                     <span class="description" x-if="state.sessionExpiresAt">
-                        (remembered access expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
+                        (session expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
                     </span>
-                    <span class="description" x-if="!state.sessionExpiresAt">(access ends on reload)</span>
+                    <span class="description" x-if="!state.sessionExpiresAt">(no absolute expiration; reload locks the vault)</span>
                 </p>
+                <p class="description" x-text="state.idlePolicy"></p>
             </x-datafield>
 
             <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
@@ -307,7 +308,12 @@ export default {
             async lock() {
                 // Reflect the explicit lock immediately, before the Bus delivers its event.
                 if (!alive || state.busy || vault.status !== "unlocked") return;
-                vault.lock();
+                const locking = vault.lock();
+                if (vault.status === "locked") {
+                    lockRevision++;
+                    this.syncStatus();
+                }
+                await locking;
                 state.error = "";
                 await this.onStatusChanged();
             },
