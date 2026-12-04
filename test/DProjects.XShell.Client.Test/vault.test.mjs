@@ -441,7 +441,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
     // Verify the named type metadata against the actual frozen, stable API objects.
     for (const [property, methods] of Object.entries({
         secrets:["get", "getInfo", "has", "list", "remove", "rename", "set"],
-        keys:["create", "getInfo", "has", "list", "remove", "rename", "update"],
+        keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["export", "getInfo", "has", "import", "list", "remove", "rename", "update"],
         passkeys:["add", "list", "remove", "update"]
     })) {
@@ -458,7 +458,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
     }
     for (const name of [
         "setSecret", "hasSecret", "getSecret", "getSecretInfo", "listSecrets", "renameSecret", "deleteSecret",
-        "createKey", "hasKey", "getKeyInfo", "listKeys", "updateKey", "renameKey", "deleteKey",
+        "createKey", "hasKey", "getKeyInfo", "listKeys", "updateKey", "renameKey", "deleteKey", "signKey", "verifyKey",
         "addPasskey", "listPasskeys", "updatePasskey", "removePasskey"
     ]) {
         assert.equal(name in vault, false, name);
@@ -1628,16 +1628,24 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
         }
     });
     const cases = [
-        ["default", {}, {algorithm:"ECDSA", namedCurve:"P-256"}],
-        ["ecdsa-384", {namedCurve:"P-384"}, {algorithm:"ECDSA", namedCurve:"P-384"}],
-        ["ecdsa-521", {algorithm:"ECDSA", namedCurve:"P-521"}, {algorithm:"ECDSA", namedCurve:"P-521"}],
-        ["ed25519", {algorithm:"Ed25519"}, {algorithm:"Ed25519"}],
-        ["pss-default", {algorithm:"RSA-PSS"}, {algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}],
-        ["pss-2048", {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"}, {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"}],
-        ["pkcs1-4096", {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}, {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}]
+        ["default", {}, {algorithm:"ECDSA", namedCurve:"P-256"}, {hash:"SHA-256"}, 64],
+        ["ecdsa-384", {namedCurve:"P-384"}, {algorithm:"ECDSA", namedCurve:"P-384"}, {hash:"SHA-384"}, 96],
+        ["ecdsa-521", {algorithm:"ECDSA", namedCurve:"P-521"}, {algorithm:"ECDSA", namedCurve:"P-521"}, {hash:"SHA-512"}, 132],
+        ["ed25519", {algorithm:"Ed25519"}, {algorithm:"Ed25519"}, {}, 64],
+        ["pss-default", {algorithm:"RSA-PSS"}, {algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}, {saltLength:32}, 384],
+        ["pss-2048", {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"},
+            {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"}, {saltLength:48}, 256],
+        ["pss-4096", {algorithm:"RSA-PSS", modulusLength:4096, hash:"SHA-512"},
+            {algorithm:"RSA-PSS", modulusLength:4096, hash:"SHA-512"}, {saltLength:64}, 512],
+        ["pkcs1-2048", {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:2048, hash:"SHA-256"},
+            {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:2048, hash:"SHA-256"}, {}, 256],
+        ["pkcs1-3072", {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:3072, hash:"SHA-384"},
+            {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:3072, hash:"SHA-384"}, {}, 384],
+        ["pkcs1-4096", {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"},
+            {algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}, {}, 512]
     ];
     const infos = [];
-    for (const [name, options, effective] of cases) {
+    for (const [name, options, effective, operationParameters, signatureLength] of cases) {
         // Check the effective public contract and require the temporary PKCS#8 buffer to be cleared.
         privateBuffer = undefined;
         const info = await vault.keys.create(name, {...options, label:"Signing label", description:"Signing description"});
@@ -1660,7 +1668,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
         assert.ok(privateBuffer.every(byte => byte === 0));
 
         // Independently verify the exact public bytes and the authenticated storage fields.
-        const spki = Buffer.from(info.publicKey, "base64");
+        const spki = Buffer.from((await vault.keys.getInfo(name)).publicKey, "base64");
         assert.equal(spki.toString("base64"), info.publicKey);
         assert.equal(Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"), info.fingerprint);
         for (const field of ["privateKey", "description", "label"]) {
@@ -1678,9 +1686,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
             const importAlgorithm = {name:algorithm};
             if (namedCurve) importAlgorithm.namedCurve = namedCurve;
             if (hash) importAlgorithm.hash = hash;
-            const signing = {name:algorithm};
-            if (algorithm === "ECDSA") signing.hash = "SHA-256";
-            if (algorithm === "RSA-PSS") signing.saltLength = Number(hash.slice(4)) / 8;
+            const signing = {name:algorithm, ...operationParameters};
             const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, importAlgorithm, false, ["sign"]);
             const publicKey = await crypto.subtle.importKey("spki", spki, importAlgorithm, false, ["verify"]);
             if (modulusLength) {
@@ -1689,8 +1695,16 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
                 assert.equal(publicKey.algorithm.hash.name, hash);
             }
             const data = encoder.encode("test signing pair");
-            const signature = await crypto.subtle.sign(signing, privateKey, data);
+            const nativeSignature = await crypto.subtle.sign(signing, privateKey, data);
+            assert.equal(await vault.keys.verify(name, data, nativeSignature), true, name);
+            const signature = await vault.keys.sign(name, data);
+            assert.ok(signature instanceof ArrayBuffer, name);
+            assert.equal(signature.byteLength, signatureLength, name);
             assert.equal(await crypto.subtle.verify(signing, publicKey, signature, data), true, name);
+            assert.equal(await vault.keys.verify(name, data, signature), true, name);
+            for (const length of [0, signatureLength - 1, signatureLength + 1]) {
+                assert.equal(await vault.keys.verify(name, data, new ArrayBuffer(length)), false, name);
+            }
             assert.equal(record.privateKey.ciphertext.byteLength, pkcs8.byteLength + 16);
             assert.equal(Buffer.from(record.privateKey.ciphertext).includes(Buffer.from(pkcs8)), false);
         } finally { pkcs8.fill(0); }
@@ -1712,6 +1726,255 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
     assert.deepEqual(listed, infos.sort((left, right) => left.name.localeCompare(right.name)));
     assert.equal(validator.validate(listed, contract.types.keysApi.methods.list.returns.schema).valid, true);
     assert.deepEqual(contract.types.keysApi.methods.list.returns.schema.items, contract.types.keyInfo.schema);
+});
+
+test("Key signing and verification snapshot exact input ranges and are read-only", async () => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const changes = [];
+    const vault = new Vault({logger, bus:{emit(event, detail) {
+        if (event === "vault:changed") changes.push(detail);
+    }}});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.keys.create("Signing", {algorithm:"Ed25519"});
+    await vault.keys.create("signing", {algorithm:"Ed25519"});
+    const records = database.records("keys");
+    const events = changes.slice();
+    clock.advance(14 * 60_000);
+
+    // Mutate the caller's typed-array view immediately after signing begins.
+    const bytes = Uint8Array.of(9, 8, 1, 2, 3, 4, 7, 6);
+    const view = new Uint16Array(bytes.buffer, 2, 2);
+    const message = bytes.buffer.slice(2, 6);
+    const signing = vault.keys.sign("Signing", view);
+    bytes.fill(0);
+    const signature = await signing;
+    const repeated = await vault.keys.sign("Signing", message);
+    assert.notEqual(signature, repeated);
+    assert.deepEqual(signature, repeated);
+
+    // Verify offset DataView and typed-array inputs before mutating both backing buffers.
+    bytes.set(new Uint8Array(message), 3);
+    const paddedSignature = new Uint8Array(signature.byteLength + 5).fill(0xff);
+    paddedSignature.set(new Uint8Array(signature), 3);
+    const verifying = vault.keys.verify("Signing", new DataView(bytes.buffer, 3, 4), paddedSignature.subarray(3, -2));
+    bytes.fill(0);
+    paddedSignature.fill(0);
+    assert.equal(await verifying, true);
+    assert.equal(await vault.keys.verify("Signing", bytes, signature), false);
+    assert.equal(await vault.keys.verify("signing", message, signature), false);
+    const altered = new Uint8Array(signature.slice(0));
+    altered[0] ^= 1;
+    assert.equal(await vault.keys.verify("Signing", message, new DataView(altered.buffer)), false);
+    const empty = new ArrayBuffer(0);
+    assert.equal(await vault.keys.verify("Signing", empty, await vault.keys.sign("Signing", new DataView(bytes.buffer, 4, 0))), true);
+
+    // Records and notifications stay unchanged, and the original inactivity deadline still applies.
+    assert.deepEqual(database.records("keys"), records);
+    assert.deepEqual(changes, events);
+    clock.advance(60_000, {runTimers:false});
+    await assert.rejects(vault.keys.sign("Signing", message), /locked/u);
+    assert.equal(vault.status, "locked");
+});
+
+test("Key signing and verification reject invalid arguments, missing Keys, and locked access without prompting", async () => {
+    installEnvironment(createIndexedDB());
+    const config = vaultConfig(0, 0, "page:x:/preferences/vault-unlock.js");
+    let prompts = 0;
+    const vault = createVault(config, {config, dialog:{open() { prompts++; }}});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.keys.create("named");
+    const data = Uint8Array.of(1, 2);
+    const signature = await vault.keys.sign("named", data);
+
+    // Reject non-binary, detached, and shared input for either binary argument.
+    const detached = new ArrayBuffer(2);
+    const detachedView = new Uint8Array(detached);
+    structuredClone(detached, {transfer:[detached]});
+    const shared = new SharedArrayBuffer(2);
+    for (const invalid of [undefined, null, "bytes", 12, [1, 2], {buffer:data.buffer}, detached, detachedView,
+        shared, new Uint8Array(shared), new DataView(shared)]) {
+        await assert.rejects(vault.keys.sign("named", invalid), TypeError);
+        await assert.rejects(vault.keys.verify("named", invalid, signature), TypeError);
+        await assert.rejects(vault.keys.verify("named", data, invalid), TypeError);
+    }
+    for (const name of ["", " ", null, 12]) {
+        await assert.rejects(vault.keys.sign(name, data), TypeError);
+        await assert.rejects(vault.keys.verify(name, data, signature), TypeError);
+    }
+    await assert.rejects(vault.keys.sign("Named", data), /not found/u);
+    await assert.rejects(vault.keys.verify("Named", data, signature), /not found/u);
+    vault.lock();
+    await assert.rejects(vault.keys.sign("named", data), /locked/u);
+    await assert.rejects(vault.keys.verify("named", data, signature), /locked/u);
+    assert.equal(prompts, 0);
+});
+
+test("Key signing and verification reject unauthenticated identity and verification uses only public material", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const vault = new Vault({logger});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.keys.create("selected", {algorithm:"RSA-PSS", modulusLength:2048, hash:"SHA-384"});
+    await vault.keys.create("other");
+    const [original, other] = database.records("keys");
+    const data = Uint8Array.of(1, 2);
+    const signature = await vault.keys.sign("selected", data);
+
+    // Change the underlying name or public identity without re-authenticating it.
+    for (const fields of [{name:"Selected"}, {authenticatedName:other.authenticatedName}, {hash:"SHA-512"},
+        {algorithm:"Unknown"}, {modulusLength:3072}, {publicKey:other.publicKey}, {fingerprint:other.fingerprint}]) {
+        const record = {...original, ...fields};
+        database.putRecord("keys", record);
+        await assert.rejects(vault.keys.sign(record.name, data), /authenticated name|parameters are damaged/u);
+        await assert.rejects(vault.keys.verify(record.name, data, signature), /authenticated name|parameters are damaged/u);
+    }
+
+    // Substituted private ciphertext fails authentication for signing and is unused during verification.
+    database.putRecord("keys", {...original, privateKey:other.privateKey});
+    await assert.rejects(vault.keys.sign("selected", data), {name:"OperationError"});
+    const purposes = [];
+    const imports = [];
+    interceptCrypto({
+        decrypt(decrypt, algorithm, ...args) {
+            purposes.push(new TextDecoder().decode(algorithm.additionalData).split(":")[2]);
+            return decrypt(algorithm, ...args);
+        },
+        importKey(importKey, format, bytes, algorithm, extractable, usages) {
+            imports.push([format, extractable, usages]);
+            return importKey(format, bytes, algorithm, extractable, usages);
+        }
+    });
+    assert.equal(await vault.keys.verify("selected", data, signature), true);
+    assert.deepEqual(purposes, ["key-name"]);
+    assert.deepEqual(imports, [["spki", false, ["verify"]]]);
+});
+
+test("Key signing imports a fresh non-extractable signing handle and clears PKCS#8 on success and failure", async () => {
+    installEnvironment(createIndexedDB());
+    const vault = new Vault({logger});
+    await vault.initialize({password:"synthetic master passphrase"});
+    await vault.keys.create("selected");
+    const native = crypto;
+    const data = Uint8Array.of(1, 2);
+    for (const failure of [null, "import", "sign"]) {
+        let pkcs8;
+        const error = new Error("Injected " + failure + " failure");
+        setGlobal("crypto", native);
+        interceptCrypto({
+            importKey(importKey, format, bytes, algorithm, extractable, usages) {
+                assert.equal(format, "pkcs8");
+                assert.equal(extractable, false);
+                assert.deepEqual(usages, ["sign"]);
+                assert.ok(bytes.some(byte => byte !== 0));
+                pkcs8 = bytes;
+                if (failure === "import") throw error;
+                return importKey(format, bytes, algorithm, extractable, usages);
+            },
+            sign(sign, algorithm, key, message) {
+                assert.equal(key.extractable, false);
+                assert.deepEqual(key.usages, ["sign"]);
+                assert.ok(pkcs8?.every(byte => byte === 0));
+                if (failure === "sign") throw error;
+                return sign(algorithm, key, message);
+            }
+        });
+        const result = vault.keys.sign("selected", data);
+        if (failure) await assert.rejects(result, error);
+        else assert.ok(await result instanceof ArrayBuffer);
+        assert.ok(pkcs8?.length);
+        assert.deepEqual(pkcs8, new Uint8Array(pkcs8.length));
+    }
+});
+
+test("Key signing and verification reject when lock or expiration interrupts native operations", async () => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const vault = createVault(vaultConfig(0, 60));
+    const password = "synthetic master passphrase";
+    await vault.initialize({password});
+    await vault.keys.create("selected");
+    const data = Uint8Array.of(1, 2);
+    const signature = await vault.keys.sign("selected", data);
+    const records = database.records("keys");
+    const native = crypto;
+
+    for (const operation of ["sign", "verify"]) {
+        for (const interruption of ["lock", "expiration"]) {
+            setGlobal("crypto", native);
+            await vault.unlock({password, rememberMinutes:15});
+            const completed = Promise.withResolvers();
+            const resume = Promise.withResolvers();
+            interceptCrypto({
+                async [operation](method, ...args) {
+                    const result = await method(...args);
+                    completed.resolve();
+                    await resume.promise;
+                    return result;
+                }
+            });
+            const pending = vault.keys[operation]("selected", data, signature);
+            await completed.promise;
+            if (interruption === "lock") {
+                vault.lock();
+                await vault.unlock({password, rememberMinutes:15});
+            } else {
+                clock.advance(15 * 60_000, {runTimers:false});
+            }
+            resume.resolve();
+            await assert.rejects(pending, /locked/u);
+            assert.equal(vault.status, interruption === "lock" ? "unlocked" : "locked");
+        }
+    }
+    assert.deepEqual(database.records("keys"), records);
+});
+
+test("Key signing and verification reject concurrent identity changes and allow descriptive edits", async () => {
+    installEnvironment(createIndexedDB());
+    const vault = new Vault({logger});
+    await vault.initialize({password:"synthetic master passphrase"});
+    const data = Uint8Array.of(1, 2);
+    const native = crypto;
+    const edits = [
+        ["remove", name => vault.keys.remove(name)],
+        ["rename", name => vault.keys.rename(name, name + "-renamed")],
+        ["replacement", async name => {
+            await vault.keys.remove(name);
+            await vault.keys.create(name);
+        }],
+        ["metadata", name => vault.keys.update(name, {label:"New label", description:"New description"})]
+    ];
+
+    for (const operation of ["sign", "verify"]) {
+        for (const [edit, change] of edits) {
+            setGlobal("crypto", native);
+            const name = operation + "-" + edit;
+            await vault.keys.create(name);
+            const signature = await vault.keys.sign(name, data);
+            interceptCrypto({
+                async [operation](method, ...args) {
+                    const result = await method(...args);
+                    await change(name);
+                    return result;
+                }
+            });
+            const pending = vault.keys[operation](name, data, signature);
+            if (edit === "metadata") {
+                const result = await pending;
+                if (operation === "sign") {
+                    setGlobal("crypto", native);
+                    assert.equal(await vault.keys.verify(name, data, result), true);
+                } else {
+                    assert.equal(result, true);
+                }
+                assert.equal((await vault.keys.getInfo(name)).label, "New label");
+            } else {
+                await assert.rejects(pending, /changed during/u);
+            }
+        }
+    }
 });
 
 test("ECDSA P-256 records use the documented authenticated identity", async () => {

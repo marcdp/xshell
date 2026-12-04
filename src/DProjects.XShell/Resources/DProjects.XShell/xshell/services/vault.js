@@ -29,6 +29,7 @@ const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const RSA_KEY_ALGORITHMS = ["RSA-PSS", "RSASSA-PKCS1-v1_5"];
 const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
 const KEY_USAGES = ["sign", "verify"];
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
 
 function checkPassword(options) {
     // Validate the master password input.
@@ -135,6 +136,19 @@ async function generateSigningKey({algorithm, ...parameters}) {
     }
 }
 
+function keySigningAlgorithms({algorithm, namedCurve, hash}) {
+    // Derive import and operation parameters from the authenticated Key.
+    const keyAlgorithm = {name:algorithm};
+    const operation = {name:algorithm};
+    if (algorithm === "ECDSA") {
+        keyAlgorithm.namedCurve = namedCurve;
+        operation.hash = {"P-256":"SHA-256", "P-384":"SHA-384", "P-521":"SHA-512"}[namedCurve];
+    }
+    if (hash) keyAlgorithm.hash = hash;
+    if (algorithm === "RSA-PSS") operation.saltLength = {"SHA-256":32, "SHA-384":48, "SHA-512":64}[hash];
+    return {keyAlgorithm, operation};
+}
+
 function recordRevision(record, kind = "Secret") {
     // Reject metadata that cannot be incremented safely.
     if (!Number.isSafeInteger(record.revision) || record.revision < 1) {
@@ -210,6 +224,18 @@ function bytes(value, length) {
     else if (ArrayBuffer.isView(value)) result = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     else return null;
     return length === undefined || result.length === length ? result : null;
+}
+
+function copySigningBytes(value, argument) {
+    // Require ArrayBuffer backing and snapshot only the supplied view's bytes.
+    const view = ArrayBuffer.isView(value);
+    const buffer = view ? value.buffer : value;
+    try {
+        const length = ARRAY_BUFFER_BYTE_LENGTH.call(buffer);
+        return new Uint8Array(buffer, view ? value.byteOffset : 0, view ? value.byteLength : length).slice();
+    } catch (error) {
+        throw new TypeError(`Key ${argument} must be an ArrayBuffer or an ArrayBuffer-backed typed array or DataView.`, {cause:error});
+    }
 }
 
 function sameBytes(original, current) {
@@ -546,7 +572,9 @@ export default class Vault {
         list: () => this.#listKeys(),
         update: (name, options) => this.#updateKey(name, options),
         rename: (oldName, newName) => this.#renameKey(oldName, newName),
-        remove: name => this.#deleteKey(name)
+        remove: name => this.#deleteKey(name),
+        sign: (name, data) => this.#signKey(name, data),
+        verify: (name, data, signature) => this.#verifyKey(name, data, signature)
     });
     #certificates = Object.freeze({
         import: (name, data, options) => this.#importCertificate(name, data, options),
@@ -1081,6 +1109,65 @@ export default class Vault {
         await this.#deleteNamedRecord(KEY_STORE, record, keyNamePurpose, epoch, "Key");
         this.#notifyChanged("key", "removed");
         this.#assertCurrent(epoch);
+    }
+
+    async #signKey(name, data) {
+        // Snapshot the data before resolving the authenticated Key in the active session.
+        checkName(name, "Key");
+        const message = copySigningBytes(data, "data");
+        const {key, epoch} = await this.#keySession();
+        const record = await this.#findKey(name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${name}' was not found.`);
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
+        this.#assertCurrent(epoch);
+        const {keyAlgorithm, operation} = keySigningAlgorithms(parameters);
+
+        // Import a signing-only handle and clear the decrypted PKCS#8 as soon as import finishes.
+        let privateBytes, privateKey;
+        try {
+            privateBytes = await decrypt(key, record.privateKey, keyPurpose(record, "private"));
+            this.#assertCurrent(epoch);
+            privateKey = await crypto.subtle.importKey("pkcs8", privateBytes, keyAlgorithm, false, ["sign"]);
+        } finally {
+            privateBytes?.fill(0);
+        }
+        this.#assertCurrent(epoch);
+
+        // Return the native signature only while the same session and named identity are current.
+        const signature = await crypto.subtle.sign(operation, privateKey, message);
+        this.#assertCurrent(epoch);
+        const current = await this.#findKey(name);
+        this.#assertCurrent(epoch);
+        this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+        return signature;
+    }
+
+    async #verifyKey(name, data, signature) {
+        // Snapshot both inputs before resolving the authenticated Key in the active session.
+        checkName(name, "Key");
+        const message = copySigningBytes(data, "data");
+        const signatureBytes = copySigningBytes(signature, "signature");
+        const {key, epoch} = await this.#keySession();
+        const record = await this.#findKey(name);
+        this.#assertCurrent(epoch);
+        if (!record) throw new Error(`Key '${name}' was not found.`);
+        const parameters = await this.#authenticateKeyName(record, key, epoch);
+        this.#assertCurrent(epoch);
+
+        // Import only the authenticated public key and verify the native signature.
+        const {keyAlgorithm, operation} = keySigningAlgorithms(parameters);
+        const spki = Uint8Array.from(atob(record.publicKey), character => character.charCodeAt(0));
+        const publicKey = await crypto.subtle.importKey("spki", spki, keyAlgorithm, false, ["verify"]);
+        this.#assertCurrent(epoch);
+        const valid = await crypto.subtle.verify(operation, publicKey, signatureBytes, message);
+
+        // Guard either verification result against a stale session or named identity.
+        this.#assertCurrent(epoch);
+        const current = await this.#findKey(name);
+        this.#assertCurrent(epoch);
+        this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
+        return valid;
     }
 
     async #importCertificate(name, data, options) {

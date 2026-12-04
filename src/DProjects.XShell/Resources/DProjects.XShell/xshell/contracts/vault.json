@@ -339,7 +339,7 @@
     },
     "keysApi": {
       "type": "object",
-      "description": "Asymmetric key management operations.",
+      "description": "Asymmetric Key management, signing, and signature verification.",
       "methods": {
         "create": {
           "description": "Generates an ECDSA, Ed25519, RSA-PSS, or RSASSA-PKCS1-v1_5 Key and returns its metadata with effective parameters. Rejects duplicate names. Requires an unlocked vault.",
@@ -417,6 +417,23 @@
           "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked vault.",
           "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
           "returns": { "type": "void" }
+        },
+        "sign": {
+          "description": "Signs bytes with the private key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." }
+          ],
+          "returns": { "type": "any", "description": "Fresh JavaScript ArrayBuffer containing the signature in native Web Crypto format." }
+        },
+        "verify": {
+          "description": "Verifies a signature with the public key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." },
+            { "name": "signature", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the native Web Crypto signature bytes." }
+          ],
+          "returns": { "type": "boolean", "description": "True for a valid signature and false for an invalid signature." }
         }
       }
     },
