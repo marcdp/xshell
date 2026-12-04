@@ -583,8 +583,7 @@ export default class Vault {
         list: () => this.#listCertificates(),
         update: (name, options) => this.#updateCertificate(name, options),
         rename: (oldName, newName) => this.#renameCertificate(oldName, newName),
-        remove: name => this.#removeCertificate(name),
-        export: name => this.#exportCertificate(name)
+        remove: name => this.#removeCertificate(name)
     });
     #passkeys = Object.freeze({
         add: options => this.#addPasskey(options),
@@ -1284,39 +1283,6 @@ export default class Vault {
             () => this.#assertCurrent(epoch));
         this.#notifyChanged("certificate", "removed");
         this.#assertCurrent(epoch);
-    }
-
-    async #exportCertificate(name) {
-        // Authenticate the filename and file identity before opening the payload.
-        checkName(name, "Certificate");
-        const { key, epoch } = await this.#session();
-        const record = await this.#findCertificate(name);
-        this.#assertCurrent(epoch);
-        if (!record) return undefined;
-        this.#validateCertificateRecord(record);
-        await this.#authenticateName(record, key, epoch, certificateNamePurpose, "Certificate");
-        const [fileName] = await this.#readCertificateMetadata(record, key, epoch, ["fileName"]);
-        this.#assertCurrent(epoch);
-        if (!bytes(record.data?.ciphertext, record.size + 16)) throw new Error("Certificate data size is damaged.");
-
-        // Verify the exact plaintext bytes and clear them if anything prevents disclosure.
-        let plaintext;
-        try {
-            plaintext = await decrypt(key, record.data, certificatePurpose(record, "data"));
-            this.#assertCurrent(epoch);
-            if (plaintext.length !== record.size || await sha256Hex(plaintext) !== record.fingerprint) {
-                throw new Error("Certificate data does not match its stored size or file fingerprint.");
-            }
-            this.#assertCurrent(epoch);
-            const data = plaintext.buffer;
-            plaintext = null;
-            return {fileName, data};
-        } catch (error) {
-            this.#assertCurrent(epoch);
-            throw error;
-        } finally {
-            plaintext?.fill(0);
-        }
     }
 
     async #addPasskey(options) {

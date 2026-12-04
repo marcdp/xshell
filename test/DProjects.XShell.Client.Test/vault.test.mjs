@@ -442,7 +442,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
     for (const [property, methods] of Object.entries({
         secrets:["get", "getInfo", "has", "list", "remove", "rename", "set"],
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
-        certificates:["export", "getInfo", "has", "import", "list", "remove", "rename", "update"],
+        certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
         passkeys:["add", "list", "remove", "update"]
     })) {
         const api = vault[property];
@@ -456,6 +456,9 @@ test("Vault contract validates and exposes only the declared Service and entity 
         for (const method of methods) assert.equal(typeof api[method], "function");
         assert.throws(() => { api.list = () => []; }, TypeError);
     }
+    assert.equal("export" in vault.certificates, false);
+    assert.equal(Object.hasOwn(contract.types.certificatesApi.methods, "export"), false);
+    assert.equal(Object.hasOwn(contract.types, "certificateExport"), false);
     for (const name of [
         "setSecret", "hasSecret", "getSecret", "getSecretInfo", "listSecrets", "renameSecret", "deleteSecret",
         "createKey", "hasKey", "getKeyInfo", "listKeys", "updateKey", "renameKey", "deleteKey", "signKey", "verifyKey",
@@ -2371,6 +2374,9 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
     const personal = await api.import("personal", opaqueFile, {type:"personal", format:"pkcs12", fileName:"container.p12"});
     const fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", opaqueFile)).toString("hex");
 
+    const validator = new JsonValidator();
+    const dek = await unwrapTestDek(database, "synthetic master passphrase");
+    const records = database.records("certificates");
     // The synthetic bytes need not be a valid certificate in any of the selected formats.
     for (const info of [pem, der, personal]) {
         assert.match(info.id, UUID_PATTERN);
@@ -2378,29 +2384,22 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
         assert.equal(info.fingerprint, fingerprint);
         assert.equal(info.createdAt, info.modifiedAt);
         assert.equal(info.revision, 1);
-        assert.equal(Object.keys(info).length, 12);
+        assert.equal(validator.validate(info, contract.types.certificateInfo.schema).valid, true);
+        const record = records.find(item => item.id === info.id);
+        assert.equal(record.data.iv.byteLength, 12);
+        const plaintext = await crypto.subtle.decrypt(vaultCipher(record.data, certificatePurpose(record, "data")), dek, record.data.ciphertext);
+        assert.deepEqual(new Uint8Array(plaintext), opaqueFile);
         assert.deepEqual(await api.getInfo(info.name), info);
-        const first = await api.export(info.name);
-        assert.deepEqual(Object.keys(first), ["fileName", "data"]);
-        assert.equal(first.fileName, info.fileName);
-        assert.ok(first.data instanceof ArrayBuffer);
-        assert.deepEqual(new Uint8Array(first.data), opaqueFile);
-        new Uint8Array(first.data).fill(0);
-        const second = await api.export(info.name);
-        assert.notEqual(second.data, first.data);
-        assert.deepEqual(new Uint8Array(second.data), opaqueFile);
     }
     assert.equal(personal.label, "");
     assert.equal(personal.description, "");
     assert.equal(pem.label, "CA");
-    assert.equal(await api.export("missing"), undefined);
     assert.equal(await api.getInfo("missing"), undefined);
 
     // Check independent ciphertexts and the exact authenticated contexts.
-    const record = database.records("certificates").find(item => item.id === pem.id);
-    const dek = await unwrapTestDek(database, "synthetic master passphrase");
-    const fields = {data:opaqueFile, fileName:pem.fileName, label:pem.label, description:pem.description};
-    const ivs = new Set();
+    const record = records.find(item => item.id === pem.id);
+    const fields = { fileName:pem.fileName, label:pem.label, description:pem.description};
+    const ivs = new Set([Buffer.from(record.data.iv).toString("hex")]);
     for (const [field, expected] of Object.entries(fields)) {
         const {iv, ciphertext} = record[field];
         ivs.add(Buffer.from(iv).toString("hex"));
@@ -2409,7 +2408,6 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
         assert.deepEqual(new Uint8Array(plaintext), typeof expected === "string" ? new TextEncoder().encode(expected) : expected);
     }
     assert.equal(ivs.size, 4);
-    const validator = new JsonValidator();
     const listed = await api.list();
     assert.deepEqual(listed, [der, pem, personal]);
     assert.deepEqual(contract.types.certificatesApi.methods.list.returns.schema.items, contract.types.certificateInfo.schema);
@@ -2423,7 +2421,7 @@ test("Certificate options validate before writing and only has works while locke
     installEnvironment(database);
     const vault = new Vault({logger, dialog:{open() { assert.fail("Certificates must never prompt."); }}});
     await vault.initialize({password:"synthetic master passphrase"});
-    const {import:importFile, has, getInfo, list, update, rename, remove, export:exportFile} = vault.certificates;
+    const {import:importFile, has, getInfo, list, update, rename, remove} = vault.certificates;
     for (const options of [
         undefined, [], null, {}, {...pemOptions, type:"unknown"}, {...pemOptions, format:"PKCS7"}, {...pemOptions, type:"personal"},
         {...pemOptions, format:"pkcs12"}, {...pemOptions, password:"should not exist"}, {...pemOptions, label:10},
@@ -2452,7 +2450,7 @@ test("Certificate options validate before writing and only has works while locke
     assert.equal(await has("Stored"), false);
     for (const operation of [
         () => importFile("late", opaqueFile, pemOptions), () => getInfo("stored"), list,
-        () => update("stored", {}), () => rename("stored", "stored"), () => remove("missing"), () => exportFile("stored")
+        () => update("stored", {}), () => rename("stored", "stored"), () => remove("missing")
     ]) {
         await assert.rejects(operation, /locked/u);
     }
@@ -2490,15 +2488,15 @@ test("Certificate writes merge concurrent edits, preserve binary material, and e
     const damaged = {...initialRecord, data:null};
     database.putRecord("certificates", damaged);
     assert.deepEqual(await api.getInfo("name"), winner.value);
-    await Promise.all([api.update("name", {label:"A"}), api.update("name", {description:"B"})]);
-    await api.rename("name", "target");
+    assert.deepEqual(await Promise.all([api.update("name", {label:"A"}), api.update("name", {description:"B"})]), [undefined, undefined]);
+    assert.equal(await api.rename("name", "target"), undefined);
     const revised = await api.getInfo("target");
     assert.deepEqual(revised, {...winner.value, name:"target", label:"A", description:"B", revision:4, modifiedAt:revised.modifiedAt});
     const persisted = database.records("certificates").find(record => record.id === winner.value.id);
     assert.equal(persisted.data, null);
     assert.deepEqual(persisted.fileName, initialRecord.fileName);
     assert.equal((await api.list()).length, 2);
-    await api.remove("target");
+    assert.equal(await api.remove("target"), undefined);
     assert.equal(await api.has("target"), false);
     assert.equal(await vault.secrets.get("name"), "secret");
     assert.equal(await vault.keys.has("name"), true);
@@ -2523,23 +2521,15 @@ test("Certificate identity, metadata, ciphertext, size, and file fingerprint are
         await assert.rejects(api.getInfo("stored"), /damaged/u);
         await assert.rejects(api.update("stored", {description:"Changed"}), /damaged/u);
         await assert.rejects(api.rename("stored", "changed"), /damaged/u);
-        await assert.rejects(api.export("stored"), /damaged/u);
         assert.deepEqual(database.records("certificates"), [tampered]);
     }
+    // Check payload authentication directly against encrypted storage.
+    const dek = await unwrapTestDek(database, "synthetic master passphrase");
     const ciphertext = original.data.ciphertext.slice(0);
     new Uint8Array(ciphertext)[0] ^= 1;
-    database.putRecord("certificates", {...original, data:{...original.data, ciphertext}});
-    await assert.rejects(api.export("stored"));
-    database.putRecord("certificates", {...original, data:{...original.data, ciphertext:ciphertext.slice(1)}});
-    await assert.rejects(api.export("stored"), /size/u);
-
-    // Even valid ciphertext for different bytes cannot pass the original file fingerprint check.
-    const dek = await unwrapTestDek(database, "synthetic master passphrase");
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const wrongBytes = new Uint8Array(opaqueFile.length);
-    const encrypted = await crypto.subtle.encrypt(vaultCipher({iv}, certificatePurpose(original, "data")), dek, wrongBytes);
-    database.putRecord("certificates", {...original, data:{iv, ciphertext:encrypted}});
-    await assert.rejects(api.export("stored"), /file fingerprint/u);
+    const cipher = vaultCipher(original.data, certificatePurpose(original, "data"));
+    await assert.rejects(crypto.subtle.decrypt(cipher, dek, ciphertext), {name:"OperationError"});
+    await assert.rejects(crypto.subtle.decrypt(cipher, dek, ciphertext.slice(1)), {name:"OperationError"});
 });
 
 test("Certificate write failures and aborted transactions preserve existing records", async () => {
@@ -2572,7 +2562,7 @@ test("Certificate write failures and aborted transactions preserve existing reco
 });
 
 for (const interruption of ["lock", "expiration"]) {
-    test("Certificate import and export discard late data after " + interruption, async () => {
+    test("Certificate import discards late data after " + interruption, async () => {
         const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
         const database = createIndexedDB();
         installEnvironment(database);
@@ -2580,7 +2570,6 @@ for (const interruption of ["lock", "expiration"]) {
         const password = "synthetic master passphrase";
         await vault.initialize({password});
         const api = vault.certificates;
-        await api.import("stored", opaqueFile, pemOptions);
         const interrupt = () => {
             if (interruption === "lock") vault.lock();
             else clock.advance(15 * 60_000, {runTimers:false});
@@ -2607,27 +2596,6 @@ for (const interruption of ["lock", "expiration"]) {
         assert.deepEqual(opaqueFile, Uint8Array.of(0xff, 0x00, 0x42, 0x13));
         assert.equal(await api.has("late"), false);
 
-        await vault.unlock({password, rememberMinutes:15});
-        const decrypting = Promise.withResolvers();
-        const resumeDecryption = Promise.withResolvers();
-        interceptCrypto({
-            async decrypt(decrypt, algorithm, ...args) {
-                const plaintext = await decrypt(algorithm, ...args);
-                if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-vault:v2:certificate-data:")) {
-                    decrypting.resolve(plaintext);
-                    await resumeDecryption.promise;
-                }
-                return plaintext;
-            }
-        });
-        const exporting = api.export("stored");
-        const ownedExportBytes = await decrypting.promise;
-        interrupt();
-        if (interruption === "lock") await vault.unlock({password, rememberMinutes:15});
-        resumeDecryption.resolve();
-        await assert.rejects(exporting, /locked/u);
-        assert.deepEqual(new Uint8Array(ownedExportBytes), new Uint8Array(opaqueFile.length));
-        assert.equal(await api.has("stored"), true);
     });
 }
 
@@ -3017,7 +2985,7 @@ test("Secrets, Keys, and Certificates authenticate exact names for every protect
         {store:"secrets", add:name => vault.secrets.set(name, "value"), change:name => vault.secrets.set(name, "new value"), read:name => vault.secrets.get(name)},
         {store:"keys", add:name => vault.keys.create(name), change:name => vault.keys.update(name, {label:"new"}), read:name => vault.keys.getInfo(name)},
         {store:"certificates", add:name => vault.certificates.import(name, Uint8Array.of(1, 2, 3), {type:"public", format:"der", fileName:"test.der"}),
-            change:name => vault.certificates.update(name, {label:"new"}), read:name => vault.certificates.export(name)}
+            change:name => vault.certificates.update(name, {label:"new"}), read:name => vault.certificates.getInfo(name)}
     ];
     for (const {add} of collections) {
         await add(oldName);

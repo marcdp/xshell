@@ -216,7 +216,7 @@ Updating or removing a passkey also requires an unlocked vault.
 
 ### Certificates
 
-Certificates are opaque file storage independent of Keys. The classification and format are selected at import:
+Certificates store opaque encrypted files independently of Keys. Select the classification and format at import.
 
 | Classification | Formats | File selection hints |
 | --- | --- | --- |
@@ -224,7 +224,8 @@ Certificates are opaque file storage independent of Keys. The classification and
 | Personal (`personal`) | PKCS#12 (`pkcs12`) | `.pfx`, `.p12` |
 
 Importing a file does not establish certificate validity, trust, private-key availability, or PKCS#12 password correctness.
-Vault preserves every original byte, including any protection already applied to a personal container. Import accepts an `ArrayBuffer` or
+Vault preserves every original byte internally, including any protection already applied to a personal container. The public Vault API exposes
+only metadata for both classifications and provides no way to retrieve the stored bytes. Import accepts an `ArrayBuffer` or
 typed-array view of 1 byte to 10 MiB and requires a safe original filename. It copies the supplied bytes and rejects duplicate case-sensitive names.
 
 ```js
@@ -236,16 +237,15 @@ const info = await vault.certificates.getInfo("company-ca");
 const entries = await vault.certificates.list();
 await vault.certificates.update("company-ca", { description: "Internal CA file" });
 await vault.certificates.rename("company-ca", "production-ca");
-const file = await vault.certificates.export("production-ca"); // { fileName, data: ArrayBuffer }
 await vault.certificates.remove("production-ca");
 ```
 
 `has()` works while locked. All other operations require an unlocked vault and never open an authentication dialog.
-`getInfo()` and `export()` return `undefined` for missing names. `list()` returns metadata sorted by name.
+`getInfo()` returns `undefined` for missing names. `list()` returns metadata sorted by name.
 Metadata includes the immutable UUID, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
-file. The digest identifies the original file bytes. Vault authenticates the ciphertext and verifies the size and fingerprint before returning
-a fresh buffer. Name, label, and description can be changed. Revisions start at 1 and increment on committed changes, alongside `modifiedAt`.
-Empty updates, same-name renames, and removal of missing records are no-ops.
+file. The digest identifies the original file bytes. Name, label, and description can be changed. Revisions start at 1 and increment on
+committed changes, alongside `modifiedAt`. Empty updates, same-name renames, and removal of missing records are no-ops.
+Certificate processing and cryptographic operations may be added separately in the future.
 
 ## Vault Pages
 
@@ -273,10 +273,6 @@ confirmation because permanently removing the local private key may prevent futu
 
 In the unlocked manager, **Certificates** appears after **Keys**. Choose **Add certificate**, select a type and format, and select the original local
 file. Vault reads it in the browser and stores it encrypted. Editing displays metadata and allows changes to the name, label, and description.
-**Export** asks for confirmation before reading the file bytes, for both public and personal classifications. Vault stores opaque files, so either
-classification can contain sensitive information or private-key material. The exact original bytes are downloaded under the original filename
-outside Vault encryption, with any original PKCS#12 password protection intact. The confirmation helps prevent accidental disclosure.
-Same-origin consumers can call `vault.certificates.export(name)` on an unlocked vault and receive the authenticated original bytes without a dialog.
 Removing a certificate deletes its locally stored original file after confirmation.
 
 ## Unlock-session policy
@@ -437,7 +433,7 @@ missing Web Crypto, malformed metadata, policy changes, missing keys, and authen
 
 The client test suite covers password initialization and fixed KDF validation, password and mocked-PRF passkey unlock, optional automatic
 enrollment, remembered restoration, inactivity and absolute expiration, session cleanup, authenticated names, concurrent mutations, editor
-cancellation, and export confirmation. The Chromium scenario uses native IndexedDB, Web Crypto, trusted pointer input, and a local download.
+cancellation, and Certificate metadata management. The Chromium scenario uses native IndexedDB, Web Crypto, and trusted pointer input.
 Key tests additionally validate the public contract and Pages, exercise signing and verification across the supported algorithms, and check
 the version 1 layout, authenticated storage, metadata editing, concurrent mutations, and session invalidation. Run these checks.
 
@@ -474,8 +470,8 @@ supported browser:
   algorithm without adding a list entry. Record supported combinations for each browser version.
 - Reopen the mixed Keys list after locking and unlocking. Inspect the public key and fingerprint, edit the label or description, and rename
   a Key without changing its public identity or algorithm parameters. Delete a Key and verify the list refreshes.
-- Import synthetic public and personal files from Certificates. Edit metadata and export under the original filename. Confirm both classifications
-  prompt, compare the downloaded bytes with the original, and confirm the list clears on lock and refreshes after removal.
+- Import synthetic public and personal files from Certificates. Check the original filename and file fingerprint in metadata, edit the label
+  or description, and confirm the list clears on lock and refreshes after removal.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.
 - Reload the application and verify vault discovery, remembered restoration when eligible, and locked password/passkey authentication otherwise.
 - Inspect IndexedDB and `sessionStorage`. Confirm they contain the documented records and wrapping material. Passwords, plaintext Secret values,

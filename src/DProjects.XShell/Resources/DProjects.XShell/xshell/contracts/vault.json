@@ -491,22 +491,9 @@
         "properties": { "label": { "type": "string", "description": "Custom display label, or an empty string when unset." }, "description": { "type": "string" } }
       }
     },
-    "certificateExport": {
-      "type": "object",
-      "description": "Original filename and fresh ArrayBuffer containing the original bytes, which may include private-key material.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["fileName", "data"],
-        "properties": {
-          "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
-          "data": { "description": "Fresh JavaScript ArrayBuffer containing the original file bytes." }
-        }
-      }
-    },
     "certificatesApi": {
       "type": "object",
-      "description": "Encrypted certificate file storage and management.",
+      "description": "Non-exportable encrypted storage and metadata management for opaque certificate files.",
       "methods": {
         "import": {
           "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names. Requires an unlocked vault.",
@@ -584,13 +571,6 @@
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
           ],
           "returns": { "type": "void" }
-        },
-        "export": {
-          "description": "Returns the authenticated original bytes. Requires an unlocked vault.",
-          "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
-          ],
-          "returns": { "ref": "certificateExport", "description": "Original file or undefined if absent." }
         }
       }
     },

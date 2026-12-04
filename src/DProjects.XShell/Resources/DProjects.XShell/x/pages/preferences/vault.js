@@ -135,7 +135,6 @@ export default {
                             <span x-text="certificate.createdDisplay"></span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-download" tooltip="Export" x-attr:data-id="certificate.id" x-on:click="exportCertificate" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
@@ -371,58 +370,6 @@ export default {
                 if (state.busy || state.certificatesError) return;
                 const name = event.detail?.value ?? event.currentTarget.dataset.name;
                 if (name) await this.openEditor("page:x:/pages/preferences/vault-certificate.js", {"certificate-name":name});
-            },
-
-            async exportCertificate({event}) {
-                // Resolve the selected identity before asking to export any certificate.
-                const item = state.certificates.find(item => item.id === event.currentTarget.dataset.id);
-                if (!item || vault.status !== "unlocked") return;
-                await this.runAction(async () => {
-                    const revision = lockRevision;
-                    const current = () => alive && revision === lockRevision && vault.status === "unlocked" &&
-                        (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
-                    const info = await vault.certificates.getInfo(item.name);
-                    if (!current() || info?.id !== item.id) return;
-                    const personal = info.type === "personal";
-                    const result = await dialog.confirm({
-                        title:personal ? "Export personal certificate" : "Export certificate",
-                        message:personal
-                            ? `Export '${info.name}' to a file outside the vault? The original container may contain private-key material. The downloaded copy is outside Vault encryption and retains any original PKCS#12 password protection.`
-                            : `Export '${info.name}' to a file outside the vault? Vault does not inspect certificate contents. The exported file may contain sensitive information or private-key material.`
-                    });
-                    if (result !== "yes" || !current()) return;
-
-                    // Recheck the selection before opening the payload and again before downloading.
-                    const selected = await vault.certificates.getInfo(info.name);
-                    if (!current() || selected?.id !== info.id) return;
-                    const file = await vault.certificates.export(info.name);
-                    if (!file) return;
-                    try {
-                        if (!current() || file.fileName !== info.fileName || file.data.byteLength !== info.size) return;
-                        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", file.data));
-                        const fingerprint = Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
-                        const latest = await vault.certificates.getInfo(info.name);
-                        if (!current() || latest?.id !== info.id || fingerprint !== info.fingerprint) return;
-                        this.downloadCertificate(file);
-                    } finally {
-                        new Uint8Array(file.data).fill(0);
-                    }
-                });
-            },
-
-            downloadCertificate({fileName, data}) {
-                // Download locally and release the object URL after the browser can consume it.
-                const link = document.createElement("a");
-                const url = URL.createObjectURL(new Blob([data], {type:"application/octet-stream"}));
-                try {
-                    link.href = url;
-                    link.download = fileName;
-                    document.body.append(link);
-                    link.click();
-                } finally {
-                    link.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                }
             },
 
             async confirmRemoval(options, remove) {

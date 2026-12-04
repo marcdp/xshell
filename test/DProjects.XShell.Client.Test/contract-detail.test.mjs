@@ -233,10 +233,10 @@ test("Diagnostics displays Vault lifecycle and entity methods in their respectiv
         "secretsApi.set(name, value, options)", "secretsApi.has(name)", "secretsApi.get(name, options)", "secretsApi.getInfo(name)",
         "secretsApi.list()", "secretsApi.rename(oldName, newName)", "secretsApi.remove(name)",
         "keysApi.create(name, options)", "keysApi.has(name)", "keysApi.getInfo(name)", "keysApi.list()", "keysApi.update(name, options)",
-        "keysApi.rename(oldName, newName)", "keysApi.remove(name)",
+        "keysApi.rename(oldName, newName)", "keysApi.remove(name)", "keysApi.sign(name, data)", "keysApi.verify(name, data, signature)",
         "certificatesApi.import(name, data, options)", "certificatesApi.has(name)", "certificatesApi.getInfo(name)",
         "certificatesApi.list()", "certificatesApi.update(name, options)", "certificatesApi.rename(oldName, newName)",
-        "certificatesApi.remove(name)", "certificatesApi.export(name)",
+        "certificatesApi.remove(name)",
         "passkeysApi.add(options)", "passkeysApi.list()", "passkeysApi.update(id, options)", "passkeysApi.remove(id)"
     ]);
 });
