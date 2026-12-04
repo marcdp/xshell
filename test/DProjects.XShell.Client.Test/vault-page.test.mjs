@@ -233,19 +233,25 @@ test("management deletes secrets and removes passkeys only after confirmation", 
     }
 });
 
-test("management clears the lists immediately on lock and reloads them on unlock", async () => {
+test("management waits for lock acknowledgement, clears lists on the event, and reloads them on unlock", async () => {
     const {state, vault, calls, controller, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
     await changeStatus("unlocked", "2026-01-04T00:00:00.000Z");
     assert.equal(state.sessionExpiresAt, vault.sessionExpiresAt);
+    const ack = Promise.withResolvers();
+    const lock = vault.lock.bind(vault);
+    vault.lock = async () => { await ack.promise; await lock(); await changeStatus("locked"); };
     const locking = controller.lock();
 
+    assert.equal(state.busy, true);
+    assert.equal(state.status, "unlocked");
+    ack.resolve();
+    await locking;
     assert.equal(calls.lock, 1);
     assert.equal(state.status, "locked");
     assert.equal(state.sessionExpiresAt, null);
     assert.deepEqual(state.items, []);
     assert.deepEqual(state.passkeys, []);
-    await locking;
     await changeStatus("unlocked");
     assert.equal(state.items.length, 1);
     assert.equal(state.passkeys.length, 1);

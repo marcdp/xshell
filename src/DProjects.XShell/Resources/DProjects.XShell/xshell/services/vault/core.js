@@ -6,6 +6,7 @@ import {
     sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
 } from "./crypto.js";
 import {CERTIFICATE_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
+import {checkCredentials} from "./protocol.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -131,7 +132,7 @@ function checkCertificateFileName(fileName) {
     // Require a basename suitable for downloads across platforms.
     if (typeof fileName !== "string" || !fileName || fileName.trim() !== fileName || fileName.endsWith(".") ||
         /[<>:"/\\|?*\p{Cc}\p{Bidi_Control}]/u.test(fileName) ||
-        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9Ã‚Â¹Ã‚Â²Ã‚Â³]|lpt[1-9Ã‚Â¹Ã‚Â²Ã‚Â³])\s*(?:\.|$)/iu.test(fileName)) {
+        /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9\u00B9\u00B2\u00B3]|lpt[1-9\u00B9\u00B2\u00B3])\s*(?:\.|$)/iu.test(fileName)) {
         throw new TypeError("Certificate requires a safe original filename.");
     }
     return fileName;
@@ -185,6 +186,8 @@ export default class VaultCore {
     #storage;
     #authentication;
     #notify;
+    #invalidate;
+    #attempt = null;
     #ready;
     #options;
     #status = "locked";
@@ -226,18 +229,19 @@ export default class VaultCore {
         remove: name => this.#removeCertificate(name)
     });
     #passkeys = Object.freeze({
-        add: options => this.#addPasskey(options),
+        add: (options, authentication, signal) => this.#addPasskey(options, authentication, signal),
         list: () => this.#listPasskeys(),
         update: (id, options) => this.#updatePasskey(id, options),
         remove: id => this.#removePasskey(id)
     });
 
     // ctor
-    constructor({storage, authentication, notify}, options) {
+    constructor({storage, authentication, notify = () => {}, invalidate = () => {}}, options) {
         // Discover the persistent Vault without authenticating.
         this.#storage = storage;
         this.#authentication = authentication;
         this.#notify = notify;
+        this.#invalidate = invalidate;
         this.#options = options;
         this.#ready = this.#discover();
     }
@@ -257,12 +261,62 @@ export default class VaultCore {
         return this.#status;
     }
 
-    async initialize(options) {
-        // Create the vault and wrap its initial data-encryption key.
+    async initialize(options = {}, signal) {
+        // Admit one authentication attempt without blocking unrelated requests.
+        checkCredentials("initialize", options);
         const password = checkInitializationPassword(options);
-        const epoch = this.#epoch;
+        return this.#authenticate(signal, epoch => this.#initialize(password, epoch, signal));
+    }
+
+    async unlock(options = {}, signal) {
+        // Validate the complete credential object before starting password authentication.
+        checkCredentials("unlock", options);
+        const password = checkPassword(options);
+        return this.#authenticate(signal, epoch => this.#unlock(password, epoch, signal));
+    }
+
+    async unlockWithPasskey(options = {}, authentication = this.#authentication, signal) {
+        // Use the authentication adapter of this specific request.
+        checkCredentials("unlockWithPasskey", options);
+        const id = options.id === undefined ? undefined : checkPasskeyId(options.id);
+        return this.#authenticate(signal, epoch => this.#unlockWithPasskey(id, authentication, epoch, signal));
+    }
+
+    lock() { this.#lock(); }
+
+    sessionEpoch() {
+        // Guard admissions and activity against the current authoritative session.
+        if (this.#lockIfExpired() || this.#status !== "unlocked" || !this.#key) return null;
+        return this.#epoch;
+    }
+
+    recordActivity(expectedEpoch = this.#epoch) {
+        // Extend inactivity only, and never revive a session with an elapsed deadline.
+        if (this.sessionEpoch() !== expectedEpoch || this.#lastActivityAt === null) return;
+        this.#lastActivityAt = Math.max(this.#lastActivityAt, Date.now());
+    }
+
+    // methods private
+    async #authenticate(signal, run) {
+        // Release a cancelled attempt immediately; its eventual completion remains guarded.
+        this.#lockIfExpired();
+        if (this.#attempt) throw new Error("Vault authentication is already in progress.");
+        if (signal?.aborted) throw signal.reason;
+        const attempt = this.#attempt = {};
+        const release = () => { if (this.#attempt === attempt) this.#attempt = null; };
+        signal?.addEventListener("abort", release, {once:true});
+        try { return await run(this.#epoch); }
+        finally {
+            signal?.removeEventListener("abort", release);
+            release();
+        }
+    }
+
+    async #initialize(password, epoch, signal) {
+        // Create the Vault and wrap its initial data-encryption key.
+        const check = () => this.#assertAuthentication(epoch, "initialization", signal);
         await this.#ready;
-        this.#assertCurrent(epoch, false);
+        check();
         if (this.#metadata) throw new Error("Vault is already initialized.");
 
         const rawDek = randomBytes(32);
@@ -276,7 +330,7 @@ export default class VaultCore {
                 importDek(rawDek),
                 derivePasswordKey(password, salt, KDF_ITERATIONS)
             ]);
-            this.#assertCurrent(epoch, false);
+            check();
             wrappedDek = await encrypt(passwordKey, rawDek, `wrapped-dek:password:${vaultId}`);
         } finally {
             rawDek.fill(0);
@@ -298,50 +352,48 @@ export default class VaultCore {
             }
         };
 
-        this.#assertCurrent(epoch, false);
-        await this.#storage.write(META_STORE, null, store => store.add(metadata), () => this.#assertCurrent(epoch, false));
+        check();
+        await this.#storage.write(META_STORE, null, store => store.add(metadata), check);
         this.#metadata = metadata;
-        if (epoch !== this.#epoch) {
-            this.#setStatus("locked");
-            throw new Error("Vault was locked during initialization; unlock it again.");
+        try { check(); }
+        catch (error) {
+            if (this.#status === "uninitialized") this.#setStatus("locked");
+            throw error;
         }
         this.#startSession(dek);
     }
 
-    async unlock(options) {
-        // Unlock the vault with the configured master password.
-        const password = checkPassword(options);
-        this.#lockIfExpired();
-        const epoch = ++this.#epoch;
+    async #unlock(password, epoch, signal) {
+        // Unwrap the persisted DEK with the master password.
+        const check = () => this.#assertAuthentication(epoch, "unlocking", signal);
         await this.#ready;
-        const metadata = await this.#loadMetadata();
-        this.#assertAuthentication(epoch, "unlocking");
+        const metadata = await this.#loadMetadata(check);
+        check();
         const rawDek = await this.#unwrapWithPassword(password, metadata);
         try {
-            await this.#activate(rawDek, metadata, epoch, "unlocking");
+            await this.#activate(rawDek, metadata, epoch, "unlocking", signal);
         } finally {
             rawDek.fill(0);
         }
     }
 
-    async unlockWithPasskey(options = {}) {
-        // Unlock the vault through a registered WebAuthn passkey.
-        const id = options?.id === undefined ? undefined : checkPasskeyId(options.id);
-        this.#lockIfExpired();
-        const epoch = ++this.#epoch;
+    async #unlockWithPasskey(id, authentication, epoch, signal) {
+        // Load the registered credentials and prepare an assertion for the originating document.
+        const check = () => this.#assertAuthentication(epoch, "passkey unlocking", signal);
         await this.#ready;
-        this.#authentication.requireSupport();
-        const metadata = await this.#loadMetadata();
+        check();
+        authentication.requireSupport();
+        const metadata = await this.#loadMetadata(check);
         let registrations;
         if (id !== undefined) {
-            const record = await this.#storage.read(PASSKEY_STORE, store => store.get(id));
+            const record = await this.#readRecord(PASSKEY_STORE, store => store.get(id), check);
             if (!record) throw new Error("The selected passkey is not registered in this local vault.");
             registrations = [validatePasskey(record)];
         } else {
-            registrations = await this.#loadPasskeys();
+            registrations = await this.#loadPasskeys(check);
             if (!registrations.length) throw new Error("No passkeys are registered in this local vault.");
         }
-        this.#assertCurrent(epoch, false);
+        check();
 
         // Build WebAuthn requests from the internal credential identities.
         const registrationsByCredentialId = new Map(registrations.map(record => [record.credentialId, record]));
@@ -354,44 +406,29 @@ export default class VaultCore {
             ])) } };
 
         // Match the assertion before deriving a wrapping key; clear PRF bytes on every exit.
-        const assertion = await this.#requestAssertion(allowCredentials, extensions);
+        const assertion = await this.#requestAssertion(authentication, allowCredentials, extensions);
         let rawDek;
         try {
-            this.#assertCurrent(epoch, false);
+            check();
             const credentialId = getCredentialId(assertion);
             const registration = registrationsByCredentialId.get(credentialId);
             if (!registration) throw new Error("WebAuthn returned a credential that is not registered in this local vault.");
             if (!assertion.prfOutput) throw new Error("The passkey assertion did not return a WebAuthn PRF result.");
             const passkeyKey = await derivePasskeyKey(assertion.prfOutput, metadata, credentialId);
-            this.#assertCurrent(epoch, false);
+            check();
             try {
                 rawDek = await decrypt(passkeyKey, registration.wrappedDek, `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
             } catch (error) {
-                this.#assertCurrent(epoch, false);
+                check();
                 throw new Error("The passkey could not unlock this vault or its wrapped key is damaged.", {cause:error});
             }
-            await this.#activate(rawDek, metadata, epoch, "passkey unlocking");
+            await this.#activate(rawDek, metadata, epoch, "passkey unlocking", signal);
         } finally {
             assertion.prfOutput?.fill(0);
             rawDek?.fill(0);
         }
     }
 
-    lock() { this.#lock(); }
-
-    sessionEpoch() {
-        // Give the adapter a non-confidential token to guard an authenticated retrieval.
-        if (this.#lockIfExpired() || this.#status !== "unlocked" || !this.#key) return null;
-        return this.#epoch;
-    }
-
-    recordActivity() {
-        // Extend inactivity only, and never revive a session with an elapsed deadline.
-        if (!this.#key || this.#lockIfExpired() || this.#lastActivityAt === null) return;
-        this.#lastActivityAt = Math.max(this.#lastActivityAt, Date.now());
-    }
-
-    // methods private
     async #discover() {
         // Check the cryptographic capability and open storage without authenticating.
         if (!globalThis.crypto?.subtle) throw new Error("Vault requires IndexedDB and Web Crypto.");
@@ -403,11 +440,14 @@ export default class VaultCore {
     #lock() {
         // Invalidate current work and abort active writes before the caller can yield.
         this.#epoch++;
+        this.#attempt = null;
         this.#key = null;
         this.#expiresAt = null;
         this.#stopSessionTracking();
-        this.#storage.abortWrites();
-        if (this.#metadata && this.#status !== "locked") this.#setStatus("locked");
+        this.#storage.abortProtected();
+        const changed = Boolean(this.#metadata && this.#status !== "locked");
+        this.#invalidate("lock", changed);
+        if (changed) this.#setStatus("locked");
     }
 
     async #setSecret(name, value, options) {
@@ -427,7 +467,7 @@ export default class VaultCore {
             // Retry a concurrent creation by authenticating the newly committed record.
             let retry;
             do {
-                const existing = await this.#findNamedRecord(SECRET_STORE, name);
+                const existing = await this.#findNamedRecord(SECRET_STORE, name, epoch);
                 this.#assertCurrent(epoch);
                 if (existing) {
                     this.#validateNamedRecord(existing);
@@ -472,7 +512,7 @@ export default class VaultCore {
         // Retrieve and decrypt one named secret.
         checkName(name);
         const { key, epoch } = await this.#session(expectedEpoch);
-        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        const record = await this.#findNamedRecord(SECRET_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
         this.#validateNamedRecord(record);
@@ -494,7 +534,7 @@ export default class VaultCore {
         // Retrieve decrypted metadata for one named secret.
         checkName(name);
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        const record = await this.#findNamedRecord(SECRET_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
         const info = await this.#secretInfo(record, key, epoch);
@@ -505,7 +545,7 @@ export default class VaultCore {
     async #listSecrets() {
         // List decrypted metadata for every stored secret.
         const { key, epoch } = await this.#session();
-        const records = await this.#storage.read(SECRET_STORE, store => store.getAll());
+        const records = await this.#readRecord(SECRET_STORE, store => store.getAll(), () => this.#assertCurrent(epoch));
         this.#assertCurrent(epoch);
         const items = await Promise.all(records.map(record => this.#secretInfo(record, key, epoch)));
         this.#assertCurrent(epoch);
@@ -517,7 +557,7 @@ export default class VaultCore {
         checkName(oldName);
         checkName(newName);
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(SECRET_STORE, oldName);
+        const record = await this.#findNamedRecord(SECRET_STORE, oldName, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Secret '${oldName}' was not found.`);
         this.#validateNamedRecord(record);
@@ -537,7 +577,7 @@ export default class VaultCore {
         // Delete one named secret from the vault.
         checkName(name);
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(SECRET_STORE, name);
+        const record = await this.#findNamedRecord(SECRET_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (record) {
             this.#validateNamedRecord(record);
@@ -602,7 +642,7 @@ export default class VaultCore {
         // Read a single Key's public and descriptive metadata in the current session.
         checkName(name, "Key");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, name);
+        const record = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
         const info = await this.#readKeyInfo(record, key, epoch);
@@ -613,7 +653,7 @@ export default class VaultCore {
     async #listKeys() {
         // Read metadata for all Keys and sort using the same ordering as Secrets.
         const { key, epoch } = await this.#session();
-        const records = await this.#storage.read(KEY_STORE, store => store.getAll());
+        const records = await this.#readRecord(KEY_STORE, store => store.getAll(), () => this.#assertCurrent(epoch));
         this.#assertCurrent(epoch);
         const items = await Promise.all(records.map(record => this.#readKeyInfo(record, key, epoch)));
         this.#assertCurrent(epoch);
@@ -626,7 +666,7 @@ export default class VaultCore {
         if (options === undefined) throw new TypeError("Key metadata must be an object.");
         const metadata = namedMetadata(options, "Key");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, name);
+        const record = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${name}' was not found.`);
         await this.#authenticateKeyName(record, key, epoch);
@@ -646,7 +686,7 @@ export default class VaultCore {
         checkName(oldName, "Key");
         checkName(newName, "Key");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, oldName);
+        const record = await this.#findNamedRecord(KEY_STORE, oldName, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${oldName}' was not found.`);
         await this.#authenticateKeyName(record, key, epoch);
@@ -666,7 +706,7 @@ export default class VaultCore {
         // Delete the complete record, including its encrypted PKCS#8.
         checkName(name, "Key");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, name);
+        const record = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return;
         await this.#authenticateKeyName(record, key, epoch);
@@ -680,7 +720,7 @@ export default class VaultCore {
         checkName(name, "Key");
         const message = copySigningBytes(data, "data");
         const {key, epoch} = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, name);
+        const record = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${name}' was not found.`);
         const parameters = await this.#authenticateKeyName(record, key, epoch);
@@ -695,7 +735,7 @@ export default class VaultCore {
         // Return the native signature only while the same session and named identity are current.
         const signature = await sign(operation, privateKey, message);
         this.#assertCurrent(epoch);
-        const current = await this.#findNamedRecord(KEY_STORE, name);
+        const current = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
         return signature;
@@ -707,7 +747,7 @@ export default class VaultCore {
         const message = copySigningBytes(data, "data");
         const signatureBytes = copySigningBytes(signature, "signature");
         const {key, epoch} = await this.#session();
-        const record = await this.#findNamedRecord(KEY_STORE, name);
+        const record = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Key '${name}' was not found.`);
         const parameters = await this.#authenticateKeyName(record, key, epoch);
@@ -721,7 +761,7 @@ export default class VaultCore {
 
         // Guard either verification result against a stale session or named identity.
         this.#assertCurrent(epoch);
-        const current = await this.#findNamedRecord(KEY_STORE, name);
+        const current = await this.#findNamedRecord(KEY_STORE, name, epoch);
         this.#assertCurrent(epoch);
         this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
         return valid;
@@ -775,7 +815,7 @@ export default class VaultCore {
         // Read one certificate's metadata without decrypting the file.
         checkName(name, "Certificate");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return undefined;
         const fields = await this.#readCertificateInfoFields(record, key, epoch);
@@ -786,7 +826,7 @@ export default class VaultCore {
     async #listCertificates() {
         // Read certificate metadata and sort it by name.
         const { key, epoch } = await this.#session();
-        const records = await this.#storage.read(CERTIFICATE_STORE, store => store.getAll());
+        const records = await this.#readRecord(CERTIFICATE_STORE, store => store.getAll(), () => this.#assertCurrent(epoch));
         this.#assertCurrent(epoch);
         const items = await Promise.all(records.map(async record => this.#certificateInfo(record,
             await this.#readCertificateInfoFields(record, key, epoch))));
@@ -816,7 +856,7 @@ export default class VaultCore {
         // Verify the name without opening the certificate file or other metadata.
         checkName(name, "Certificate");
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) return;
         this.#validateCertificateRecord(record);
@@ -826,28 +866,34 @@ export default class VaultCore {
         this.#assertCurrent(epoch);
     }
 
-    async #addPasskey(options) {
+    async #addPasskey(options, authentication = this.#authentication, signal) {
         // Register a WebAuthn passkey that wraps the vault key.
+        checkCredentials("passkeys.add", options);
         const id = checkPasskeyId(options?.id);
         const label = checkLabel(options?.label);
         const description = options?.description === undefined ? "" : checkDescription(options.description);
         const password = checkPassword(options);
         const { epoch } = await this.#session();
-        this.#authentication.requireSupport(true);
-        const metadata = await this.#loadMetadata();
-        this.#assertCurrent(epoch);
+        const check = () => {
+            if (signal?.aborted) throw signal.reason;
+            this.#assertCurrent(epoch);
+        };
+        check();
+        authentication.requireSupport(true);
+        const metadata = await this.#loadMetadata(check);
+        check();
 
         const authenticatedDek = await this.#unwrapWithPassword(password, metadata);
         authenticatedDek.fill(0);
-        this.#assertCurrent(epoch);
+        check();
 
         // Reject an occupied ID before prompting and exclude enrolled credentials.
-        const records = await this.#storage.read(PASSKEY_STORE, store => store.getAll());
-        this.#assertCurrent(epoch);
+        const records = await this.#readRecord(PASSKEY_STORE, store => store.getAll(), check);
+        check();
         if (records.some(record => record.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
         const existing = records.map(validatePasskey);
         const prfSalt = randomBytes(32);
-        const credential = await this.#authentication.create({publicKey:{
+        const credential = await authentication.create({publicKey:{
             challenge: randomBytes(32),
             rp: {name:"XShell"},
             user: {id:bytes(metadata.user.id, 32), name:metadata.user.name, displayName:metadata.user.displayName},
@@ -863,17 +909,17 @@ export default class VaultCore {
         let prfOutput = credential.prfOutput;
         let credentialId, passkeyKey;
         try {
-            this.#assertCurrent(epoch);
+            check();
             credentialId = getCredentialId(credential);
             if (existing.some(record => record.credentialId === credentialId)) {
                 throw new Error("This passkey is already registered for the local vault.");
             }
             if (!credential.prfEnabled) throw new Error("The new passkey does not support the WebAuthn PRF extension.");
             if (!prfOutput) {
-                const assertion = await this.#requestAssertion([{type:"public-key", id:base64urlDecode(credentialId)}],
+                const assertion = await this.#requestAssertion(authentication, [{type:"public-key", id:base64urlDecode(credentialId)}],
                     {prf:{eval:{first:prfSalt}}});
                 prfOutput = assertion.prfOutput;
-                this.#assertCurrent(epoch);
+                check();
                 if (getCredentialId(assertion) !== credentialId) {
                     throw new Error("WebAuthn returned a different credential while confirming PRF support.");
                 }
@@ -885,17 +931,17 @@ export default class VaultCore {
         }
 
         // Wrap the DEK in the newly authenticated credential's context.
-        this.#assertCurrent(epoch);
+        check();
         const rawDek = await this.#unwrapWithPassword(password, metadata);
         let wrappedDek;
         try {
-            this.#assertCurrent(epoch);
+            check();
             wrappedDek = await encrypt(passkeyKey, rawDek, `wrapped-dek:passkey:${metadata.vaultId}:${credentialId}`);
         } finally {
             passkeyKey = null;
             rawDek.fill(0);
         }
-        this.#assertCurrent(epoch);
+        check();
 
         const record = {
             id,
@@ -909,14 +955,14 @@ export default class VaultCore {
         };
         // Check both identities and insert atomically across concurrent registrations.
         await this.#writeRecord(PASSKEY_STORE, epoch, store => store.getAll(), (store, current) => {
-            this.#assertCurrent(epoch);
+            check();
             if (current.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
             if (current.some(item => item.credentialId === credentialId)) {
                 throw new Error("This passkey is already registered for the local vault.");
             }
             return store.add(record);
-        });
-        this.#assertCurrent(epoch);
+        }, check);
+        check();
         this.#notifyChanged("passkey", "saved");
         return { id, label, description, createdAt: record.createdAt };
     }
@@ -1001,9 +1047,9 @@ export default class VaultCore {
         };
     }
 
-    #findNamedRecord(storeName, name) {
+    #findNamedRecord(storeName, name, epoch) {
         // Resolve an exact, case-sensitive name.
-        return this.#storage.read(storeName, store => store.index(NAME_INDEX).get(name));
+        return this.#readRecord(storeName, store => store.index(NAME_INDEX).get(name), () => this.#assertCurrent(epoch));
     }
 
     #namedRecordId(storeName, name) {
@@ -1176,7 +1222,7 @@ export default class VaultCore {
     async #changeCertificate(name, unchanged, change) {
         // Verify the indexed name and mandatory filename before editing.
         const { key, epoch } = await this.#session();
-        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name);
+        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, epoch);
         this.#assertCurrent(epoch);
         if (!record) throw new Error(`Certificate '${name}' was not found.`);
         this.#validateCertificateRecord(record);
@@ -1194,34 +1240,38 @@ export default class VaultCore {
         this.#assertCurrent(epoch);
     }
 
-    #requestAssertion(allowCredentials, extensions) {
+    #requestAssertion(authentication, allowCredentials, extensions) {
         // Require user verification for unlocking and fallback PRF evaluations alike.
-        return this.#authentication.get({publicKey:{challenge:randomBytes(32), allowCredentials, userVerification:"required", timeout:60_000, extensions}});
+        return authentication.get({publicKey:{challenge:randomBytes(32), allowCredentials, userVerification:"required", timeout:60_000, extensions}});
     }
 
-    async #loadPasskeys() {
+    async #loadPasskeys(check) {
         // Validate registrations before exposing metadata or using credentials.
-        const records = await this.#storage.read(PASSKEY_STORE, store => store.getAll());
+        const records = await this.#readRecord(PASSKEY_STORE, store => store.getAll(), check);
         return records.map(validatePasskey);
     }
 
-    async #activate(rawDek, metadata, epoch, operation) {
+    async #activate(rawDek, metadata, epoch, operation, signal) {
         // Install a non-extractable DEK only if authentication is still current.
-        this.#assertAuthentication(epoch, operation);
+        this.#assertAuthentication(epoch, operation, signal);
         const dek = await importDek(rawDek);
-        this.#assertAuthentication(epoch, operation);
+        this.#assertAuthentication(epoch, operation, signal);
         this.#metadata = metadata;
         this.#startSession(dek);
     }
 
-    #assertAuthentication(epoch, operation) {
+    #assertAuthentication(epoch, operation, signal) {
         // Cancellation is specific to the authentication operation even before there is an active key.
+        if (signal?.aborted) throw signal.reason;
         try { this.#assertCurrent(epoch, false); }
         catch (error) { throw new Error(`Vault was locked during ${operation}.`, {cause:error}); }
     }
 
     #startSession(dek) {
-        // Set both deadlines from the same authentication instant.
+        // Invalidate operations from the old session and reset both deadlines atomically.
+        this.#epoch++;
+        this.#storage.abortProtected();
+        this.#invalidate("session", true);
         this.#stopSessionTracking();
         const now = Date.now();
         this.#key = dek;
@@ -1278,9 +1328,10 @@ export default class VaultCore {
         }
     }
 
-    async #loadMetadata() {
+    async #loadMetadata(check) {
         // Load and validate the current vault metadata from IndexedDB.
-        const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
+        const metadata = await this.#readRecord(META_STORE, store => store.get(VAULT_ID), check);
+        check();
         if (!metadata) {
             this.#metadata = null;
             this.#setStatus("uninitialized");
@@ -1293,11 +1344,11 @@ export default class VaultCore {
 
     async #session(expectedEpoch) {
         // Return the active key and epoch for a guarded operation.
+        const epoch = expectedEpoch ?? this.sessionEpoch();
+        if (epoch === null) throw new Error("Vault is locked.");
         await this.#ready;
-        this.#lockIfExpired();
-        if (this.#status !== "unlocked" || !this.#key) throw new Error("Vault is locked.");
-        if (expectedEpoch !== undefined) this.#assertCurrent(expectedEpoch);
-        return { key: this.#key, epoch: this.#epoch };
+        this.#assertCurrent(epoch);
+        return { key: this.#key, epoch };
     }
 
     #assertCurrent(epoch, requireKey = true) {
@@ -1308,9 +1359,14 @@ export default class VaultCore {
         }
     }
 
-    #writeRecord(storeName, epoch, read, write) {
+    #readRecord(storeName, read, check) {
+        // Make confidential reads abortable throughout their transaction.
+        return this.#storage.read(storeName, read, check);
+    }
+
+    #writeRecord(storeName, epoch, read, write, check = () => this.#assertCurrent(epoch)) {
         // Check the same authenticated session through the final abortable request.
-        return this.#storage.write(storeName, read, write, () => this.#assertCurrent(epoch));
+        return this.#storage.write(storeName, read, write, check);
     }
 
     #setStatus(status, force = false) {

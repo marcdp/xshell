@@ -1,0 +1,316 @@
+function copy(value) { return structuredClone(value); }
+
+export function createIndexedDB(seed = {}) {
+    const stores = new Map();
+    const opens = [];
+    let version = seed.version || 0;
+    let writeActive = false;
+    const writeQueue = [];
+    for (const [name, definition] of Object.entries(seed.stores || {})) {
+        stores.set(name, {
+            keyPath: definition.keyPath || "id",
+            records: new Map((definition.records || []).map(record => [record[definition.keyPath || "id"], copy(record)])),
+            indexes: new Map((definition.indexes || []).map(index => [index.name, { keyPath:index.keyPath, unique:index.unique === true }])),
+            failNextPut: false,
+            failNextDelete: false,
+            nextAdd: null
+        });
+    }
+
+    function schemaStore(definition) {
+        return {
+            indexNames: { contains(name) { return definition.indexes.has(name); } },
+            createIndex(name, keyPath, options = {}) {
+                if (options.unique) {
+                    const values = new Set();
+                    for (const record of definition.records.values()) {
+                        const value = record[keyPath];
+                        if (value === undefined) continue;
+                        if (values.has(value)) throw new DOMException("Index value already exists.", "ConstraintError");
+                        values.add(value);
+                    }
+                }
+                definition.indexes.set(name, {keyPath, unique:options.unique === true});
+            }
+        };
+    }
+
+    function createTransaction(scope, mode) {
+        const names = Array.isArray(scope) ? scope : [scope];
+        const definitions = new Map(names.map(name => [name, stores.get(name)]));
+        for (const [name, definition] of definitions) if (!definition) throw new Error(`Missing object store ${name}.`);
+        let before = null;
+        let pending = 0;
+        let completionQueued = false;
+        let finished = false;
+        let aborted = false;
+        let active = mode !== "readwrite";
+        let ownsWriteLock = false;
+        const deferred = [];
+        const releaseWriteLock = () => {
+            if (!ownsWriteLock) return;
+            ownsWriteLock = false;
+            const next = writeQueue.shift();
+            if (next) queueMicrotask(next);
+            else writeActive = false;
+        };
+        const start = () => {
+            if (finished || aborted) {
+                const next = writeQueue.shift();
+                if (next) queueMicrotask(next);
+                else writeActive = false;
+                return;
+            }
+            active = true;
+            ownsWriteLock = true;
+            before = new Map([...definitions.values()].map(definition =>
+                [definition, new Map([...definition.records].map(([key, value]) => [key, copy(value)]))]));
+            for (const operation of deferred.splice(0)) queueMicrotask(operation);
+        };
+        if (mode === "readwrite") {
+            if (writeActive) writeQueue.push(start);
+            else {
+                writeActive = true;
+                start();
+            }
+        }
+        const transaction = {
+            error: null,
+            oncomplete: null,
+            onabort: null,
+            onerror: null,
+            abort() {
+                if (finished || aborted) throw new Error("Transaction is inactive.");
+                aborted = true;
+                transaction.error ||= new Error("Transaction aborted.");
+                if (before) for (const [definition, records] of before) definition.records = records;
+                queueMicrotask(() => {
+                    if (finished) return;
+                    finished = true;
+                    releaseWriteLock();
+                    transaction.onabort?.();
+                });
+            },
+            objectStore(storeName) {
+                const definition = definitions.get(storeName);
+                if (!definition) throw new DOMException("Store is outside the transaction.", "NotFoundError");
+                const operation = callback => {
+                    if (finished || aborted) throw new Error("Transaction is inactive.");
+                    pending++;
+                    const request = { result: undefined, error: null, onsuccess: null, onerror: null };
+                    const run = () => {
+                        if (aborted) return;
+                        try {
+                            request.result = callback();
+                            request.onsuccess?.();
+                        } catch (error) {
+                            request.error = error;
+                            transaction.error = error;
+                            request.onerror?.();
+                            if (!aborted) transaction.abort();
+                            return;
+                        } finally {
+                            pending--;
+                        }
+                        if (!completionQueued && pending === 0) {
+                            completionQueued = true;
+                            queueMicrotask(() => {
+                                if (finished || aborted || pending !== 0) return;
+                                finished = true;
+                                releaseWriteLock();
+                                transaction.oncomplete?.();
+                            });
+                        }
+                    };
+                    if (active) queueMicrotask(run);
+                    else deferred.push(run);
+                    return request;
+                };
+                const keyFor = value => value[definition.keyPath];
+                const checkUniqueIndexes = (value, key) => {
+                    for (const index of definition.indexes.values()) {
+                        if (!index.unique || value[index.keyPath] === undefined) continue;
+                        if ([...definition.records].some(([existingKey, record]) => existingKey !== key && record[index.keyPath] === value[index.keyPath])) {
+                            throw new DOMException("Index value already exists.", "ConstraintError");
+                        }
+                    }
+                };
+                return {
+                    ...schemaStore(definition),
+                    get(key) { return operation(() => copy(definition.records.get(key))); },
+                    getAll() { return operation(() => [...definition.records.values()].map(copy)); },
+                    getAllKeys() { return operation(() => [...definition.records.keys()]); },
+                    add(value) {
+                        return operation(() => {
+                            const key = keyFor(value);
+                            if (definition.records.has(key)) throw new DOMException("Key already exists.", "ConstraintError");
+                            checkUniqueIndexes(value, key);
+                            definition.records.set(key, copy(value));
+                            const nextAdd = definition.nextAdd;
+                            definition.nextAdd = null;
+                            nextAdd?.();
+                            return key;
+                        });
+                    },
+                    put(value) {
+                        return operation(() => {
+                            if (definition.failNextPut) {
+                                definition.failNextPut = false;
+                                throw new Error("Injected put failure.");
+                            }
+                            const key = keyFor(value);
+                            checkUniqueIndexes(value, key);
+                            definition.records.set(key, copy(value));
+                            return key;
+                        });
+                    },
+                    delete(key) {
+                        return operation(() => {
+                            if (definition.failNextDelete) {
+                                definition.failNextDelete = false;
+                                throw new Error("Injected private storage details.");
+                            }
+                            definition.records.delete(key);
+                        });
+                    },
+                    index(name) {
+                        const index = definition.indexes.get(name);
+                        if (!index) throw new DOMException("Index not found.", "NotFoundError");
+                        return {
+                            get(value) {
+                                return operation(() => copy([...definition.records.values()].find(record => record[index.keyPath] === value)));
+                            },
+                            getKey(value) {
+                                return operation(() => [...definition.records].find(([, record]) => record[index.keyPath] === value)?.[0]);
+                            }
+                        };
+                    }
+                };
+            }
+        };
+        return transaction;
+    }
+
+    const indexedDB = {
+        open(name, requestedVersion) {
+            opens.push({name, version:requestedVersion});
+            const request = { result: null, transaction: null, error: null, onupgradeneeded: null, onsuccess: null, onerror: null, onblocked: null };
+            queueMicrotask(() => {
+                const database = {
+                    onversionchange: null,
+                    objectStoreNames: { contains(name) { return stores.has(name); } },
+                    createObjectStore(name, { keyPath }) {
+                        if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), failNextPut: false, failNextDelete: false, nextAdd:null });
+                        return schemaStore(stores.get(name));
+                    },
+                    transaction(name, mode) { return createTransaction(name, mode); },
+                    close() {}
+                };
+                request.result = database;
+                if (requestedVersion > version) {
+                    version = requestedVersion;
+                    request.transaction = { objectStore(name) { return schemaStore(stores.get(name)); } };
+                    request.onupgradeneeded?.();
+                    request.transaction = null;
+                }
+                request.onsuccess?.();
+            });
+            return request;
+        }
+    };
+
+    return {
+        indexedDB,
+        opens,
+        schema() {
+            return Object.fromEntries([...stores].map(([name, {keyPath, indexes}]) => [name, {keyPath, indexes:Object.fromEntries(indexes)}]));
+        },
+        records(name) {
+            const definition = stores.get(name);
+            return definition ? [...definition.records.values()].map(copy) : [];
+        },
+        deleteRecord(name, key) {
+            stores.get(name)?.records.delete(key);
+        },
+        putRecord(name, value) {
+            const definition = stores.get(name);
+            definition.records.set(value[definition.keyPath], copy(value));
+        },
+        failNextPut(name) {
+            stores.get(name).failNextPut = true;
+        },
+        failNextDelete(name) {
+            stores.get(name).failNextDelete = true;
+        },
+        onNextAdd(name, callback) {
+            stores.get(name).nextAdd = callback;
+        },
+        hasIndex(name, index) {
+            return stores.get(name)?.indexes.has(index) === true;
+        }
+    };
+}
+
+
+import {readFileSync} from "node:fs";
+import {registerHooks} from "node:module";
+import {VaultWorkerHost} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
+
+const origin = "https://vault.test";
+const resources = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+const hooks = registerHooks({load(url, context, next) {
+    // Load the unmodified Service module with a realistic same-origin, versioned asset URL.
+    if (!url.startsWith(origin + "/_assets/xshell/generation/")) return next(url, context);
+    const path = url.slice((origin + "/_assets/xshell/generation/").length);
+    return {shortCircuit:true, format:"module", source:readFileSync(new URL("xshell/" + path, resources), "utf8")};
+}, resolve(specifier, context, next) {
+    if (specifier.startsWith(origin + "/")) return {url:specifier, shortCircuit:true};
+    if (context.parentURL?.startsWith(origin + "/")) return {url:new URL(specifier, context.parentURL).href, shortCircuit:true};
+    return next(specifier, context);
+}});
+export const {default: Vault} = await import(origin + "/_assets/xshell/generation/services/vault.js");
+hooks.deregister();
+
+export function controlledPorts(onMessage) {
+    // Structured clone immediately and deliver messages in FIFO order, as native MessagePorts do.
+    const make = () => Object.assign(new EventTarget(), {onmessage:null, onmessageerror:null, closed:false, start() {}});
+    const left = make(), right = make();
+    for (const [source, target] of [[left, right], [right, left]]) {
+        source.postMessage = (data, transfers) => {
+            if (source.closed) return;
+            const cloned = structuredClone(data, {transfer:transfers || []});
+            queueMicrotask(() => {
+                if (target.closed) return;
+                onMessage?.(source, cloned);
+                target.onmessage?.({data:cloned});
+            });
+        };
+        source.close = () => {
+            if (source.closed) return;
+            source.closed = true;
+            queueMicrotask(() => { if (!target.closed) target.dispatchEvent(new Event("close")); });
+        };
+    }
+    return {left, right};
+}
+
+export function createWorkerEnvironment(setGlobal, onMessage) {
+    // Use the real host, session, storage and crypto with controllable transport.
+    const hosts = new Map(), connections = [];
+    setGlobal("location", {origin});
+    setGlobal("SharedWorker", class SharedWorker extends EventTarget {
+        constructor(url, options) {
+            super();
+            let host = hosts.get(options.name);
+            if (!host) {
+                host = new VaultWorkerHost(url.href, options.name, (_, start) => start());
+                hosts.set(options.name, host);
+            }
+            const {left, right} = controlledPorts(onMessage);
+            connections.push({left, right, worker:this, url, options});
+            this.port = left;
+            host.connect(right);
+        }
+    });
+    return {connections, close() { for (const {left, right} of connections) { left.close(); right.close(); } }};
+}

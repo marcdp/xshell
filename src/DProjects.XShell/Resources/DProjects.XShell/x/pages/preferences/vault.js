@@ -204,10 +204,8 @@ export default {
             async onStatusChanged(event) {
                 // A lock invalidates pending confirmations and clears the old session's lists.
                 if (!alive) return;
-                if ((event?.detail?.status ?? vault.status) !== "unlocked") {
-                    lockRevision++;
-                    this.clearLists();
-                }
+                lockRevision++;
+                if ((event?.detail?.status ?? vault.status) !== "unlocked") this.clearLists();
                 this.syncStatus();
                 await this.refresh();
             },
@@ -306,16 +304,12 @@ export default {
             },
 
             async lock() {
-                // Reflect the explicit lock immediately, before the Bus delivers its event.
+                // Wait for the worker acknowledgement; the Bus refreshes the shared status.
                 if (!alive || state.busy || vault.status !== "unlocked") return;
-                const locking = vault.lock();
-                if (vault.status === "locked") {
-                    lockRevision++;
-                    this.syncStatus();
-                }
-                await locking;
-                state.error = "";
-                await this.onStatusChanged();
+                await this.runAction(async () => {
+                    await vault.lock();
+                    if (alive) this.syncStatus();
+                });
             },
 
             async openEditor(href, params = {}) {

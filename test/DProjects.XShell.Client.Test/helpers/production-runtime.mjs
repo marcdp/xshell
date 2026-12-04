@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -181,6 +181,68 @@ async function effectiveConfig(page) {
     return result.result.value;
 }
 
+async function verifyVault(page, xshellUrl) {
+    // Resolve the registered Service from the live XShell instance created by bootstrap.
+    const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
+        awaitPromise:true});
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
+    const result = await page.send("Runtime.callFunctionOn", {objectId:objects.objectId, awaitPromise:true, returnByValue:true,
+        functionDeclaration: `async function () {
+            const vault = this.find(instance => instance._servicesInitialized)._services.resolve("vault");
+            const before = await vault.ready();
+            const password = "production integration Vault passphrase";
+            await vault.initialize({password});
+            await vault.secrets.set("package-test", {loaded:true});
+            const value = await vault.secrets.get("package-test", {interactive:false});
+            await vault.lock();
+            return [before, value, vault.status];
+        }`});
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked"]);
+}
+
+async function runDevelopment() {
+    // Serve live sources using the real Development middleware, bootstrap and mapping registry.
+    const configPath = join(workspace, "development.json");
+    await writeFile(configPath, JSON.stringify({
+        server:{environment:"Development"},
+        middlewares:[
+            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory:resources}},
+            {path:"/", handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
+                options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"]}}
+        ]
+    }));
+    const host = spawn("dotnet", [assembly, "server", "--config", configPath], {windowsHide:true,
+        env:{...process.env, ASPNETCORE_URLS:"http://127.0.0.1:0"}, stdio:["ignore", "pipe", "pipe"]});
+    const stopped = once(host, "close");
+    let output = "";
+    host.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
+    host.stderr.setEncoding("utf8").on("data", chunk => { output += chunk; });
+    try {
+        let address;
+        for (let attempt = 0; attempt < 100 && !address && host.exitCode === null; attempt++) {
+            await delay(50);
+            address = output.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+        }
+        assert.ok(address, output);
+        await withChromiumPage(join(workspace, "profile-development"), async page => {
+            await page.send("Page.navigate", {url:address + "/"});
+            await waitForPage(page, home);
+            const config = await effectiveConfig(page);
+            assert.equal(config.app.environment, "Development");
+            assert.match(config.xshell.assets.path, /\.dev$/);
+            await verifyVault(page, address + config.xshell.assets.path + "/xshell.js");
+            assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+                params.response.url.endsWith(config.xshell.assets.path + "/services/vault.js") && params.response.fromServiceWorker));
+            assertBrowserHealthy(page);
+        });
+    } finally {
+        if (host.exitCode === null) host.kill();
+        await stopped;
+    }
+    console.log("Verified development browser hosting with Vault SharedWorker");
+}
+
 function assertBrowserHealthy(page) {
     const requestsById = new Map(page.events.filter(event => event.method === "Network.requestWillBeSent")
         .map(event => [event.params.requestId, event.params.request.url]));
@@ -258,6 +320,11 @@ async function runSite(packages, name, prefix) {
         assert.ok(virtualRequests().some(response => response.url.includes("/render-engines/")));
         assert.ok(virtualRequests().some(response => response.url.includes("/services/navigation.js")));
         assert.equal(virtualRequests().some(response => response.url.includes(".dev/")), false);
+        const xshellAssets = assets("xshell", packages.get("xshell"));
+        await verifyVault(page, app + xshellAssets + "/xshell.js");
+        assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault.js" && response.fromServiceWorker));
+        // The host never serves virtual asset files directly, including the worker and its imports.
+        assert.equal(requests.some(request => request.url.startsWith(app + xshellAssets + "/services/vault/")), false);
 
         // Fetch multiple resources concurrently from the same package and verify Cache Storage contains its physical ZIP key.
         const xAssets = assets("x", packages.get("x"));
@@ -349,6 +416,7 @@ try {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
+    await runDevelopment();
     await runSite(packages, "root", "");
     await runSite(packages, "prefix", "/apps/demo");
     await runSite(packages, "cross", "");

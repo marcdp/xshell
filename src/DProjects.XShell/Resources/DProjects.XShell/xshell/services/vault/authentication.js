@@ -1,4 +1,4 @@
-import {bytes} from "./crypto.js";
+import {binaryView} from "./protocol.js";
 
 function passkeyError(error, operation) {
     // Translate browser passkey errors into user-facing service errors.
@@ -20,12 +20,12 @@ async function interact(requestCredential, operation) {
     let credential;
     try { credential = await requestCredential(); }
     catch (error) { throw passkeyError(error, operation); }
-    const rawId = bytes(credential?.rawId);
+    const rawId = binaryView(credential?.rawId);
     const prf = credential?.getClientExtensionResults?.()?.prf;
-    const output = bytes(prf?.results?.first);
+    const output = binaryView(prf?.results?.first);
     try {
         return {
-            ...(rawId ? {rawId:rawId.slice()} : typeof credential?.id === "string" ? {id:credential.id} : {}),
+            ...(rawId && {rawId:rawId.slice()}),
             ...(operation === "registration" && {prfEnabled:prf?.enabled === true}),
             ...(output && {prfOutput:output.slice()})
         };

@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates, with Passkeys for vault authentication. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected entity operations authenticate the exact indexed name. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates, with Passkeys for vault authentication. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected entity operations authenticate the exact indexed name. The pageUnlock option configures transparent secrets.get() authentication; null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
@@ -605,7 +605,7 @@
     "status": {
       "ref": "status",
       "readonly": true,
-      "description": "Current vault status. An initialized Vault starts locked after reload."
+      "description": "Local read-only snapshot of the worker's Vault status. A newly started worker discovers an initialized Vault in the locked state."
     },
     "options": {
       "ref": "options",
@@ -616,7 +616,7 @@
       "type": "any",
       "readonly": true,
       "schema": { "type": ["string", "null"], "format": "date-time" },
-      "description": "Absolute UTC expiration of the active session, or null if locked or absolute expiration is disabled. Inactivity can lock the vault earlier."
+      "description": "Local snapshot of the shared session's absolute UTC expiration, or null if locked or absolute expiration is disabled. Inactivity can lock the vault earlier."
     },
     "secrets": {
       "ref": "secretsApi",
@@ -637,39 +637,39 @@
   },
   "methods": {
     "ready": {
-      "description": "Waits asynchronously for IndexedDB and Vault metadata discovery without authenticating, then returns the current status.",
+      "description": "Waits for the worker handshake and Vault metadata discovery without authenticating, synchronizes the local snapshot, and returns the current status.",
       "returns": { "ref": "status" }
     },
     "initialize": {
-      "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with a master password of at least 12 Unicode code points, and leaves the vault unlocked in memory. Never overwrites existing metadata.",
+      "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with a master password of at least 12 Unicode code points, and unlocks the shared Vault in worker memory. Never overwrites existing metadata.",
       "parameters": [{ "name": "options", "ref": "credentials", "required": true }],
       "returns": { "type": "void" }
     },
     "unlock": {
-      "description": "Authenticates the password-wrapped data encryption key and unlocks the vault. The unlocked session is memory-only. An invalid password never modifies storage.",
+      "description": "Authenticates the password-wrapped data encryption key and unlocks the vault. The session is shared across the application's connected tabs and lasts only in the worker's memory. An invalid password never modifies storage.",
       "parameters": [{ "name": "options", "ref": "unlockCredentials", "required": true }],
       "returns": { "type": "void" }
     },
     "unlockWithPasskey": {
-      "description": "Uses a registered credential's WebAuthn PRF result to authenticate and unwrap the data encryption key. The unlocked session is memory-only. Fails without PRF output and never falls back to password unlocking.",
+      "description": "Uses a registered credential's WebAuthn PRF result to authenticate and unwrap the data encryption key. The session is shared across the application's connected tabs and lasts only in the worker's memory. Fails without PRF output and never falls back to password unlocking.",
       "parameters": [{ "name": "options", "ref": "passkeySelection", "required": false, "default": {} }],
       "returns": { "type": "void" }
     },
     "lock": {
-      "description": "Asynchronously locks the vault. Local invalidation, discarding the active key reference, and aborting protected writes occur before the method yields.",
+      "description": "Locks the shared Vault. The Promise resolves after the worker invalidates the session, drops the active key reference, aborts protected transactions, and acknowledges the lock.",
       "returns": { "type": "void" }
     }
   },
   "events": {
     "vault:changed": {
-      "description": "Emitted after a Secret, passkey, Key, or Certificate is successfully saved or removed.",
+      "description": "Forwarded to every connected tab after a Secret, passkey, Key, or Certificate is successfully saved or removed.",
       "detail": {
         "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
       }
     },
     "vault:status-changed": {
-      "description": "Emitted after the vault lifecycle state or active absolute session expiration changes.",
+      "description": "Forwarded to the tab's Bus after its read-only Vault snapshot is synchronized with the worker.",
       "detail": {
         "status": { "ref": "status", "required": true },
         "sessionExpiresAt": { "type": "any", "schema": { "type": ["string", "null"], "format": "date-time" }, "required": true }

@@ -44,9 +44,13 @@ is stable and frozen. All four share the Vault Service's authentication lifecycl
 
 ### Vault lifecycle
 
-Construction is synchronous. Startup opens IndexedDB and discovers whether Vault metadata exists without attempting authentication.
-`await vault.ready()` waits for discovery and returns the current status: `uninitialized`, `locked`, or `unlocked`. An initialized Vault starts
-locked after every document reload. The unlocked DEK is kept only in memory and is never shared across tabs.
+Construction is synchronous. The Service connects to the application's dedicated Vault SharedWorker. The first connection starts IndexedDB
+metadata discovery; concurrent connections share that work. `await vault.ready()` waits for the handshake and returns the authoritative status:
+`uninitialized`, `locked`, or `unlocked`. A new worker starts locked if a Vault already exists, or uninitialized if it does not.
+
+Initializing or unlocking in one tab unlocks the Vault in all connected tabs. A newly opened or reloaded tab joins the existing session while
+the same worker is alive and its deadlines have not passed. The non-extractable active DEK remains only in worker memory. Browser or worker
+termination loses the session, not the encrypted entities; there is no remembered-session material or Web Storage recovery.
 
 ```js
 await vault.ready();
@@ -59,11 +63,14 @@ const { idleLockMinutes, maxSessionMinutes, pageUnlock, pageManager } = vault.op
 await vault.lock();
 ```
 
-All five lifecycle methods are asynchronous. Local `lock()` invalidates the session epoch, clears the active DEK reference, and aborts
-active protected writes before returning its promise. Protected operations verify the epoch and deadlines before processing and after
-asynchronous work, so an invalidated operation cannot disclose plaintext or install a stale key.
-`vault:status-changed` reports lifecycle changes and the current `sessionExpiresAt` on the Bus. Successful entity mutations emit
-`vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action` (`saved` or `removed`).
+All five lifecycle methods are asynchronous. Explicit locking applies to every tab. Inside the worker, lock immediately invalidates the epoch
+and authentication attempts, clears the DEK reference and deadlines, and aborts active protected IndexedDB transactions. The document's
+`vault.lock()` Promise resolves after worker acknowledgement; call `await vault.lock()` before depending on the new state. Protected operations
+check the epoch and deadlines around asynchronous work. Interrupted operations cannot return plaintext or resume against a newly unlocked session.
+
+`vault.status` and `vault.sessionExpiresAt` are read-only local snapshots, not authorization. The Service updates them and its activity listeners
+before emitting `vault:status-changed` on its local Bus. The worker broadcasts changes to every connected tab, including the initiator. Successful
+entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action` (`saved` or `removed`).
 
 ### Secrets
 
@@ -87,10 +94,10 @@ existing non-interactive unlock requirement.
 
 `vault.secrets.has(name)` checks the plaintext index for the exact Secret name, including while locked. It does not authenticate the name or prompt.
 
-Concurrent interactive `vault.secrets.get()` calls share one authentication dialog and resume independently, so each caller receives the value for its own name.
-Cancellation rejects every caller waiting on that dialog. The pending attempt is cleared after success, cancellation, or load failure, and a later
-request may open a new dialog. A non-interactive caller neither opens nor joins an interactive attempt. Expiration and epoch checks run again before
-and during decryption, so authentication success cannot make a later lock or expiration return plaintext.
+Concurrent interactive `vault.secrets.get()` calls in one tab share its authentication dialog, then resume independently against the resulting
+shared session. An unlock in another tab can satisfy the authentication Page; a global lock invalidates pending retrievals. Cancellation rejects
+every caller waiting on that dialog, and a dialog load error is propagated. A non-interactive caller neither opens nor waits for a dialog.
+Only a worker response saying that authentication is required *before* lookup can prompt. An interrupted lookup is never automatically retried.
 
 Each secret has three distinct identity fields. `id` is an immutable UUID generated with `crypto.randomUUID()` and used as the IndexedDB primary
 key and encryption identity. `name` is the required, unique, case-sensitive identifier used by the Secrets API. `label` is an optional, non-unique display value.
@@ -294,24 +301,40 @@ a module manifest. Page selection governs user interaction. Same-origin Services
 Both policies apply after successful initialization, password unlock, or passkey unlock. The first applicable deadline locks Vault:
 
 - `idleLockMinutes` accepts integers from 0 through 1,440. Zero disables inactivity locking. Trusted keyboard and pointer input in the active
-  document extends this deadline. Browsers without Pointer Events use mouse and touch input. Synthetic events, pointer movement, activity in
-  other tabs, and background operations do not renew it.
+  document or any other connected tab extends this deadline. Browsers without Pointer Events use mouse and touch input. The proxy checks
+  `event.isTrusted`; the worker uses its own clock, rejects stale activity and does not revive expired sessions. The worker does not independently
+  authenticate input; it trusts the application code forwarding it. Synthetic events, pointer movement, polling and background calls do not renew it.
 - `maxSessionMinutes` accepts integers from 0 through 43,200 (30 days). Zero disables absolute expiration. No activity can extend this
   deadline; `sessionExpiresAt` reports the original absolute UTC deadline, or null when it does not apply or the vault is locked.
 
 The core enforces deadlines both by timer and around protected operations, including when a browser suspends timers. Long delays are split
 across supported timeouts. Locking clears the timers and document activity listeners; the `vault:status-changed` event invalidates open editors.
-Even with both policies disabled, an initialized Vault requires authentication after a reload.
+Even with both policies disabled, an initialized Vault requires authentication when a new worker starts.
 
 ## Service and core
 
-The registered Service (`xshell/services/vault.js`) remains in the window. It validates configuration, subscribes to trusted document input,
-coordinates the authentication Page, forwards events to the Bus and sanitized diagnostics to Logger, and exposes the frozen entity APIs.
-`vault/authentication.js` handles browser credential calls and returns only credential identity and PRF data needed by the core.
+The registered Service (`xshell/services/vault.js`) is a document-side proxy. It exposes frozen entity APIs, coordinates authentication Pages and
+trusted activity, and forwards worker events and sanitized diagnostics to the Bus and Logger. It does not open the Vault database or hold the DEK.
 
-`vault/core.js` owns the DEK, session epoch and deadlines, entity rules, and the password and passkey flows. It uses `vault/crypto.js` for Web
-Crypto and binary handling, and `vault/storage.js` for IndexedDB and abortable writes. The core does not use document APIs or XShell Services.
-This split does not move execution into a SharedWorker. Cross-tab session sharing is not implemented.
+`vault/worker.js` is an exclusive native module SharedWorker. It manages MessagePorts, validates a versioned handshake and allowlisted
+Vault requests (`vault/protocol.js`), and owns one instance of `vault/core.js`. The core owns the session, DEK, deadlines, authentication and
+entity operations, using `vault/crypto.js` and `vault/storage.js` for confidential Web Crypto and IndexedDB access. No unrelated Services run there.
+
+The worker script URL is resolved relative to the loaded Service in the versioned [asset namespace](../10-architecture/110-service-worker.md),
+whether the controlling Service Worker maps it to development resources or to a production ZIP. Its name is the existing
+`indexedDBName("vault", config.app.basePath)` identity, not an asset generation. An exclusive, non-persistent Web Lock prevents distinct URLs from
+owning the same Vault database in the browser storage partition. Different application base paths get independent workers and databases.
+Incompatible script/protocol generations or conflicting session policies fail closed. Close other application tabs and reload to reconnect.
+
+The worker prepares WebAuthn requests and sends each only to its initiating connection. `vault/authentication.js` invokes the browser credential
+API in that tab and returns only the credential identifier and required PRF fields. The worker checks the credential and PRF, derives the wrapping
+key, and persists enrollment. Lock, connection loss, and timeouts invalidate outstanding interactions. Temporary PRF buffers are cleared after use.
+
+Vault requires a secure context with native module SharedWorker, Web Locks, IndexedDB and Web Crypto support; passkeys also require WebAuthn PRF.
+Closing or navigating away from one tab does not lock other tabs. The browser manages worker lifetime; it need not terminate the worker immediately
+when the last document closes, and Vault does not keep it alive artificially. On a connection failure, requests reject, the proxy invalidates its
+snapshot and removes activity listeners. A later call can reconnect only by a fresh handshake; submitted operations are not replayed. Startup
+failures, unsupported browsers and mismatches have no window or persistent-session fallback.
 
 ## Passkey wrapping
 
@@ -396,11 +419,12 @@ The encrypted vault, Keys, and passkey registration records live only in this br
 but that does not synchronize the encrypted vault, its PRF salt, or its wrapped-DEK record. Clearing site data removes the local vault. Copying only
 the database is also insufficient unless the user still has the master password or a matching PRF-capable credential.
 
-The Vault API enforces private-key non-exportability. Signing imports a non-extractable handle for that operation and clears the temporary
-decrypted PKCS#8 buffer. The API boundary provides no hardware-backed guarantee or protection against compromised same-origin JavaScript.
+The SharedWorker separates execution contexts: the document receives no active DEK, wrapping keys, decrypted private-key bytes or handles,
+or stored Certificate contents. Signing imports a non-extractable handle for the operation and clears the temporary PKCS#8 buffer in the worker.
+Secrets remain intentionally retrievable. Arbitrary same-origin code can invoke permitted Vault operations in an unlocked session; the worker is
+not an access-control boundary against that code. The trusted XShell bootstrap and controlling Service Worker remain part of the trusted infrastructure.
 Clearing JavaScript buffers provides no guarantee of browser memory erasure. Authenticated names detect plaintext name tampering and
 substitutions that violate their authenticated context. Complete database rollback, deletion, and a compromised browser are outside that protection.
-Same-origin code running during an unlocked session can access Vault data and request signatures.
 
 PRF is optional in WebAuthn and support varies by browser, operating system, authenticator, and credential. The service reports unsupported PRF,
 missing PRF results, unavailable or unexpected credentials, user cancellation/timeouts, and damaged encrypted records without falling back to an
@@ -416,18 +440,20 @@ memory or storage erasure. Only the password- and passkey-wrapped DEKs persist.
 ## Release validation
 
 The client test suite covers password initialization and fixed KDF validation, password and mocked-PRF passkey unlock, optional automatic
-enrollment, locked startup after reload, inactivity and absolute expiration, authenticated names, concurrent mutations, editor
-cancellation, and Certificate metadata management. The Chromium scenario uses native IndexedDB, Web Crypto, and trusted pointer input.
+enrollment, worker startup, protocol and disconnection handling, inactivity and absolute expiration, authenticated names, concurrent mutations,
+editor cancellation, and Certificate metadata management. The Chromium scenario uses native SharedWorker, IndexedDB, Web Crypto and trusted input
+across tabs and checks browser restart. The .NET runtime integration exercises the worker through development mappings and production ZIP-backed bootstrap.
 Key tests additionally validate the public contract and Pages, exercise signing and verification across the supported algorithms, and check
 the version 1 layout, authenticated storage, metadata editing, concurrent mutations, and session invalidation. Run these checks.
 
-```sh
-cd test/DProjects.XShell.Client.Test
+```powershell
+$env:XSHELL_TEST_BROWSER = "C:/Program Files/Google/Chrome/Application/chrome.exe"
+Push-Location test/DProjects.XShell.Client.Test
 node --test --test-concurrency=1 vault*.test.mjs
 npm test
+Pop-Location
 
-# From the repository root:
-dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --filter-class '*XTemplateRepositoryTests'
+dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj -- --filter-class '*ProductionRuntimeTests'
 ```
 
 Mocked WebAuthn verifies XShell's request, response, error, and lifecycle handling but cannot prove browser, operating-system, or authenticator
@@ -440,8 +466,12 @@ supported browser:
   **Create passkey** retries from a fresh click, and **Not now** finishes without a passkey.
 - Clear **Set up a default passkey** and verify that vault creation completes without a WebAuthn prompt. Repeat where credential creation is
   unavailable and confirm password initialization and unlocking remain usable.
-- Lock and unlock with the registered passkey, then lock and recover with the master password. Reload while unlocked and confirm the Vault
-  starts locked. Verify inactivity and absolute expiration separately and together. Confirm trusted input never extends `sessionExpiresAt`.
+- Lock and unlock with the registered passkey, then lock and recover with the master password. Open a second tab while unlocked; read a Secret
+  without a prompt, confirm changes appear in both tabs, reload one tab, and confirm closing the other does not lock the surviving tab.
+- Lock from each tab and verify the other tab's Manager and editors reflect the lock. Test inactivity with trusted input from either tab and
+  verify the absolute deadline never moves. Confirm a browser restart with the same profile retains encrypted records but requires authentication.
+- Open a second application base path to verify isolation. With an old asset generation still open, try a newer generation of the same application
+  and confirm it cannot activate a second session. After closing the conflicting tabs, reload and authenticate again.
 - Create text and structured secrets; edit values, labels, and descriptions; rename and delete them; and verify revision and `modifiedAt` changes
   while immutable ids and `createdAt` remain stable.
 - Add a passkey with a unique ID through the Manager, edit its label and description, and remove it by ID. Verify the list refreshes after each change.
@@ -458,5 +488,5 @@ supported browser:
 
 Record the browser version, operating system, authenticator, whether automatic enrollment retained user activation, PRF registration result, and
 password/passkey unlock outcome. Chromium, Firefox, and WebKit/Safari may differ in WebAuthn PRF and user-activation behavior; a successful check in
-one does not validate the others. Environments without credential creation, PRF support, a secure context, or an eligible authenticator remain
-password-only and must not be reported as passkey-validated.
+one does not validate the others. Browsers that meet the Vault's requirements but lack credential creation, PRF support, or an eligible
+authenticator remain password-only. Without a secure context, Vault is unavailable.

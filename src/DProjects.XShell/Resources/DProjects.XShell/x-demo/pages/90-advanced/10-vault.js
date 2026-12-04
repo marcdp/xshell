@@ -94,7 +94,7 @@ await vault.secrets.remove("x-demo:vault-example");</x-code>
         unrelated secret values or modifies an existing record that does not
         match its sample marker.</p>
 
-        <p>Locking the vault affects other Pages using the same Vault Service.
+        <p>Locking the vault affects every connected tab of this application.
         Vault Manager handles passwords, vault administration, and passkeys. Each passkey has a unique ID and an editable display label.</p>
     `,
 

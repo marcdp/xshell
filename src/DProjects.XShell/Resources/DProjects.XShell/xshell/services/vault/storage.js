@@ -20,7 +20,7 @@ export default class VaultStorage {
     // fields
     #name;
     #database;
-    #writes = new Set();
+    #protected = new Set();
 
     // ctor
     constructor(name) {
@@ -61,18 +61,18 @@ export default class VaultStorage {
         });
     }
 
-    read(name, read) {
-        return this.#run(name, read);
+    read(name, read, checkCurrent) {
+        return this.#run(name, read, null, checkCurrent);
     }
 
     write(name, read, write, checkCurrent) {
         return this.#run(name, read, write, checkCurrent);
     }
 
-    abortWrites() {
-        // Abort every write that is still active when the core locks.
-        for (const transaction of this.#writes) abort(transaction);
-        this.#writes.clear();
+    abortProtected() {
+        // Abort every protected transaction that is still active when the core locks.
+        for (const transaction of this.#protected) abort(transaction);
+        this.#protected.clear();
     }
 
     // methods private
@@ -87,15 +87,15 @@ export default class VaultStorage {
             try {
                 checkCurrent?.();
                 transaction = this.#database.transaction(name, write ? "readwrite" : "readonly");
-                if (write) this.#writes.add(transaction);
-                const cleanup = () => this.#writes.delete(transaction);
+                if (checkCurrent) this.#protected.add(transaction);
+                const cleanup = () => this.#protected.delete(transaction);
                 transaction.oncomplete = () => { cleanup(); resolve(result); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
                 transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
                 const store = transaction.objectStore(name);
                 const observe = (request, onSuccess) => {
                     request.onsuccess = () => {
-                        if (write && !this.#writes.has(transaction)) return;
+                        if (checkCurrent && !this.#protected.has(transaction)) return;
                         try { onSuccess(request.result); }
                         catch (error) { fail(error); }
                     };
@@ -107,10 +107,10 @@ export default class VaultStorage {
                     // Recheck the deadline while a completed request can still be rolled back.
                     if (request) observe(request, checkCurrent);
                 };
-                if (read) observe(read(store), write ? commit : value => { result = value; });
+                if (read) observe(read(store), write ? commit : value => { checkCurrent?.(); result = value; });
                 else commit();
             } catch (error) {
-                this.#writes.delete(transaction);
+                this.#protected.delete(transaction);
                 fail(error);
                 reject(error);
             }

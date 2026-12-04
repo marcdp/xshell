@@ -81,13 +81,15 @@ export async function withChromiumPage(profile, run) {
     let socket;
     const events = [];
     try {
-        let target;
+        let target, browserSocket;
         const debugPortFile = join(profile, "DevToolsActivePort");
         for (let attempt = 0; attempt < 150 && !target; attempt++) {
             const exit = await Promise.race([closed, delay(100)]);
             assert.equal(exit, undefined, `Chromium stopped before debugging was ready: ${exit}`);
             try {
-                const port = (await readFile(debugPortFile, "utf8")).split(/\r?\n/)[0];
+                const [port, browserPath] = (await readFile(debugPortFile, "utf8")).split(/\r?\n/);
+                if (!browserPath) continue;
+                browserSocket = `ws://127.0.0.1:${port}${browserPath}`;
                 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
                 target = targets.find(item => item.type === "page");
             } catch (error) {
@@ -96,7 +98,7 @@ export async function withChromiumPage(profile, run) {
             }
         }
         assert.ok(target, "Chromium did not expose a page");
-        socket = new WebSocket(target.webSocketDebuggerUrl);
+        socket = new WebSocket(browserSocket);
         const pending = new Map();
         let sequence = 0;
         socket.addEventListener("message", event => {
@@ -108,30 +110,47 @@ export async function withChromiumPage(profile, run) {
             for (const complete of pending.values()) complete({error: {message: "Chromium debugger connection closed"}});
         });
         await Promise.race([once(socket, "open"), delay(10000, null, {ref: false}).then(() => { throw new Error("Chromium debugger connection timed out"); })]);
-        const send = (method, params = {}) => new Promise((resolve, reject) => {
+        const sendTo = (sessionId, method, params = {}) => new Promise((resolve, reject) => {
             const id = ++sequence;
             const timeout = setTimeout(() => {
                 pending.delete(id);
                 reject(new Error(`Chromium ${method} timed out`));
-            }, 12000);
+            }, 20000);
             pending.set(id, message => {
                 clearTimeout(timeout);
                 pending.delete(id);
                 if (message.error) reject(new Error(`${method}: ${message.error.message}`));
                 else resolve(message.result);
             });
-            socket.send(JSON.stringify({id, method, params}));
+            socket.send(JSON.stringify({id, method, params, ...(sessionId && {sessionId})}));
         });
-        await Promise.all(["Page", "Runtime", "Network", "Log"].map(domain => send(domain + ".enable")));
-        const evaluate = async expression => {
-            const response = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true});
-            if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
-            return response.result.value;
+        const commands = (sessionId, targetId) => {
+            const send = (method, params) => sendTo(sessionId, method, params);
+            const evaluate = async expression => {
+                const response = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true});
+                if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? response.exceptionDetails.text);
+                return response.result.value;
+            };
+            return {send, evaluate, targetId};
+        };
+        const browserCommand = (method, params) => sendTo(undefined, method, params);
+        const enable = (page, domains) => Promise.all(domains.map(domain => page.send(domain + ".enable")));
+        const attach = async targetId => {
+            const {sessionId} = await browserCommand("Target.attachToTarget", {targetId, flatten:true});
+            return commands(sessionId, targetId);
+        };
+        const root = await attach(target.id);
+        await enable(root, ["Page", "Runtime", "Network", "Log"]);
+        const createPage = async () => {
+            const {targetId} = await browserCommand("Target.createTarget", {url:"about:blank"});
+            const page = await attach(targetId);
+            await enable(page, ["Page", "Runtime"]);
+            return page;
         };
         try {
-            await run({send, evaluate, events});
+            await run({...root, events, attach, createPage, browserCommand});
         } finally {
-            await send("Browser.close").catch(() => {});
+            await browserCommand("Browser.close").catch(() => {});
         }
     } catch (error) {
         const diagnostic = events.filter(({method, params}) => method === "Runtime.exceptionThrown" ||

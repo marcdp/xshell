@@ -9,129 +9,221 @@ import test from "node:test";
 
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 
-test("Chromium Vault requires fresh authentication after reload, honors trusted input, and manages Certificates", chromiumOnly, async () => {
-    // Serve the production Vault and Preferences modules to a real, isolated browser.
-    const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+const version = "1.0.0.dev";
+const password = "  browser synthetic passphrase 🗝️  ";
+const literal = JSON.stringify;
+
+async function eventually(check, message) {
+    for (let attempt = 0; attempt < 160; attempt++) {
+        try {
+            const result = await check();
+            if (result) return result;
+        } catch (error) {
+            if (!/context.*(destroyed|find)|Cannot find.*context/i.test(error.message)) throw error;
+        }
+        await delay(25);
+    }
+    assert.fail(message);
+}
+
+async function setup(page, origin, {reload = false, generation = version} = {}) {
+    const previousDocument = reload ? await page.evaluate("performance.timeOrigin") : null;
+    await page.send(reload ? "Page.reload" : "Page.navigate", reload ? {} : {url:origin + "/"});
+    await eventually(() => page.evaluate(`document.querySelector("#activity") !== null && performance.timeOrigin !== ${previousDocument}`),
+        "Vault document did not load");
+    return page.evaluate(`(async () => {
+        const {default: Vault} = await import(${literal(`/_assets/xshell/${generation}/services/vault.js`)});
+        const signals = [];
+        const bus = {emit(event, detail) { signals.push({event, detail, local:vault.status}); }};
+        const policy = {idleLockMinutes:1, maxSessionMinutes:3};
+        const vault = new Vault({bus}, policy);
+        window.fixture = {Vault, vault, policy, signals, inputs:[]};
+        document.addEventListener("pointerdown", event => fixture.inputs.push(event.isTrusted));
+        return vault.ready();
+    })()`);
+}
+
+async function gesture(page) {
+    // Use real browser input rather than dispatchEvent.
+    const point = await page.evaluate(`(() => {
+        const {x, y, width, height} = document.querySelector("button").getBoundingClientRect();
+        return {x:x + width / 2, y:y + height / 2};
+    })()`);
+    await page.send("Input.dispatchMouseEvent", {type:"mousePressed", button:"left", clickCount:1, ...point});
+    await page.send("Input.dispatchMouseEvent", {type:"mouseReleased", button:"left", clickCount:1, ...point});
+}
+
+test("Chromium shares the worker-owned Vault across tabs, not applications, generations or browser restarts", chromiumOnly, async () => {
+    // Serve generation-addressed development modules; the .NET bootstrap test separately checks ZIP and development mappings.
     const server = createServer(async (request, response) => {
         if (request.url === "/") {
             response.writeHead(200, {"Content-Type":"text/html"}).end('<!doctype html><button id="activity">Activity</button>');
-        } else if (/^\/(?:xshell|x)\/(?:[\w-]+\/)*[\w-]+\.js$/u.test(request.url)) {
-            try {
-                const source = await readFile(new URL(request.url.slice(1), resources));
-                response.writeHead(200, {"Content-Type":"text/javascript"}).end(source);
-            } catch {
-                response.writeHead(404).end();
-            }
-        } else response.writeHead(404).end();
+            return;
+        }
+        const path = request.url.match(/^\/_assets\/(xshell|x)\/(?:[\w.-]+)\/((?:[\w-]+\/)*[\w-]+\.js)$/u);
+        if (!path) return response.writeHead(404).end();
+        try {
+            const source = await readFile(new URL(path[1] + "/" + path[2], resources));
+            response.writeHead(200, {"Content-Type":"text/javascript"}).end(source);
+        } catch { response.writeHead(404).end(); }
     });
     const temp = await mkdtemp(join(tmpdir(), "xshell-vault-browser-"));
-
+    const profile = join(temp, "profile");
     try {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
-        await withChromiumPage(join(temp, "profile"), async ({send, evaluate, events}) => {
-            async function loadDocument(command, params = {}) {
-                // Wait for this navigation, not a load event from the previous document.
-                const priorLoads = events.filter(event => event.method === "Page.loadEventFired").length;
-                await send(command, params);
-                for (let attempt = 0; attempt < 100; attempt++) {
-                    if (events.filter(event => event.method === "Page.loadEventFired").length > priorLoads) return;
-                    await delay(20);
-                }
-                assert.fail("Chromium did not load the Vault test document.");
-            }
-            await loadDocument("Page.navigate", {url:"http://127.0.0.1:" + server.address().port});
-
-            // Initialize through the real Page, then reload without locking first.
-            assert.deepEqual(await evaluate(`(async () => {
-                const {default: Vault} = await import("/xshell/services/vault.js");
-                const {default: UnlockPage} = await import("/x/pages/preferences/vault-unlock.js");
-                const listeners = new EventTarget();
-                const bus = {emit(type, detail) { listeners.dispatchEvent(new CustomEvent(type, {detail})); }};
-                const vault = new Vault({bus});
+        const origin = "http://127.0.0.1:" + server.address().port;
+        await withChromiumPage(profile, async a => {
+            assert.equal(await setup(a, origin), "uninitialized");
+            // Initialize through the actual authentication Page controller.
+            assert.equal(await a.evaluate(`(async () => {
+                const {default: UnlockPage} = await import("/_assets/x/${version}/pages/preferences/vault-unlock.js");
+                const {vault} = fixture;
                 const state = structuredClone(UnlockPage.state);
-                const unlock = UnlockPage.controller({state, vault, bus, events:{on() {}}, page:{async close() {}}});
+                const unlock = UnlockPage.controller({state, vault, events:{on() {}}, page:{async close() {}}});
                 await unlock.load();
-                const password = "  browser synthetic passphrase 🗝️  ";
-                state.password = state.confirmPassword = password;
+                state.password = state.confirmPassword = ${literal(password)};
                 state.createPasskey = false;
                 await unlock.initialize();
                 if (state.error) throw new Error(state.error);
                 await vault.secrets.set("token", "browser value");
-                const request = indexedDB.open("xshell-vault", 1);
-                const database = await new Promise((resolve, reject) => {
-                    request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error);
-                });
-                const stores = [...database.objectStoreNames];
-                database.close();
-                return [vault.status, stores, sessionStorage.length];
-            })()`), ["unlocked", ["certificates", "keys", "metadata", "passkeys", "secrets"], 0]);
+                return vault.status;
+            })()`), "unlocked");
 
-            await loadDocument("Page.reload");
-            assert.deepEqual(await evaluate(`(async () => {
-                const {default: Vault} = await import("/xshell/services/vault.js");
-                const vault = new Vault({}, {idleLockMinutes:1, maxSessionMinutes:60});
-                const discovered = await vault.ready();
-                if (discovered !== "locked" || vault.sessionExpiresAt !== null) throw new Error("Vault must start locked after reload.");
-                const password = "  browser synthetic passphrase 🗝️  ";
-                let start = Date.now(), now = start;
-                Date.now = () => now;
-                window.fixture = {vault, setTime(minutes) { now = start + minutes * 60_000; }};
-                window.getInput = [];
-                document.addEventListener("pointerdown", event => getInput.push(event.isTrusted));
+            const b = await a.createPage();
+            assert.equal(await setup(b, origin), "unlocked");
+            assert.equal(await b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "browser value");
+            await Promise.all([a, b].map(page => page.evaluate("fixture.signals.length = 0")));
+            await b.evaluate('fixture.vault.secrets.set("tab-b", {value:2})');
+            await a.evaluate('fixture.vault.secrets.set("tab-a", {value:1})');
+            for (const page of [a, b]) await eventually(() => page.evaluate(
+                'fixture.signals.filter(signal => signal.event === "vault:changed").length === 2'), "No shared mutation notifications");
+            assert.equal(await setup(b, origin, {reload:true}), "unlocked");
+            assert.equal(await b.evaluate('fixture.vault.secrets.get("tab-a").then(item => item.value)'), 1);
 
-                // Synthetic input must not prevent expiration.
-                await vault.unlock({password});
-                fixture.setTime(0.75);
-                document.querySelector("button").dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}));
-                fixture.setTime(1);
-                await vault.secrets.get("token", {interactive:false}).then(() => {
-                    throw new Error("Synthetic input extended the inactivity deadline.");
-                }, error => { if (!error.message.includes("locked")) throw error; });
+            // Freeze wall-clock observations in the real worker, not in either document.
+            const target = await eventually(async () => (await a.browserCommand("Target.getTargets")).targetInfos.find(item =>
+                item.type === "shared_worker" && item.url.endsWith("/services/vault/worker.js")), "Vault SharedWorker target was not found");
+            const worker = await a.attach(target.targetId);
+            await worker.evaluate(`globalThis.time = {base:Date.now(), offset:0}; Date.now = () => time.base + time.offset; true`);
+            const setTime = minutes => worker.evaluate(`time.offset = ${minutes * 60_000}`);
+            await a.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            await eventually(() => b.evaluate("fixture.vault.sessionExpiresAt").then(async expires =>
+                expires === await a.evaluate("fixture.vault.sessionExpiresAt")), "Tabs did not synchronize the shared deadline");
+            const expires = await a.evaluate("fixture.vault.sessionExpiresAt");
+            await setTime(0.75);
+            await b.evaluate('document.querySelector("button").dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}))');
+            await gesture(a);
+            await a.evaluate("fixture.vault.ready()");
+            await setTime(1.40);
+            await gesture(b);
+            await b.evaluate("fixture.vault.ready()");
+            assert.deepEqual(await a.evaluate("fixture.inputs"), [true]);
+            assert.deepEqual(await b.evaluate("fixture.inputs"), [false, true]);
+            await setTime(2.0);
+            assert.equal(await a.evaluate('fixture.vault.secrets.get("token")'), "browser value");
+            await gesture(b);
+            assert.equal(await b.evaluate("fixture.vault.sessionExpiresAt"), expires);
+            await setTime(3.0);
+            await assert.rejects(b.evaluate('fixture.vault.secrets.get("token")'), /locked/i);
+            assert.equal(await a.evaluate("fixture.vault.ready()"), "locked");
 
-                start = now;
-                await vault.unlock({password});
-                window.absoluteExpiry = vault.sessionExpiresAt;
-                fixture.setTime(0.75);
-                return [vault.status, absoluteExpiry === new Date(start + 60 * 60_000).toISOString()];
-            })()`), ["unlocked", true]);
+            // In a fresh session a synthetic event alone must not change the inactivity deadline.
+            await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            await setTime(3.75);
+            await b.evaluate('document.querySelector("button").dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}))');
+            await setTime(4.0);
+            await assert.rejects(a.evaluate('fixture.vault.secrets.get("token")'), /locked/i);
 
-            // Native input is trusted. The protected operation checks the deadline with timers suspended.
-            const point = await evaluate(`(() => {
-                const {x, y, width, height} = document.querySelector("button").getBoundingClientRect();
-                return {x:x + width / 2, y:y + height / 2};
+            // Pause a real decrypt before completion, then lock from another tab.
+            await a.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            await worker.evaluate(`(() => {
+                globalThis.testGate = Promise.withResolvers();
+                globalThis.testStarted = Promise.withResolvers();
+                const original = SubtleCrypto.prototype.decrypt;
+                SubtleCrypto.prototype.decrypt = async function (params, ...args) {
+                    const value = await original.call(this, params, ...args);
+                    if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                        testStarted.resolve();
+                        await testGate.promise;
+                    }
+                    return value;
+                };
             })()`);
-            await send("Input.dispatchMouseEvent", {type:"mousePressed", button:"left", clickCount:1, ...point});
-            await send("Input.dispatchMouseEvent", {type:"mouseReleased", button:"left", clickCount:1, ...point});
-            assert.deepEqual(await evaluate("getInput"), [false, true]);
-            assert.equal(await evaluate("fixture.vault.sessionExpiresAt === absoluteExpiry"), true);
-            assert.equal(await evaluate('fixture.setTime(1.25); fixture.vault.secrets.get("token")'), "browser value");
+            await a.evaluate(`globalThis.pending = fixture.vault.secrets.get("token").then(value => ({value}), error => ({error:error.message})); true`);
+            await worker.evaluate("testStarted.promise");
+            assert.equal(await b.evaluate("fixture.vault.lock().then(() => fixture.vault.status)"), "locked");
+            await eventually(() => a.evaluate('fixture.vault.status === "locked"'), "Tab A did not observe the lock from Tab B");
+            await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            await worker.evaluate("testGate.resolve()");
+            assert.match((await a.evaluate("pending")).error, /locked during/i);
+            await a.evaluate("fixture.vault.lock()");
+            await eventually(() => b.evaluate('fixture.vault.status === "locked"'), "Tab B did not observe the lock from Tab A");
+            await b.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
 
-            // Import an opaque file and manage its metadata through the native browser-backed API.
-            const certificate = await evaluate(`(async () => {
-                const {certificates} = fixture.vault;
-                const bytes = Uint8Array.of(9, 0, 255, 7);
-                await certificates.import("public", bytes, {type:"public", format:"der", fileName:"original.der"});
+            // The same database identity cannot activate a second generation.
+            await assert.rejects(a.evaluate(`(async () => {
+                const {default: OtherGeneration} = await import("/_assets/xshell/2.0.0.dev/services/vault.js");
+                return new OtherGeneration({}, fixture.policy).ready();
+            })()`), /close other application tabs and reload/i);
+            assert.equal(await b.evaluate('fixture.vault.secrets.get("token")'), "browser value");
+
+            // Separate application base paths get their own worker and database.
+            assert.deepEqual(await b.evaluate(`(async () => {
+                const {Vault, policy} = fixture;
+                const other = new Vault({config:{app:{basePath:"/other"}}}, policy);
+                const before = await other.ready();
+                await other.initialize({password:${literal(password)}});
+                const exists = await other.secrets.has("token");
+                await other.lock();
+                return [before, exists, fixture.vault.status];
+            })()`), ["uninitialized", false, "unlocked"]);
+            assert.equal((await a.browserCommand("Target.closeTarget", {targetId:a.targetId})).success, true);
+            assert.equal(await b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "browser value");
+
+            // Use native binary inputs and signing results, and exercise Certificate metadata management.
+            assert.deepEqual(await b.evaluate(`(async () => {
+                const {keys, certificates} = fixture.vault;
+                await keys.create("signing");
+                const data = Uint8Array.of(9, 0, 255, 7);
+                const view = new DataView(data.buffer, 1, 2);
+                const signature = await keys.sign("signing", view);
+                const verified = await keys.verify("signing", Uint8Array.of(0, 255), signature);
+                await certificates.import("public", view, {type:"public", format:"der", fileName:"original.der"});
                 await certificates.update("public", {label:"Browser certificate"});
                 await certificates.rename("public", "renamed");
                 const info = await certificates.getInfo("renamed");
-                const listed = (await certificates.list()).map(item => item.name);
+                const names = (await certificates.list()).map(item => item.name);
                 await certificates.remove("renamed");
-                return {
-                    label:info.label, fileName:info.fileName, size:info.size, revision:info.revision, listed,
-                    hasBytes:"data" in info, hasExport:"export" in certificates, removed:!await certificates.has("renamed")
-                };
-            })()`);
-            assert.deepEqual(certificate, {
-                label:"Browser certificate", fileName:"original.der", size:4, revision:3, listed:["renamed"],
-                hasBytes:false, hasExport:false, removed:true
-            });
-            assert.deepEqual(await evaluate(`(async () => {
-                fixture.setTime(1.75);
-                try { await fixture.vault.secrets.get("token"); }
-                catch { return [fixture.vault.status, fixture.vault.sessionExpiresAt]; }
-            })()`), ["locked", null]);
+                return [verified, signature instanceof ArrayBuffer, data.byteLength, info.label, info.size, info.revision, names,
+                    "data" in info, "export" in certificates, await certificates.has("renamed")];
+            })()`), [true, true, 4, "Browser certificate", 2, 3, ["renamed"], false, false, false]);
+
+        });
+
+        await withChromiumPage(profile, async page => {
+            assert.equal(await setup(page, origin), "locked");
+            assert.equal(await page.evaluate("fixture.vault.sessionExpiresAt"), null);
+            await assert.rejects(page.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), /locked/i);
+            assert.deepEqual(await page.evaluate(`(async () => {
+                const open = indexedDB.open("xshell-vault", 1);
+                const db = await new Promise((resolve, reject) => {
+                    open.onsuccess = () => resolve(open.result);
+                    open.onerror = () => reject(open.error);
+                });
+                const stores = [...db.objectStoreNames];
+                const request = db.transaction("metadata").objectStore("metadata").getAll();
+                const meta = await new Promise((resolve, reject) => {
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                db.close();
+                return [stores, meta.map(item => Object.keys(item).sort()), localStorage.length, sessionStorage.length];
+            })()`), [["certificates", "keys", "metadata", "passkeys", "secrets"], [["id", "password", "user", "vaultId", "version"]], 0, 0]);
+            await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
+            assert.equal(await page.evaluate('fixture.vault.secrets.get("token")'), "browser value");
+            assert.equal(await page.evaluate('fixture.vault.keys.has("signing")'), true);
         });
     } finally {
         server.close();
