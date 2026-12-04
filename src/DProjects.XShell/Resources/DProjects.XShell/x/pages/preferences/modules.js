@@ -34,11 +34,7 @@ export default {
                             x-attr:key="repository.position"
                             x-attr:label="repository.id"
                         >
-                            <span>
-                                <span x-text="repository.label"></span>
-                                <br/>
-                                <span class="message" x-text="repository.description"></span>
-                            </span>
+                            <span x-text="repository.label"></span>
                             <div x-if="repository.tags.length > 0">
                                 <x-chip x-for="tag in repository.tags" x-attr:label="tag"></x-chip>
                             </div>

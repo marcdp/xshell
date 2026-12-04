@@ -372,7 +372,7 @@ test("management displays Keys only while unlocked and refreshes after Key mutat
     const {state, vault, calls, controller, change, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
     assert.match(VaultPage.template, /label="Keys"[^>]+x-if="state.status == 'unlocked'"/u);
-    assert.ok(VaultPage.template.indexOf('label="Keys"') > VaultPage.template.indexOf('label="Passkeys"'));
+    assert.ok(VaultPage.template.indexOf('label="Keys"') < VaultPage.template.indexOf('label="Passkeys"'));
     assert.deepEqual(state.keys, [{
         id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString()
     }]);
@@ -473,14 +473,14 @@ test("management isolates Keys load errors and discards stale Keys metadata afte
     }
 });
 
-test("management lists Certificates after Keys, refreshes mutations, and isolates certificate errors", async () => {
+test("management lists Certificates before Keys, refreshes mutations, and isolates certificate errors", async () => {
     const {state, vault, calls, controller, page, change, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
     assert.equal(calls.listCertificates, 1);
     assert.deepEqual(state.certificates.map(item => [item.id, item.name, item.label, item.typeDisplay, item.formatDisplay, item.sizeDisplay]),
         [[certificate.id, certificate.name, certificate.label, "Personal", "PKCS#12", "4 B"]]);
     assert.match(VaultPage.template, /certificate in state\.certificates" x-key="id"/u);
-    assert.ok(VaultPage.template.indexOf('label="Certificates"') > VaultPage.template.indexOf('label="Keys"'));
+    assert.ok(VaultPage.template.indexOf('label="Certificates"') < VaultPage.template.indexOf('label="Keys"'));
     assert.doesNotMatch(VaultPage.template, /export|x-download/iu);
     assert.equal("exportCertificate" in controller, false);
     assert.equal("downloadCertificate" in controller, false);

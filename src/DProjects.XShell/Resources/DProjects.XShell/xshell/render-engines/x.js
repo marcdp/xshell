@@ -672,7 +672,9 @@ class XTemplateInstance {
 			if (isStyleAttribute(attr)) throw new Error("XTemplate generic attributes cannot target 'style'.");
 			let attrValue = vNodeNew.attrs[attr];
 			if (attrValue != vNodeOld.attrs[attr]) {
-				if (typeof (attrValue) == "boolean") {
+				if (attrValue == null) {
+					element.removeAttribute(attr);
+				} else if (typeof (attrValue) == "boolean") {
 					if (attrValue) {
 						element.setAttribute(attr, "");
 					} else {
@@ -684,8 +686,6 @@ class XTemplateInstance {
 						if (attrValue[key]) aux.push(key);
 					}
 					element.setAttribute(attr, aux.join(" "));
-				} else if (attrValue == null) {
-					element.removeAttribute(attr);
 				} else {
 					element.setAttribute(attr, attrValue);
 				}

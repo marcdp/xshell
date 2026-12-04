@@ -74,8 +74,6 @@ export default {
         .actions:empty {
             display:none;
         }
-
-        :host.plain {border:1px red solid;}
     `,
 
     template: `

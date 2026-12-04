@@ -232,12 +232,28 @@ async function verifyVaultPreferences(page) {
     await page.evaluate("vaultTest.unlock()");
     await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
+    // Hold the first save until the field and its options have rendered the busy state.
     await page.evaluate(`(() => {
+        const {vault} = vaultTest;
+        const saveDuration = vault.setSessionMinutes;
+        const pending = Promise.withResolvers();
+        vault.setSessionMinutes = async minutes => {
+            await pending.promise;
+            return saveDuration.call(vault, minutes);
+        };
+        vaultTest.resumeDurationSave = () => {
+            delete vault.setSessionMinutes;
+            pending.resolve();
+        };
         const control = ${select};
         control.value = "120";
         control.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
+    await waitFor(page, `${select}?.disabled && ${select}.querySelector('option[value="120"]').disabled`, "The duration selector did not reflect the pending save");
+    await page.evaluate("vaultTest.resumeDurationSave()");
     await waitFor(page, "vaultTest.vault.sessionMinutes === 120", "The Vault duration did not save automatically");
+    await waitFor(page, `${select}?.disabled === false && !${select}.querySelector("option:disabled")`,
+        "The Vault duration options stayed disabled after saving");
     assert.equal(await page.evaluate(`!${save}`), true);
     assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
     await page.evaluate("vaultTest.vault.lock()");

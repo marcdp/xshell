@@ -58,49 +58,35 @@ export default {
                 Vault remains unlocked until explicitly locked or its SharedWorker terminates.
             </p>
 
-            <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
-                <x-listview view="details" x-on:activate="edit">
-                    <x-listview-head>
-                        <x-listview-column label="Secret"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password" x-attr:description="(item.id != item.label ? item.label : '')">
-                            <span x-text="item.createdDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-if="state.items.length == 0" icon="x-password" label="No secrets" message="Add a secret to your vault."></x-empty>
-            </x-datafield>
 
-            <x-datafield label="Passkeys" class="no-padding" x-if="state.status == 'unlocked'">
-                <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
-                <x-listview view="details" x-on:activate="editPasskey">
+
+            <x-datafield label="Certificates" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
+                <x-listview x-if="!state.certificatesError" view="details" x-on:activate="editCertificate">
                     <x-listview-head>
-                        <x-listview-column label="Passkey"></x-listview-column>
+                        <x-listview-column label="Certificate"></x-listview-column>
+                        <x-listview-column label="Type" width="6em"></x-listview-column>
+                        <x-listview-column label="Format" width="6em"></x-listview-column>
+                        <x-listview-column label="Size" width="8em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
-                            <span x-text="passkey.createdDisplay"></span>
+                        <x-listview-item x-for="certificate in state.certificates" x-key="id" x-prop:value="certificate.name" x-attr:path="certificate.id" x-attr:label="certificate.name" x-attr:description="certificate.label" icon="x-file">
+                            <span x-text="certificate.typeDisplay"></span>
+                            <span x-text="certificate.formatDisplay"></span>
+                            <span x-text="certificate.sizeDisplay"></span>
+                            <span x-text="certificate.createdDisplay"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
+                <x-empty x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
             </x-datafield>
 
             <x-datafield label="Keys" class="no-padding" x-if="state.status == 'unlocked'">
@@ -128,33 +114,49 @@ export default {
                 <x-empty x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
             </x-datafield>
 
-            <x-datafield label="Certificates" class="no-padding" x-if="state.status == 'unlocked'">
-                <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
-                <x-listview x-if="!state.certificatesError" view="details" x-on:activate="editCertificate">
+            <x-datafield label="Passkeys" class="no-padding" x-if="state.status == 'unlocked'">
+                <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
+                <x-listview view="details" x-on:activate="editPasskey">
                     <x-listview-head>
-                        <x-listview-column label="Certificate"></x-listview-column>
-                        <x-listview-column label="Type" width="6em"></x-listview-column>
-                        <x-listview-column label="Format" width="6em"></x-listview-column>
-                        <x-listview-column label="Size" width="8em"></x-listview-column>
+                        <x-listview-column label="Passkey"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Actions" width="7em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
+                        <x-listview-column label="Actions" width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="certificate in state.certificates" x-key="id" x-prop:value="certificate.name" x-attr:path="certificate.id" x-attr:label="certificate.name" x-attr:description="certificate.label" icon="x-file">
-                            <span x-text="certificate.typeDisplay"></span>
-                            <span x-text="certificate.formatDisplay"></span>
-                            <span x-text="certificate.sizeDisplay"></span>
-                            <span x-text="certificate.createdDisplay"></span>
+                        <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
+                            <span x-text="passkey.createdDisplay"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
+                <x-empty x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
+            </x-datafield>
+
+            <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-listview view="details" x-on:activate="edit">
+                    <x-listview-head>
+                        <x-listview-column label="Secret"></x-listview-column>
+                        <x-listview-column label="Created" width="7em"></x-listview-column>
+                        <x-listview-column label="Actions" width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password" x-attr:description="(item.id != item.label ? item.label : '')">
+                            <span x-text="item.createdDisplay"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty x-if="state.items.length == 0" icon="x-password" label="No secrets" message="Add a secret to your vault."></x-empty>
             </x-datafield>
         </x-datafields>
     `,
