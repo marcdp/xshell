@@ -286,6 +286,11 @@ export default class Modules {
         return this.#getModuleSelection().getAvailableModules(options);
     }
 
+    async getRepository(position, options) {
+        // Inspect one configured catalog through the host.
+        return this.#getModuleSelection().getRepository(position, options);
+    }
+
     async getRepositoryModule(id, options) {
         // Inspect one configured repository descriptor without staging an installation.
         return this.#getModuleSelection().getRepositoryModule(id, options);

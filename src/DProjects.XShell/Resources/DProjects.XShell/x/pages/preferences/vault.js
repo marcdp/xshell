@@ -86,7 +86,7 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
+                <x-empty class="plain" x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
             </x-datafield>
 
             <x-datafield label="Keys" class="no-padding" x-if="state.status == 'unlocked'">
@@ -111,7 +111,7 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
+                <x-empty class="plain" x-if="!state.keysError && state.keys.length == 0" icon="x-key" label="No keys" message="Add a key to your vault."></x-empty>
             </x-datafield>
 
             <x-datafield label="Passkeys" class="no-padding" x-if="state.status == 'unlocked'">
@@ -134,7 +134,7 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
+                <x-empty class="plain" x-if="state.passkeys.length == 0" icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added."></x-empty>
             </x-datafield>
 
             <x-datafield label="Secrets" class="no-padding" x-if="state.status == 'unlocked'">
@@ -156,7 +156,7 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-if="state.items.length == 0" icon="x-password" label="No secrets" message="Add a secret to your vault."></x-empty>
+                <x-empty class="plain" x-if="state.items.length == 0" icon="x-password" label="No secrets" message="Add a secret to your vault."></x-empty>
             </x-datafield>
         </x-datafields>
     `,

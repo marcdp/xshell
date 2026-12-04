@@ -74,6 +74,15 @@ export default {
         .actions:empty {
             display:none;
         }
+
+        /* plain */
+        :host(.plain) {padding:.5em .75em;}
+        :host(.plain) .container {flex-direction:row;flex-wrap:wrap;gap:.5em;}
+        :host(.plain) x-icon {font-size:var(--x-empty-label-size-plain); margin:0;}
+        :host(.plain) .label {font-size:inherit;font-weight:400;color:inherit; color:var(--x-empty-label-color-plain); font-size:var(--x-empty-label-size-plain);}
+        :host(.plain) .message {display:none;}
+        :host(.plain) .content,
+        :host(.plain) .actions {display:contents;}
     `,
 
     template: `

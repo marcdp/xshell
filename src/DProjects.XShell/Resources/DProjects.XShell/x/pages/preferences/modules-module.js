@@ -3,8 +3,9 @@ export default {
         description: "Inspect an installed module or a module available in a configured repository.",
         properties: {
             id: { type: "string", default: "", state: true, query: true, description: "Module ID." },
-            version: { type: "string", default: "", state: true, query: true, description: "Exact version of an inactive saved module." },
-            catalog: { type: "boolean", default: false, state: true, query: true, description: "Inspect the repository's selectable version." }
+            version: { type: "string", default: "", state: true, query: true, description: "Exact repository version to inspect." },
+            catalog: { type: "boolean", default: false, state: true, query: true, description: "Inspect the repository's selectable version." },
+            repositoryPosition: { type: "integer", default: null, state: true, query: true, description: "Restrict inspection to this configured repository position." }
         }
     },
 
@@ -33,22 +34,25 @@ export default {
                         <x-icon icon="x-open-in-new"></x-icon>
                     </x-anchor>
                 </x-datafield>
-                <x-datafield label="Repository manifest" columns="2" class="no-padding no-border">
+                <x-datafield label="Repository index" columns="2" class="no-padding no-border">
                     <x-anchor x-if="state.details.repositoryUrl" x-attr:href="state.details.repositoryUrl" target="_blank" class="plain">
                         {{ state.details.repositoryLabel }}
                          <x-icon icon="x-open-in-new"></x-icon>
                     </x-anchor>
                     <span x-else x-text="state.details.repositoryLabel"></span>
+                    <x-anchor x-if="state.details.repositoryPosition != null"
+                        x-attr:href="'page:x:/pages/preferences/modules-repository.js?position=' + state.details.repositoryPosition"
+                        open="stack">Repository details</x-anchor>
                 </x-datafield>
                 <x-datafield label="Package type">{{ state.details.packageType }}</x-datafield>
                 <x-datafield label="File count">{{ state.details.fileCount }}</x-datafield>
                 <x-datafield label="Uncompressed file size">
-                    <x-file-size x-if="state.details.fileSize > 0" x-prop:value="state.details.fileSize"></x-file-size>
+                    <x-file-size x-if="state.details.fileSize != null && state.details.fileSize > 0" x-prop:value="state.details.fileSize"></x-file-size>
                     <span x-if="state.details.fileSize == 0">0 bytes</span>
                     <span x-if="state.details.fileSize == null">Unavailable</span>
                 </x-datafield>
                 <x-datafield label="Download size (ZIP)" x-if="state.details.archiveUrl">
-                    <x-file-size x-if="state.archiveSize > 0" x-prop:value="state.archiveSize"></x-file-size>
+                    <x-file-size x-if="state.archiveSize != null && state.archiveSize > 0" x-prop:value="state.archiveSize"></x-file-size>
                     <span x-if="state.archiveSize == 0">0 bytes</span>
                     <span x-if="state.archiveSize == null" x-text="state.archiveSizeMessage"></span>
                 </x-datafield>
@@ -94,14 +98,15 @@ export default {
 
             async readDetails() {
                 try {
-                    // Use effective configuration for active modules and an indexed descriptor for saved or available modules.
+                    // A repository position always requests an indexed descriptor, even if the ID is active.
                     const id = state.id;
                     if (!id) throw new Error("Missing module ID.");
                     const effectiveModules = config.modules ?? {};
                     const active = id === "xshell" ? config.xshell : Object.hasOwn(effectiveModules, id) ? effectiveModules[id] : null;
-                    const useEffectiveDefinition = active && !state.catalog && !state.version;
+                    const repositoryPosition = state.repositoryPosition ?? undefined;
+                    const useEffectiveDefinition = active && repositoryPosition === undefined && !state.catalog && !state.version;
                     const detail = useEffectiveDefinition ? this.activeDetails(active)
-                        : await modules.getRepositoryModule(id, { version: state.version || undefined, signal: request.signal });
+                        : await modules.getRepositoryModule(id, { version: state.version || undefined, repositoryPosition, signal: request.signal });
                     if (request.signal.aborted) return;
                     const { definition, repository, assetsUrl, configUrl, dependencies } = detail;
                     const inventory = Array.isArray(definition.files) ? definition.files : null;
@@ -121,7 +126,8 @@ export default {
                         version: definition.version, label: definition.label || (id === "xshell" ? "XShell" : id),
                         description: definition.description, tags: definition.tags ?? [], copyright: definition.copyright,
                         builtAt: definition.builtAt, hash: definition.hash, packageType: archiveUrl ? "ZIP archive" : assetsUrl ? "Directory" : "Unavailable",
-                        requires: definition.requires ?? [], repositoryLabel, repositoryUrl: repository?.url, configUrl, archiveUrl,
+                        requires: definition.requires ?? [], repositoryLabel, repositoryUrl: repository?.url,
+                        repositoryPosition: detail.repositoryPosition ?? null, configUrl, archiveUrl,
                         files, fileCount: inventory === null ? "Unavailable" : String(files.length), fileSize,
                         dependencyLabel: useEffectiveDefinition ? "Effective definition dependencies" : "Repository index dependencies",
                         dependencies: Object.entries(dependencies ?? {}).map(([id, reference]) => ({ id, reference }))
@@ -136,11 +142,11 @@ export default {
             },
 
             activeDetails(definition) {
-                // Repository IDs can repeat, so link only when the effective ID identifies one catalog URL.
-                const matches = (config.app.repositories ?? []).filter(repository => repository.id === definition.repositoryId);
-                const repository = matches.length > 0 && matches.every(match => match.url === matches[0].url)
-                    ? matches[0] : { id: definition.repositoryId };
-                return { definition, repository, configUrl: definition.configUrl,
+                // Keep the index link when its URL is known, but require a unique position for Repository Details.
+                const matches = [...(config.app.repositories ?? []).entries()].filter(([, repository]) => repository.id === definition.repositoryId);
+                const [position, match] = matches[0] ?? [];
+                const repository = match && matches.every(([, entry]) => entry.url === match.url) ? match : { id: definition.repositoryId };
+                return { definition, repository, repositoryPosition: matches.length === 1 ? position : null, configUrl: definition.configUrl,
                     assetsUrl: definition.assets?.url, dependencies: definition.dependencies };
             },
 

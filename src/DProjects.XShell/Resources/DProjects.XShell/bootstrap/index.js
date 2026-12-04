@@ -203,7 +203,20 @@ function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
     return new URL(repositoryUrl, baseUrl).href;
 }
 
-async function loadRepositories(repositoryUrls, baseUrl, { signal } = {}) {
+function readRepositoryMetadata(url, repositoryIndex) {
+    // Keep descriptive metadata separate from catalog links and tolerate malformed optional fields.
+    const id = typeof repositoryIndex?.id === "string" && repositoryIndex.id.trim() ? repositoryIndex.id : url;
+    const repository = { id, url };
+    for (const key of ["label", "description", "author", "website", "icon"]) {
+        if (typeof repositoryIndex?.[key] === "string") repository[key] = repositoryIndex[key];
+    }
+    const tags = repositoryIndex?.tags, tagPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+    repository.tags = Array.isArray(tags) && tags.every(tag => typeof tag === "string" && tagPattern.test(tag)) &&
+        new Set(tags).size === tags.length ? [...tags] : [];
+    return repository;
+}
+
+async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, signal } = {}) {
     // Coalesce catalog and module index reads within this operation.
     const requests = new Map(), repositoriesByPosition = new Map();
     function fetchIndex(url) {
@@ -214,8 +227,10 @@ async function loadRepositories(repositoryUrls, baseUrl, { signal } = {}) {
         })());
         return requests.get(url);
     }
-    const results = await Promise.allSettled(repositoryUrls.map(async repositoryUrl => {
-        const url = normalizeRepositoryUrl(repositoryUrl, baseUrl);
+    // Keep original positions when a lookup is restricted to a single configured catalog.
+    const positions = repositoryPosition === undefined ? [...repositoryUrls.keys()] : [repositoryPosition];
+    const results = await Promise.allSettled(positions.map(async position => {
+        const url = normalizeRepositoryUrl(repositoryUrls[position], baseUrl);
         const repositoryIndex = await fetchIndex(url);
         if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
             throw new Error(`Invalid repository index: ${url}`);
@@ -236,7 +251,8 @@ async function loadRepositories(repositoryUrls, baseUrl, { signal } = {}) {
         return { url, repositoryIndex, moduleUrls };
     }));
     signal?.throwIfAborted();
-    results.forEach((result, position) => {
+    results.forEach((result, index) => {
+        const position = positions[index];
         if (result.status === "fulfilled") repositoriesByPosition.set(position, result.value);
         else console.warn(`Repository unavailable: ${repositoryUrls[position]}`, result.reason);
     });
@@ -375,6 +391,19 @@ function createModuleSelection({ app, modules }) {
         return resolveVersion(reference);
     }
 
+    async function inspectRepository(position, signal) {
+        // Inspect only a configured index, without changing its identity or precedence.
+        if (!Number.isSafeInteger(position) || position < 0 || !Object.hasOwn(repositoryUrls, position)) {
+            throw new Error("Invalid repository position.");
+        }
+        signal?.throwIfAborted();
+        const { repositoriesByPosition, resolveVersion } = await loadRepositories(repositoryUrls, baseUrl, { repositoryPosition: position, signal });
+        const catalog = repositoriesByPosition.get(position);
+        if (!catalog) throw new Error(`Repository index is unavailable or invalid: ${repositoryUrls[position]}`);
+        const repository = { ...readRepositoryMetadata(catalog.url, catalog.repositoryIndex), id: repositories[position].id };
+        return { repository, moduleUrls: catalog.moduleUrls, resolveVersion };
+    }
+
     return Object.freeze({
         async getInstalledModules() {
             // Read pending selections so safe mode can inspect the next startup.
@@ -396,15 +425,33 @@ function createModuleSelection({ app, modules }) {
                 loadedRepositories: repositoriesByPosition.size, failedRepositories };
         },
 
-        async getRepositoryModule(id, { version, signal } = {}) {
+        async getRepository(position, { signal } = {}) {
+            // Return the catalog entries without opening any module indexes.
+            const { repository, moduleUrls } = await inspectRepository(position, signal);
+            return { ...repository, position, modules: Array.from(moduleUrls, ([id, url]) => ({ id, url })) };
+        },
+
+        async getRepositoryModule(id, { version, repositoryPosition, signal } = {}) {
             // Read only the selected descriptor for an available or inactive module.
             if (typeof id !== "string" || !moduleIdPattern.test(id)) throw new Error("Invalid module ID.");
             if (version !== undefined && (typeof version !== "string" || !stableVersionPattern.test(version))) {
                 throw new Error("Module details require an exact stable version.");
             }
-            const module = await resolveRepositoryVersion(`module:${id}:${version ?? "latest"}`, signal);
+            // Scope inspection when requested; leave the normal precedence lookup unchanged.
+            const reference = `module:${id}:${version ?? "latest"}`;
+            let module, repository;
+            if (repositoryPosition === undefined) {
+                module = await resolveRepositoryVersion(reference, signal);
+                repository = repositories[module.repositoryPosition];
+            } else {
+                const inspection = await inspectRepository(repositoryPosition, signal);
+                if (!inspection.moduleUrls.has(id)) throw new Error(`Module '${id}' is not advertised by this repository.`);
+                module = await inspection.resolveVersion(reference);
+                repository = inspection.repository;
+            }
             const definition = await loadModuleManifest(module, signal);
-            return { definition, dependencies: module.dependencies, repository: repositories[module.repositoryPosition],
+            signal?.throwIfAborted();
+            return { definition, dependencies: module.dependencies, repository, repositoryPosition: module.repositoryPosition,
                 assetsUrl: module.assetsUrl, configUrl: module.manifestUrl };
         },
 
@@ -742,22 +789,10 @@ async function main() {
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = Object.fromEntries(new URLSearchParams(meta("xshell:app.params") ?? ""));
 
-        // Use the advertised ID when present and fall back to the normalized index URL.
-        const tagPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+        // Retain bootstrap metadata for each configured position, even when its catalog is unavailable.
         const repositories = configuredRepositoryUrls.map((repositoryUrl, position) => {
             const url = normalizeRepositoryUrl(repositoryUrl, document.baseURI);
-            const repositoryIndex = repositoriesByPosition.get(position)?.repositoryIndex;
-            const id = typeof repositoryIndex?.id === "string" && repositoryIndex.id.trim() ? repositoryIndex.id : url;
-            const repository = { id, url };
-            for (const key of ["label", "description", "author", "website", "icon"]) {
-                if (typeof repositoryIndex?.[key] === "string") repository[key] = repositoryIndex[key];
-            }
-
-            // Ignore malformed descriptive tags so they cannot affect repository resolution or configuration validation.
-            const tags = repositoryIndex?.tags;
-            repository.tags = Array.isArray(tags) && tags.every(tag => typeof tag === "string" && tagPattern.test(tag)) &&
-                new Set(tags).size === tags.length ? [...tags] : [];
-            return repository;
+            return readRepositoryMetadata(url, repositoriesByPosition.get(position)?.repositoryIndex);
         });
         config.app = {
             id: app.name,

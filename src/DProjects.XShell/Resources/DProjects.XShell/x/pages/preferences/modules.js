@@ -21,7 +21,7 @@ export default {
         <p x-if="state.operationError" role="alert" x-text="state.operationError"></p>
         <x-datafields>
             <x-datafield label="Repositories" class="no-padding">
-                <x-listview view="details">
+                <x-listview view="details" x-on:activate="openRepository">
                     <x-listview-head>
                         <x-listview-column label="Repository" width="12em"></x-listview-column>
                         <x-listview-column label="Details" ></x-listview-column>
@@ -32,13 +32,17 @@ export default {
                         <x-listview-item
                             x-for="repository in state.repositories"
                             x-attr:key="repository.position"
+                            x-prop:value="repository.position"
                             x-attr:label="repository.id"
                         >
                             <span x-text="repository.label"></span>
                             <div x-if="repository.tags.length > 0">
                                 <x-chip x-for="tag in repository.tags" x-attr:label="tag"></x-chip>
                             </div>
-                            <x-anchor class="plain" x-attr:href="repository.url" target="_blank" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
+                            <x-anchor class="plain" x-attr:href="repository.url" target="_blank" style="text-align:right"
+                                tooltip="Open repository index in a new tab" x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation">
+                                <x-icon icon="x-open-in-new"></x-icon>
+                            </x-anchor>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
@@ -179,6 +183,23 @@ export default {
                 } catch (error) {
                     if (!discovery.signal.aborted) state.operationError = error.message;
                 }
+            },
+
+            async openRepository({ event }) {
+                // Identify the configured repository by its position, even when IDs repeat.
+                const position = event.detail?.value;
+                if (!Number.isSafeInteger(position) || !Object.hasOwn(state.repositories, position) || state.busy || discovery.signal.aborted) return;
+                state.operationError = "";
+                try {
+                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position } });
+                } catch (error) {
+                    state.operationError = error.message;
+                }
+            },
+
+            keepIndexActivation({ event }) {
+                // Keep Enter and double-click on the external link instead of activating the row.
+                event.stopPropagation();
             },
 
             async openDetails({ event }) {

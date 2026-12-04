@@ -115,6 +115,17 @@ version and the explicit reference can be removed to recover normal startup. Sel
 Module Details labels the dependency source for each view. Active modules show effective definition dependencies. Catalog and saved-version
 lookups show repository index dependencies, which bootstrap uses for dependency discovery.
 
+### Repository inspection
+
+Open a repository row in Modules Preferences to see its current availability, metadata, and advertised modules, including the framework and
+already active modules. The zero-based configured position identifies the repository because IDs can repeat; the Page displays precedence
+starting at one. Metadata retained from bootstrap is visible while loading or if the index cannot be read. A loaded catalog shows current
+metadata without changing effective configuration.
+
+The published list uses only the repository index. Its counts and statuses match advertised IDs against the active application, not against
+the repository that supplied each active generation. Opening a published module inspects its descriptor in that repository, even if another
+generation of the same ID is active. The lookup cannot fall back to another repository and does not change installation selection or precedence.
+
 See [application metadata](application.md#effective-configapp), [Modules Service selection API](../10-architecture/100-services.md#module-selections),
 and [ADR-0008](../60-adr/0008-user-installed-modules.md).
 

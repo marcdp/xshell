@@ -266,6 +266,8 @@ x-page[layout='stack'] + x-page[layout='stack'] + x-page[layout='stack'] + x-pag
     --x-empty-icon-color: var(--x-color-x-gray);
     --x-empty-label-size: var(--x-font-size-subtitle);
     --x-empty-label-color: var(--x-color-text);
+    --x-empty-label-color-plain: var(--x-color-text-xx-gray);
+    --x-empty-label-size-plain: var(--x-font-size-small);
 
     /* x-font */
     --x-font-family:"Segoe UI",-apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;

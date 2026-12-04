@@ -111,6 +111,15 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
+        [InlineData("pages/preferences/modules.js")]
+        [InlineData("pages/preferences/modules-repository.js")]
+        [InlineData("pages/preferences/modules-module.js")]
+        public Task ModulesPreferencesTemplatesCompile(string relativePath) {
+            // Compile the repository inspection Pages through the hosting pipeline.
+            return RequireCompiledTemplate("x", relativePath);
+        }
+
+        [Theory]
         [InlineData("x-logs", "pages/logs.js")]
         [InlineData("x-logs", "pages/live-logs.js")]
         [InlineData("x-logs", "pages/log-record.js")]

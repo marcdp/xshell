@@ -1,0 +1,123 @@
+import test from "node:test";
+import { chromiumOnly, runInChromium } from "./helpers/chromium.mjs";
+
+async function verifyRepositoryInspection() {
+    const load = path => import("/resources/" + path);
+    const [
+        { createPageClassFromJsDefinition }, { createComponentClassFromJsDefinition },
+        { default: renderer }, { default: proxy }, { default: Events }, { default: Timer }
+    ] = await Promise.all([
+        "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
+        "xshell/state-engines/proxy.js", "xshell/services/events.js", "xshell/services/timer.js"
+    ].map(load));
+    const check = (condition, message) => { if (!condition) throw new Error(message); };
+    const errors = [];
+    window.addEventListener("error", event => errors.push(event.error ?? event.message));
+    window.addEventListener("unhandledrejection", event => errors.push(event.reason));
+    window.requestAnimationFrame = callback => setTimeout(callback, 0);
+    const until = async (test, message) => {
+        for (let attempt = 0; attempt < 50 && !errors.length; attempt++) {
+            const result = test();
+            if (result) return result;
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error([message, ...errors.map(error => error.stack ?? error)].join("\n"));
+    };
+
+    // Load the real Page and ListView definitions with a deterministic Modules Service.
+    const origin = location.origin, path = "/_assets/x/current", repositories = [
+        { id: "shared", label: "Bootstrap catalog", url: origin + "/first/index.json" },
+        { id: "shared", label: "Other catalog", url: origin + "/second/index.json" }
+    ];
+    const catalog = Promise.withResolvers(), requests = [], reads = [];
+    const defaults = { component: { renderEngine: "x-client", stateEngine: "proxy" }, page: { renderEngine: "x-client", stateEngine: "proxy" } };
+    const services = {
+        config: { app: { id: "x", repositories }, xshell: {}, modules: { x: { defaults } } },
+        logger: console, bus: { emit() {} },
+        modules: {
+            registry: [], getAvailableModules: async () => ({ modules: [] }),
+            getRepository(position) { reads.push(position); return catalog.promise; },
+            getRepositoryModule(id, options) {
+                reads.push([id, options.repositoryPosition]);
+                return { definition: { label: "Catalog X", version: "2.0.0" }, repository: repositories[0], repositoryPosition: 0 };
+            }
+        },
+        navigation: { buildUrlAbsolute: ({ href }) => href, navigate: request => requests.push(request) },
+        loader: { async load(resource) {
+            if (resource === "state-engine:proxy") return proxy;
+            if (resource === "render-engine:x-client") return renderer;
+            if (typeof resource !== "string" || resource.startsWith("schema:")) return {};
+            throw new Error("Unexpected resource " + resource);
+        } }
+    };
+    services.services = { beginScope({ context }) {
+        const events = new Events({ scopeContext: context }), timer = new Timer({ scopeContext: context });
+        return { resolve: name => ({ events, timer })[name] ?? services[name], async dispose() { events.dispose(); timer.dispose(); } };
+    } };
+    const context = (name, file) =>
+        ({ resourceName: name, resourcePath: path + file, resourceDefinition: { moduleId: "x", modulePath: path }, appBasePath: "", services });
+    for (const name of ["x-listview", "x-listview-head", "x-listview-column", "x-listview-body", "x-listview-item", "x-anchor"]) {
+        const file = "/components/" + name + ".js";
+        const { default: definition } = await load("x" + file);
+        await createComponentClassFromJsDefinition(path + file, context(name, file), { ...definition, meta: { id: name } });
+    }
+    const mount = async (name, query = "") => {
+        const file = "/pages/preferences/" + name + ".js", src = path + file + query;
+        const { default: definition } = await load("x" + file);
+        const Page = await createPageClassFromJsDefinition(src, context(name, file), definition);
+        const page = new Page({ src, bus: services.bus, navigation: services.navigation });
+        const host = Object.assign(document.createElement("x-page"), { page });
+        host.setAttribute("src", src);
+        document.body.append(host);
+        await page.load();
+        await page.mount({ host });
+        return host;
+    };
+    const dblclick = element => element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, composed: true }));
+    const enter = element => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+    const external = row => until(() => row.querySelector("x-anchor")?.shadowRoot?.querySelector("a[target='_blank']"), "Missing external index link");
+
+    // Test actual row activation and isolation of the embedded external links.
+    const preferences = await mount("modules");
+    const row = await until(() => preferences.querySelector("x-listview-item")?.value === 0 && preferences.querySelector("x-listview-item"),
+        "Repository zero did not render as a ListView value");
+    const link = await external(row);
+    check(link.href === repositories[0].url, "Repository index link changed");
+    link.addEventListener("click", event => event.preventDefault());
+    dblclick(link);
+    enter(link);
+    check(!requests.length, "External repository link activated the row");
+    dblclick(row);
+    check(requests[0]?.href.endsWith("/modules-repository.js") && requests[0]?.open === "stack" && requests[0]?.params.position === 0,
+        "Repository row did not open the correct Stack Page");
+
+    // Verify that the details Pages bind their queries and render current metadata and counts.
+    const repository = await mount("modules-repository", "?position=" + requests[0].params.position);
+    const field = (host, label) => host.querySelector('x-datafield[label="' + label + '"]')?.textContent.trim();
+    await until(() => field(repository, "Metadata source") === "Bootstrap configuration", "Bootstrap metadata was not rendered");
+    check(repository.page.label === "Bootstrap catalog" && field(repository, "Precedence") === "1", "Configured label or precedence is wrong");
+    catalog.resolve({ ...repositories[0], label: "Current catalog", author: "Example author", website: origin + "/about", tags: ["catalog"],
+        modules: [{ id: "x", url: origin + "/x/index.json" }, { id: "addon", url: origin + "/addon/index.json" }] });
+    const published = await until(() => repository.querySelector('x-listview-item[label="x"]'), "Published module did not render");
+    check(repository.page.label === "Current catalog" && field(repository, "Author") === "Example author", "Current metadata did not render");
+    check(field(repository, "Published modules") === "2" && field(repository, "Active modules advertised") === "1" &&
+        field(repository, "Advertised modules not loaded") === "1", "Catalog counts did not render");
+    const moduleLink = await external(published);
+    check(moduleLink.href === origin + "/x/index.json", "Module index link is wrong");
+    moduleLink.addEventListener("click", event => event.preventDefault());
+    dblclick(moduleLink);
+    enter(moduleLink);
+    check(requests.length === 1, "External module link activated the row");
+    dblclick(published);
+    check(requests[1]?.href.endsWith("/modules-module.js") && requests[1]?.open === "stack", "Published module did not open Stack details");
+    const detail = await mount("modules-module", "?" + new URLSearchParams(requests[1].params));
+    await until(() => field(detail, "Version") === "2.0.0", "Repository version did not render for the active module ID");
+    check(JSON.stringify(reads) === '[0,["x",0]]', "Repository position was not bound into both Pages");
+    check(detail.querySelector('x-anchor[open="stack"]')?.getAttribute("href")?.endsWith("/modules-repository.js?position=0"),
+        "Module details did not link back to repository zero");
+    check(!errors.length, errors.map(error => error.stack ?? error).join("\n"));
+}
+
+test("Modules Preferences renders repository inspection and isolates external links from Stack activation", chromiumOnly, async () => {
+    await runInChromium(verifyRepositoryInspection, [""]);
+});

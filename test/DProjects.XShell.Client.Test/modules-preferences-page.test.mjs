@@ -3,10 +3,114 @@ import test from "node:test";
 
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import ModuleDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-module.js";
+import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository.js";
 import { createModuleSelection } from "./helpers/manifest-composition.mjs";
 
 const first = {id: "first", url: "https://example.test/first/catalog/index.json", label: "First repository", tags: ["local"]};
 const second = {id: "second", url: "https://example.test/second/index.json"};
+
+test("activating repository rows opens stacked details by configured position, including zero", async t => {
+    const repositories = [first, { ...second, id: first.id }];
+    const state = structuredClone(ModulesPage.state), page = {};
+    const navigation = { navigate: t.mock.fn() };
+    const modules = { registry: [], getAvailableModules: async () => ({ modules: [] }) };
+    const controller = ModulesPage.controller({ state, page, navigation, config: { app: { repositories }, xshell: {} }, modules });
+    const discover = t.mock.method(controller, "discoverAvailableModules");
+    controller.load();
+    assert.deepEqual(state.repositories.map(({ id, position, url }) => [id, position, url]), [
+        [first.id, 0, first.url], [first.id, 1, second.url]
+    ]);
+    for (const value of [0, 1, null, undefined, -1, "0", 2]) await controller.openRepository({ event: { detail: { value } } });
+    assert.deepEqual(navigation.navigate.mock.calls.map(call => call.arguments[0]), [0, 1].map(position => ({
+        href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position }
+    })));
+    await discover.mock.calls[0].result;
+});
+
+test("repository details retain bootstrap metadata while loading and show current metadata and counts on success", async t => {
+    const configured = Object.freeze({ ...first, description: "Bootstrap summary", author: "Bootstrap author",
+        website: "https://example.test/bootstrap", icon: "x-module", tags: Object.freeze(["local"]) });
+    const config = { app: { repositories: [configured], installedModules: ["module:saved:1.0.0"], safeMode: true },
+        modules: { orders: { repositoryId: second.id } }, xshell: { repositoryId: second.id } };
+    const state = { ...structuredClone(RepositoryDetailsPage.state), position: 0 }, page = {};
+    const response = Promise.withResolvers();
+    const modules = { getRepository: t.mock.fn(() => response.promise) };
+    const navigation = { navigate: t.mock.fn() };
+    const controller = RepositoryDetailsPage.controller({ state, page, config, modules, navigation });
+    const readRepository = t.mock.method(controller, "readRepository");
+    controller.load();
+    assert.equal(state.loading, true);
+    assert.equal(state.catalog, null);
+    assert.equal(page.label, configured.label);
+    assert.deepEqual(state.repository, { ...configured, websiteUrl: configured.website });
+    assert.equal(modules.getRepository.mock.calls[0].arguments[0], 0);
+
+    response.resolve({ id: first.id, url: first.url, position: 0, label: "Fresh label", description: "Fresh summary",
+        author: "Fresh author", website: "/about", icon: "x-check", tags: ["catalog"], modules: [
+            { id: "xshell", url: "https://example.test/xshell/index.json" },
+            { id: "saved", url: "https://example.test/saved/index.json" },
+            { id: "orders", url: "https://example.test/orders/index.json" }
+        ]
+    });
+    await readRepository.mock.calls[0].result;
+    assert.equal(state.loading, false);
+    assert.equal(page.label, "Fresh label");
+    assert.deepEqual(state.repository, { id: first.id, url: first.url, label: "Fresh label", description: "Fresh summary",
+        author: "Fresh author", website: "/about", websiteUrl: "https://example.test/about", icon: "x-check", tags: ["catalog"] });
+    assert.deepEqual(state.catalog.modules.map(({ id, active }) => [id, active]), [["orders", true], ["saved", false], ["xshell", true]]);
+    assert.equal(state.catalog.modules.length, 3);
+    assert.equal(state.catalog.activeCount, 2);
+    assert.equal(state.catalog.modules.length - state.catalog.activeCount, 1);
+    assert.equal(configured.label, first.label);
+    await controller.openModule({ event: { detail: { value: "orders" } } });
+    assert.deepEqual(navigation.navigate.mock.calls[0].arguments, [{
+        href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params: { id: "orders", "repository-position": 0 }
+    }]);
+});
+
+test("repository details distinguish invalid positions, an unavailable index and an empty catalog", async t => {
+    const config = { app: { repositories: [first, second] }, modules: {} };
+    const modules = { getRepository: t.mock.fn(async position => {
+        if (position === 0) throw new Error("Repository index is unavailable or invalid");
+        return { ...second, website: "javascript:void(0)", modules: [] };
+    }) };
+    const read = async position => {
+        const state = { ...structuredClone(RepositoryDetailsPage.state), position }, page = {};
+        await RepositoryDetailsPage.controller({ state, page, config, modules }).readRepository();
+        return { state, page };
+    };
+    for (const position of [undefined, null, -1, 0.5, 2, "0"]) {
+        const { state } = await read(position);
+        assert.match(state.error, /invalid repository position/);
+        assert.equal(state.repository, null);
+    }
+    assert.equal(modules.getRepository.mock.callCount(), 0);
+    const unavailable = await read(0);
+    assert.match(unavailable.state.error, /unavailable or invalid/);
+    assert.equal(unavailable.page.label, first.label);
+    assert.equal(unavailable.state.catalog, null);
+    assert.equal(unavailable.state.loading, false);
+    const empty = await read(1);
+    assert.equal(empty.state.error, "");
+    assert.equal(empty.page.label, second.id);
+    assert.equal(empty.state.repository.websiteUrl, "");
+    assert.deepEqual(empty.state.catalog, { modules: [], activeCount: 0 });
+});
+
+test("repository details aborts on unload and does not apply a late response", async t => {
+    const response = Promise.withResolvers();
+    const state = { ...structuredClone(RepositoryDetailsPage.state), position: 0 }, page = {};
+    const modules = { getRepository: t.mock.fn(() => response.promise) };
+    const controller = RepositoryDetailsPage.controller({ state, page, config: { app: { repositories: [first] } }, modules });
+    const reading = controller.readRepository();
+    controller.unload();
+    assert.equal(modules.getRepository.mock.calls[0].arguments[1].signal.aborted, true);
+    response.resolve({ ...first, label: "Late metadata", modules: [] });
+    await reading;
+    assert.equal(page.label, first.label);
+    assert.equal(state.catalog, null);
+    assert.equal(state.error, "");
+});
 
 test("activating an installed, saved or available module opens its stacked details", async t => {
     const page = {};
@@ -44,6 +148,7 @@ test("module details show effective metadata, inventoried files and the ZIP down
     await archive.mock.calls[0].result;
     assert.equal(page.label, "Orders");
     assert.equal(state.details.repositoryUrl, first.url);
+    assert.equal(state.details.repositoryPosition, 0);
     assert.equal(state.details.description, "Ordering");
     assert.deepEqual(state.details.tags, ["business"]);
     assert.equal(state.details.dependencyLabel, "Effective definition dependencies");
@@ -53,6 +158,49 @@ test("module details show effective metadata, inventoried files and the ZIP down
     assert.equal(state.archiveSize, 120);
     assert.equal(fetch.mock.callCount(), 1);
     assert.deepEqual([fetch.mock.calls[0].arguments[0], fetch.mock.calls[0].arguments[1].method], [zip, "HEAD"]);
+});
+
+test("module details use a specified repository even for an active ID and cancel on unload", async t => {
+    const state = { ...structuredClone(ModuleDetailsPage.state), id: "orders", repositoryPosition: 0, version: "1.0.0" };
+    const config = { app: { repositories: [first, { ...second, id: first.id }] }, modules: {
+        orders: { label: "Active orders", version: "2.0.0", repositoryId: first.id }
+    } };
+    const repositoryResponse = { definition: { label: "Repository orders", version: "1.0.0" },
+        repository: { ...first, label: "Current repository" }, repositoryPosition: 0 };
+    const modules = { getRepositoryModule: t.mock.fn(async () => repositoryResponse) };
+    const controller = ModuleDetailsPage.controller({ state, page: {}, config, modules });
+    await controller.readDetails();
+    assert.equal(state.details.version, "1.0.0");
+    assert.equal(state.details.repositoryPosition, 0);
+    assert.equal(state.details.repositoryUrl, first.url);
+    assert.equal(state.details.repositoryLabel, `Current repository (${first.id})`);
+    const [id, options] = modules.getRepositoryModule.mock.calls[0].arguments;
+    assert.equal(id, "orders");
+    assert.equal(options.repositoryPosition, 0);
+    assert.equal(options.version, "1.0.0");
+
+    const response = Promise.withResolvers();
+    modules.getRepositoryModule.mock.mockImplementation(() => response.promise);
+    const nextState = { ...structuredClone(ModuleDetailsPage.state), id: "orders", repositoryPosition: 0 };
+    const next = ModuleDetailsPage.controller({ state: nextState, page: {}, config, modules });
+    const reading = next.readDetails();
+    next.unload();
+    assert.equal(modules.getRepositoryModule.mock.calls[1].arguments[1].signal.aborted, true);
+    response.resolve(repositoryResponse);
+    await reading;
+    assert.equal(nextState.details, null);
+    assert.equal(nextState.error, "");
+});
+
+test("active module details do not infer a repository position from a duplicate ID", async () => {
+    for (const alternate of [{ ...second, id: first.id }, first]) {
+        const state = { ...structuredClone(ModuleDetailsPage.state), id: "orders" };
+        const config = { app: { repositories: [first, alternate] },
+            modules: { orders: { label: "Active orders", version: "2.0.0", repositoryId: first.id } } };
+        await ModuleDetailsPage.controller({ state, page: {}, config }).readDetails();
+        assert.equal(state.details.repositoryPosition, null);
+        assert.equal(state.details.repositoryUrl, first.url === alternate.url ? first.url : undefined);
+    }
 });
 
 test("module details load an inactive exact version from its repository without probing directory assets", async t => {
