@@ -172,7 +172,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
 
     // Match the exact public Service surface and reject assignment through read-only getters.
     const lifecycle = ["initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
-    const properties = ["certificates", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
+    const properties = ["certificates", "connections", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
     for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
@@ -197,7 +197,8 @@ test("Vault contract validates and exposes only the declared Service and entity 
         secrets:["get", "getInfo", "has", "list", "remove", "rename", "set"],
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
-        passkeys:["add", "list", "remove", "update"]
+        passkeys:["add", "list", "remove", "update"],
+        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "rename", "update"]
     })) {
         const api = vault[property];
         const type = contract.types[contract.properties[property].ref];
@@ -221,7 +222,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
         assert.equal(name in vault, false, name);
     }
     assert.deepEqual(Object.keys(contract.events), ["vault:changed", "vault:settings-changed", "vault:status-changed"]);
-    assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate"]);
+    assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "connection"]);
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);
 });
 
@@ -301,7 +302,8 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     const namedStore = {keyPath:"id", indexes:{name:{keyPath:"name", unique:true}}};
     const store = {keyPath:"id", indexes:{}};
     assert.deepEqual(database.opens, [{name:"xshell-vault", version:1}]);
-    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore});
+    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore,
+        connections:{keyPath:"id", indexes:{...namedStore.indexes, realm:{keyPath:"realm", unique:true}}}});
     await vault.initialize({ password: "correct horse battery staple" });
     assert.equal(vault.status, "unlocked");
 

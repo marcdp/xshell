@@ -2,10 +2,11 @@
 
 import {indexedDBName} from "../utils/urls.js";
 import {vaultAuthentication} from "./vault/authentication.js";
+import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
-    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, validSnapshot, wireError, readError, timeout
+    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, isJsonValue, validSnapshot, wireError, readError, timeout
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
@@ -29,11 +30,15 @@ const entityMethods = Object.freeze({
     secrets:["set", "has", "get", "getInfo", "list", "rename", "remove"],
     keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
     certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
-    passkeys:["add", "list", "update", "remove"]
+    passkeys:["add", "list", "update", "remove"],
+    connections:["create", "has", "getInfo", "list", "listProviders", "update", "rename", "remove", "fetch"]
 });
 
 function snapshotArguments(method, args) {
     // Capture only the supplied binary ranges; never transfer caller-owned memory.
+    if ((method === "connections.create" || method === "connections.update") && !isJsonValue(args[1])) {
+        throw new TypeError("Connection options must be JSON serializable.");
+    }
     const indexes = method === "keys.verify" ? [1, 2] : method === "keys.sign" || method === "certificates.import" ? [1] : [];
     const transfers = [];
     for (const index of indexes) {
@@ -45,6 +50,16 @@ function snapshotArguments(method, args) {
     }
     try { return {args:structuredClone(args, {transfer:transfers}), indexes}; }
     catch { throw new TypeError("Vault request arguments must be serializable."); }
+}
+
+async function waitForFetch(promise, signal) {
+    // Cancel only this caller's wait, not the shared authentication dialog.
+    const aborted = Promise.withResolvers();
+    const cancel = () => aborted.reject(signal.reason);
+    signal.addEventListener("abort", cancel, {once:true});
+    if (signal.aborted) cancel();
+    try { return await Promise.race([promise, aborted.promise]); }
+    finally { signal.removeEventListener("abort", cancel); }
 }
 
 // class
@@ -82,8 +97,9 @@ export default class Vault {
         this.#options = effectiveOptions(options);
         this.#basePath = config?.app?.basePath ?? "";
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
-            Object.freeze(Object.fromEntries(methods.map(method => [method, entity === "secrets" && method === "get"
-                ? (...args) => this.#getSecret(args) : (...args) => this.#invoke(entity + "." + method, args)])))]));
+            Object.freeze(Object.fromEntries(methods.map(method => [method, entity === "connections" && method === "fetch"
+                ? (...args) => this.#fetchConnection(...args) : entity === "secrets" && method === "get"
+                    ? (...args) => this.#getSecret(args) : (...args) => this.#invoke(entity + "." + method, args)])))]));
         globalThis.addEventListener?.("pagehide", () => {
             this.#suspended = true;
             if (this.#connection) this.#disconnect(this.#connection, new Error(DISCONNECTED));
@@ -105,6 +121,7 @@ export default class Vault {
     get keys() { return this.#entities.keys; }
     get certificates() { return this.#entities.certificates; }
     get passkeys() { return this.#entities.passkeys; }
+    get connections() { return this.#entities.connections; }
 
     // methods
     async ready() { return this.#invoke("ready", []); }
@@ -158,8 +175,9 @@ export default class Vault {
         this.#cancelUnlock(error);
         clearTimeout(connection.timer);
         connection.startup.reject(error);
-        for (const {reject, timer} of connection.requests.values()) {
+        for (const {reject, timer, dispose} of connection.requests.values()) {
             clearTimeout(timer);
+            dispose?.();
             reject(error);
         }
         connection.requests.clear();
@@ -191,20 +209,32 @@ export default class Vault {
         return {connection, input, interactive, response};
     }
 
-    #request(connection, method, {args, indexes = []}, revision, resume = false) {
+    #request(connection, method, {args, indexes = [], network}, revision, resume = false) {
         // Correlate results with this connection and do not replay on a timeout or transport failure.
         if (this.#connection !== connection) return Promise.reject(new Error(DISCONNECTED));
         const id = ++connection.sequence;
         return new Promise((resolve, reject) => {
-            const timer = timeout(() => this.#disconnect(connection, new Error(DISCONNECTED)), REQUEST_TIMEOUT);
-            connection.requests.set(id, {resolve, reject, timer, method});
+            network?.signal.throwIfAborted();
+            const cancel = error => {
+                if (!connection.requests.delete(id)) return;
+                dispose();
+                reject(error);
+                try { connection.port.postMessage({type:"fetch-cancel", instance:connection.instance, id}); }
+                catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
+            };
+            const abort = () => cancel(network.signal.reason);
+            const timer = timeout(() => network ? cancel(new Error("Connection request admission timed out."))
+                : this.#disconnect(connection, new Error(DISCONNECTED)), REQUEST_TIMEOUT);
+            const dispose = () => { clearTimeout(timer); network?.signal.removeEventListener("abort", abort); };
+            connection.requests.set(id, {resolve, reject, timer, method, network, revision, cancel, dispose});
+            network?.signal.addEventListener("abort", abort, {once:true});
             try {
                 connection.port.postMessage({type:"request", instance:connection.instance, id, method, args,
                     ...(revision !== undefined && {revision}), ...(resume && {resume})}, indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
             } catch (error) {
                 if (error?.name === "DataCloneError") {
                     connection.requests.delete(id);
-                    clearTimeout(timer);
+                    dispose();
                     reject(new TypeError("Vault request arguments must be serializable."));
                 } else this.#disconnect(connection, new Error(DISCONNECTED));
             }
@@ -232,13 +262,22 @@ export default class Vault {
             case "closed": this.#disconnect(connection, readError(message.error) ?? new Error(DISCONNECTED)); break;
             case "result":
             case "failure": this.#complete(connection, message); break;
+            case "fetch-body-required": this.#sendFetchBody(connection, message); break;
+            case "fetch-done": {
+                const pending = connection.requests.get(message.id);
+                if (pending?.received && record(message, ["type", "instance", "id"])) {
+                    connection.requests.delete(message.id);
+                    pending.dispose();
+                }
+                break;
+            }
             case "event":
                 if (!validSnapshot(message.state) || (this.#state && message.state.revision < this.#state.revision)) return;
                 const settings = message.event === SETTINGS_EVENT;
                 if (settings && (!record(message.detail, ["sessionMinutes"]) || message.detail.sessionMinutes !== message.state.sessionMinutes)) return;
                 this.#apply(message.state, message.event);
                 if (message.event === CHANGE_EVENT && record(message.detail, ["kind", "action"]) &&
-                    ["secret", "key", "certificate", "passkey"].includes(message.detail.kind) &&
+                    ["secret", "key", "certificate", "passkey", "connection"].includes(message.detail.kind) &&
                     ["saved", "removed"].includes(message.detail.action)) this.#emit(CHANGE_EVENT, message.detail);
                 break;
             case "interaction": void this.#interact(connection, message); break;
@@ -252,8 +291,11 @@ export default class Vault {
 
     #complete(connection, message) {
         const pending = connection.requests.get(message.id);
-        if (!pending) return;
-        connection.requests.delete(message.id);
+        if (!pending) {
+            if (message.value?.body instanceof ReadableStream) void message.value.body.cancel().catch(() => {});
+            return;
+        }
+        if (pending.received) return;
         clearTimeout(pending.timer);
         for (const {request, controller} of connection.interactions.values()) if (request === message.id) controller.abort();
 
@@ -264,15 +306,56 @@ export default class Vault {
             pending.reject(error);
             return this.#disconnect(connection, error);
         }
-        if (this.#state && message.state.revision < this.#state.revision) return pending.reject(new Error(STALE_ACCESS));
+        if (this.#state && message.state.revision < this.#state.revision) {
+            if (pending.network) return pending.cancel(new Error(STALE_ACCESS));
+            connection.requests.delete(message.id);
+            return pending.reject(new Error(STALE_ACCESS));
+        }
         this.#apply(message.state);
+        if (connection.requests.get(message.id) !== pending) {
+            if (pending.network && message.value?.body instanceof ReadableStream) void message.value.body.cancel().catch(() => {});
+            return;
+        }
+        if (success && pending.network) {
+            try {
+                if (!pending.handedOff || message.state.revision !== pending.revision) throw new Error(STALE_ACCESS);
+                const value = readResponse(message.value);
+                pending.received = true;
+                pending.resolve({value, state:message.state});
+            } catch (error) {
+                if (message.value?.body instanceof ReadableStream) void message.value.body.cancel().catch(() => {});
+                pending.cancel(error);
+            }
+            return;
+        }
+        connection.requests.delete(message.id);
+        pending.dispose();
         if (success) {
             pending.resolve({value:pending.method === "ready" ? message.state.status : message.value, state:message.state});
         } else {
             const error = readError(message.error) ?? new Error(DISCONNECTED);
-            if (message.error?.code === AUTH_REQUIRED && pending.method === "secrets.get") {
+            if (message.error?.code === AUTH_REQUIRED && (pending.method === "secrets.get" || pending.network)) {
                 pending.resolve({required:true, state:message.state});
             } else pending.reject(error);
+        }
+    }
+
+    #sendFetchBody(connection, message) {
+        // Transfer or clone the body exactly once, only for the admitted port and revision.
+        const {id, ticket, revision} = message;
+        const pending = connection.requests.get(id);
+        if (!pending?.network || pending.handedOff || !record(message, ["type", "instance", "id", "ticket", "revision"]) ||
+            typeof ticket !== "string" || revision !== pending.revision) return;
+        if (this.#state?.revision !== revision) return pending.cancel(new Error(STALE_ACCESS));
+        pending.handedOff = true;
+        clearTimeout(pending.timer);
+        try {
+            const {body, transfer} = pending.network.handoff();
+            connection.port.postMessage({type:"fetch-body", instance:connection.instance, id, ticket, revision, body}, transfer);
+        } catch {
+            pending.cancel(new TypeError("Connection request body could not be transferred."));
+        } finally {
+            pending.network.handoff = null;
         }
     }
 
@@ -312,6 +395,25 @@ export default class Vault {
         const revision = this.status === "unlocked" ? this.#state.revision : await this.#authenticate(connection, barrier);
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
         return (await this.#request(connection, "secrets.get", input, revision, true)).value;
+    }
+
+    async #fetchConnection(input, init) {
+        // Submit metadata first; only a locked pre-admission result can lead to another admission request.
+        const observed = this.#connection;
+        const revision = this.#state?.revision;
+        const network = prepareFetch(input, init);
+        const {signal, metadata} = network;
+        const connection = await waitForFetch(observed?.startup.promise ?? this.#connect(), signal);
+        const args = {args:[metadata], network};
+        const first = await this.#request(connection, "connections.fetch", args, revision ?? connection.initialRevision);
+        if (!first.required) return first.value;
+        signal.throwIfAborted();
+        if (!metadata.interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
+        const {barrier} = first.state;
+        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
+        const unlocked = this.status === "unlocked" ? this.#state.revision : await waitForFetch(this.#authenticate(connection, barrier), signal);
+        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
+        return (await this.#request(connection, "connections.fetch", args, unlocked, true)).value;
     }
 
     #authenticate(connection, barrier) {

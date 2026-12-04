@@ -64,6 +64,68 @@ function host(database = createIndexedDB()) {
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
 }
 
+test("Connection body handoff requires its exact port, instance, revision and one-use admission ticket", async () => {
+    const worker = host();
+    const a = rawPort(worker), b = rawPort(worker);
+    await Promise.all([a.open(), b.open()]);
+    assert.ok((await a.invoke("connections.listProviders").result).value.every(provider => provider.optionsSchema.type === "object"));
+    await a.invoke("initialize", [{password}]).result;
+    await a.invoke("connections.create", ["wire", {type:"httpBearer", realm:origin, data:{token:"wire-synthetic"}}]).result;
+    const metadata = {url:origin, method:"POST", headers:[], mode:"cors", integrity:"", interactive:false};
+    const calls = [];
+    setGlobal("fetch", async request => {
+        calls.push(await request.text());
+        return new Response(null, {status:204});
+    });
+    const pending = a.invoke("connections.fetch", [metadata]);
+    const bodyRequired = ({type, id}) => type === "fetch-body-required" && id === pending.id;
+    const {ticket, revision} = await a.next(bodyRequired);
+    b.post({type:"request", id:pending.id, method:"connections.fetch", args:[metadata], revision});
+    const other = await b.next(bodyRequired);
+    assert.notEqual(ticket, other.ticket);
+    const handoff = {type:"fetch-body", id:pending.id, ticket, revision, body:{kind:"text", value:"original"}};
+    b.post(handoff);
+    a.post({...handoff, instance:"stale-worker"});
+    a.post({...handoff, revision:revision - 1});
+    a.post({...handoff, id:pending.id + 1});
+    await flush();
+    assert.deepEqual(calls, []);
+    a.post(handoff);
+    a.post({...handoff, body:{kind:"text", value:"duplicate"}});
+    const result = await pending.result;
+    assert.equal(result.value.status, 204);
+    assert.deepEqual(calls, ["original"]);
+    assert.equal(JSON.stringify(result).includes("wire-synthetic"), false);
+    await a.next(({type, id}) => type === "fetch-done" && id === pending.id);
+    b.post({type:"fetch-cancel", id:pending.id});
+    assert.equal((await b.next(({type, id}) => type === "failure" && id === pending.id)).error.name, "AbortError");
+    b.post({...handoff, ticket:other.ticket});
+    await flush();
+    assert.deepEqual(calls, ["original"]);
+    assert.equal((await a.invoke("connections.list").result).value.length, 1);
+});
+
+test("the same Vault worker retries storage startup after an incompatible database is removed", async () => {
+    const old = createIndexedDB({version:1, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}}});
+    const worker = host(old);
+    const errors = await Promise.all([rawPort(worker).open(), rawPort(worker).open()]);
+    for (const result of errors) {
+        assert.equal(result.type, "hello-error");
+        assert.match(result.error.message, /missing a required store/);
+    }
+    assert.equal(old.opens.length, 1, "concurrent clients share the failed startup attempt");
+
+    // Replace the database backing the fixture, keeping the worker instance alive.
+    const fresh = createIndexedDB();
+    setGlobal("indexedDB", fresh.indexedDB);
+    const [a, b] = await Promise.all([rawPort(worker).open(), rawPort(worker).open()]);
+    assert.equal(a.type, "welcome");
+    assert.equal(b.instance, a.instance);
+    assert.equal(a.state.status, "uninitialized");
+    assert.equal(fresh.opens.length, 1, "reconnecting clients share the successful startup attempt");
+    assert.deepEqual(Object.keys(fresh.schema()).sort(), ["certificates", "connections", "keys", "metadata", "passkeys", "secrets"]);
+});
+
 test("Vault worker initializes once, rejects incompatible handshakes, and allowlists correlated requests", async () => {
     const database = createIndexedDB();
     const worker = host(database);

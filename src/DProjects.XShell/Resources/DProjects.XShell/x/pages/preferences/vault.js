@@ -7,12 +7,12 @@ const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0
 
 export default {
     contract: {
-        description: "Manage the vault, secrets, passkeys, keys, and certificates."
+        description: "Manage the vault, secrets, passkeys, keys, certificates, and Connections."
     },
 
     meta: {
         title:"Vault",
-        description:"Manage your encrypted vault, secrets, passkeys, keys, and certificates.",
+        description:"Manage your encrypted vault, secrets, passkeys, keys, certificates, and Connections.",
         icon:"x-key"
     },
 
@@ -87,6 +87,33 @@ export default {
                     </x-listview-body>
                 </x-listview>
                 <x-empty class="plain" x-if="!state.certificatesError && state.certificates.length == 0" icon="x-file" label="No certificates" message="Add a certificate to your vault."></x-empty>
+            </x-datafield>
+
+            <x-datafield label="Connections" class="no-padding" x-if="state.status == 'unlocked'">
+                <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
+                <x-listview x-if="!state.connectionsError" view="details" x-on:activate="editConnection">
+                    <x-listview-head>
+                        <x-listview-column label="Connection"></x-listview-column>
+                        <x-listview-column label="Realm"></x-listview-column>
+                        <x-listview-column label="Provider" width="9em"></x-listview-column>
+                        <x-listview-column label="Actions" width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="connection in state.connections" x-key="id" x-prop:value="connection.name" x-attr:path="connection.id"
+                            x-attr:label="connection.name" x-attr:description="connection.label" icon="x-link">
+                            <span x-text="connection.realm"></span>
+                            <span x-text="connection.type"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="connection.name" x-on:click="editConnection" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="connection.id" x-on:click="removeConnection" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty class="plain" x-if="!state.connectionsError && state.connections.length == 0" icon="x-link" label="No Connections"
+                    message="Add a Connection to your vault."></x-empty>
             </x-datafield>
 
             <x-datafield label="Keys" class="no-padding" x-if="state.status == 'unlocked'">
@@ -176,6 +203,8 @@ export default {
         keysError: "",
         certificates: [],
         certificatesError: "",
+        connections: [],
+        connectionsError: "",
         passkeySupported: false
     },
 
@@ -208,6 +237,8 @@ export default {
                 state.keysError = "";
                 state.certificates = [];
                 state.certificatesError = "";
+                state.connections = [];
+                state.connectionsError = "";
             },
 
             syncStatus() {
@@ -283,10 +314,10 @@ export default {
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
-                    // Report Key and Certificate loading errors independently of the other vault lists.
-                    const [items, passkeys, [keys, certificates]] = await Promise.all([
+                    // Report Key, Certificate and Connection loading errors independently of the other lists.
+                    const [items, passkeys, [keys, certificates, connections]] = await Promise.all([
                         vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([
-                            vault.keys.list(), vault.certificates.list()
+                            vault.keys.list(), vault.certificates.list(), vault.connections.list()
                         ])
                     ]);
 
@@ -310,6 +341,8 @@ export default {
                         sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt)
                     })) : [];
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
+                    state.connections = connections.status === "fulfilled" ? connections.value : [];
+                    state.connectionsError = connections.status === "rejected" ? connections.reason?.message || "Unable to load Connections." : "";
                 } catch (error) {
                     if (!current()) return;
                     this.syncStatus();
@@ -412,6 +445,30 @@ export default {
                 if (state.busy || state.certificatesError) return;
                 const name = event.detail?.value ?? event.currentTarget.dataset.name;
                 if (name) await this.openEditor("page:x:/pages/preferences/vault-certificate.js", {"certificate-name":name});
+            },
+
+            async addConnection() {
+                if (state.busy || state.connectionsError) return;
+                await this.openEditor("page:x:/pages/preferences/vault-connection.js");
+            },
+
+            async editConnection({event}) {
+                if (state.busy || state.connectionsError) return;
+                const name = event.detail?.value ?? event.currentTarget.dataset.name;
+                if (name) await this.openEditor("page:x:/pages/preferences/vault-connection.js", {"connection-name":name});
+            },
+
+            async removeConnection({event}) {
+                // Do not remove a record that was replaced or edited while confirmation was pending.
+                const item = state.connections.find(item => item.id === event.currentTarget.dataset.id);
+                if (!item) return;
+                await this.confirmRemoval({title:"Remove Connection", message:`Remove Connection '${item.name}'?`}, async () => {
+                    const revision = lockRevision;
+                    const info = await vault.connections.getInfo(item.name);
+                    if (alive && revision === lockRevision && vault.status === "unlocked" && info?.id === item.id && info.revision === item.revision) {
+                        await vault.connections.remove(item.name);
+                    }
+                });
             },
 
             async confirmRemoval(options, remove) {

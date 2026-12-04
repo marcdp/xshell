@@ -26,13 +26,15 @@ const certificate = {
     fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z"
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
+const connection = {id:"connection-id", name:"storage", label:"Storage", type:"httpBearer", realm:"https://example.test/", revision:1};
+const connectionButton = {event:{currentTarget:{dataset:{id:connection.id, name:connection.name}}}};
 
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
     // Record calls at the Vault, Navigation, Dialog, and Bus boundaries.
     const state = structuredClone(VaultPage.state);
     const calls = {
         list:0, listPasskeys:0, listKeys:0, listCertificates:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[],
-        removeCertificate:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
+        removeCertificate:[], removeConnection:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
     };
     let controller;
     let onStatusChanged;
@@ -40,6 +42,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
     let onSettingsChanged;
     let keys = [key];
     let certificates = [certificate];
+    let connections = [connection];
     const dispatch = async (listener, detail) => {
         if (typeof listener === "string") return await controller[listener]({detail});
         return await listener?.({detail});
@@ -81,6 +84,15 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
                 await dispatch(onChanged, {kind:"certificate", action:"removed"});
             }
         },
+        connections:{
+            async list() { return connections; },
+            async getInfo(name) { return connections.find(item => item.name === name); },
+            async remove(name) {
+                calls.removeConnection.push(name);
+                connections = connections.filter(item => item.name !== name);
+                await dispatch(onChanged, {kind:"connection", action:"removed"});
+            }
+        },
         async lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
     };
     const dialog = {
@@ -118,6 +130,30 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
         change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); }
     };
 }
+
+test("management opens Connection editors and rejects stale removal confirmations", async () => {
+    const f = createPage({status:"unlocked"});
+    await f.controller.load();
+    assert.deepEqual(f.state.connections, [connection]);
+    await f.controller.addConnection();
+    await f.controller.editConnection(connectionButton);
+    assert.deepEqual(f.calls.navigate.map(({href, params}) => [href, params]), [
+        ["page:x:/pages/preferences/vault-connection.js", {}],
+        ["page:x:/pages/preferences/vault-connection.js", {"connection-name":"storage"}]
+    ]);
+    const confirm = f.dialog.confirm;
+    f.dialog.confirm = async () => {
+        f.vault.connections.getInfo = async () => ({...connection, revision:2});
+        return "yes";
+    };
+    await f.controller.removeConnection(connectionButton);
+    assert.deepEqual(f.calls.removeConnection, []);
+    f.vault.connections.getInfo = async () => connection;
+    f.dialog.confirm = confirm;
+    await f.controller.removeConnection(connectionButton);
+    assert.deepEqual(f.calls.removeConnection, ["storage"]);
+    assert.deepEqual(f.state.connections, []);
+});
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
     for (const [definition, properties] of [

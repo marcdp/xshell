@@ -196,21 +196,30 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             await vault.initialize({password});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
+            await vault.connections.create("package-connection", {type:"httpBasic", realm:"https://example.invalid/package",
+                data:{username:"package-test", password:""}});
+            const connection = await vault.connections.getInfo("package-connection");
             const deadline = vault.sessionExpiresAt;
             await vault.setSessionMinutes(240);
             const unchangedDeadline = deadline === vault.sessionExpiresAt;
             await vault.lock();
+            const providers = await vault.connections.listProviders();
             if (${exercisePreferences}) {
                 globalThis.vaultTest = {
                     vault,
                     unlock: () => vault.unlock({password}),
-                    open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"})
+                    open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"}),
+                    openConnection: () => services.resolve("navigation").navigate({
+                        href:"page:x:/pages/preferences/vault-connection.js", params:{"connection-name":"package-connection"}, open:"stack"
+                    })
                 };
             }
-            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline];
+            return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline,
+                connection.realm, Object.hasOwn(connection, "data"), providers.map(p => p.id), providers[0].optionsSchema.properties.password.writeOnly];
         }`});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-    assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true]);
+    assert.deepEqual(result.result.value, ["uninitialized", {loaded:true}, "locked", 60, 240, true,
+        "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey"], true]);
 }
 
 function vaultControl(selector, label) {
@@ -218,7 +227,7 @@ function vaultControl(selector, label) {
     const roots = [document];
     for (const root of roots) {
         const match = [...root.querySelectorAll(selector)].find(element => element.getAttribute("label") === label);
-        if (match) return match.shadowRoot?.querySelector("select, button");
+        if (match) return match.shadowRoot?.querySelector("select, button, input");
         for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
     }
 }
@@ -277,6 +286,43 @@ async function verifyVaultPreferences(page) {
         "The unlimited session still displayed a countdown");
 }
 
+async function verifyConnectionPreferences(page) {
+    // Load the real editor and its generated confidential controls through XShell navigation and dependency loading.
+    const control = label => `(${vaultControl})("x-datafield", ${JSON.stringify(label)})`;
+    const mode = control("Provider configuration"), password = control("Password"), username = control("Username");
+    const save = `(${vaultControl})("x-button", "Save")`;
+    const showReplacement = async () => {
+        await page.evaluate(`(() => {
+            const select = ${mode};
+            select.value = "replace";
+            select.dispatchEvent(new Event("change", {bubbles:true}));
+        })()`);
+        await waitFor(page, `${password}?.type === "password" && ${username}?.value === ""`, "The replacement editor did not render fresh provider fields");
+    };
+    await page.evaluate("vaultTest.openConnection()");
+    await waitFor(page, `${mode}?.value === "keep"`, "The Connection editor did not open in metadata-only mode");
+    assert.equal(await page.evaluate(`!${password} && ${control("HTTPS realm")}?.readOnly`), true);
+    await showReplacement();
+    assert.equal(await page.evaluate(`${password}.value === "" && !${password}.required`), true);
+
+    // Saving a generated Basic form must work with a required field whose value is the empty string.
+    await page.evaluate(`(async () => {
+        const input = ${username};
+        input.value = "synthetic replacement";
+        input.dispatchEvent(new Event("change", {bubbles:true}));
+        await new Promise(requestAnimationFrame);
+        ${save}.click();
+    })()`);
+    await waitFor(page, 'vaultTest.vault.connections.getInfo("package-connection").then(info => info.revision === 2)',
+        "The generated Connection editor did not persist an empty Basic password");
+    await waitFor(page, `!${mode} && !${password}`, "Saving did not close the editor and clear its values");
+    await page.evaluate("vaultTest.openConnection()");
+    await waitFor(page, `${mode}?.value === "keep"`, "The saved editor did not reopen in metadata-only mode");
+    await showReplacement();
+    await page.evaluate("vaultTest.vault.lock()");
+    await waitFor(page, `!${password} && !${mode}`, "The confidential editor was not cleared on lock");
+}
+
 async function runDevelopment() {
     // Serve live sources using the real Development middleware, bootstrap and mapping registry.
     const configPath = join(workspace, "development.json");
@@ -310,6 +356,7 @@ async function runDevelopment() {
             assert.match(config.xshell.assets.path, /\.dev$/);
             await verifyVault(page, address + config.xshell.assets.path + "/xshell.js", true);
             await verifyVaultPreferences(page);
+            await verifyConnectionPreferences(page);
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url.endsWith(config.xshell.assets.path + "/services/vault.js") && params.response.fromServiceWorker));
             assertBrowserHealthy(page);

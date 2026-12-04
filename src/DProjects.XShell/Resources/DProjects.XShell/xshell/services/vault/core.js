@@ -5,8 +5,11 @@ import {
     copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, importSigningKey, importVerificationKey, sign, verify,
     sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
 } from "./crypto.js";
-import {CERTIFICATE_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
-import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes} from "./protocol.js";
+import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX} from "./storage.js";
+import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, record as isEnvelope} from "./protocol.js";
+import {getProvider, listProviders, validateData} from "./connections/registry.js";
+import {matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
+import {guardedFetch, makeRequest} from "./connections/transport.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -112,6 +115,21 @@ function secretPurpose(record, field) { return `secret-${field}:${record.id}`; }
 function secretNamePurpose(record) { return secretPurpose(record, "name"); }
 function keyNamePurpose(record) { return keyPurpose(record, "name"); }
 function certificateNamePurpose(record) { return certificatePurpose(record, "name"); }
+function connectionNamePurpose(record) { return connectionPurpose(record, "name"); }
+
+function connectionPurpose({id, type, realm}, field) {
+    // Encode the whole tuple without delimiter ambiguity, including for URLs containing colons.
+    return JSON.stringify(["connection", field, id, type, realm]);
+}
+
+function checkConnectionOptions(options, creating) {
+    // Reject fields that are not writable on this operation, before using provider configuration.
+    const required = creating ? ["type", "realm", "data"] : [];
+    const optional = creating ? ["label", "description"] : ["label", "description", "data"];
+    if (!isEnvelope(options, required, optional) || Reflect.ownKeys(options).some(key => !required.includes(key) && !optional.includes(key))) {
+        throw new TypeError("Invalid Connection options.");
+    }
+}
 
 function encryptName(key, name, purpose) {
     // Preserve exact JavaScript strings through UTF-8 encoding, including unpaired surrogates.
@@ -201,6 +219,8 @@ export default class VaultCore {
     #expiresAt = null;
     #expirationTimer = null;
     #epoch = 0;
+    #connectionRouting = 0;
+    #connectionOperations = new Map();
 
     // Bind stable entity APIs to this vault's session-checked operations.
     #secrets = Object.freeze({
@@ -238,6 +258,17 @@ export default class VaultCore {
         update: (id, options, request) => this.#updatePasskey(id, options, request),
         remove: (id, request) => this.#removePasskey(id, request)
     });
+    #connections = Object.freeze({
+        create: (name, options, request) => this.#createConnection(name, options, request),
+        has: name => this.#hasNamedRecord(CONNECTION_STORE, name, "Connection"),
+        getInfo: (name, request) => this.#getConnectionInfo(name, request),
+        list: request => this.#listConnections(request),
+        listProviders: async () => listProviders(),
+        update: (name, options, request) => this.#updateConnection(name, options, request),
+        rename: (name, newName, request) => this.#renameConnection(name, newName, request),
+        remove: (name, request) => this.#removeConnection(name, request),
+        fetch: (metadata, request) => this.#fetchConnection(metadata, request)
+    });
 
     // ctor
     constructor({storage, authentication, notify = () => {}, invalidate = () => {}}) {
@@ -257,6 +288,7 @@ export default class VaultCore {
     get keys() { return this.#keys; }
     get certificates() { return this.#certificates; }
     get passkeys() { return this.#passkeys; }
+    get connections() { return this.#connections; }
     // methods
     async ready() {
         // Wait for database opening and metadata discovery.
@@ -458,10 +490,16 @@ export default class VaultCore {
         // Check the cryptographic capability and open storage without authenticating.
         if (!globalThis.crypto?.subtle) throw new Error("Vault requires IndexedDB and Web Crypto.");
         await this.#storage.open(() => this.#lock());
-        const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
-        if (metadata) validateMetadataDuration(metadata);
-        this.#metadata = metadata ?? null;
-        this.#setStatus(metadata ? "locked" : "uninitialized");
+        try {
+            const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
+            if (metadata) validateMetadataDuration(metadata);
+            this.#metadata = metadata ?? null;
+            this.#setStatus(metadata ? "locked" : "uninitialized");
+        } catch (error) {
+            // Release storage before the worker allows another startup attempt.
+            this.#storage.close();
+            throw error;
+        }
     }
 
     #lock() {
@@ -552,7 +590,7 @@ export default class VaultCore {
             this.assertSession(session);
             return JSON.parse(DECODER.decode(plaintext));
         } catch (error) {
-            if (session !== this.#session) throw error;
+            this.assertSession(session);
             throw new Error("Secret cannot be decrypted or is damaged.", { cause: error });
         } finally {
             plaintext?.fill(0);
@@ -905,6 +943,203 @@ export default class VaultCore {
         await this.#deleteNamedRecord(CERTIFICATE_STORE, record, certificateNamePurpose, session, "Certificate");
         this.#notifyChanged("certificate", "removed");
         this.assertSession(session);
+    }
+
+    async #createConnection(name, options, request) {
+        // Validate configuration before encrypting; the unique indexes arbitrate concurrent creation.
+        checkName(name, "Connection");
+        checkConnectionOptions(options, true);
+        const session = await this.#session(request);
+        const {type, realm:rawRealm, data} = options;
+        const realm = normalizeRealm(rawRealm);
+        const metadata = namedMetadata(options, "Connection", ["type", "realm", "data"]);
+        const serialized = JSON.stringify(validateData(getProvider(type), data));
+        const record = {id:newRecordId(), version:FORMAT_VERSION, name, type, realm, ...this.#newNamedRevision()};
+        const fields = this.#metadataFields(metadata, true);
+        const [encrypted, authenticatedName] = await Promise.all([
+            this.#encryptFields(session.key, record, connectionPurpose, {...fields, data:serialized}),
+            encryptName(session.key, name, connectionNamePurpose(record))
+        ]);
+        try {
+            await this.#writeRecord(CONNECTION_STORE, session, null, store => store.add({...record, ...encrypted, authenticatedName}));
+        } catch (error) {
+            if (error?.name === "ConstraintError") throw new Error("A Connection with that name or realm already exists.");
+            throw error;
+        }
+        this.#connectionRouting++;
+        this.#notifyChanged("connection", "saved");
+        this.assertSession(session);
+        return this.#connectionInfo(record, [fields.label, fields.description]);
+    }
+
+    async #getConnectionInfo(name, request) {
+        checkName(name, "Connection");
+        const session = await this.#session(request);
+        const record = await this.#findNamedRecord(CONNECTION_STORE, name, session);
+        this.assertSession(session);
+        return record ? this.#readConnectionInfo(record, session) : undefined;
+    }
+
+    async #listConnections(request) {
+        // Decrypt descriptive fields only, never provider data.
+        const session = await this.#session(request);
+        const records = await this.#readRecord(CONNECTION_STORE, store => store.getAll(), session);
+        const items = await Promise.all(records.map(record => this.#readConnectionInfo(record, session)));
+        this.assertSession(session);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #updateConnection(name, options, request) {
+        checkName(name, "Connection");
+        checkConnectionOptions(options, false);
+        const fields = namedMetadata(options, "Connection", ["data"]);
+        const session = await this.#session(request);
+        const record = await this.#requiredConnection(name, session);
+        const replacing = Object.hasOwn(options, "data");
+        if (replacing) fields.data = JSON.stringify(validateData(getProvider(record.type), options.data));
+        if (!Object.keys(fields).length) return;
+
+        // Replace the entire encrypted configuration, never merge it with existing credentials.
+        const encrypted = await this.#encryptFields(session.key, record, connectionPurpose, fields);
+        await this.#updateNamedRecord(CONNECTION_STORE, record, encrypted, connectionNamePurpose, session, "Connection",
+            current => this.#validateConnectionRecord(current));
+        if (replacing) this.#invalidateConnection(record.id);
+        this.#notifyChanged("connection", "saved");
+        this.assertSession(session);
+    }
+
+    async #renameConnection(name, newName, request) {
+        checkName(name, "Connection");
+        checkName(newName, "Connection");
+        const session = await this.#session(request);
+        const record = await this.#requiredConnection(name, session);
+        if (name === newName) return;
+        const authenticatedName = await encryptName(session.key, newName, connectionNamePurpose(record));
+        await this.#saveIndexedName(newName, () => this.#updateNamedRecord(CONNECTION_STORE, record, {name:newName, authenticatedName},
+            connectionNamePurpose, session, "Connection", current => this.#validateConnectionRecord(current)), "connection");
+        this.#notifyChanged("connection", "saved");
+        this.assertSession(session);
+    }
+
+    async #removeConnection(name, request) {
+        checkName(name, "Connection");
+        const session = await this.#session(request);
+        const record = await this.#findNamedRecord(CONNECTION_STORE, name, session);
+        this.assertSession(session);
+        if (!record) return;
+        await this.#authenticateConnection(record, session);
+        await this.#deleteNamedRecord(CONNECTION_STORE, record, connectionNamePurpose, session, "Connection");
+        this.#invalidateConnection(record.id);
+        this.#notifyChanged("connection", "removed");
+        this.assertSession(session);
+    }
+
+    #invalidateConnection(id) {
+        // In-flight operations using obsolete credentials must stop even after returning response headers.
+        this.#connectionRouting++;
+        for (const abort of this.#connectionOperations.get(id) ?? []) abort();
+    }
+
+    #validateConnectionRecord(record) {
+        this.#validateNamedRecord(record, "Connection");
+        if (typeof record.type !== "string" || normalizeRealm(record.realm) !== record.realm ||
+            !bytes(record.data?.iv, 12) || !(bytes(record.data?.ciphertext)?.length >= 16)) {
+            throw new Error("Connection identity or encrypted configuration is damaged.");
+        }
+    }
+
+    async #authenticateConnection(record, session) {
+        // Authenticate the stored realm and provider identifier as part of the name's associated data.
+        this.#validateConnectionRecord(record);
+        await this.#authenticateName(record, session, connectionNamePurpose, "Connection");
+        getProvider(record.type);
+        return record;
+    }
+
+    async #requiredConnection(name, session) {
+        const record = await this.#findNamedRecord(CONNECTION_STORE, name, session);
+        this.assertSession(session);
+        if (!record) throw new Error(`Connection '${name}' was not found.`);
+        return this.#authenticateConnection(record, session);
+    }
+
+    async #readConnectionInfo(record, session) {
+        await this.#authenticateConnection(record, session);
+        const fields = await this.#readFields(record, session, connectionPurpose, ["label", "description"], "Connection");
+        return this.#connectionInfo(record, fields);
+    }
+
+    #connectionInfo({id, name, type, realm, createdAt, modifiedAt, revision}, [label, description]) {
+        return {id, name, label, description, type, realm, createdAt, modifiedAt, revision};
+    }
+
+    async #selectConnection(target, session) {
+        // Authenticate every realm before filtering, so tampering cannot silently widen the selected scope.
+        const routing = this.#connectionRouting;
+        const records = await this.#readRecord(CONNECTION_STORE, store => store.getAll(), session);
+        const candidates = await Promise.all(records.map(record => this.#authenticateConnection(record, session)));
+        this.assertSession(session);
+        if (routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
+        const record = candidates.filter(record => matchesRealm(target, record.realm)).sort((a, b) => b.realm.length - a.realm.length)[0];
+        if (!record) throw new Error("No Vault Connection matches this destination.");
+        return {record, routing};
+    }
+
+    async #fetchConnection(metadata, request) {
+        // Admit against an authenticated realm before requesting a one-shot body or reading credentials.
+        const session = await this.#session(request);
+        const target = requestTarget(metadata.url);
+        const {record} = await this.#selectConnection(target, session);
+        this.assertSession(session);
+        let operations = this.#connectionOperations.get(record.id);
+        if (!operations) this.#connectionOperations.set(record.id, operations = new Set());
+        operations.add(request.abort);
+        request.onFinish(() => {
+            operations.delete(request.abort);
+            if (!operations.size) this.#connectionOperations.delete(record.id);
+        });
+        const body = await request.body();
+        try {
+            // Confirm the same identity and ciphertext after asynchronous preparation; allow descriptive edits and renames.
+            const check = () => this.assertSession(session);
+            const assertSelected = async () => {
+                const current = await this.#selectConnection(target, session);
+                check();
+                if (current.routing !== this.#connectionRouting || current.record.id !== record.id ||
+                    current.record.realm !== record.realm || current.record.type !== record.type ||
+                    !sameBytes(current.record.data.iv, record.data.iv) || !sameBytes(current.record.data.ciphertext, record.data.ciphertext)) {
+                    throw new Error("Connection changed during admission.");
+                }
+                return current.routing;
+            };
+            const assertRouting = selected => {
+                check();
+                if (selected !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
+            };
+            assertRouting(await assertSelected());
+            const native = makeRequest(metadata, body, session.signal);
+            const provider = getProvider(record.type);
+            let data;
+            try {
+                const serialized = await decryptText(session.key, record.data, connectionPurpose(record, "data"));
+                assertRouting(await assertSelected());
+                data = validateData(provider, JSON.parse(serialized));
+            } catch (error) {
+                check();
+                throw new Error("Connection configuration cannot be validated or is damaged.", {cause:error});
+            }
+            const result = await provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
+                fetch:async outbound => {
+                    assertRouting(await assertSelected());
+                    return guardedFetch(outbound, record.realm, session.signal, check);
+                }}));
+            if (session.signal.aborted) void result?.body?.cancel().catch(() => {});
+            check();
+            return result;
+        } finally {
+            // Release an upload stream if execution failed before Fetch took ownership.
+            if (body instanceof ReadableStream && !body.locked) void body.cancel().catch(() => {});
+        }
     }
 
     async #addPasskey(options, request) {

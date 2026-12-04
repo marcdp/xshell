@@ -1,9 +1,10 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 4;
+export const VERSION = 5;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
+export const FETCH_BODY_TIMEOUT = 15_000;
 export const DEFAULT_SESSION_MINUTES = 60;
 export const MAX_SESSION_MINUTES = 43_200;
 export const INCOMPATIBLE = "Incompatible Vault worker. Close other application tabs and reload.";
@@ -26,9 +27,27 @@ export function record(value, required, optional = []) {
         Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 }
 
+export function isJsonValue(value, ancestors = new Set()) {
+    // Reject data that cloning or JSON encoding would drop, evaluate or silently normalize.
+    if (value === null || typeof value === "boolean" || typeof value === "string" || Number.isFinite(value)) return true;
+    const array = Array.isArray(value);
+    if ((!array && !isRecord(value)) || ancestors.has(value)) return false;
+    const keys = Reflect.ownKeys(value);
+    if (array && keys.length !== value.length + 1) return false;
+    ancestors.add(value);
+    const valid = keys.every(key => {
+        if (array && key === "length") return true;
+        if (typeof key !== "string" || (array && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= value.length))) return false;
+        const field = Object.getOwnPropertyDescriptor(value, key);
+        return field.enumerable && Object.hasOwn(field, "value") && isJsonValue(field.value, ancestors);
+    });
+    ancestors.delete(value);
+    return valid;
+}
+
 export function sequence(value) { return Number.isSafeInteger(value) && value >= 0; }
 
-const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list"]);
+const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "connections.has", "connections.listProviders"]);
 
 export function requiresSession(method) {
     // The settings mutation and protected entity operations require the current session.

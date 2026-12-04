@@ -44,7 +44,8 @@ function makeTemplate(schema, disabled = false) {
         if (disabled) attributes.push("disabled");
 
         if (definition.description) attributes.push(`description="${escapeAttribute(definition.description)}"`);
-        if (required && (type === "string" || type === "array" || type === "object")) attributes.push("required");
+        // JSON Schema requires a property's presence, not a nonempty string unless minLength says so.
+        if (required && ((type === "string" && definition.minLength > 0) || type === "array" || type === "object")) attributes.push("required");
 
         if (definition.enum) {
             if (type !== "string" || !Array.isArray(definition.enum) ||

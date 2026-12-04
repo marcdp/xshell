@@ -1,11 +1,12 @@
 # Vault
 
-The framework-owned `vault` Service manages four independent entity types in a browser-local encrypted vault:
+The framework-owned `vault` Service manages five independent entity types in a browser-local encrypted vault:
 
 - **Secrets** store confidential JSON-compatible values.
 - **Passkeys** authenticate access to the vault.
 - **Keys** store asymmetric cryptographic signing key pairs.
 - **Certificates** store original public certificate files and personal certificate containers.
+- **Connections** store self-contained configurations for authenticated HTTPS requests.
 
 XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault.js` and its contract is
 `xshell/contracts/vault.json`.
@@ -39,8 +40,8 @@ not a guarantee. The master password remains the permanent recovery method wheth
 
 ## Lifecycle and API
 
-The Service exposes `vault.secrets`, `vault.passkeys`, `vault.keys`, and `vault.certificates` through getter-only properties. Each API object
-is stable and frozen. All four share the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
+The Service exposes `vault.secrets`, `vault.passkeys`, `vault.keys`, `vault.certificates`, and `vault.connections` through getter-only properties.
+Each API object is stable and frozen and shares the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
 
 ### Vault lifecycle
 
@@ -255,15 +256,91 @@ file. The digest identifies the original file bytes. Name, label, and descriptio
 committed changes, alongside `modifiedAt`. Empty updates, same-name renames, and removal of missing records are no-ops.
 Certificate processing and cryptographic operations may be added separately in the future.
 
+### Connections
+
+A Connection is a named configuration, not a live socket or an authentication session with a server. It owns its credentials in encrypted
+`data` and does not reference other Vault items. Names are case-sensitive management identifiers; applications send requests by URL, not name.
+
+| Method | Behavior |
+| --- | --- |
+| `create(name, { type, realm, data, label?, description? })` | Creates a Connection and returns its metadata. Names and normalized realms are unique. Provider and realm are immutable. |
+| `has(name)` | Checks the name index, including while locked. Does not authenticate the name or prompt. |
+| `getInfo(name)` | Returns metadata, or `undefined` if absent. |
+| `list()` | Lists metadata sorted by name. |
+| `listProviders()` | Returns cloned `{ id, label, description, optionsSchema }` objects, even while locked. It does not disclose implementations, functions, or any saved values. |
+| `update(name, { label?, description?, data? })` | Preserves omitted fields. An explicit `data` object replaces the entire confidential configuration; there is no field-by-field merge. |
+| `rename(oldName, newName)` | Changes the management name without replacing the UUID, realm, or configuration. |
+| `remove(name)` | Removes the Connection and its configuration if present. |
+| `fetch(input, init?)` | Runs authenticated HTTPS Fetch in the worker and returns a native Response. It is the only Connections method that can prompt for authentication. |
+
+All methods are asynchronous. Except for `has()` and `listProviders()`, they require an unlocked vault. Connection metadata contains
+`id`, `name`, `label`, `description`, `type`, `realm`, `createdAt`, `modifiedAt`, and `revision`. It never contains `data`.
+Committed mutations publish `vault:changed` with `kind: "connection"` and `action: "saved"` or `"removed"`. Fetch does not publish a mutation.
+
+#### Providers and realms
+
+| ID | Configuration |
+| --- | --- |
+| `httpBasic` | `{ username, password }`. Uses UTF-8 Basic authentication; the username cannot contain a colon. An empty password is allowed. |
+| `httpBearer` | `{ token }`. Uses an RFC 6750 bearer token in the Authorization header. |
+| `httpApiKey` | `{ headerName, apiKey }`. Uses a custom `X-` header (for example `X-API-Key`), excluding reserved names such as routing and method-override headers. No query-string credentials. |
+
+Each trusted built-in provider declares a static JSON Schema named `optionsSchema`. The Vault SharedWorker validates the entire `data`
+object against that schema on creation, replacement, and after decryption for Fetch. Provider code adds checks that cannot be expressed
+or are not represented in the schema. Each implementation owns its Fetch operation and uses the worker's guarded Fetch helper. Add a
+provider in `xshell/services/vault/connections/providers/` and register it by static import in `connections/registry.js`. No editor change
+is needed for schemas supported by `x-schema`; mark strings that need password controls with `writeOnly: true`. The schema is not stored as options.
+
+Realms require an absolute HTTPS origin and normalize to a path ending in one slash. Credentials, fragments, realm queries, and ambiguous
+paths such as encoded separators are rejected. The request origin and effective port must match exactly. Path matching is case-sensitive
+and respects whole path segments: `https://example.com/app/` matches `/app` and `/app/files` but not `/app2`. Request queries do not
+affect routing. The worker authenticates stored realm identities before selection and chooses the longest match. No match or invalid
+identity fails the request. The worker never falls back to unauthenticated Fetch or a broader realm on error.
+
+#### Requests, responses, and cancellation
+
+```js
+// Use a configured realm you control; this example sends no real credentials.
+const reply = await vault.connections.fetch("https://storage.example/files", {
+    method: "POST", body: file, signal: abortController.signal, interactive: false
+});
+if (!reply.ok) throw new Error(`Upload failed: ${reply.status}`);
+
+const download = await vault.connections.fetch("https://storage.example/download");
+await download.body.pipeTo(writable);
+```
+
+By default, Fetch can open the configured unlock Page before the worker requests the body. Set `interactive: false` to fail instead of
+prompting. The input can be an absolute HTTPS string, URL, or native Request. Supported RequestInit members are `method`, `headers`, `body`,
+`signal`, `mode`, `integrity`, `duplex`, and Vault's `interactive`. The worker overrides `credentials`, `redirect`, `cache`, `referrer`,
+and `referrerPolicy` to omit ambient credentials and referrers, disallow redirects, and disable caching. It rejects keepalive, navigation
+and no-CORS modes, and conflicting authentication headers. Normal browser CORS, CSP, and Fetch restrictions still apply.
+
+Bodies can be strings, URLSearchParams, ArrayBuffers or exact typed-array/DataView ranges, Blobs, Files, or FormData with duplicate names
+and filenames preserved. Files and Blobs are cloned without converting their contents to Base64 or ArrayBuffers. Stream bodies (including a
+body inherited from a native Request) transfer once after worker admission. A new ReadableStream body requires `duplex: "half"` and browser,
+server, and protocol support for streaming uploads. Unsupported stream transfers fail without buffering or replaying.
+
+A native Response exposes status, status text, browser-visible headers, and a transferred body stream or `null`. HTTP error statuses
+are returned as responses. The proxy also exposes `url`, `type`, and `redirected` on the returned object; the constructor cannot restore
+their native internal slots, so native methods such as `clone()` do not preserve those extra properties.
+
+AbortSignal cancellation affects only that operation, including while waiting for authentication or consuming a response. Explicit lock,
+expiration, and session replacement cancel operations across tabs. Tab disconnection cancels that tab's operations. Replacing credentials or
+removing a Connection cancels its operations; descriptive edits and next-session settings changes do not. Control messages and body handoff
+are bounded, but admitted uploads and downloads do not use the generic RPC timeout. Cancellation cannot recall data already sent, undo a
+remote mutation, or erase response bytes already delivered. Requests are never automatically replayed.
+
 ## Vault Pages
 
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows status, the session countdown, and metadata for all four collections. Unlock Vault to edit the duration for the next session. The entry also opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
+| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows status, the session countdown, and metadata for all five collections. Unlock Vault to edit the duration for the next session. The entry also opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
 | `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `vault.secrets.get(name, { interactive: false })`. |
 | `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
 | `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
 | `x/pages/preferences/vault-certificate.js` | A nonempty `certificate-name` query parameter opens a Certificate for name, label, and description editing. Otherwise the Page opens an import form with a local file picker. |
+| `x/pages/preferences/vault-connection.js` | A nonempty `connection-name` opens existing metadata. The provider and realm are read-only; choosing **Replace entire configuration** opens a blank schema-generated editor. Creation selects a provider and uses its schema to collect configuration. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
 
 The management Page opens editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
@@ -274,14 +351,18 @@ status change also refreshes the management view; locking clears the lists and i
 A secret edit writes changed value or metadata first, then performs a requested rename. If the write succeeds and the rename fails, the editor
 reports the name under which the changes were saved and allows the user to retry the rename.
 
-The unlocked manager lists Keys after Passkeys and opens the editor at `page:x:/pages/preferences/vault-key.js`. Creation begins on Save and uses
+The unlocked manager opens the Key editor at `page:x:/pages/preferences/vault-key.js`. Creation begins on Save and uses
 the selected algorithm and the applicable fields. The editor displays existing keys' algorithm and effective parameters as read-only values.
 The Key editor also saves metadata before attempting a rename, and reports a partial save so the user can retry the rename. Deletion requires
 confirmation because permanently removing the local private key may prevent future signing operations.
 
-In the unlocked manager, **Certificates** appears after **Keys**. Choose **Add certificate**, select a type and format, and select the original local
+In the unlocked manager, choose **Add certificate**, select a type and format, and select the original local
 file. Vault reads it in the browser and stores it encrypted. Editing displays metadata and allows changes to the name, label, and description.
 Removing a certificate deletes its locally stored original file after confirmation.
+
+**Connections** appears immediately after **Certificates**. The editor uses `listProviders()` and `x-schema` and never retrieves or prepopulates
+stored provider configuration. It clears generated values on a provider or replacement-mode change, submission, cancellation, lock, session
+replacement, or unload.
 
 ## Unlock-session policy
 
@@ -358,7 +439,8 @@ A communication failure can leave the outcome of a mutation unknown to its calle
 while IndexedDB can still abort it. Once a mutation commits, other connected tabs receive the change notification even when the response is lost.
 After reconnecting through a fresh handshake, inspect the current record before deciding whether to retry. Vault never replays mutations automatically.
 
-Startup failures, unsupported browsers and mismatches have no window or persistent-session fallback.
+After a worker startup failure, a new handshake retries opening the Vault database. The Vault still requires the worker and keeps its
+authenticated session in memory.
 
 ## Passkey wrapping
 
@@ -384,8 +466,8 @@ credential from an authenticator, alter other registrations, or change master-pa
 The Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
 separators become `-`, literal hyphens remain escaped to avoid path-boundary collisions, and empty segments remain encoded so names never start with
 `-` or contain `--`. The normalized prefix starts and ends with `/`; an empty base path is `/`. For example, `/admin` and `/admin/` both use
-`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create exactly five stores.
-The `secrets`, `keys`, and `certificates` stores each have a unique `name` index.
+`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 1 and create exactly six stores.
+The `secrets`, `keys`, `certificates`, and `connections` stores each have a unique `name` index. Connections also have a unique `realm` index.
 
 | Store | Contents |
 | --- | --- |
@@ -394,15 +476,17 @@ The `secrets`, `keys`, and `certificates` stores each have a unique `name` index
 | `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
 | `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
 | `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
+| `connections` | UUID primary key, plaintext indexed name and normalized realm, provider type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, provider configuration, label, and description. |
 
-This layout requires a fresh Vault database in the alpha release. Startup rejects initialized metadata with a missing or unsupported duration.
+This layout requires a fresh Vault database in the alpha release. Startup rejects a database missing any required store without modifying it.
+It also rejects initialized metadata with a missing or unsupported duration.
 
-The plaintext name indexes for Secrets, Keys, and Certificates support exact lookup. Each record also has a mandatory encrypted
+The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals
-authenticate the name under the DEK before proceeding. The three `has()` methods check only index existence, including while locked.
-Removal verifies the name without decrypting the Secret value, private key, or certificate file.
+authenticate the name under the DEK before proceeding. The four `has()` methods check only index existence, including while locked.
+Removal verifies the name without decrypting the Secret value, private key, certificate file, or provider configuration.
 
-Secrets, Keys, and Certificates always store both `label` and `description` as independently encrypted strings. Omitted fields default to
+Secrets, Keys, Certificates, and Connections always store both `label` and `description` as independently encrypted strings. Omitted fields default to
 empty strings on creation and preserve the current value on update. An explicit empty string clears the field by encrypting empty text with a
 fresh IV. A missing encrypted field is an invalid current-format record. Passkey metadata is unchanged.
 
@@ -412,7 +496,9 @@ transaction compares the UUID, immutable identity, and encrypted name bytes with
 revision so independent edits are preserved.
 
 Vault prefixes its authenticated data and passkey HKDF contexts with `xshell-vault:v2:`. The purpose binds each ciphertext to its password or
-passkey wrapping, Secret field, Key field, or Certificate field. Secret names use `xshell-vault:v2:secret-name:<id>`.
+passkey wrapping or the appropriate Secret, Key, Certificate, or Connection field. Secret names use `xshell-vault:v2:secret-name:<id>`.
+Connections append the JSON tuple `["connection", field, id, type, realm]` to the prefix. The field distinguishes authenticated name,
+`label`, `description`, and `data`. This binds each ciphertext to the immutable provider and destination as well as the UUID.
 
 Key generation temporarily creates an extractable private key so Web Crypto can export PKCS#8 bytes. The vault DEK encrypts those bytes with
 AES-GCM before storage. Separate authenticated-data purposes bind the private key, description, label, and name to the Key UUID, algorithm, applicable
@@ -449,6 +535,9 @@ The SharedWorker separates execution contexts: the document receives no active D
 or stored Certificate contents. Signing imports a non-extractable handle for the operation and clears the temporary PKCS#8 buffer in the worker.
 Secrets remain intentionally retrievable. Arbitrary same-origin code can invoke permitted Vault operations in an unlocked session; the worker is
 not an access-control boundary against that code. The trusted XShell bootstrap and controlling Service Worker remain part of the trusted infrastructure.
+The Connections API does not directly return stored configuration, but same-origin code can invoke authenticated requests, and an authorized
+remote server can expose credentials in a response or interpret requests in unexpected ways. Connections are not hardware-backed or
+universally non-extractable.
 Clearing JavaScript buffers provides no guarantee of browser memory erasure. Authenticated names detect plaintext name tampering and
 substitutions that violate their authenticated context. Complete database rollback, deletion, and a compromised browser are outside that protection.
 
@@ -514,7 +603,7 @@ supported browser:
 - Import synthetic public and personal files from Certificates. Check the original filename and file fingerprint in metadata, edit the label
   or description, and confirm the list clears on lock and refreshes after removal.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.
-- Inspect IndexedDB for the five documented stores and confirm no authentication state is written to Web Storage. Passwords, plaintext Secret
+- Inspect IndexedDB for the six documented stores and confirm no authentication state is written to Web Storage. Passwords, plaintext Secret
   values, plaintext private keys, raw DEKs, KEKs, and PRF outputs must be absent.
 
 Record the browser version, operating system, authenticator, whether automatic enrollment retained user activation, PRF registration result, and

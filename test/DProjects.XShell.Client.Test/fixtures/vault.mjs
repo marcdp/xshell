@@ -19,6 +19,7 @@ export function createIndexedDB(seed = {}) {
 
     function schemaStore(definition) {
         return {
+            keyPath:definition.keyPath,
             indexNames: { contains(name) { return definition.indexes.has(name); } },
             createIndex(name, keyPath, options = {}) {
                 if (options.unique) {
@@ -196,6 +197,7 @@ export function createIndexedDB(seed = {}) {
                         const index = definition.indexes.get(name);
                         if (!index) throw new DOMException("Index not found.", "NotFoundError");
                         return {
+                            keyPath:index.keyPath, unique:index.unique, multiEntry:false,
                             get(value) {
                                 return operation(() => copy([...definition.records.values()].find(record => record[index.keyPath] === value)));
                             },

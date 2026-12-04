@@ -6,9 +6,11 @@ export const SECRET_STORE = "secrets";
 export const KEY_STORE = "keys";
 export const CERTIFICATE_STORE = "certificates";
 export const PASSKEY_STORE = "passkeys";
+export const CONNECTION_STORE = "connections";
 export const NAME_INDEX = "name";
+export const REALM_INDEX = "realm";
 
-const NAMED_STORES = [SECRET_STORE, KEY_STORE, CERTIFICATE_STORE];
+const NAMED_STORES = [SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, CONNECTION_STORE];
 const STORES = [META_STORE, ...NAMED_STORES, PASSKEY_STORE];
 
 function abort(transaction) {
@@ -29,26 +31,47 @@ export default class VaultStorage {
 
     // methods
     open(onVersionChange) {
-        // Create the five stores on first use; never migrate or replace existing data.
+        // Create the six stores on first use; never migrate or replace existing data.
         return new Promise((resolve, reject) => {
             if (!globalThis.indexedDB) {
                 reject(new Error("Vault requires IndexedDB and Web Crypto."));
                 return;
             }
             const request = indexedDB.open(this.#name, DB_VERSION);
+            let blocked = false;
             request.onupgradeneeded = () => {
+                // A blocked request can still run later, after its worker startup attempt has failed.
+                if (blocked) return abort(request.transaction);
                 for (const name of STORES) {
                     const store = request.result.createObjectStore(name, {keyPath:"id"});
                     if (NAMED_STORES.includes(name)) store.createIndex(NAME_INDEX, "name", {unique:true});
+                    if (name === CONNECTION_STORE) store.createIndex(REALM_INDEX, "realm", {unique:true});
                 }
             };
-            request.onerror = () => reject(request.error || new Error("Vault database could not be opened."));
-            request.onblocked = () => reject(new Error("Opening the Vault database is blocked by another tab."));
+            request.onerror = () => reject(request.error?.name === "VersionError"
+                ? new Error("Vault database uses an incompatible storage version.") : request.error || new Error("Vault database could not be opened."));
+            request.onblocked = () => {
+                blocked = true;
+                reject(new Error("Opening the Vault database is blocked by another tab."));
+            };
             request.onsuccess = () => {
                 const database = request.result;
+                if (blocked) return database.close();
                 if (!STORES.every(name => database.objectStoreNames.contains(name))) {
                     database.close();
                     reject(new Error("Vault database is missing a required store."));
+                    return;
+                }
+                // Do not admit a manually altered layout that cannot enforce atomic Connection uniqueness.
+                try {
+                    const connections = database.transaction(CONNECTION_STORE, "readonly").objectStore(CONNECTION_STORE);
+                    if (connections.keyPath !== "id" || ![NAME_INDEX, REALM_INDEX].every(name => {
+                        const index = connections.index(name);
+                        return index.keyPath === name && index.unique && !index.multiEntry;
+                    })) throw new Error();
+                } catch {
+                    database.close();
+                    reject(new Error("Vault database has incompatible Connection indexes."));
                     return;
                 }
                 this.#database = database;
@@ -59,6 +82,11 @@ export default class VaultStorage {
                 resolve();
             };
         });
+    }
+
+    close() {
+        this.#database?.close();
+        this.#database = undefined;
     }
 
     read(name, read, checkCurrent, signal) {

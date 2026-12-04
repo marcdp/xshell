@@ -3,9 +3,10 @@
 import {indexedDBName} from "../../utils/urls.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
+import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
-    STATUS_EVENT, CHANGE_EVENT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
+    STATUS_EVENT, FETCH_BODY_TIMEOUT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -42,7 +43,16 @@ const operations = Object.freeze({
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
-    "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)]
+    "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)],
+    "connections.create": [2, 2, (c, a, r) => c.connections.create(a[0], a[1], r)],
+    "connections.has": [1, 1, (c, a) => c.connections.has(a[0])],
+    "connections.getInfo": [1, 1, (c, a, r) => c.connections.getInfo(a[0], r)],
+    "connections.list": [0, 0, (c, a, r) => c.connections.list(r)],
+    "connections.listProviders": [0, 0, c => c.connections.listProviders()],
+    "connections.update": [2, 2, (c, a, r) => c.connections.update(a[0], a[1], r)],
+    "connections.rename": [2, 2, (c, a, r) => c.connections.rename(a[0], a[1], r)],
+    "connections.remove": [1, 1, (c, a, r) => c.connections.remove(a[0], r)],
+    "connections.fetch": [1, 1, (c, a, r) => c.connections.fetch(a[0], r)]
 });
 
 function ownDatabase(name, start) {
@@ -118,11 +128,19 @@ export class VaultWorkerHost {
         }
         if (message?.instance !== this.#instance) {
             clearInteraction(message);
+            if (message?.type === "fetch-body") this.#discardBody(message);
             return;
         }
         switch (message.type) {
             case "request": void this.#request(client, message); break;
             case "interaction-result": this.#interactionResult(client, message); break;
+            case "fetch-body": this.#fetchBody(client, message); break;
+            case "fetch-cancel":
+                if (record(message, ["type", "instance", "id"])) {
+                    const pending = client.requests.get(message.id);
+                    if (pending?.network) pending.controller.abort();
+                }
+                break;
             default: this.#close(client, true);
         }
     }
@@ -146,7 +164,17 @@ export class VaultWorkerHost {
                     await this.#core.ready();
                 });
             }
-            await this.#startup;
+            // Share only the current startup attempt. A later handshake can reopen storage after a failed attempt.
+            const startup = this.#startup;
+            try {
+                await startup;
+            } catch (error) {
+                if (this.#startup === startup) {
+                    this.#startup = null;
+                    this.#core = undefined;
+                }
+                throw error;
+            }
             await this.#core.ready();
             if (!this.#clients.has(client)) return;
             clearTimeout(client.timer);
@@ -163,17 +191,36 @@ export class VaultWorkerHost {
         const {id, method, args, revision, resume} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
+        const network = method === "connections.fetch";
         const controller = new AbortController();
-        const timer = timeout(() => this.#close(client, true), REQUEST_TIMEOUT);
-        client.requests.set(id, {controller, timer});
+        const fail = (error, code) => this.#send(client, {type:"failure", id, state:this.#snapshot(),
+            error:{...wireError(error), ...(code && {code})}});
+        const timer = timeout(() => network ? controller.abort() : this.#close(client, true), REQUEST_TIMEOUT);
+        const pending = {controller, timer, network};
+        client.requests.set(id, pending);
+        const cleanup = new Set();
+        const finish = () => {
+            if (!client.requests.delete(id)) return;
+            clearTimeout(timer);
+            controller.signal.removeEventListener("abort", cancel);
+            for (const dispose of cleanup) dispose();
+            cleanup.clear();
+            if (pending.sent) this.#send(client, {type:"fetch-done", id});
+        };
+        const cancel = () => {
+            if (!pending.sent && this.#clients.has(client)) fail(controller.signal.reason);
+            finish();
+        };
+        if (network) controller.signal.addEventListener("abort", cancel, {once:true});
         let code;
+        let response;
         try {
             if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume"]) || typeof method !== "string" ||
                 !Object.hasOwn(operations, method)) throw new TypeError("Unsupported Vault request.");
             const [minimum, maximum, dispatch] = operations[method];
             const protectedOperation = requiresSession(method);
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
-                (Object.hasOwn(message, "resume") && (method !== "secrets.get" || resume !== true))) {
+                (Object.hasOwn(message, "resume") && ((!network && method !== "secrets.get") || resume !== true))) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
             if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
@@ -187,11 +234,15 @@ export class VaultWorkerHost {
                 throw new Error(STALE_ACCESS);
             }
 
-            // Only initial Secret retrieval in the observed locked state can ask for authentication.
+            // Only initial Secret retrieval and Connection Fetch can ask for authentication.
             if (method === "secrets.get") {
                 checkName(args[0]);
                 const interactive = interactiveAccess(args[1]);
                 if (epoch === null && interactive) code = AUTH_REQUIRED;
+            }
+            if (network) {
+                checkFetchMetadata(args[0]);
+                if (epoch === null && args[0].interactive) code = AUTH_REQUIRED;
             }
             if (protectedOperation && epoch === null) throw new Error("Vault is locked.");
             const authentication = method === "passkeys.add" || method === "unlockWithPasskey" ? {
@@ -199,18 +250,75 @@ export class VaultWorkerHost {
                 create: options => this.#interact(client, id, controller, "create", options),
                 get: options => this.#interact(client, id, controller, "get", options)
             } : undefined;
-            const request = {epoch, authentication, signal:controller.signal};
+            const request = {epoch, authentication, signal:controller.signal, ...(network && {
+                abort:() => controller.abort(), onFinish:dispose => cleanup.add(dispose),
+                body:() => this.#requestBody(client, id, pending, revision)
+            })};
             const value = await dispatch(this.#core, args, request);
             if (controller.signal.aborted) return;
             if (protectedOperation) this.#core.assertSession(request);
-            this.#send(client, {type:"result", id, value, state:this.#snapshot()}, value instanceof ArrayBuffer ? [value] : []);
+            if (network) {
+                // Keep the request owner and cancellation signal until the transferred stream finishes.
+                response = transferResponse(value, controller.signal, () => this.#core.assertSession(request), finish, args[0].method === "HEAD");
+                try {
+                    client.port.postMessage({type:"result", instance:this.#instance, id, value:response, state:this.#snapshot()},
+                        response.body ? [response.body] : []);
+                } catch {
+                    throw new TypeError("Connection response stream transfer is not supported.");
+                }
+                pending.sent = true;
+            } else {
+                this.#send(client, {type:"result", id, value, state:this.#snapshot()}, value instanceof ArrayBuffer ? [value] : []);
+            }
         } catch (error) {
-            if (!controller.signal.aborted) this.#send(client, {type:"failure", id, state:this.#snapshot(),
-                error:{...wireError(error), ...(code && {code})}});
+            if (!controller.signal.aborted) fail(error, code);
+            if (response?.body && !pending.sent) void response.body.cancel().catch(() => {});
         } finally {
-            clearTimeout(timer);
-            client.requests.delete(id);
+            if (!pending.sent || !response?.body) finish();
         }
+    }
+
+    #requestBody(client, id, pending, revision) {
+        // Issue a one-use capability that cannot be replayed against another port or session.
+        const signal = pending.controller.signal;
+        signal.throwIfAborted();
+        if (this.#revision !== revision) throw new Error(STALE_ACCESS);
+        clearTimeout(pending.timer);
+        const ticket = crypto.randomUUID();
+        return new Promise((resolve, reject) => {
+            const finish = (error, value) => {
+                if (!pending.handoff) return;
+                pending.handoff = null;
+                clearTimeout(timer);
+                signal.removeEventListener("abort", cancel);
+                if (error) reject(error);
+                else resolve(value);
+            };
+            const cancel = () => finish(signal.reason);
+            const timer = timeout(() => finish(new Error("Connection request body handoff timed out.")), FETCH_BODY_TIMEOUT);
+            pending.handoff = {ticket, revision, finish};
+            signal.addEventListener("abort", cancel, {once:true});
+            this.#send(client, {type:"fetch-body-required", id, ticket, revision});
+        });
+    }
+
+    #fetchBody(client, message) {
+        // Discard unsolicited, stale, duplicate and wrong-port messages, including any transferred stream.
+        const {id, ticket, revision, body} = message;
+        const pending = client.requests.get(id);
+        const handoff = pending?.handoff;
+        if (!handoff || ticket !== handoff.ticket || revision !== handoff.revision || revision !== this.#revision ||
+            pending.controller.signal.aborted || !record(message, ["type", "instance", "id", "ticket", "revision", "body"])) {
+            this.#discardBody(message);
+            return;
+        }
+        try { handoff.finish(null, readBody(body)); }
+        catch (error) { this.#discardBody(message); handoff.finish(error); }
+    }
+
+    #discardBody(message) {
+        const stream = message?.body?.value;
+        if (stream instanceof ReadableStream && !stream.locked) void stream.cancel().catch(() => {});
     }
 
     #interact(client, request, controller, operation, options) {
@@ -259,6 +367,7 @@ export class VaultWorkerHost {
             for (const {finish} of client.interactions.values()) {
                 finish(new Error("Vault was locked during WebAuthn."), undefined, true);
             }
+            for (const {network, controller} of client.requests.values()) if (network) controller.abort();
         }
         if (!statusChanged) this.#publish(null);
     }

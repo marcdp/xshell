@@ -71,9 +71,9 @@ export async function runInChromium(verify, scenarios, {realTime = false, handle
     }
 }
 
-export async function withChromiumPage(profile, run) {
+export async function withChromiumPage(profile, run, extraFlags = []) {
     // Use the ordinary Chromium security settings and an isolated profile for real navigation.
-    const child = spawn(browser, [...chromiumFlags, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
+    const child = spawn(browser, [...chromiumFlags, ...extraFlags, "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"],
         { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     const closed = once(child, "close").catch(error => [null, error.message]);
     let browserLog = "";
