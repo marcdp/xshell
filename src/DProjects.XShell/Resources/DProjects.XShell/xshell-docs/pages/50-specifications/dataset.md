@@ -83,14 +83,14 @@ and emits only `{ "name": … }` metadata for inferred columns. The `columns` ar
 
 Build the suffix with `URLSearchParams`. It decodes percent escapes, treats `+` as a space, and accepts a literal plus encoded as `%2B`.
 Encode literal `&`, `#`, and other reserved characters inside values. The parser ignores fragments. Static, URL, and module-owned DataSets
-reject unknown parameters. Query-backed DataSets bind other parameters as Query arguments and reserve `datasetOptions` for automatic binding.
+reject unknown parameters.
 
 ```js
 const params = new URLSearchParams({
-    table: "customers", search: "café", searchin: "name,description",
-    orderby: "created desc,name asc", offset: "10", limit: "20", select: "id,name"
+    table: "statuses", search: "active", searchin: "label",
+    orderby: "label asc", offset: "0", limit: "20", select: "code,label"
 });
-const dataset = await loader.load(`dataset:query:crm.customers?${params}`);
+const dataset = await loader.load(`dataset:x-demo:statuses?${params}`);
 ```
 
 ## Normalized DataSet options
@@ -116,7 +116,7 @@ and non-negative safe integers for `offset` and `limit`. Each `orderby` entry co
 The array must contain at least one entry when present. Unknown properties are invalid. The shared validator also rejects repeated sorting
 columns, including a column repeated with a different direction. The parser and `applyDatasetOptions()` both use this validation.
 
-Programmatic callers can pass the object directly to `applyDatasetOptions()` or to a Query that accepts `datasetOptions`. The shared local
+Programmatic callers can pass the object directly to `applyDatasetOptions()`. The shared
 pipeline resolves table and column names against the DataSet and trims surrounding search whitespace.
 
 ### Sorting comparisons
@@ -139,12 +139,7 @@ The shared pipeline does not mutate the source DataSet. It may reuse unchanged o
 
 The schema is the canonical structural specification. The built-in `dataset-url` loader fetches and parses JSON, then validates the parsed value
 against `dataset.schema.json`; invalid DataSets reject through the normal Loader error path. The `dataset-static` loader directly constructs a
-DataSet using its predefined `items` table structure. The `dataset-query` loader validates the Query result as a DataSet after the Queries Service
-validates it against the Query's return contract.
-
-All built-in DataSet loaders share the logical parameter parser. The loader runs the full pipeline locally for static, URL, module-owned,
-and ordinary Query results. A Query that declares an object argument named `datasetOptions` receives the complete normalized request and owns
-all processing and reference validation. See [Query-backed DataSets](../10-architecture/95-datasets.md#query-backed-datasets).
+DataSet using its predefined `items` table structure. Both loaders apply standardized options through the shared processing utility.
 
 The returned value is a materialized JSON object. There is no DataSet class, `query()` API, relation engine, or mutation contract in V0. See
 [DataSets](../10-architecture/95-datasets.md) for locators, resolution, loading, and examples.

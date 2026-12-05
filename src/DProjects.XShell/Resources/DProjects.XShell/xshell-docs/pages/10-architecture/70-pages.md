@@ -391,6 +391,31 @@ defaults do not select the `dialog` layout.
 
 See [Navigation](120-navigation.md), [Configuration](20-configuration.md), and [Loaders](90-loaders.md).
 
+## Domain picker Page
+
+The generic picker Page is available as `page:x:/pages/picker.js`. An `x-page` host uses `src="x:/pages/picker.js"` and can use
+`layout="embed"`. Set the host's `context` before mounting. The Page reads `domain` and the selected `value` from context and returns
+a normalized domain item in the host's `result` when it dispatches `close`.
+
+```js
+const host = document.createElement("x-page");
+host.context = {domain: "query:x.icons", value: "x-folder"};
+host.layout = "embed";
+host.src = "x:/pages/picker.js";
+host.addEventListener("close", async () => {
+    const item = host.result;
+    await host.removePage();
+    host.remove();
+    // Use item.value and item.label.
+});
+container.append(host);
+```
+
+For a custom search control, set `context.deferSearch` to `true`. When the host loads, call `host.page.search({keyword})`,
+`host.page.moveSelection({direction: 1})` (or `-1`), and `host.page.acceptSelection()`. Call `cancelSearch()` when hiding a retained
+Page. The `pickerhighlight` event carries the rendered listbox and highlighted option IDs. A control in the same DOM root can use them
+for its combobox relationships. See [Searchable domains](../20-components/80-forms.md#searchable-domains) for source and item rules.
+
 ## V0 API boundaries
 
 Unlike generated Web Components, generated Pages do not install public-property accessors or HTML attribute bindings.

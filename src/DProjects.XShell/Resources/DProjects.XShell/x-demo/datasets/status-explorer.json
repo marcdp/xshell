@@ -1,0 +1,21 @@
+{
+    "tables": [
+        {
+            "name": "items",
+            "columns": [{"name": "key", "type": "string"}, {"name": "value", "type": "string"}],
+            "rows": [
+                {"key": "S", "value": "Suspended"},
+                {"key": "I", "value": "Inactive"},
+                {"key": "A", "value": "Active"},
+                {"key": "R", "value": "Réactive"},
+                {"key": "P", "value": "Pending"},
+                {"key": "E", "value": "Active"}
+            ]
+        },
+        {
+            "name": "archived",
+            "columns": [{"name": "key", "type": "string"}, {"name": "value", "type": "string"}],
+            "rows": [{"key": "X", "value": "Archived"}]
+        }
+    ]
+}

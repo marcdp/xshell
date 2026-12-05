@@ -103,17 +103,27 @@ export default {
 &lt;x-datafield type="checkbox" class="switch" label="Disabled" disabled&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkbox" class="switch" label="Readonly" readonly&gt;&lt;/x-datafield&gt;</x-code>
 
-        <h2>Files and pickers</h2>
-        <p>Use <code>file</code> to select files and <code>picker</code> for a value selected through XShell's picker dialog.</p>
+        <h2>Searchable pickers</h2>
+        <x-datafields columns="2">
+            <x-datafield type="picker" label="Priority" x-prop:domain="state.priorities" x-model="state.pickerPriority"></x-datafield>
+            <x-datafield type="picker" label="Required status" domain="A=Active|I=Inactive" required x-model="state.pickerStatus"></x-datafield>
+            <x-datafield type="picker" label="Status from a DataSet" domain="dataset:x-demo:statuses" x-model="state.pickerDatasetStatus"></x-datafield>
+            <x-datafield type="picker" label="Search icons" domain="query:x.icons" x-model="state.pickerIcon"></x-datafield>
+            <x-datafield type="picker" label="Readonly icon" domain="query:x.icons" readonly x-prop:value="state.pickerIcon"></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="picker" label="Priority" x-prop:domain="state.priorities" x-model="state.pickerPriority"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="picker" label="Required status" domain="A=Active|I=Inactive" required x-model="state.pickerStatus"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="picker" label="Status from a DataSet" domain="dataset:x-demo:statuses" x-model="state.pickerDatasetStatus"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="picker" label="Icon" domain="query:x.icons" x-model="state.pickerIcon"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="picker" label="Readonly icon" domain="query:x.icons" readonly x-prop:value="state.pickerIcon"&gt;&lt;/x-datafield&gt;</x-code>
+
+        <h2>Files</h2>
         <x-datafields columns="2">
             <x-datafield type="file" label="File" accept=".txt,.pdf,.png"></x-datafield>
             <x-datafield type="file" label="Multiple files" multiple></x-datafield>
-            <x-datafield type="picker" label="Picker" value="Example value"></x-datafield>
         </x-datafields>
-        <p>File handling and picker dialogs depend on the services configured in the application.</p>
         <x-code language="html" x-pre>&lt;x-datafield type="file" label="File" accept=".pdf,.png"&gt;&lt;/x-datafield&gt;
-&lt;x-datafield type="file" label="Files" multiple&gt;&lt;/x-datafield&gt;
-&lt;x-datafield type="picker" label="Picker"&gt;&lt;/x-datafield&gt;</x-code>
+&lt;x-datafield type="file" label="Files" multiple&gt;&lt;/x-datafield&gt;</x-code>
 
         <p>Add <code>class="dropzone"</code> to a file field to let users drop files or open the file picker. With <code>multiple</code>, the drop zone stays available below the selected files.</p>
         <x-datafields columns="2">
@@ -277,6 +287,10 @@ controller({state}) {
     `,
 
     state: {
+        pickerPriority: "high",
+        pickerStatus: "A",
+        pickerDatasetStatus: "I",
+        pickerIcon: "x-add",
         name: "Ada",
         age: 36,
         password: "",

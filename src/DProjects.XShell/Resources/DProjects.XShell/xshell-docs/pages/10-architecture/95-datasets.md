@@ -183,7 +183,7 @@ are deliberately generic examples of the two generated rule forms; they do not i
 
 ## Processing DataSets
 
-Static, URL, module-owned, and Query-backed DataSets use the same seven resource options:
+Static, URL, and module-owned DataSets use the same seven resource options:
 
 | Parameter | Example | Effect |
 |---|---|---|
@@ -202,51 +202,17 @@ their original order and processes each independently. Search and sorting can us
 dataset:static:A=Active|I=Inactive?search=active
 dataset:x-demo:statuses?select=label,code&orderby=label
 dataset:myapp:inventory?table=products&select=id,name,price
-dataset:query:demo.statuses?table=items&search=active&searchin=value&orderby=value+asc,key+desc&offset=2&limit=2&select=value
+dataset:x-demo:status-explorer?table=items&search=active&searchin=value&orderby=value+asc,key+desc&offset=2&limit=2&select=value
 ```
 
 Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. Static, URL, and module-owned DataSets reject
 unknown parameters. The shared parser converts resource parameters to the [normalized DataSet options](../50-specifications/dataset.md#normalized-dataset-options)
-described by `schema:dataset-options`. The **Advanced / DataSets** explorer lets you compare the same options across a static source and both
-Query processing models.
+described by `schema:dataset-options`. The **Advanced / DataSets** explorer compares static and module-owned sources.
 
-## Query-backed DataSets
+## Migrating Query resources
 
-`dataset:query:<id>` resolves the same Query as `query:<id>` and executes it through the [Queries Service](../30-subsystems/95-queries.md).
-The result must conform to both the Query's return contract and the DataSet JSON schema. The Query's contract selects the processing model.
-
-- **Local processing.** A Query without `datasetOptions` returns the complete DataSet for its business arguments. The loader validates the result
-  and runs the full pipeline with `applyDatasetOptions()`. The Cookbook's `demo.statuses.local` Query uses this model.
-- **Query-owned processing.** An object parameter named `datasetOptions` opts into the complete pipeline. The loader supplies all normalized
-  options in one argument, including `{}` when the resource supplies no options. The Query validates table and column references and applies the
-  operations in order, either with `applyDatasetOptions()` or at the underlying data source. The loader validates and returns the Query result.
-  The Cookbook's `demo.statuses` Query uses this model.
-
-The seven standardized parameter names are reserved for processing. The loader constructs `datasetOptions` and rejects that name in the query
-string. Other parameters become named Query arguments. The loader passes strings, dates, and `any` as decoded text and reads numbers, integers,
-booleans, objects, and arrays as JSON using the declared or referenced type. Invalid values, unknown arguments, and repeated parameters reject
-the resource load. The Queries Service handles argument binding, defaults, validation, and invocation scopes.
-
-```text
-dataset:query:crm.customers?countryId=ES&search=acme&orderby=name&limit=20
-```
-
-For a Query that declares `countryId` and the object parameter `datasetOptions`, this resource binds the same arguments as a direct call.
-
-```js
-const dataset = await queries.run({
-    id: "crm.customers",
-    args: {countryId: "ES", datasetOptions: {search: "acme", orderby: [{name: "name", descending: false}], limit: 20}}
-});
-```
-
-### Migrating Queries
-
-Replace individual processing arguments such as `search` and `limit` with `{name: "datasetOptions", type: "object", default: {}}` and handle
-the complete pipeline inside the Query. To use local processing, return the full DataSet for the business arguments. Individual declarations
-such as `limit` follow ordinary Query argument binding and defaults. Resource values with those reserved names always belong to DataSet
-processing. Rename business arguments that collide with reserved DataSet names when callers need to supply them through a resource. Direct
-`queries.run()` calls use the Query's declared argument names.
+Replace former `dataset:query:` references with explicit `queries.run()` calls using the Query's own arguments. For a selectable domain, use
+`domain="query:<id>"` with a Query that returns selectable items. See [Searchable domains](../20-components/80-forms.md#searchable-domains).
 
 ## Additional rules and loaders
 
@@ -274,8 +240,8 @@ object. This extends the existing Resolver → Loader mechanism; it does not cre
 
 ## Caching
 
-The built-in `static:`, `url:`, `query:`, and generated module-owned DataSet rules do not cache DataSet results in the Loader. Browser HTTP
-caching can still apply to fetched resources, and ordinary Query class caching still applies. A custom rule may set `cache: true`; use the
+The built-in `static:`, `url:`, and generated module-owned DataSet rules do not cache DataSet results in the Loader. Browser HTTP
+caching can still apply to fetched resources. A custom rule may set `cache: true`; use the
 default `cacheMode: "full"` when the result depends on the resource options. See [Loaders](90-loaders.md#cache-identity).
 
 ## V0 boundaries

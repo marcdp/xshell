@@ -3,7 +3,6 @@ import optionsSchema from "../schemas/dataset-options.schema.json" with {type: "
 
 const validator = new JsonValidator();
 const parameters = new Set(Object.keys(optionsSchema.properties));
-export const datasetOptionsParameter = "datasetOptions";
 
 export async function validateDataset(dataset, source, loader) {
     // Validate materialized external results against the same structural schema.
@@ -15,21 +14,14 @@ export async function validateDataset(dataset, source, loader) {
     }
 }
 
-export function parseDatasetResource(resource = "", {query = false} = {}) {
+export function parseDatasetResource(resource = "") {
     // Read the logical suffix that the Resolver deliberately leaves out of the resolved URL.
     const locator = resource.split("#", 1)[0];
     const index = locator.indexOf("?");
     const params = new URLSearchParams(index < 0 ? "" : locator.slice(index + 1));
     const options = {};
-    const queryArgs = new Map();
     for (const [name, value] of params) {
-        if (!parameters.has(name)) {
-            if (!query) throw new Error(`Unknown DataSet parameter '${name}'.`);
-            if (name === datasetOptionsParameter) throw new Error(`Reserved DataSet parameter '${name}' must be set by the loader.`);
-            if (queryArgs.has(name)) throw new Error(`Duplicate argument '${name}' for DataSet Query.`);
-            queryArgs.set(name, value);
-            continue;
-        }
+        if (!parameters.has(name)) throw new Error(`Unknown DataSet parameter '${name}'.`);
         if (Object.hasOwn(options, name)) throw new Error(`Duplicate DataSet parameter '${name}'.`);
         switch (name) {
             case "table":
@@ -57,7 +49,7 @@ export function parseDatasetResource(resource = "", {query = false} = {}) {
         }
     }
     validateDatasetOptions(options);
-    return {options, queryArgs};
+    return {options};
 }
 
 export function validateDatasetOptions(options) {

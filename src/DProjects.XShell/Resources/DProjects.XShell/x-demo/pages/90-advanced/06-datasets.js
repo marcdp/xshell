@@ -1,8 +1,7 @@
 
 const sources = {
     static: "dataset:static:S=Suspended|I=Inactive|A=Active|R=Réactive|P=Pending|E=Active",
-    local: "dataset:query:demo.statuses.local",
-    query: "dataset:query:demo.statuses"
+    module: "dataset:x-demo:status-explorer"
 };
 
 export default {
@@ -19,7 +18,7 @@ export default {
         <p>DataSets are structured data resources loaded through XShell's Resolver and Loader. A DataSet contains one or more tables, each with a name, optional column metadata, and an array of rows.</p>
 
         <h2>DataSet explorer</h2>
-        <p>Apply the same options to the static and Query-backed <code>items</code> tables. Both Queries use the same data and produce equivalent results. Clear <code>table</code> with either Query to see both tables.</p>
+        <p>Apply the same options to the static and module-owned <code>items</code> tables. Clear <code>table</code> on the module-owned source to see its archived statuses as well.</p>
         <p>Try <code>value asc,key desc</code> or <code>value desc,key asc</code> to change how equal values are ordered. Enter just <code>key</code> in <code>select</code> to keep searching and sorting by <code>value</code> without displaying it.</p>
         <x-datafields columns="2">
             <x-datafield type="select" label="Source" x-prop:domain="state.sources" x-model="state.source"></x-datafield>
@@ -35,18 +34,6 @@ export default {
         <p role="status" x-if="state.processingStatus">{{ state.processingStatus }}</p>
         <x-dataset x-if="state.result" x-prop:value="state.result"></x-dataset>
         <x-pager x-if="state.result" x-prop:index="state.index" x-prop:size="state.appliedSize" x-prop:has-more="state.hasMore" x-on:change="changePage"></x-pager>
-
-        <h2>Query-backed DataSets</h2>
-        <p><code>demo.statuses.local</code> returns the source tables for the DataSet loader to process. <code>demo.statuses</code> accepts <code>datasetOptions</code> and processes the tables in the Query. Both use the same resource parameter syntax.</p>
-        <p>Call the Query directly with the corresponding normalized options object.</p>
-        <x-code language="javascript" x-pre>const dataset = await queries.run({
-    id: "demo.statuses",
-    args: {datasetOptions: {
-        table: "items", search: "active", searchin: ["value"],
-        orderby: [{name: "value", descending: false}, {name: "key", descending: true}],
-        offset: 0, limit: 2, select: ["value", "key"]
-    }}
-});</x-code>
 
         <h2>DataSet structure</h2>
         <p>A DataSet is a plain JavaScript object containing a <code>tables</code> array.</p>
@@ -167,8 +154,7 @@ const rows = table.rows;</x-code>
     state: {
         sources: [
             {value: "static", label: "Static DataSet"},
-            {value: "local", label: "Query with local processing"},
-            {value: "query", label: "Query with Query-owned processing"}
+            {value: "module", label: "Module-owned DataSet"}
         ],
         source: "static",
         table: "items",

@@ -182,7 +182,7 @@ async function waitForPage(page, text) {
 async function verifyDatasets(page, base) {
     // Load the explorer through normal navigation and exercise the real rendered components.
     await page.send("Page.navigate", {url: base + "/cookbook/advanced/datasets"});
-    await waitForPage(page, "Apply the same options to the static and Query-backed");
+    await waitForPage(page, "Apply the same options to the static and module-owned");
     const component = selector => `((selector) => {
         const roots = [document];
         for (const root of roots) {
@@ -199,23 +199,154 @@ async function verifyDatasets(page, base) {
     await page.evaluate(`${next}.click()`);
     await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The static second page did not render");
 
-    // Verify both Query models through the same controls and resource options.
+    // Switch to the matching module-owned table.
     const source = `(${component('x-datafield[label="Source"]')})?.shadowRoot?.querySelector("select")`;
-    await waitFor(page, `${source}?.options.length >= 3`, "The DataSet source selector did not render");
+    await waitFor(page, `${source}?.options.length >= 2`, "The DataSet source selector did not render");
     const apply = `(${component('x-button[label="Apply options"]')})?.shadowRoot?.querySelector("button")`;
-    for (const [mode, id] of [["local", "demo.statuses.local"], ["query", "demo.statuses"]]) {
-        await page.evaluate(`(() => {
-            const select = ${source};
-            select.value = ${JSON.stringify(mode)};
-            select.dispatchEvent(new Event("change", {bubbles:true}));
-            ${apply}.click();
-        })()`);
-        await waitFor(page, `${keys} === "E,A" && (${domMatches})("code", "dataset:query:${id}?")`,
-            "The Query-backed first page did not render for " + id);
-        await waitFor(page, `${next}?.disabled === false`, "Missing or disabled DataSet Next button for " + id);
-        await page.evaluate(`${next}.click()`);
-        await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The Query-backed second page did not render for " + id);
+    await page.evaluate(`(() => {
+        const select = ${source};
+        select.value = "module";
+        select.dispatchEvent(new Event("change", {bubbles:true}));
+        ${apply}.click();
+    })()`);
+    await waitFor(page, `${keys} === "E,A" && (${domMatches})("code", "dataset:x-demo:status-explorer?")`,
+        "The module-owned first page did not render");
+    await waitFor(page, `${next}?.disabled === false`, "Missing or disabled DataSet Next button");
+    await page.evaluate(`${next}.click()`);
+    await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The module-owned second page did not render");
+}
+
+async function verifyDomainPicker(page, base) {
+    // Load the authored Forms example and let the real Page, Query and Component loaders resolve its picker.
+    await page.send("Page.navigate", {url: base + "/cookbook/components/forms"});
+    await waitForPage(page, "The x-datafield Component provides a common interface");
+    const formField = label => `((label) => {
+        const roots = [document];
+        for (const root of roots) {
+            const field = root.querySelector('x-datafield[label="' + label + '"]');
+            if (field) return field;
+            for (const child of root.querySelectorAll("*")) if (child.shadowRoot) roots.push(child.shadowRoot);
+        }
+    })(${JSON.stringify(label)})`;
+    const formIcon = formField("Search icons");
+    const readonly = formField("Readonly icon");
+    await waitFor(page, `(${formIcon})?.shadowRoot?.querySelector('[role=combobox]')?.value === "x-add"`, "The icon picker did not initialize");
+    await page.evaluate(`globalThis.pickerSpec = {
+        field: ${formIcon}, readonly: ${readonly}, changes: [],
+        input() { return this.field.shadowRoot.querySelector("[role=combobox]"); },
+        popup() { return this.field.shadowRoot.querySelector("x-dropdown").shadowRoot.querySelector("[popover]"); },
+        options() { return [...this.field.shadowRoot.querySelectorAll('[role=option]')]; },
+        key(key) { const event = new KeyboardEvent("keydown", {key, bubbles:true, composed:true, cancelable:true});
+            this.input().dispatchEvent(event); return event.defaultPrevented; },
+        type(text) { this.input().value = text; this.input().dispatchEvent(new InputEvent("input", {bubbles:true, composed:true})); }
+    };
+    pickerSpec.field.addEventListener("change", event => pickerSpec.changes.push(event.detail.newValue));
+    pickerSpec.field.focus(); pickerSpec.type("folder"); true`);
+    await waitFor(page, `pickerSpec.options().some(option => option.label === "x-folder") && pickerSpec.input().ariaActiveDescendantElement`,
+        "The icon Query results or accessibility references did not render");
+    assert.deepEqual(await page.evaluate(`[
+        pickerSpec.field.value, pickerSpec.changes.length, pickerSpec.popup().matches(":popover-open"),
+        pickerSpec.input().ariaControlsElements[0].getAttribute("role"),
+        pickerSpec.input().ariaActiveDescendantElement.getAttribute("role"),
+        pickerSpec.field.shadowRoot.activeElement === pickerSpec.input()
+    ]`), ["x-add", 0, true, "listbox", "option", true]);
+    assert.equal(await page.evaluate(`pickerSpec.key("ArrowDown") && pickerSpec.key("Enter")`), true);
+    await waitFor(page, `pickerSpec.field.value.includes("folder") && pickerSpec.readonly.value === pickerSpec.field.value &&
+        pickerSpec.input().getAttribute("aria-expanded") === "false"`, "Keyboard selection did not update x-model");
+    assert.equal(await page.evaluate("pickerSpec.changes.length"), 1);
+    await page.evaluate(`pickerSpec.type("no result for this"); true`);
+    await waitFor(page, `pickerSpec.field.shadowRoot.querySelector('x-empty[label="No matching options"]')`, "The picker did not show an empty state");
+    assert.equal(await page.evaluate(`pickerSpec.field.shadowRoot.querySelector(".picker > x-icon").icon === pickerSpec.field.value`), true);
+    assert.equal(await page.evaluate(`pickerSpec.key("Escape")`), true);
+    await waitFor(page, `pickerSpec.input().value === pickerSpec.field.value && !pickerSpec.popup().matches(":popover-open")`,
+        "Escape did not restore the committed label");
+    assert.equal(await page.evaluate(`pickerSpec.changes.length`), 1);
+    await page.evaluate(`pickerSpec.field.value = "missing-icon"; true`);
+    await waitFor(page, `pickerSpec.input().value === "missing-icon" && pickerSpec.readonly.value === "missing-icon"`,
+        "An unresolved assigned value was not preserved as text");
+    assert.equal(await page.evaluate(`pickerSpec.readonly.shadowRoot.querySelector("[role=combobox]").readOnly`), true);
+    await page.evaluate(`pickerSpec.field.shadowRoot.querySelector('[aria-label="Clear selection"]').click(); true`);
+    await waitFor(page, `pickerSpec.field.value === null && pickerSpec.readonly.value === null`, "Clearing did not update x-model");
+
+    // Exercise a native modal and a clipped container using typed values and disabled options.
+    await page.evaluate(`(() => {
+        const dialog = document.createElement("dialog");
+        dialog.style.cssText = "position:fixed; inset:auto 12px 12px auto; margin:0; width:260px; overflow:hidden";
+        const wrapper = document.createElement("div");
+        wrapper.style.cssText = "height:72px; overflow:hidden";
+        const field = document.createElement("x-datafield");
+        field.type = "picker"; field.required = true; field.label = "Modal choice"; field.autofocus = true;
+        field.domain = [{value:0,label:"Café"},{value:1,label:"Disabled",disabled:true},{value:false,label:"Off"}];
+        field.value = 0;
+        const next = document.createElement("button"); next.textContent = "Next";
+        wrapper.append(field, next); dialog.append(wrapper); document.body.append(dialog); dialog.showModal();
+        pickerSpec.field = field; pickerSpec.dialog = dialog; pickerSpec.next = next;
+    })()`);
+    try {
+        await waitFor(page, `pickerSpec.input()?.value === "Café" && pickerSpec.field.shadowRoot.activeElement === pickerSpec.input()`,
+            "The modal picker did not autofocus with its typed initial value");
+    } catch (error) {
+        const detail = await page.evaluate(`({value:pickerSpec.field.value, input:pickerSpec.input()?.value,
+            autofocus:pickerSpec.field.autofocus, active:document.activeElement?.outerHTML.slice(0,200),
+            shadowActive:pickerSpec.field.shadowRoot?.activeElement?.outerHTML.slice(0,200)})`);
+        throw new Error("The modal picker did not autofocus with its typed initial value " + JSON.stringify(detail), {cause:error});
     }
+    assert.equal(await page.evaluate("pickerSpec.field.validate().length"), 0);
+    await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not open");
+    const geometry = await page.evaluate(`(() => {
+        const option = pickerSpec.options()[2], rect = option.getBoundingClientRect();
+        const hit = pickerSpec.field.shadowRoot.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return {rect:rect.toJSON(), panel:pickerSpec.popup().getBoundingClientRect().toJSON(),
+            field:pickerSpec.field.getBoundingClientRect().toJSON(), viewport:innerHeight, hit:hit?.localName};
+    })()`);
+    assert.ok(geometry.rect.top >= 0 && geometry.rect.bottom <= geometry.viewport && geometry.hit,
+        "The dropdown option is outside the viewport or clipped by the modal " + JSON.stringify(geometry));
+    assert.equal(await page.evaluate(`pickerSpec.key("ArrowDown") && pickerSpec.key("Enter")`), true);
+    await waitFor(page, `pickerSpec.field.value === false && pickerSpec.input().value === "Off"`, "The disabled option was not skipped");
+
+    // Click through the top layer and verify that both a mouse and a touch can select an option.
+    const optionCenter = index => page.evaluate(`(() => {
+        const rect = pickerSpec.options()[${index}].getBoundingClientRect();
+        return {x:Math.round(rect.x + rect.width / 2), y:Math.round(rect.y + rect.height / 2)};
+    })()`);
+    await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen");
+    const mouse = await optionCenter(0);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", {type, ...mouse, button:"left", clickCount:1});
+    }
+    await waitFor(page, `pickerSpec.field.value === 0 && pickerSpec.input().value === "Café"`, "Mouse selection did not reach the modal popup");
+    await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen for touch");
+    await page.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[await optionCenter(2)]});
+    await page.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+    await waitFor(page, `pickerSpec.field.value === false && pickerSpec.input().value === "Off"`, "Touch selection did not reach the modal popup");
+
+    // Ignore composition keystrokes and search only the completed text.
+    assert.equal(await page.evaluate(`(() => {
+        const input = pickerSpec.input();
+        input.dispatchEvent(new CompositionEvent("compositionstart", {bubbles:true}));
+        input.value = "cafe";
+        input.dispatchEvent(new InputEvent("input", {bubbles:true, isComposing:true}));
+        if (pickerSpec.key("Enter") || pickerSpec.field.value !== false) return false;
+        input.dispatchEvent(new CompositionEvent("compositionend", {bubbles:true, data:"cafe"}));
+        return true;
+    })()`), true);
+    await waitFor(page, `pickerSpec.options().length === 1 && pickerSpec.options()[0].label === "Café"`, "Composition did not search the completed text");
+    await page.evaluate(`pickerSpec.key("Escape"); true`);
+    await waitFor(page, `!pickerSpec.popup().matches(":popover-open")`, "Escape did not close the modal picker");
+
+    await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
+    await waitFor(page, `pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen");
+    await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
+    await page.send("Input.dispatchKeyEvent", {type:"keyUp", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
+    await waitFor(page, `document.activeElement === pickerSpec.next && !pickerSpec.popup().matches(":popover-open")`, "Tab did not exit the popup");
+    assert.equal(await page.evaluate(`(() => {
+        pickerSpec.field.disabled = true;
+        return !pickerSpec.key("ArrowDown");
+    })()`), true);
+    await page.evaluate("pickerSpec.dialog.close(); pickerSpec.dialog.remove(); true");
 }
 
 async function effectiveConfig(page) {
@@ -645,6 +776,8 @@ async function runDevelopment() {
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url.endsWith(config.xshell.assets.path + "/schemas/dataset-options.schema.json") && params.response.fromServiceWorker));
             console.log("Verified DataSet processing in development hosting");
+            await verifyDomainPicker(page, address);
+            console.log("Verified searchable picker in development hosting");
             await verifyVault(page, address + config.xshell.assets.path + "/xshell.js", true);
             await verifyVaultPreferences(page);
             await verifyConnectionPreferences(page);
@@ -764,11 +897,12 @@ async function runSite(packages, name, prefix) {
         assert.ok(virtualRequests().some(response => response.url.endsWith("/02-html-page.js") && response.fromServiceWorker));
         if (name === "root") {
             await verifyDatasets(page, base);
-            for (const path of ["/loaders/dataset-query.js", "/schemas/dataset-options.schema.json",
-                "/queries/demo.statuses.local.js", "/queries/demo.statuses.js"]) {
+            for (const path of ["/schemas/dataset-options.schema.json", "/datasets/status-explorer.json"]) {
                 assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
             }
             console.log("Verified DataSet processing from production ZIPs");
+            await verifyDomainPicker(page, base);
+            console.log("Verified searchable picker from production ZIPs");
         }
         assert.equal(countDownloads(firstZip), 1);
         assertBrowserHealthy(page);

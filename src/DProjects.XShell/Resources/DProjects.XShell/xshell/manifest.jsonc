@@ -24,8 +24,7 @@
             },
             "dataset": {
                 "static:{definition}": {"src": "static:{definition}", "loader": "dataset-static"},
-                "url:{definition}":    {"src": "{definition}", "loader": "dataset-url"},
-                "query:{id}":          {"src": "query:{id}", "loader": "dataset-query"}
+                "url:{definition}":    {"src": "{definition}", "loader": "dataset-url"}
             },
             "http": {
                 "{url}": {"src": "http:{url}","loader": "response-http", "cache": false}

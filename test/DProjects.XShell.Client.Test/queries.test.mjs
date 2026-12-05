@@ -63,7 +63,6 @@ async function createRuntime(t, {definitions = {}, register, datasets = false} =
     if (datasets) {
         const manifest = readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8");
         config.xshell.resolver.dataset = JSON.parse(manifest.match(/"dataset":\s*(\{[\s\S]*?\n\s*\})/)[1]);
-        config.modules["x-demo"].files.push(...["demo.statuses", "demo.statuses.local"].map(id => queryFile("x-demo", id)));
     }
     fillResolverRules(config);
     for (const [id, source] of Object.entries(definitions)) {
@@ -104,7 +103,7 @@ function definition(method, controller, types = {}) {
     return `export default {contract: {query: ${JSON.stringify(method)}, types: ${JSON.stringify(types)}}, controller: ${controller}};`;
 }
 
-test("DataSet options work end to end for static, URL, module and local Query locators", async t => {
+test("DataSet options work end to end for static, URL and module locators", async t => {
     const {loader, fetched, resolver} = await createRuntime(t, {datasets: true});
     const staticSrc = "dataset:static:A=Active|I=Inactive|S=Suspended";
     assert.deepEqual((await loader.load(staticSrc)).tables[0].rows, [
@@ -118,10 +117,7 @@ test("DataSet options work end to end for static, URL, module and local Query lo
     assert.deepEqual(urlDataset, moduleDataset);
     assert.equal(fetched.filter(url => url === new URL("x-demo/datasets/statuses.json", resources).href).length, 2);
     assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", code: "I"}]);
-    const archive = await loader.load("dataset:query:demo.statuses.local?table=archived&select=value");
-    assert.deepEqual(archive.tables[0].rows, [{value: "Archived"}]);
-    assert.deepEqual(await loader.load("dataset:query:x-demo:demo.statuses?table=archived&select=value"), archive);
-    assert.strictEqual(await loader.load("query:demo.statuses"), await loader.load("query:demo.statuses"));
+    await assert.rejects(loader.load("dataset:query:demo.inventory.list"), {code: "RESOURCE_NOT_FOUND"});
     assert.equal(resolver.resolve("schema:dataset-options").path, "/xshell/schemas/dataset-options.schema.json");
     assert.equal((await loader.load("schema:dataset-options")).title, "XShell DataSet Options");
     for (const resource of [staticSrc, "dataset:x-demo:statuses", "dataset:url:x-demo/datasets/statuses.json"]) {
@@ -130,7 +126,7 @@ test("DataSet options work end to end for static, URL, module and local Query lo
     }
 });
 
-test("DataSet explorer applies equivalent processing and pages through static and Query-backed results", async t => {
+test("DataSet explorer applies equivalent processing and pages through static and module-owned results", async t => {
     const {loader} = await createRuntime(t, {datasets: true});
     const state = structuredClone(datasetsPage.state);
     const dependencies = {statuses: await loader.load("dataset:x-demo:statuses")};
@@ -144,111 +140,24 @@ test("DataSet explorer applies equivalent processing and pages through static an
     assert.match(state.resource, /offset=2&limit=2$/);
     assert.deepEqual(second.tables[0].rows, [{value: "Inactive", key: "I"}, {value: "Réactive", key: "R"}]);
     assert.equal(state.hasMore, false);
-    for (const source of ["local", "query"]) {
-        state.source = source;
-        await explorer.applyProcessing();
-        assert.deepEqual(state.result, first);
-        await explorer.changePage({event: {detail: {index: 1}}});
-        assert.deepEqual(state.result, second);
-    }
+    state.source = "module";
+    await explorer.applyProcessing();
+    assert.deepEqual(state.result, first);
+    await explorer.changePage({event: {detail: {index: 1}}});
+    assert.deepEqual(state.result, second);
     state.table = "missing";
     await explorer.applyProcessing();
     assert.equal(state.result, null);
     assert.match(state.processingStatus, /Unknown DataSet table 'missing'/);
 });
 
-const argument = (name, type, extra = {}) => ({name, type, ...extra});
-
-test("Query-owned DataSets bind complete normalized options alongside business arguments", async t => {
-    const calls = [];
-    const parameters = [argument("countryId", "string", {required: true}), {name: "datasetOptions", ref: "processing", default: {limit: 3}},
-        argument("enabled", "boolean", {default: true}), argument("settings", "object")];
-    const owned = definition({parameters, returns: {type: "object"}}, `({datasetRecorder}) => ({query(...args) {
-        datasetRecorder.record(args);
-        return {tables: [{name: "items", rows: []}]};
-    }})`, {processing: {type: "object"}});
-    const {loader, queries} = await createRuntime(t, {datasets: true, definitions: {owned},
-        register: root => root.register("datasetRecorder", {record: values => calls.push(values)})});
-    const suffix = new URLSearchParams({countryId: "ES", table: "catalog", search: " café ", searchin: "label, note",
-        orderby: "stock desc, id", offset: "01", limit: 1, select: "id,label", enabled: false, settings: JSON.stringify({name: "été & +"})});
-    const resource = `dataset:query:owned?${suffix}`;
-    const first = await loader.load(resource);
-    assert.deepEqual(first, {tables: [{name: "items", rows: []}]});
-    const second = await loader.load(resource);
-    assert.deepEqual(second, first);
-    assert.notStrictEqual(second, first);
-    const expected = ["ES", {table: "catalog", search: "café", searchin: ["label", "note"],
-        orderby: [{name: "stock", descending: true}, {name: "id", descending: false}], offset: 1, limit: 1, select: ["id", "label"]},
-    false, {name: "été & +"}];
-    await loader.load("dataset:query:owned?countryId=ES");
-    await queries.run({id: "owned", args: {countryId: "ES"}});
-    assert.deepEqual(calls, [expected, expected, ["ES", {}, true, undefined], ["ES", {limit: 3}, true, undefined]]);
-    assert.equal(loader.registry.filter(item => item.resource === "query:owned").length, 1);
-    for (const [suffix, error] of [
-        ["unknown=yes", /Unknown argument 'unknown'/],
-        ["enabled=true&enabled=false", /Duplicate argument 'enabled'/],
-        ["enabled=nope", /Invalid argument 'enabled'/],
-        ["settings=42", /Invalid argument 'settings'/],
-        ["select=id,id", /Duplicate items/],
-        ["orderby=id,id+desc", /Duplicate column 'id'/],
-        ["limit=1&limit=2", /Duplicate DataSet parameter 'limit'/]
-    ]) await assert.rejects(loader.load(`dataset:query:owned?countryId=ES&${suffix}`), error);
-    await assert.rejects(loader.load("dataset:query:owned?limit=1"), /Missing required argument 'countryId'/);
-    assert.equal(calls.length, 4);
-});
-
-test("DataSet resource names stay reserved while direct Queries can bind ordinary arguments", async t => {
-    const returns = {type: "object"};
-    const definitions = {
-        ordinary: definition({parameters: [argument("limit", "integer", {default: 7})], returns},
-            "() => ({query(limit) {return {tables: [{name: 'items', rows: [{limit}, {limit}]}]};}})"),
-        required: definition({parameters: [argument("search", "string", {required: true})], returns},
-            "() => ({query(search) {return {search};}})"),
-        incompatible: definition({parameters: [argument("datasetOptions", "string")], returns},
-            "() => ({query(datasetOptions) {return {datasetOptions};}})"),
-        constrained: definition({parameters: [argument("datasetOptions", "object", {schema: {required: ["limit"]}})], returns},
-            "() => ({query() {return {tables: [{name: 'items', rows: []}]};}})")
-    };
-    const {loader, queries} = await createRuntime(t, {datasets: true, definitions});
-    assert.deepEqual((await loader.load("dataset:query:ordinary?limit=1")).tables[0].rows, [{limit: 7}]);
-    assert.deepEqual((await queries.run({id: "ordinary", args: {limit: 1}})).tables[0].rows, [{limit: 1}, {limit: 1}]);
-    await assert.rejects(loader.load("dataset:query:required?search=test"), /Missing required argument 'search'/);
-    await assert.rejects(loader.load("dataset:query:incompatible"), /must declare 'datasetOptions' as an object/);
-    await assert.rejects(loader.load("dataset:query:constrained"), /Invalid argument 'datasetOptions'/);
-    for (const id of ["ordinary", "demo.statuses"]) {
-        await assert.rejects(loader.load(`dataset:query:${id}?datasetOptions=%7B%7D`), /Reserved DataSet parameter 'datasetOptions'/);
-    }
-    assert.deepEqual(await queries.run({id: "incompatible", args: {datasetOptions: "ordinary string"}}), {datasetOptions: "ordinary string"});
-});
-
-test("The Cookbook Query processes once and accepts normalized options in direct invocation", async t => {
-    const {loader, queries} = await createRuntime(t, {datasets: true});
-    const suffix = "?table=items&search=active&searchin=value&orderby=key+desc&offset=1&limit=1&select=key";
-    const local = await loader.load("dataset:query:demo.statuses.local" + suffix);
-    assert.deepEqual(local.tables[0].rows, [{key: "I"}]);
-    assert.deepEqual(await loader.load("dataset:query:demo.statuses" + suffix), local);
-    const datasetOptions = {table: "items", search: "active", searchin: ["value"], orderby: [{name: "key", descending: true}],
-        offset: 1, limit: 1, select: ["key"]};
-    assert.deepEqual(await queries.run({id: "demo.statuses", args: {datasetOptions}}), local);
-    assert.deepEqual(await loader.load("dataset:query:demo.statuses"), await loader.load("dataset:query:demo.statuses.local"));
-    await assert.rejects(queries.run({id: "demo.statuses", args: {datasetOptions: {select: "key"}}}), /Invalid DataSet options/);
-    await assert.rejects(queries.run({id: "demo.statuses", args: {datasetOptions: {select: ["missing"]}}}), /Unknown column 'missing'/);
-});
-
-test("Query-backed DataSets preserve Query defaults, named types and both result validation boundaries", async t => {
-    const definitions = {
-        custom: definition({parameters: [{name: "count", ref: "count", default: 2}], returns: {type: "object"}},
-            "() => ({query(count) {return {tables: [{name: 'items', rows: [{count}]}]};}})", {count: {type: "integer"}}),
-        invalidDataset: definition({parameters: [argument("datasetOptions", "object")], returns: {type: "object"}},
-            "() => ({query() {return {tables: []};}})"),
-        invalidResult: definition({returns: {type: "integer"}}, "() => ({query() {return {};}})")
-    };
-    const {loader} = await createRuntime(t, {datasets: true, definitions});
-    t.mock.method(console, "error", () => {});
-    assert.deepEqual((await loader.load("dataset:query:custom")).tables[0].rows, [{count: 2}]);
-    assert.deepEqual((await loader.load("dataset:query:custom?count=3&select=count")).tables[0].rows, [{count: 3}]);
-    await assert.rejects(loader.load("dataset:query:invalidDataset"), /Invalid dataset: dataset:query:invalidDataset/);
-    await assert.rejects(loader.load("dataset:query:invalidResult"), /Invalid return value for Query 'invalidResult'/);
+test("An ordinary Query can return tabular data through its own contract", async t => {
+    const report = definition({parameters: [{name:"search", type:"string"}, {name:"limit", type:"integer", default:1}],
+        returns: {type:"object"}}, "() => ({query(search, limit) {return {tables:[{name:'report', rows:[{search, limit}]}]};}})");
+    const {queries} = await createRuntime(t, {definitions: {report}});
+    assert.deepEqual(await queries.run({id:"report", args:{search:"café"}}), {
+        tables:[{name:"report", rows:[{search:"café", limit:1}]}]
+    });
 });
 
 test("Queries discover immutable descriptors across effective inventories without imports or requests", async t => {

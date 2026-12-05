@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {loadDomainItems, normalizeDomainItems} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/domain.js";
+import picker from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/picker.js";
+import icons from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/queries/x.icons.js";
+
+const queryContract = icons.contract;
+
+test("Domains copy array items, parse key/value text and search local text and metadata", async () => {
+    const source = Object.freeze([Object.freeze({value: 0, label: "Café", icon: "x-file", description: "Drinks", category: "Été", disabled: true}),
+        {value: false, label: "Off"}]);
+    const items = normalizeDomainItems(source);
+    assert.deepEqual(items, source);
+    assert.notEqual(items[0], source[0]);
+    assert.deepEqual(await loadDomainItems(source, {}, {keyword: "  cAfE  ", limit: 1}), [source[0]]);
+    assert.deepEqual(await loadDomainItems(source, {}, {keyword: "ete"}), [source[0]]);
+    assert.deepEqual(await loadDomainItems("A=Active|ignored|B=Two=parts", {}, {keyword: "parts"}), [{value: "B", label: "Two=parts"}]);
+    assert.deepEqual(await loadDomainItems("A=Active", {}, {keyword: "", limit: 0}), []);
+});
+
+test("DataSet domains preserve existing parameters and map the first table with optional metadata", async () => {
+    const calls = [];
+    const services = {loader: {async load(resource) {
+        calls.push(resource);
+        return {tables: [{name:"products", columns:[{name:"id"}, {name:"name"}, {name:"icon"}, {name:"category"}, {name:"disabled"}],
+            rows:[{id:7, name:"Notebook", icon:"x-file", category:"Stationery", disabled:true}]}]};
+    }}};
+    const source = "dataset:myapp:inventory?table=products&select=id,name,icon&searchin=name&orderby=name+asc&offset=2&limit=2#example";
+    assert.deepEqual(await loadDomainItems(source, services, {keyword: "été & +", limit: 50}),
+        [{value:7, label:"Notebook", icon:"x-file", category:"Stationery", disabled:true}]);
+    const [locator, fragment] = calls[0].split("#");
+    assert.equal(fragment, "example");
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(locator.split("?")[1])), {
+        table:"products", select:"id,name,icon", searchin:"name", orderby:"name asc", offset:"2", limit:"50", search:"été & +"
+    });
+    await loadDomainItems(source, services);
+    assert.equal(calls[1], source);
+    await assert.rejects(loadDomainItems("dataset:invalid", {loader: {load: async () => ({tables: [{rows:[{id:"A"}]}]})}}),
+        /value column and a label column/);
+});
+
+test("Query domains bind search and limit and reject incompatible contracts and result items", async () => {
+    const source = "query:crm.customers";
+    const calls = [];
+    const result = [{value:7, label:"Acme", description:"Customer"}];
+    let contract = queryContract;
+    let items = result;
+    const services = {
+        loader: {async load(resource) { assert.equal(resource, source); return {contract}; }},
+        queries: {async run(call) { calls.push(call); return items; }}
+    };
+    assert.deepEqual(await loadDomainItems(source, services, {keyword:"acme", limit:20}), result);
+    assert.deepEqual(calls, [{id:"crm.customers", args:{search:"acme", limit:20}}]);
+    contract = {query:{returns:{type:"array"}, parameters:[{name:"search", type:"string"}]}};
+    await assert.rejects(loadDomainItems(source, services), /must declare search \(string\), limit \(integer\), and an array result/);
+    contract = {query:{...queryContract.query, parameters:[...queryContract.query.parameters, {name:"tenant", type:"string", required:true}]}};
+    await assert.rejects(loadDomainItems(source, services), /requires unsupported argument 'tenant'/);
+    assert.equal(calls.length, 1);
+    contract = queryContract;
+    items = {tables:[]};
+    await assert.rejects(loadDomainItems(source, services), /must return an array/);
+    items = result;
+    await assert.rejects(loadDomainItems(source, services, {limit:0}), /returned more than 0 items/);
+    for (const invalid of [{label:"Missing value"}, {value:"a"}, {value:"a", label:"A", disabled:"yes"}]) {
+        items = [invalid];
+        await assert.rejects(loadDomainItems(source, services), /Query 'crm.customers' item 1/);
+    }
+});
+
+test("Picker Page skips disabled items, suppresses stale work, and returns a selected item", async () => {
+    const state = {...structuredClone(picker.state), domain:"query:example", value:2};
+    const responses = new Map();
+    const results = [];
+    const controller = picker.controller({state, context:{deferSearch:true}, postRender() {},
+        page:{id:"fixture", close: item => results.push(item)}, loader:{load: async () => ({contract:queryContract})},
+        queries:{run({args}) { const result = Promise.withResolvers(); responses.set(args.search, result); return result.promise; }}});
+    controller.mount();
+    const old = controller.search({keyword:"old", immediate:true});
+    const current = controller.search({keyword:"new", immediate:true});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.loading, true);
+    responses.get("new").resolve([{value:1, label:"Disabled", disabled:true}, {value:2, label:"Selected"}, {value:3, label:"Next"}]);
+    await current;
+    responses.get("old").reject(new Error("Stale failure"));
+    await old;
+    assert.equal(state.error, "");
+    assert.equal(state.highlight, 1);
+    controller.moveSelection({direction:-1});
+    assert.equal(state.highlight, 1);
+    controller.moveSelection({direction:1});
+    controller.acceptSelection();
+    assert.deepEqual(results, [{value:3, label:"Next"}]);
+
+    controller.search({keyword:"queued"});
+    controller.unmount();
+    await new Promise(resolve => setTimeout(resolve, 155));
+    assert.equal(responses.has("queued"), false);
+    const pending = controller.search({keyword:"closing", immediate:true});
+    await new Promise(resolve => setImmediate(resolve));
+    controller.unload();
+    responses.get("closing").resolve([{value:5, label:"Obsolete"}]);
+    await pending;
+    assert.deepEqual(state.items, []);
+    assert.equal(state.loading, false);
+
+    const failed = controller.search({keyword:"failure", immediate:true});
+    await new Promise(resolve => setImmediate(resolve));
+    responses.get("failure").reject(new Error("Domain unavailable"));
+    await failed;
+    assert.equal(state.error, "Domain unavailable");
+    assert.equal(state.loading, false);
+});
+
+test("x.icons discovers valid, unique values without loading SVGs", () => {
+    const path = name => "/_assets/x/dev/icons/" + name + ".svg";
+    const files = ["x-folder", "x-file", "x-file", "unknown", "nested/x-hidden"].map(name => ({path:path(name)}));
+    const module = {assets:{path:"/_assets/x/dev"}, label:"XShell Tools", description:"Fichiers", tags:["interface"], files};
+    const known = new Map([["icon:x-folder", path("x-folder")], ["icon:x-file", path("x-file")]]);
+    const {query} = icons.controller({config:{modules:{x:module}}, resolver:{
+        has: resource => known.has(resource),
+        resolve: resource => ({path:known.get(resource)})
+    }});
+    assert.deepEqual(query().map(item => item.value), ["x-file", "x-folder"]);
+    assert.deepEqual(query("FICHIERS", 1), [{value:"x-file", label:"x-file", icon:"x-file", category:"x", description:"XShell Tools"}]);
+    assert.deepEqual(query("folder").map(item => item.value), ["x-folder"]);
+    assert.deepEqual(query("", 0), []);
+});

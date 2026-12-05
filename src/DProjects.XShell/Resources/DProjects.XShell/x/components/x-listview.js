@@ -37,7 +37,8 @@ export default {
             view:       {type:"string", default:"list", attribute:true, state:true, enum:["list", "details", "icons", "tiles"], description:"Current presentation view."},
             views:      {type:"string", default:"", attribute:true, state:true, description:"Comma-separated list of views available in the built-in selector."},
             multiple:   {type:"boolean", default:false, attribute:true, state:true, description:"Whether more than one item can be selected."},
-            autoScroll: {type:"boolean", default:false, attribute:true, state:true, description:"Whether to scroll to the newest item when the collection grows."}
+            autoScroll: {type:"boolean", default:false, attribute:true, state:true, description:"Whether to scroll to the newest item when the collection grows."},
+            tabStop:    {type:"boolean", default:true, state:true, description:"Includes the list in sequential keyboard focus."}
         },
         methods: {
             focus: {description: "Focuses the list view."},
@@ -132,7 +133,7 @@ export default {
         }
     `,
     template: `
-        <div ref="items" tabIndex="0" class="items" x-attr:aria-multiselectable="state.multiple ? 'true' : null" x-on:click="click" x-on:dblClick="dblClick" x-on:contextmenu="contextMenu">
+        <div ref="items" x-attr:tabindex="state.tabStop ? 0 : -1" class="items" x-attr:aria-multiselectable="state.multiple ? 'true' : null" x-on:click="click" x-on:dblClick="dblClick" x-on:contextmenu="contextMenu">
             <slot x-on:slotchange="refresh" ></slot>
         </div>
 

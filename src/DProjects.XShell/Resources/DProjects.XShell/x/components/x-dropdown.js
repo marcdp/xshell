@@ -8,7 +8,8 @@ export default {
         events: {},
         properties: {
             expanded:       {type:"boolean", default:false, attribute:true, state:true, description:""},
-            collapseOnClick:{type:"boolean", default:false, attribute:true, state:true, description:""}
+            collapseOnClick:{type:"boolean", default:false, attribute:true, state:true, description:""},
+            manual:         {type:"boolean", default:false, attribute:true, state:true, description:"Lets the caller control an anchored top-layer panel and its focus."}
         },
         methods: {
             expand: {description: "Expands the dropdown panel."},
@@ -108,6 +109,18 @@ export default {
             background:var(--x-datafield-background);
         }
 
+        /* Editable triggers manage their own opening and focus. */
+        :host([manual]) {display:block; anchor-scope:--dropdown-trigger;}
+        :host([manual]) .header {cursor:auto; anchor-name:--dropdown-trigger;}
+        :host([manual]) .body {
+            position:fixed; position-anchor:--dropdown-trigger; position-area:block-end span-inline-end;
+            position-try-fallbacks:flip-block; justify-self:start; align-self:start;
+            inset:auto; margin:0; width:anchor-size(width); min-width:0;
+            overflow:auto; color:inherit;
+        }
+        :host([manual]) .body > div {max-height:min(45dvh, 20rem);}
+        :host([manual]) .body:not(:popover-open) {display:none;}
+
         /* menu */
         :host(.menu) .body > div {
             padding:.25em;
@@ -123,8 +136,9 @@ export default {
         <div class="header" x-class:expanded="state.expanded" x-on:focusin="focusHead" x-on:mousedown.stop="mousedownHead" x-on:click="clickHead" x-on:keydown.enter="clickHead">
             <slot></slot>
         </div>
-        <div class="body" x-class:expanded="state.expanded" x-on:collapse.stop="collapse" x-on:mousedown.stop="mousedown-body" x-on:click="clickBody" x-attr:fixed="state.fixed">
-            <div>
+        <div class="body" x-class:expanded="state.expanded" x-on:collapse.stop="collapse" x-on:mousedown.stop="mousedown-body" x-on:click="clickBody" x-attr:fixed="state.fixed"
+            x-attr:popover="state.manual ? 'manual' : null" x-attr:tabindex="state.manual ? -1 : null">
+            <div x-attr:tabindex="state.manual ? -1 : null">
                 <slot name="dropdown"></slot>
             </div>
         </div>
@@ -136,8 +150,9 @@ export default {
         return {
             load() {
                 //load
+                events.on(state, ["change:expanded", "change:manual"], () => postRender("syncPopover"));
                 host.shadowRoot.addEventListener("focusout", (event) => {
-                    if (!state.collapseOnClick) {
+                    if (!state.manual && !state.collapseOnClick) {
                         //if new focused element is a descendant of this element, does nothing
                         let relatedTarget = event.relatedTarget ?? document.activeElement;
                         if (isDescendantOfElement(host, relatedTarget)) return;
@@ -149,16 +164,28 @@ export default {
                 events.on(bus, "xshell:navigation:start", () => {
                     //if navigation occurred, collapse
                     if (state.expanded) {
-                        if (!state.collapseOnClick) {
+                        if (!state.manual && !state.collapseOnClick) {
                             this.collapse();
                         }
                     }
                 });
             },
+
+            mount() {
+                if (state.manual) postRender("syncPopover");
+            },
+
+            syncPopover() {
+                // Use the top layer so scroll containers and native dialogs do not clip the panel.
+                const panel = host.shadowRoot.querySelector(".body");
+                if (!state.manual || !panel?.isConnected || !panel.hasAttribute("popover")) return;
+                if (state.expanded && !panel.matches(":popover-open")) panel.showPopover();
+                if (!state.expanded && panel.matches(":popover-open")) panel.hidePopover();
+            },
             
             focusHead() {
                 //focus-head
-                if (!state.collapseOnClick) {
+                if (!state.manual && !state.collapseOnClick) {
                     this.expand();
                 }
             },
@@ -178,6 +205,7 @@ export default {
 
             clickHead() {
                 //click-head
+                if (state.manual) return;
                 if (state.expanded) {
                     let diff = performance.now() - this._expandedAt;
                     if (diff > 200) {
@@ -195,6 +223,7 @@ export default {
 
             clickBody() {
                 //click-body
+                if (state.manual) return;
                 let a = findFocusableElement(host);
                 let activeElement = getDeepActiveElement();
                 if (a != null && activeElement && activeElement.localName == "body") {
@@ -206,6 +235,10 @@ export default {
             expand() {
                 //expand
                 if (!state.expanded) {
+                    if (state.manual) {
+                        state.expanded = true;
+                        return;
+                    }
                     const page = getPage();
                     if (page) {
                         state.fixed = (page.layout == "dialog")
