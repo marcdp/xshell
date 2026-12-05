@@ -50,6 +50,18 @@ export default {
         <x-code language="html" x-pre>&lt;x-datafield type="date" label="Date"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="datetime-local" label="Date and time"&gt;&lt;/x-datafield&gt;</x-code>
 
+        <p>A date range binds both dates to one object. Optional ranges can leave either date unspecified.</p>
+        <x-datafields columns="2">
+            <x-datafield type="daterange" label="Period" x-model="state.period"></x-datafield>
+            <x-datafield type="daterange" label="Required period" required x-model="state.requiredPeriod"></x-datafield>
+            <x-datafield type="daterange" label="Restricted period" min="2026-01-01" max="2026-12-31" x-model="state.restrictedPeriod"></x-datafield>
+            <x-datafield type="daterange" label="Readonly period" readonly x-prop:value="state.period"></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="daterange" label="Period" x-model="state.period"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="daterange" label="Required period" required x-model="state.requiredPeriod"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="daterange" label="Restricted period" min="2026-01-01" max="2026-12-31" x-model="state.restrictedPeriod"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="daterange" label="Readonly period" readonly x-prop:value="state.period"&gt;&lt;/x-datafield&gt;</x-code>
+
         <h2>Other native inputs</h2>
         <x-datafields columns="2">
             <x-datafield type="color" label="Color" value="#3366cc"></x-datafield>
@@ -270,6 +282,9 @@ controller({state}) {
         password: "",
         rating: 3,
         quality: 6.5,
+        period: {from: "2026-12-01", to: "2026-12-31"},
+        requiredPeriod: {from: null, to: null},
+        restrictedPeriod: {from: "2026-01-01", to: null},
         switchEnabled: true,
         dropzoneFile: null,
         dropzoneFiles: [],

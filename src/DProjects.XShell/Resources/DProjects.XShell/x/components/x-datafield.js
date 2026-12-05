@@ -13,6 +13,12 @@ function isValidUrl(value) {
         return false;
     }
 }
+function isValidDate(value) {
+    // Round-trip the calendar date to reject normalized values such as February 30.
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+    const date = new Date(value + "T00:00:00Z");
+    return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 const cloneDefaultValue = function(value) {
     if (value === null || typeof value !== "object") return value;
     try {
@@ -124,6 +130,12 @@ export default {
                 template: `<x-datafield type="slug" label="Name" required x-model="state.name"></x-datafield>`
             },
             {
+                name: "daterange",
+                description: "Edit a date range with YYYY-MM-DD strings and null for unspecified dates.",
+                state: {period: {from: "2026-12-01", to: "2026-12-31"}},
+                template: `<x-datafield type="daterange" label="Period" x-model="state.period"></x-datafield>`
+            },
+            {
                 name: "validation",
                 description: "Constrain a numeric input to a supported range.",
                 state: {quantity: 1},
@@ -190,6 +202,16 @@ export default {
         .input:focus {border-color:var(--x-datafield-border-focus);}
         .input:focus-within {border-color:var(--x-datafield-border-focus);}
         .input.code {padding:0;}
+
+        .input.daterange {
+            display:grid; grid-template-columns:minmax(0, 1fr) auto minmax(0, 1fr); align-items:center;
+            gap:var(--x-datafield-padding); padding-inline:var(--x-datafield-padding); color:var(--x-datafield-color-placeholder);
+        }
+        .daterange input {
+            min-width:0; box-sizing:border-box; border:0; padding:0; background:transparent;
+            font:inherit; border-radius:var(--x-datafield-border-radius);
+        }
+        .daterange input:focus-visible {outline:1px solid var(--x-datafield-border-focus);}
 
         /* password visibility */
         .native-input {display:contents;}
@@ -746,6 +768,20 @@ export default {
             x-prop:readonly="state.readonly">
         </x-rating>
 
+        <div x-elseif="state.type=='daterange'" class="input daterange">
+            <input type="date" data-endpoint="from" x-attr:id="state.inputId"
+                x-attr:aria-label="state.label ? state.label + ': Start date' : 'Start date'"
+                x-prop:value="state.dateRangeInputs.from" x-on:change.stop="dateRangeChanged"
+                x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
+                x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
+            <span aria-hidden="true">–</span>
+            <input type="date" data-endpoint="to"
+                x-attr:aria-label="state.label ? state.label + ': End date' : 'End date'"
+                x-prop:value="state.dateRangeInputs.to" x-on:change.stop="dateRangeChanged"
+                x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
+                x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
+        </div>
+
         <div x-else class="native-input" x-on:focusout="maskPassword">
             <input
                 class="input"
@@ -799,17 +835,20 @@ export default {
         fileRejection: "",
         valueOriginal: null,
         slugDraft: null,
+        dateRangeInputs: {from:"", to:""},
         inputId: null
     },
     controller({ state, events, timer, loader, i18n, host, temp, dialog }) {
         let defaultInitialized = false;
         let applyingDefault = false;
+        let implicitNullDefault = false;
+        let pendingDateRange;
         let switchClassObserver;
         let revealedPasswordToggle;
         let passwordClassObserver;
         const initializeDefault = (finalize = false) => {
             if (defaultInitialized) return;
-            if (state.value !== undefined) {
+            if (state.value !== undefined && state.value !== pendingDateRange) {
                 defaultInitialized = true;
                 return;
             }
@@ -820,13 +859,21 @@ export default {
             defaultInitialized = true;
             applyingDefault = true;
             try {
-                state.value = cloneDefaultValue(state.default);
+                // Give an uninitialized date range the same empty shape as a cleared one.
+                implicitNullDefault = !finalize && !state.type && state.default === null;
+                const value = state.type == "daterange" ? state.default ?? {from:null, to:null} : state.default;
+                state.value = cloneDefaultValue(value);
             } finally {
                 applyingDefault = false;
             }
         };
         const updateTemplateState = () => {
-            const value = state.value || "";
+            // Pass only strings to the date inputs, keeping malformed assigned values available for validation.
+            if (state.type == "daterange") {
+                const {from, to} = state.value ?? {};
+                state.dateRangeInputs = {from:typeof from === "string" ? from : "", to:typeof to === "string" ? to : ""};
+            }
+            const value = state.type == "daterange" ? "" : state.value || "";
             const languages = state.langs || [];
             const selectedOptions = {};
             const values = state.multiple ? ("," + value + ",") : null;
@@ -908,11 +955,18 @@ export default {
                         //value changed
                         if (prop == "type") {
                             state.slugDraft = null;
+                            // Keep value bindable before mount, but let a declarative range default initialize it there.
+                            if (newValue == "daterange" && implicitNullDefault && !host.isConnected) {
+                                defaultInitialized = false;
+                                pendingDateRange = {from:null, to:null};
+                                state.value = pendingDateRange;
+                            }
                             if (host.isConnected) this.updateSwitch();
                         }
                         this.validate();
 
                     } else if (prop == "value") {
+                        if (!applyingDefault) implicitNullDefault = false;
                         // Discard a pending separator when the bound value is replaced.
                         if (state.slugDraft && state.slugDraft.slice(0, -1) !== newValue) state.slugDraft = null;
                         //value changed
@@ -939,7 +993,7 @@ export default {
                 this.updateSwitch();
                 if (state.autofocus) {
                     timer.setTimeout(() => {
-                        let element = host.shadowRoot.querySelector(".input");
+                        let element = host.shadowRoot.querySelector(state.type == "daterange" ? ".daterange input" : ".input");
                         if (element && element.focus) {
                             element.focus();
                             if (state.autoselect) {
@@ -1265,6 +1319,30 @@ export default {
                 state.value = args.event.target.value;
             },
 
+            dateRangeChanged({event}) {
+                // Replace the entire model without changing the other endpoint.
+                if (state.disabled || state.readonly) return;
+                const input = event.target;
+                state.value = {from:state.value?.from ?? null, to:state.value?.to ?? null, [input.dataset.endpoint]:input.value || null};
+            },
+
+            validateDateRange() {
+                // Validate the assigned range rather than the native controls' sanitized display values.
+                const value = state.value;
+                if (value === undefined) return state.required ? "Required" : null;
+                if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "from") || !Object.hasOwn(value, "to")) {
+                    return "Invalid date range";
+                }
+                const {from, to} = value;
+                const dates = [from, to].filter(date => date !== null);
+                if (state.required && dates.length < 2) return "Required";
+                if (dates.some(date => !isValidDate(date))) return "Invalid date";
+                if (isValidDate(state.min) && dates.some(date => date < state.min)) return "Date too early";
+                if (isValidDate(state.max) && dates.some(date => date > state.max)) return "Date too late";
+                if (from !== null && to !== null && from > to) return "Invalid date range";
+                return null;
+            },
+
             slugInput(args) {
                 // Filter non-ASCII characters, convert spaces and collapse separator runs.
                 const { target: input, inputType } = args.event;
@@ -1320,7 +1398,10 @@ export default {
                     updateTemplateState();
                 }
                 //errors
-                if (state.required && !state.value) {
+                if (state.type == "daterange") {
+                    const message = this.validateDateRange();
+                    if (message) result.push({type:"error", label:host.label, message});
+                } else if (state.required && !state.value) {
                     result.push({type:"error", label: host.label, message:"Required"});
                 } else if (state.type == "slug" && state.value != null && (typeof state.value != "string" || /[^a-z0-9-]|^-|--|-$/.test(state.value))) {
                     result.push({type:"error", label: host.label, message:"Invalid slug"});

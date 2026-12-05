@@ -32,6 +32,18 @@ Use `type="rating"` to edit a star rating. The default maximum is five stars. Se
 A required rating rejects zero. Validation also checks the configured minimum, maximum, and increment. A readonly rating
 can display half stars with the default step. Use `x-rating` directly when the surrounding content provides the layout.
 
+## Date range fields
+
+Use `type="daterange"` to edit two dates as one field. Bind an object such as `{from: "2026-12-01", to: "2026-12-31"}`.
+Each date is a `YYYY-MM-DD` string with no time or timezone. Use `null` for an unspecified endpoint.
+
+```html
+<x-datafield type="daterange" label="Period" x-model="state.period"></x-datafield>
+```
+
+`required` requires both dates; otherwise empty and open-ended ranges are valid. The same `min` and `max` apply to both dates.
+The start must not be later than the end, but the dates may be equal. Editing one date replaces the range object without changing the other date.
+
 ## Form assertions
 
 `x-form-assert` receives a boolean result through its `test` property. Expression evaluation and reactive property binding belong to
