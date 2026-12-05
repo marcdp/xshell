@@ -323,8 +323,8 @@ test("x-schema renders a required Basic password field and rejects an empty stri
 });
 
 test("x-schema renders the new providers and keeps replacement confidential fields blank", async () => {
-    for (const [type, visible, confidential] of [
-        ["httpAuthorization", "scheme", "token"], ["httpSignature", "keyId", "privateKey"], ["httpDigest", "username", "password"]
+    for (const [type, visible, confidential, selector] of [
+        ["httpAuthorization", "scheme", "token"], ["httpSignature", "keyId", "key", "algorithm"], ["httpDigest", "username", "password"]
     ]) {
         const editor = fixture(true);
         editor.vault.connections.getInfo = async () => ({...info, type});
@@ -337,7 +337,9 @@ test("x-schema renders the new providers and keeps replacement confidential fiel
         const component = SchemaComponent.controller({state, jsonValidator:new JsonValidator(), postRender() {},
             host:{shadowRoot:{querySelector:() => ({})}}});
         await component.refresh();
-        for (const [name, type] of [[visible, "text"], [confidential, "password"]]) {
+        const fields = [[visible, "text"], [confidential, "password"]];
+        if (selector) fields.push([selector, "select"]);
+        for (const [name, type] of fields) {
             const title = replacement.schema.properties[name].title;
             const field = state.generated.match(new RegExp(`<x-datafield[^>]*label="${title}"[^>]*>`))?.[0];
             assert.match(field, new RegExp(`type="${type}"`));

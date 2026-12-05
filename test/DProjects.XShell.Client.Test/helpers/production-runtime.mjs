@@ -361,13 +361,18 @@ async function verifyConnectionPreferences(page) {
         select.value = ${JSON.stringify(value)};
         select.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
-    for (const [id, publicLabel, privateLabel] of [
-        ["httpAuthorization", "Scheme", "Credential"], ["httpSignature", "Key ID", "Private key"], ["httpDigest", "Username", "Password"]
+    for (const [id, publicLabel, privateLabel, selectorLabel] of [
+        ["httpAuthorization", "Scheme", "Credential"], ["httpSignature", "Key ID", "Signing key", "Algorithm"], ["httpDigest", "Username", "Password"]
     ]) {
         await selectProvider(id);
         const publicField = control(publicLabel), privateField = control(privateLabel);
         await waitFor(page, `${publicField}?.type === "text" && ${privateField}?.type === "password" && ${privateField}?.value === ""`,
             `The ${id} schema did not render blank provider fields`);
+        if (selectorLabel) {
+            const selector = control(selectorLabel);
+            assert.deepEqual(await page.evaluate(`[...${selector}.options].map(option => option.value)`), ["", "ecdsa-p256-sha256", "hmac-sha256"]);
+            assert.equal(await page.evaluate(`${selector}.value`), "");
+        }
     }
     await selectProvider("httpBasic");
     await waitFor(page, `${password}?.type === "password" && !${save}.disabled && !${test}.disabled`,

@@ -913,15 +913,15 @@ test("HTTP Message Signature validates PKCS#8 before writes and signs the exact 
     const {data, publicKey} = signingCredentials("prime256v1", 'fixture "quoted" \\ key');
     const options = {type:"httpSignature", realm:root, data};
     const imports = t.mock.method(crypto.subtle, "importKey");
-    const wrongCurve = signingCredentials("secp384r1").data.privateKey;
-    for (const privateKey of ["%", "MZ==", "AA==", "A".repeat(4097), wrongCurve, btoa("-----BEGIN PRIVATE KEY-----")]) {
-        await assert.rejects(vault.connections.create("signer", {...options, data:{...data, privateKey}}), /schema|Base64|PKCS#8/);
+    const wrongCurve = signingCredentials("secp384r1").data.key;
+    for (const key of ["%", "MZ==", "AA==", "A".repeat(4097), wrongCurve, btoa("-----BEGIN PRIVATE KEY-----")]) {
+        await assert.rejects(vault.connections.create("signer", {...options, data:{...data, key}}), /schema|Base64|PKCS#8/);
     }
     await assert.rejects(vault.connections.create("signer", {...options, data:{...data, keyId:"key\r\n"}}), /schema/);
     const saved = await vault.connections.create("signer", options);
-    await assert.rejects(vault.connections.update("signer", {data:{...data, privateKey:wrongCurve}}, expectRecord(saved)), /ECDSA P-256/);
+    await assert.rejects(vault.connections.update("signer", {data:{...data, key:wrongCurve}}, expectRecord(saved)), /ECDSA P-256/);
     assert.deepEqual(await vault.connections.getInfo("signer"), saved);
-    await assert.rejects(vault.connections.test({...options, data:{...data, privateKey:"AA=="}}), /Check the provider configuration/);
+    await assert.rejects(vault.connections.test({...options, data:{...data, key:"AA=="}}), /Check the provider configuration/);
     const importCount = imports.mock.calls.filter(({arguments:args}) => args[0] === "pkcs8").length;
 
     const observed = [];

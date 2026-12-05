@@ -328,13 +328,13 @@ A nonempty update advances the revision by one. The editor checks the original U
 | `httpBearer` | `{ token }`. Uses an RFC 6750 bearer token in the Authorization header. |
 | `httpApiKey` | `{ headerName, apiKey }`. Uses a custom `X-` header (for example `X-API-Key`), excluding reserved names such as routing and method-override headers. No query-string credentials. |
 | `httpAuthorization` | `{ scheme, token }`. Sends a preconfigured credential in `Authorization` under a custom HTTP authentication scheme. |
-| `httpSignature` | `{ keyId, privateKey }`. Signs requests with an imported ECDSA P-256 private key. |
+| `httpSignature` | `{ algorithm, keyId, key }`. Signs requests with ECDSA P-256/SHA-256 or HMAC-SHA256. |
 | `httpDigest` | `{ username, password }`. Answers a SHA-256 Digest challenge with `qop=auth` for bodyless GET and HEAD requests. |
 
 Each trusted built-in provider declares a static JSON Schema named `optionsSchema`. The Vault SharedWorker validates the entire `data`
 object against that schema on creation, replacement, testing, and after decryption for Fetch. Each implementation owns its operation and uses the
 worker's guarded Fetch helper. The schemas require all listed fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
-API keys, and private signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
+API keys, and signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
 
 Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` on any port. The other five providers accept
 that exception only when the Vault worker loads from an XShell development generation (`<version>.dev`). The hostname must be exactly
@@ -378,24 +378,43 @@ and performs no challenge negotiation.
 
 ```js
 await vault.connections.create("signed-api", {
-    type: "httpSignature", realm: "https://api.example/signed/", data: {keyId: "application-signing-key", privateKey: encodedPkcs8}
+    type: "httpSignature",
+    realm: "https://api.example.com/",
+    data: {
+        algorithm: "hmac-sha256",
+        keyId: "application-key",
+        key: encodedSharedSecret
+    }
 });
 ```
 
-Import an externally generated ECDSA P-256 private key as standard Base64-encoded PKCS#8 DER without PEM markers or line breaks. The Base64 field
-is limited to 4,096 characters. The key ID is a nonempty printable ASCII string up to 256 characters. Register the corresponding public key
-with the remote verifier under that ID before use. The worker validates the key before saving or replacing a configuration and imports it as a
-non-extractable, signing-only key for each operation.
+Select the algorithm explicitly. The key ID is a nonempty printable ASCII string up to 256 characters. Both algorithms require canonical
+standard Base64 for `key`, with at most 4,096 characters and no PEM markers or line breaks.
 
-This restricted [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) profile uses `ecdsa-p256-sha256`, the `xshell` signature label, and the
-`xshell-v1` tag. The worker emits `Signature-Input` and `Signature`, with the 64-byte ECDSA signature. It covers `@method`, `@target-uri`,
-`content-digest`, `content-type` when present, and stable application headers in name order. Signature parameters include `created`, `expires`
-(60 seconds after creation), a random per-request `nonce`, `alg`, and `keyid`. Caller-supplied signature and authentication fields are rejected,
-along with unstable browser-controlled fields and header values outside ASCII and horizontal tab.
+- `ecdsa-p256-sha256` uses asymmetric authentication. Enter an externally generated ECDSA P-256 private key in PKCS#8 DER and register
+  the corresponding public key with the verifier. The signature is 64 bytes.
+- `hmac-sha256` uses symmetric authentication: the client and verifier hold the same confidential key. XShell requires at least 32 decoded
+  bytes. Use cryptographically random key material, not a password. The worker applies HMAC-SHA256 ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html))
+  directly to the signature base and sends the full 32-byte result.
+
+The verifier must associate each registered key ID with its permitted algorithm and reject a different `alg` instead of trusting the request's
+advertisement. There is no algorithm fallback. The worker validates keys before saving or replacing a configuration and after decrypting a saved
+configuration for use. It imports non-extractable, signing-only keys for the current operation and stores only the encrypted configuration.
+
+During alpha, `{ keyId, privateKey }` was replaced by `{ algorithm, keyId, key }` without automatic migration. Existing Connections can still be
+managed or removed, but their full configuration must be replaced before a saved Connection test or Fetch. Replacement can also change the
+algorithm without changing the Connection's identity, provider type, or realm.
+
+Both algorithms use the same restricted [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421.html) profile. The worker emits `Signature-Input` and
+`Signature` using the `xshell` label and `xshell-v1` tag. It covers `@method`, `@target-uri`, `content-digest`, `content-type` when present, and
+stable application headers in name order. Signature parameters include `created`, `expires` (60 seconds after creation), a random per-request
+`nonce`, `alg`, and `keyid`. Caller-supplied signature and authentication fields are rejected, along with unstable browser-controlled fields and
+header values outside ASCII and horizontal tab.
 
 The worker buffers at most **8 MiB** of serialized request content before dispatch. It sends those same bytes with a SHA-256 `Content-Digest` per
 [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530.html), including the digest of empty content for a bodyless request. Native FormData serialization
 and its multipart boundary are preserved. Oversized or cancelled uploads stop during body reading. Responses can still be consumed progressively.
+The transport follows the HTTPS and development-localhost policy above. It omits ambient credentials and rejects redirects.
 
 #### HTTP Digest
 

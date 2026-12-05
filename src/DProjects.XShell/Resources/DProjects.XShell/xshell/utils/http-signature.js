@@ -1,5 +1,15 @@
 const MAX_SIGNED_BODY_SIZE = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
+const algorithms = new Map([
+    ["ecdsa-p256-sha256", {
+        operation:{name:"ECDSA", hash:"SHA-256"}, signatureLength:64,
+        matchesKey:key => key.type === "private" && key.algorithm.name === "ECDSA" && key.algorithm.namedCurve === "P-256"
+    }],
+    ["hmac-sha256", {
+        operation:{name:"HMAC"}, signatureLength:32,
+        matchesKey:key => key.type === "secret" && key.algorithm.name === "HMAC" && key.algorithm.hash.name === "SHA-256"
+    }]
+]);
 const unstableHeaders = new Set([
     "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method", "connection",
     "content-length", "date", "dnt", "expect", "host", "keep-alive", "origin", "priority", "referer", "set-cookie",
@@ -61,7 +71,14 @@ function sfString(value) {
     return `"${value.replace(/["\\]/g, "\\$&")}"`;
 }
 
-export async function signRequest(request, privateKey, keyId, check = () => request.signal.throwIfAborted()) {
+export async function signRequest(request, key, keyId, check = () => request.signal.throwIfAborted(), algorithm = "ecdsa-p256-sha256") {
+    // Validate the selected algorithm and key before touching the request body.
+    const profile = algorithms.get(algorithm);
+    if (!profile) throw new TypeError("Unsupported HTTP Message Signature algorithm.");
+    if (!(key instanceof CryptoKey) || !profile.matchesKey(key) || !key.usages.includes("sign")) {
+        throw new TypeError("The signing key does not match the HTTP Message Signature algorithm.");
+    }
+
     // Preserve all covered field values and replace the body with the exact bytes that are digested.
     checkSignatureHeaders(request.headers);
     check();
@@ -84,13 +101,13 @@ export async function signRequest(request, privateKey, keyId, check = () => requ
     const created = Math.floor(Date.now() / 1000);
     const nonce = base64(crypto.getRandomValues(new Uint8Array(16))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     const identifiers = components.map(([name]) => sfString(name)).join(" ");
-    const parameters = `(${identifiers});created=${created};expires=${created + 60};nonce=${sfString(nonce)};alg="ecdsa-p256-sha256";keyid=${sfString(keyId)};tag="xshell-v1"`;
+    const parameters = `(${identifiers});created=${created};expires=${created + 60};nonce=${sfString(nonce)};alg=${sfString(algorithm)};keyid=${sfString(keyId)};tag="xshell-v1"`;
     const base = [...components, ["@signature-params", parameters]].map(([name, value]) => `${sfString(name)}: ${value}`).join("\n");
 
-    // Web Crypto hashes the signature base and returns fixed-width r || s.
-    const signature = await crypto.subtle.sign({name:"ECDSA", hash:"SHA-256"}, privateKey, encoder.encode(base));
+    // Sign the base directly and require the complete algorithm-specific output.
+    const signature = await crypto.subtle.sign(profile.operation, key, encoder.encode(base));
     check();
-    if (signature.byteLength !== 64) throw new Error("Unexpected ECDSA P-256 signature length.");
+    if (signature.byteLength !== profile.signatureLength) throw new Error(`Unexpected ${algorithm} signature length.`);
     prepared.headers.set("Signature-Input", `xshell=${parameters}`);
     prepared.headers.set("Signature", `xshell=:${base64(signature)}:`);
     return prepared;

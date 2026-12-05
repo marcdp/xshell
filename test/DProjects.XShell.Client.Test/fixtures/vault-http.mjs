@@ -4,7 +4,7 @@ import {createHash, generateKeyPairSync, verify} from "node:crypto";
 export function signingCredentials(namedCurve = "prime256v1", keyId = "fixture-key") {
     // Generate synthetic credentials and keep the verifier's key on the server side.
     const {privateKey, publicKey} = generateKeyPairSync("ec", {namedCurve});
-    return {publicKey, data:{keyId, privateKey:privateKey.export({type:"pkcs8", format:"der"}).toString("base64")}};
+    return {publicKey, data:{algorithm:"ecdsa-p256-sha256", keyId, key:privateKey.export({type:"pkcs8", format:"der"}).toString("base64")}};
 }
 
 export function verifySignature({method, url, headers, body}, publicKey, keyId, applicationFields = []) {

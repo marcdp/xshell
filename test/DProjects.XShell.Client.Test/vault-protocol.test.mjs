@@ -164,7 +164,7 @@ test("the worker keeps new provider configurations and intermediate Digest respo
     const signer = signingCredentials().data;
     const fixtures = [
         ["httpAuthorization", {scheme:"Token", token:"wire-private-token"}, "token"],
-        ["httpSignature", signer, "privateKey"],
+        ["httpSignature", signer, "key"],
         ["httpDigest", {username:"fixture", password:"wire-private-password"}, "password"]
     ];
     let uploads = 0;
