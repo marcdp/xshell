@@ -30,13 +30,13 @@ export function verifySignature({method, url, headers, body}, publicKey, keyId, 
     return nonce;
 }
 
-export function verifyDigest(authorization, {method, uri, username, password, realm, realmText = realm, nonce, opaque}) {
+export function verifyDigest(authorization, {method, uri, username, password, realm, realmText = realm, nonce, opaque, nc}) {
     // Verify the wire result with Node hashing and parse the sender's restricted Authorization syntax.
     assert.match(authorization, /^Digest /);
     const fields = Object.fromEntries([...authorization.matchAll(/(?:^Digest |, )(\w+)=("(?:[^"\\]|\\.)*"|[\w-]+)/g)]
         .map(([, name, value]) => [name, value.startsWith('"') ? JSON.parse(value) : value]));
     assert.deepEqual([fields.username, fields.realm, fields.nonce, fields.uri, fields.opaque], [username, realm, nonce, uri, opaque]);
-    assert.deepEqual([fields.algorithm, fields.qop, fields.nc], ["SHA-256", "auth", "00000001"]);
+    assert.deepEqual([fields.algorithm, fields.qop, fields.nc], ["SHA-256", "auth", nc]);
     assert.match(fields.cnonce, /^[a-f0-9]{32}$/);
     const hash = value => createHash("sha256").update(value).digest("hex");
     const ha1 = hash([username, realmText, password].join(":"));

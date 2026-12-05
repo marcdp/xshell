@@ -5,7 +5,6 @@ const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
 const qopToken = new RegExp(`^${TOKEN}(?![\\s\\S])`);
 const printable = /^[\x20-\x7e]*(?![\s\S])/;
 const charsetDecoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
-const nonceCount = "00000001";
 
 function parseChallenges(header) {
     // Bound a combined header before parsing the RFC 9110 challenge and parameter lists.
@@ -117,8 +116,11 @@ export default class HttpDigestProvider {
     static optionsSchema = {
         type:"object", required:["username", "password"], additionalProperties:false,
         properties:{
-            username:{type:"string", title:"Username", minLength:1, pattern:"^[ -9;-~]+(?![\\s\\S])"},
-            password:{type:"string", title:"Password", minLength:1, pattern:"^[ -~]+(?![\\s\\S])", writeOnly:true}
+            username:{type:"string", title:"Username", minLength:1, pattern:"^[ -9;-~]+(?![\\s\\S])",
+                description:"The username for HTTP Digest with SHA-256 and qop=auth. Use printable ASCII without colons.",
+                examples:["service-user", "digest-client"]},
+            password:{type:"string", title:"Password", minLength:1, pattern:"^[ -~]+(?![\\s\\S])", writeOnly:true,
+                description:"The remote service password. Use printable ASCII. Spaces and colons are allowed, and spaces are preserved."}
         }
     };
 
@@ -137,9 +139,13 @@ export default class HttpDigestProvider {
             fields = selectChallenge(challenge.headers.get("WWW-Authenticate"));
         } finally { void challenge.body?.cancel().catch(() => {}); }
 
-        // Bind the response to the exact origin-form target, method, and per-operation nonces.
+        // Allocate before hashing so concurrent requests and failed exchanges cannot reuse a count.
         context.check();
         const {realm, realmText, nonce, opaque} = fields;
+        const nonceCount = context.allocateDigestNonceCount?.(realmText, nonce);
+        if (!nonceCount) throw new ConnectionDiagnosticError("The HTTP Digest nonce state is invalid.");
+
+        // Bind the response to the exact origin-form target, method, and a fresh client nonce.
         const uri = request.url.slice(new URL(request.url).origin.length);
         const cnonce = hex(crypto.getRandomValues(new Uint8Array(16)));
         const response = await digestResponse({username, password, realm:realmText, method:request.method, uri, nonce, cnonce, nc:nonceCount}, context.check);

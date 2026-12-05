@@ -8,8 +8,11 @@ export default class HttpAuthorizationProvider {
     static optionsSchema = {
         type:"object", required:["scheme", "token"], additionalProperties:false,
         properties:{
-            scheme:{type:"string", title:"Scheme", minLength:1, pattern:"^[!#$%&'*+.^_`\\x7c~0-9A-Za-z\\-]+(?![\\s\\S])"},
-            token:{type:"string", title:"Credential", minLength:1, pattern:"^[!-~](?:[ -~]*[!-~])?(?![\\s\\S])", writeOnly:true}
+            scheme:{type:"string", title:"Scheme", minLength:1, pattern:"^[!#$%&'*+.^_`\\x7c~0-9A-Za-z\\-]+(?![\\s\\S])",
+                description:"Use the custom scheme required by the remote API. Choose a single HTTP token. Schemes such as Basic, Bearer, and Digest are reserved.",
+                examples:["Token", "ApiKey", "Custom"]},
+            token:{type:"string", title:"Credential", minLength:1, pattern:"^[!-~](?:[ -~]*[!-~])?(?![\\s\\S])", writeOnly:true,
+                description:"Enter only the credential, without repeating the authentication scheme. Use printable ASCII without leading or trailing spaces."}
         }
     };
 

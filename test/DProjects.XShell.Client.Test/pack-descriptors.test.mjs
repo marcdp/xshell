@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,6 +143,22 @@ function contentHash(archive) {
     }
     return hash.digest("hex").slice(0, 16);
 }
+
+test("pack publishes x-backup as an optional module including its service, commands, Pages and private payload codecs", t => {
+    const root = fixture(t), source = join(root, "source"), output = join(root, "dist");
+    const backup = join(projectDirectory, "Resources", "DProjects.XShell", "x-backup");
+    cpSync(backup, join(source, "x-backup"), {recursive: true});
+    const [descriptor] = successfulPack(source, output);
+    assertCatalog(output, ["x-backup"]);
+    const published = readDescriptor(descriptor);
+    assert.deepEqual(published.modules["x-backup"].dependencies, {x: "module:x:latest"});
+    assert.equal(published.xshell.services.backup.lifetime, "singleton");
+    const archive = entries(join(dirname(descriptor), "module.zip"));
+    for (const resource of ["contracts/backup.json", "services/backup.js", "commands/x-backup.export.js", "commands/x-backup.import.js",
+        "pages/preferences/backup.js", "pages/export.js", "pages/import.js", "providers/indexeddb.js", "utils/cbor.js"]) {
+        assert.ok(archive.has(resource), "Missing packaged resource: " + resource);
+    }
+});
 
 function assertPackage(path, id, version = "1.0.0") {
     const directory = dirname(path);

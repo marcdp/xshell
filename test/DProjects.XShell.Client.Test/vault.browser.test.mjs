@@ -400,11 +400,13 @@ test("Chromium sends custom Authorization, signed multipart, and CORS Digest thr
         const form = await new Response(multipart.body, {headers:{"Content-Type":multipart.headers["content-type"]}}).formData();
         assert.equal(form.get("caption"), "form from Chromium");
         assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), Buffer.from([0, 128, 255]));
-        for (const [uri, expected] of [["/provider/digest/error", 2], ["/provider/digest/wire?id=%2f", 2], ["/provider/digest/hidden", 1]]) {
+        for (const [uri, expected, nc] of [
+            ["/provider/digest/error", 2, "00000001"], ["/provider/digest/wire?id=%2f", 2, "00000002"], ["/provider/digest/hidden", 1]
+        ]) {
             const exchange = seen.filter(item => item.uri === uri);
             assert.equal(exchange.length, expected);
             assert.equal(exchange[0].headers.authorization, undefined);
-            if (exchange.length === 2) verifyDigest(exchange[1].headers.authorization, {method:exchange[1].method, uri, ...digest, realm, nonce, opaque});
+            if (exchange.length === 2) verifyDigest(exchange[1].headers.authorization, {method:exchange[1].method, uri, ...digest, realm, nonce, opaque, nc});
         }
     }, ["--ignore-certificate-errors-spki-list=" + pin]), {tls:{cert, key}, serve}).catch(error => {
         const exchanges = seen.map(({uri, method, headers}) => [uri, method, Boolean(headers.authorization), headers.origin]);

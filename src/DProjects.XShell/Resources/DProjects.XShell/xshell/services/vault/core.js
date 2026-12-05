@@ -17,6 +17,8 @@ const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
 const VAULT_ID = "vault";
 const KDF_ITERATIONS = 600_000;
 const MIN_PASSWORD_LENGTH = 12;
+const MAX_DIGEST_NONCE_ENTRIES = 1024;
+const MAX_DIGEST_NONCE_COUNT = 0xffffffff;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
@@ -261,6 +263,7 @@ export default class VaultCore {
     #connectionIdentities = new Map();
     #connectionScan = null;
     #connectionOperations = new Map();
+    #digestNonceCounts = new Map();
     #allowHttpLocalhost;
 
     // Bind stable entity APIs to this vault's session-checked operations.
@@ -555,6 +558,7 @@ export default class VaultCore {
         this.#attempt = null;
         this.#key = null;
         this.#clearConnectionIdentities();
+        this.#digestNonceCounts.clear();
         this.#expiresAt = null;
         this.#stopExpirationTimer();
         this.#storage.abortProtected();
@@ -1071,8 +1075,13 @@ export default class VaultCore {
 
         // Replace the entire encrypted configuration, never merge it with existing credentials.
         const encrypted = await this.#encryptFields(session.key, record, connectionPurpose, fields);
-        await this.#updateConnectionRecord(record, session, expected, encrypted);
-        if (replacing) this.#invalidateConnection(record.id);
+        let previousGeneration;
+        await this.#writeConnection(record, session, expected, (store, current) => {
+            this.#validateConnectionRecord(current);
+            if (replacing) previousGeneration = base64Encode(current.data.iv);
+            return store.put({...current, ...encrypted, ...this.#nextNamedRevision(current, "Connection")});
+        });
+        if (replacing) this.#invalidateConnection(record.id, previousGeneration);
         this.#notifyChanged("connection", "saved");
         this.assertSession(session);
     }
@@ -1098,14 +1107,6 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    #updateConnectionRecord(record, session, expected, fields) {
-        // Merge into the transaction's current record and advance its revision once.
-        return this.#writeConnection(record, session, expected, (store, current) => {
-            this.#validateConnectionRecord(current);
-            return store.put({...current, ...fields, ...this.#nextNamedRevision(current, "Connection")});
-        });
-    }
-
     #writeConnection(record, session, expected, mutate) {
         // Check the caller's snapshot and authenticated identity in the write transaction.
         return this.#writeRecord(CONNECTION_STORE, session, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
@@ -1115,10 +1116,38 @@ export default class VaultCore {
         });
     }
 
-    #invalidateConnection(id) {
+    #invalidateConnection(id, generation) {
         // In-flight operations using obsolete credentials must stop even after returning response headers.
         this.#connectionRouting++;
         for (const abort of this.#connectionOperations.get(id) ?? []) abort();
+
+        // Replacement retires the previous configuration. Removal retires the entire identity.
+        for (const [key, state] of this.#digestNonceCounts) {
+            if (state.id === id && (generation === undefined || state.generation === generation)) this.#digestNonceCounts.delete(key);
+        }
+    }
+
+    #allocateDigestNonceCount(record, session, realm, nonce) {
+        // Each draft test is a single exchange with its own client nonce.
+        this.assertSession(session);
+        if (!record) return "00000001";
+
+        // The encrypted configuration IV identifies its generation across metadata edits and IndexedDB clones.
+        const {id} = record;
+        const generation = base64Encode(record.data.iv);
+        const key = JSON.stringify([id, generation, realm, nonce]);
+        let state = this.#digestNonceCounts.get(key);
+        if (!state) {
+            // Retain every count until its generation or session ends, even after cancellation or failure.
+            if (this.#digestNonceCounts.size >= MAX_DIGEST_NONCE_ENTRIES) {
+                throw new ConnectionDiagnosticError("The Vault session has reached its HTTP Digest nonce limit.");
+            }
+            this.#digestNonceCounts.set(key, state = {id, generation, count:0});
+        }
+        if (state.count >= MAX_DIGEST_NONCE_COUNT) {
+            throw new ConnectionDiagnosticError("The HTTP Digest nonce count is exhausted.");
+        }
+        return (++state.count).toString(16).padStart(8, "0");
     }
 
     #trackConnectionOperation(id, request) {
@@ -1271,6 +1300,7 @@ export default class VaultCore {
             }
             let usedRecord, usedAt, outboundResponse;
             const result = await provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
+                allocateDigestNonceCount:(realm, nonce) => this.#allocateDigestNonceCount(record, session, realm, nonce),
                 fetch:async outbound => {
                     const selected = await assertSelected();
                     assertRouting(selected);
@@ -1343,19 +1373,21 @@ export default class VaultCore {
         const now = () => globalThis.performance?.now() ?? Date.now();
         let started, preflightError, response, usedRecord, usedAt, outboundResponse;
         try {
-            response = await provider.fetch(native, data, Object.freeze({realm, signal:session.signal, check, fetch:async outbound => {
-                if (record) {
-                    try { usedRecord = await this.#assertTestConnectionCurrent(record, session); }
-                    catch (error) { preflightError = error; throw error; }
-                }
-                check();
-                if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
-                started ??= now();
-                const result = await guardedFetch(outbound, realm, session.signal, check);
-                usedAt = Date.now();
-                outboundResponse = result;
-                return result;
-            }}));
+            response = await provider.fetch(native, data, Object.freeze({realm, signal:session.signal, check,
+                allocateDigestNonceCount:(realm, nonce) => this.#allocateDigestNonceCount(record, session, realm, nonce),
+                fetch:async outbound => {
+                    if (record) {
+                        try { usedRecord = await this.#assertTestConnectionCurrent(record, session); }
+                        catch (error) { preflightError = error; throw error; }
+                    }
+                    check();
+                    if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
+                    started ??= now();
+                    const result = await guardedFetch(outbound, realm, session.signal, check);
+                    usedAt = Date.now();
+                    outboundResponse = result;
+                    return result;
+                }}));
         } catch (error) {
             check();
             if (error instanceof ConnectionDiagnosticError) throw error;
@@ -1803,6 +1835,7 @@ export default class VaultCore {
         // Invalidate the old session and establish the new deadline when the key is installed.
         this.#epoch++;
         this.#clearConnectionIdentities();
+        this.#digestNonceCounts.clear();
         this.#storage.abortProtected();
         this.#invalidate("session", true);
         this.#stopExpirationTimer();

@@ -11,8 +11,11 @@ export default class HttpBasicProvider {
     static optionsSchema = {
         type:"object", required:["username", "password"], additionalProperties:false,
         properties:{
-            username:{type:"string", title:"Username", minLength:1},
-            password:{type:"string", title:"Password", minLength:1, writeOnly:true}
+            username:{type:"string", title:"Username", minLength:1,
+                description:"The username supplied by the remote service. Colons are not allowed. Avoid ASCII control characters.",
+                examples:["service-user", "api-client"]},
+            password:{type:"string", title:"Password", minLength:1, writeOnly:true,
+                description:"Enter a nonempty password supplied by the remote service. Spaces and colons are allowed. ASCII control characters are prohibited."}
         }
     };
 

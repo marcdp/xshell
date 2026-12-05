@@ -10,9 +10,10 @@ export default class HttpSignatureProvider {
         type:"object", required:["keyId", "privateKey"], additionalProperties:false,
         properties:{
             keyId:{type:"string", title:"Key ID", minLength:1, maxLength:256, pattern:"^[ -~]+(?![\\s\\S])",
-                description:"Identifier registered with the remote verifier for the matching public key."},
+                description:"Identifier registered with the remote verifier for the matching public key.",
+                examples:["application-signing-key", "service-key-01"]},
             privateKey:{type:"string", title:"Private key", minLength:1, maxLength:4096, writeOnly:true,
-                description:"Base64-encoded PKCS#8 DER for an ECDSA P-256 private key, without PEM markers or line breaks."}
+                description:"Enter an ECDSA P-256 private key in PKCS#8 DER using standard Base64, without PEM markers or line breaks. Register the corresponding public key with the remote verifier."}
         }
     };
 

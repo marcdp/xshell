@@ -212,13 +212,23 @@ export default {
 
             testError(error, endpoint) {
                 // Show only known local diagnostics. A failed request never gates saving.
-                switch (error?.message) {
+                const message = error?.message;
+                switch (message) {
                     case "Connection test timed out.": return "Connection test timed out.";
                     case "Check the provider configuration.":
                     case "Connection configuration cannot be validated or is damaged.": return "Check the provider configuration.";
                     case "Test URL must be within the Connection's realm.": return "Test URL must be within the Connection's realm.";
                     case "This Connection provider requires an HTTPS realm.": return "This Connection provider requires an HTTPS realm.";
                     case "This Connection changed. Reload it before continuing.": return "This Connection changed. Reopen the editor to continue.";
+                    case "No Digest challenge is visible. Check the endpoint and expose WWW-Authenticate in the server's CORS response.":
+                    case "The server returned a malformed WWW-Authenticate challenge.":
+                    case "The server did not offer a supported HTTP Digest challenge (SHA-256 with qop=auth).":
+                    case "HTTP Digest requires an HTTP 401 challenge from the endpoint.":
+                    case "HTTP Digest supports only bodyless GET and HEAD requests.":
+                    case "The HTTP Digest nonce state is invalid.":
+                    case "The HTTP Digest nonce count is exhausted.":
+                    case "The Vault session has reached its HTTP Digest nonce limit.":
+                        return message;
                     default: {
                         // Keep unknown failures private and point to the browser policy that can prevent a test.
                         const origin = globalThis.location?.origin;

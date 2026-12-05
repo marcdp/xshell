@@ -411,8 +411,16 @@ realms and UTF-8 challenge realms advertised with `charset=UTF-8`. Nonce and opa
 
 The first request is anonymous and must return HTTP 401 with a usable `WWW-Authenticate: Digest` challenge. The worker selects a supported challenge,
 discards the intermediate body, and sends at most one authenticated follow-up through the same guarded transport. Digest covers the method and exact
-path and query. Each exchange uses a fresh random client nonce and nonce count `00000001`. The authentication realm and any server `domain` parameter
-cannot expand Vault's destination realm.
+path and query. Each exchange uses a fresh cryptographically random client nonce. The authentication realm and any server `domain` parameter cannot
+expand Vault's destination realm.
+
+The worker allocates nonce counts per saved Connection, credential generation, server authentication realm, and server nonce. A new counter starts
+at `00000001` and advances atomically as eight lowercase hexadecimal digits. Allocated counts are consumed even if a request fails or is cancelled.
+Saved Connection tests share the same counts as authenticated requests. An unsaved test uses its own single exchange.
+
+The worker keeps up to 1,024 counters for the active Vault session. It retains existing counters and rejects new entries when that limit is reached.
+A counter stops after `ffffffff`. Replacing credentials or removing a Connection discards the associated counters. Locking, session expiry, and session
+replacement clear all counters. Nonce state lives only in worker memory and is lost when the SharedWorker terminates or restarts.
 
 An anonymous success or unusable challenge fails the operation. The authenticated request's final HTTP response is returned, including errors.
 The profile excludes MD5, session algorithms, SHA-512-256, `auth-int`, challenges without qop, username hashing, stale-nonce retries, and `rspauth`
@@ -490,7 +498,8 @@ on the server, and providers that send credentials preemptively can receive a su
 The result is `{ status, statusText, duration }`. It includes HTTP errors, such as a 401 for a rejected request or a 404 for an endpoint
 the server did not find. `statusText` is always empty because a remote reason phrase can include sensitive data. `duration` measures
 milliseconds from the first network dispatch to the final response headers, including the complete Digest exchange. The worker discards
-the body and returns no headers or other response data.
+the body and returns no headers or other response data. The Connection editor shows known, sanitized Digest diagnostics for challenge, request,
+and nonce-state failures.
 Network failures may be indistinguishable from browser policy failures. The Test URL must respond directly to GET because redirects
 are rejected. Check that it points to the service you intend to test. The XShell app can return its HTML for unhandled client paths,
 and that response does not test the service's authentication.

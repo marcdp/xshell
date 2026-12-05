@@ -1080,7 +1080,8 @@ test("HTTP Digest matches the RFC 7616 SHA-256 vector and verifies the exact HEA
         const authorization = request.headers.get("authorization");
         if (!authorization) return new Response(new ReadableStream({cancel() { discarded++; }}),
             {status:401, headers:{"WWW-Authenticate":header}});
-        cnonces.push(verifyDigest(authorization, {method:request.method, uri, ...data, realm, realmText, nonce, opaque}));
+        const nc = cnonces.length === 0 ? "00000001" : "00000002";
+        cnonces.push(verifyDigest(authorization, {method:request.method, uri, ...data, realm, realmText, nonce, opaque, nc}));
         return new Response(null, {status:401, headers:{"WWW-Authenticate":'Digest stale=true'}});
     });
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {

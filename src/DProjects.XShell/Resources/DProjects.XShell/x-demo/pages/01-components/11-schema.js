@@ -10,6 +10,9 @@ export default {
         <p>The <code>x-schema</code> Component generates editable fields from a JSON Schema.
         Pass the schema as an object with <code>schema</code>, or load a JSON Schema file using <code>src</code>.
         The <code>value</code> property contains the edited object.</p>
+        <p>Property-level <code>examples</code> provide visual guidance for text and number fields. The first compatible example becomes
+        the placeholder. When there are several, the field description can include a short list. Confidential fields marked
+        <code>writeOnly: true</code> omit examples. Use <code>default</code> to initialize values. Examples leave values and validation unchanged.</p>
 
         <h2>Inline schema</h2>
         <p>The schema below describes strings, a number, a checkbox, and a selection.</p>

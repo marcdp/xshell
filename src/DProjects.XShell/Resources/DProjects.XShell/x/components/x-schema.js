@@ -20,7 +20,27 @@ function initialItem(schema) {
     return value;
 }
 
-function makeTemplate(schema, disabled = false) {
+function fieldExamples(definition, inputType, jsonValidator) {
+    // Only offer examples in controls that support a plain text placeholder.
+    if (definition.writeOnly || !Array.isArray(definition.examples) || !["text", "number"].includes(inputType)) return [];
+
+    // Use the property's schema to omit incompatible values without changing form validation.
+    const {examples, ...constraints} = definition;
+    const compatible = new Set();
+    for (const example of examples) {
+        const suitable = inputType === "text"
+            ? typeof example === "string" && example.trim() && !/[\x00-\x1f\x7f]/.test(example)
+            : Number.isFinite(example);
+        if (!suitable) continue;
+        try {
+            if (jsonValidator.validate(example, constraints).valid) compatible.add(String(example));
+        } catch { /* Skip examples that cannot be checked against the property schema. */ }
+        if (compatible.size === 3) break;
+    }
+    return [...compatible];
+}
+
+function makeTemplate(schema, disabled, jsonValidator) {
     if (!isObject(schema) || schema.type !== "object" || !isObject(schema.properties)) {
         throw new Error("x-schema requires an object schema with properties.");
     }
@@ -43,7 +63,15 @@ function makeTemplate(schema, disabled = false) {
         ];
         if (disabled) attributes.push("disabled");
 
-        if (definition.description) attributes.push(`description="${escapeAttribute(definition.description)}"`);
+        // Keep example guidance in escaped display attributes and leave the model binding alone.
+        const examples = fieldExamples(definition, inputType, jsonValidator);
+        let description = definition.description || "";
+        if (examples.length) attributes.push(`placeholder="${escapeAttribute(examples[0])}"`);
+        if (examples.length > 1) {
+            const guidance = examples.filter(example => !String(description).includes(example));
+            if (guidance.length) description = [description, `Examples: ${guidance.join(", ")}.`].filter(Boolean).join(" ");
+        }
+        if (description) attributes.push(`description="${escapeAttribute(description)}"`);
         // JSON Schema requires a property's presence, not a nonempty string unless minLength says so.
         if (required && ((type === "string" && definition.minLength > 0) || type === "array" || type === "object")) attributes.push("required");
 
@@ -227,7 +255,7 @@ export default {
             updateDisabled() {
                 // Rebuild the editor using the already resolved schema.
                 if (activeSchema) {
-                    state.generated = makeTemplate(activeSchema, state.disabled);
+                    state.generated = makeTemplate(activeSchema, state.disabled, jsonValidator);
                 }
             },
             async refresh() {
@@ -254,7 +282,7 @@ export default {
 
                     if (current !== revision) return;
 
-                    const generated = makeTemplate(schema, state.disabled);
+                    const generated = makeTemplate(schema, state.disabled, jsonValidator);
                     if (!isObject(state.value)) throw new Error("x-schema value must be an object.");
 
                     activeSchema = schema;
