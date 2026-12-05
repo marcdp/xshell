@@ -128,7 +128,8 @@ export default class VaultStorage {
                 transaction.oncomplete = () => { cleanup(); resolve(result); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
                 transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
-                const store = transaction.objectStore(name);
+                // A scoped write can serialize with another store while operating on the first store only.
+                const store = transaction.objectStore(Array.isArray(name) ? name[0] : name);
                 const observe = (request, onSuccess) => {
                     request.onsuccess = () => {
                         if (checkCurrent && !this.#protected.has(transaction)) return;

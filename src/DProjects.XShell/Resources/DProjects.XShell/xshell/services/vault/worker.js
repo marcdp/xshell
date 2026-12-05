@@ -15,6 +15,7 @@ const operations = Object.freeze({
     initialize: [0, 1, (c, a, r) => c.initialize(a[0], r.signal)],
     unlock: [0, 1, (c, a, r) => c.unlock(a[0], r.signal)],
     unlockWithPasskey: [0, 1, (c, a, r) => c.unlockWithPasskey(a[0], r.authentication, r.signal)],
+    changePassword: [1, 1, (c, a, r) => c.changePassword(a[0], r)],
     lock: [0, 0, c => c.lock()],
     setSessionMinutes: [1, 1, (c, a, r) => c.setSessionMinutes(a[0], r)],
     "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], a[2], r)],
@@ -260,7 +261,8 @@ export class VaultWorkerHost {
             }), ...(fetch && {body:() => this.#requestBody(client, id, pending, revision)})};
             const value = await dispatch(this.#core, args, request);
             if (controller.signal.aborted) return;
-            if (protectedOperation) this.#core.assertSession(request);
+            // Password change can return only after commit and its own global lock.
+            if (protectedOperation && method !== "changePassword") this.#core.assertSession(request);
             if (fetch) {
                 // Keep the request owner and cancellation signal until the transferred stream finishes.
                 response = transferResponse(value, controller.signal, () => this.#core.assertSession(request), finish, args[0].method === "HEAD");

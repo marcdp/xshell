@@ -136,6 +136,7 @@ export default class Vault {
     async ready() { return this.#invoke("ready", []); }
     async initialize(options) { return this.#invoke("initialize", [options]); }
     async unlock(options) { return this.#invoke("unlock", [options]); }
+    async changePassword(options) { return this.#invoke("changePassword", [options]); }
     async unlockWithPasskey(options) { return this.#invoke("unlockWithPasskey", [options]); }
     async lock() { return this.#invoke("lock", []); }
     async setSessionMinutes(minutes) { return this.#invoke("setSessionMinutes", [minutes]); }
@@ -209,7 +210,7 @@ export default class Vault {
         // Capture the session and port before cloning inputs or yielding to any worker messages.
         const observed = this.#connection;
         const revision = this.#state?.revision;
-        if (["initialize", "unlock", "unlockWithPasskey", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
+        if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
         const interactive = method === "secrets.get" && interactiveAccess(args[1]);
         const input = snapshotArguments(method, args);
         const connection = await (observed ? observed.startup.promise : this.#connect());
@@ -340,6 +341,11 @@ export default class Vault {
         connection.requests.delete(message.id);
         pending.dispose();
         if (success) {
+            // This mutation acknowledges only a committed change and the resulting newer locked state.
+            if (pending.method === "changePassword" && (message.value !== undefined || message.state.status !== "locked" ||
+                message.state.sessionExpiresAt !== null || message.state.revision <= pending.revision)) {
+                return pending.reject(new Error("Invalid Vault password change acknowledgement."));
+            }
             if (pending.method === "connections.test") {
                 if (pending.revision !== message.state.revision) return pending.reject(new Error(STALE_ACCESS));
                 if (!validConnectionTestResult(message.value)) return pending.reject(new Error("Invalid Connection test result."));

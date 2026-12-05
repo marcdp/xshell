@@ -65,6 +65,142 @@ function host(database = createIndexedDB()) {
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
 }
 
+test("password changes require an admitted revision and strict credential envelopes", async () => {
+    const port = rawPort(host());
+    const options = {currentPassword:password, newPassword:"replacement master password"};
+    await port.open();
+    assert.equal((await port.invoke("changePassword", [options]).result).error.message, "Vault is locked.");
+    await port.invoke("initialize", [{password}]).result;
+    for (const [args, extra] of [
+        [[], {}], [[options, {}], {}], [[null], {}], [[{...options, confirmation:options.newPassword}], {}],
+        [[{newPassword:options.newPassword}], {}], [[options], {revision:undefined}], [[options], {resume:true}]
+    ]) {
+        assert.equal((await port.invoke("changePassword", args, extra).result).error.name, "TypeError");
+    }
+    const stale = await port.invoke("changePassword", [options], {revision:port.revision() - 1}).result;
+    assert.equal(stale.error.code, STALE_SESSION);
+    assert.equal(stale.state.status, "unlocked");
+    const success = await port.invoke("changePassword", [options]).result;
+    assert.equal(success.type, "result");
+    assert.equal(success.value, undefined);
+    assert.equal(success.state.status, "locked");
+    assert.equal(success.state.barrier, stale.state.barrier + 1);
+    assert.equal(success.state.revision, stale.state.revision + 1);
+});
+
+test("the password commit preserves settings and invalidates obsolete unlock, enrollment, and protected network work", {timeout:10_000}, async () => {
+    const database = createIndexedDB();
+    const worker = host(database);
+    const a = rawPort(worker), b = rawPort(worker);
+    await Promise.all([a.open(), b.open()]);
+    await a.invoke("initialize", [{password}]).result;
+
+    // Hold an old-password unlock after it has authenticated the old wrapper.
+    const decrypted = Promise.withResolvers(), resumeUnlock = Promise.withResolvers();
+    const bothWrapped = Promise.withResolvers(), resumeChanges = Promise.withResolvers();
+    const native = crypto;
+    let first = true, wraps = 0;
+    setGlobal("crypto", {
+        randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native),
+        subtle:new Proxy(native.subtle, {get(target, name) {
+            const method = target[name].bind(target);
+            if (name === "decrypt") return async (algorithm, ...args) => {
+                const wait = first;
+                first = false;
+                const result = await method(algorithm, ...args);
+                if (wait) {
+                    decrypted.resolve(new Uint8Array(result));
+                    await resumeUnlock.promise;
+                }
+                return result;
+            };
+            if (name === "encrypt") return async (algorithm, ...args) => {
+                if (++wraps === 2) bothWrapped.resolve();
+                await resumeChanges.promise;
+                return method(algorithm, ...args);
+            };
+            return method;
+        }})
+    });
+    const obsoleteUnlock = b.invoke("unlock", [{password}]).result;
+    const rawDek = await decrypted.promise;
+    const enrollment = b.invoke("passkeys.add", [{id:"device", label:"Device", password}]);
+    const interaction = await b.next(({type}) => type === "interaction");
+
+    // Keep an authenticated request in flight until global lock cancels it.
+    const fetching = Promise.withResolvers();
+    setGlobal("fetch", request => new Promise((resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+        fetching.resolve(request.signal);
+    }));
+    const network = b.invoke("connections.test", [{type:"httpBearer", realm:origin, data:{token:"synthetic"}}]).result;
+    const signal = await fetching.promise;
+
+    const passwords = ["first replacement passphrase", "second replacement passphrase"];
+    const changes = [a, b].map((port, index) => port.invoke("changePassword", [{currentPassword:password, newPassword:passwords[index]}]).result);
+    await bothWrapped.promise;
+    assert.equal((await b.invoke("setSessionMinutes", [90]).result).type, "result");
+    const revision = b.revision();
+    resumeChanges.resolve();
+    const results = await Promise.all(changes);
+    const winner = results.findIndex(({type}) => type === "result");
+    assert.notEqual(winner, -1);
+    assert.equal(results[1 - winner].type, "failure");
+    assert.equal(results[winner].state.status, "locked");
+    assert.equal(results[winner].state.revision, revision + 1);
+    assert.equal(results[winner].state.sessionMinutes, 90);
+    assert.equal(database.records("metadata")[0].sessionMinutes, 90);
+    assert.equal((await network).error.name, "AbortError");
+    assert.equal(signal.aborted, true);
+
+    assert.equal((await b.next(({type}) => type === "interaction-cancel")).id, interaction.id);
+    b.post({type:"interaction-result", id:interaction.id, request:interaction.request,
+        value:{rawId:Uint8Array.of(1), prfEnabled:true, prfOutput:new Uint8Array(32).fill(1)}});
+    assert.equal((await enrollment.result).type, "failure");
+    assert.deepEqual(database.records("passkeys"), []);
+    resumeUnlock.resolve();
+    assert.equal((await obsoleteUnlock).type, "failure");
+    assert.ok(rawDek.every(value => value === 0));
+    for (const port of [a, b]) {
+        assert.equal((await port.invoke("ready").result).value, "locked");
+        assert.ok(port.queued.some(({event, state}) => event === "vault:status-changed" && state.status === "locked"));
+    }
+    assert.equal((await a.invoke("unlock", [{password:passwords[winner]}]).result).type, "result");
+});
+
+for (const committed of [false, true]) {
+    test(`disconnecting ${committed ? "after" : "before"} a password commit preserves the authoritative wrapper`, {timeout:10_000}, async () => {
+        const database = createIndexedDB();
+        const worker = host(database);
+        const a = rawPort(worker), b = rawPort(worker);
+        await Promise.all([a.open(), b.open()]);
+        await a.invoke("initialize", [{password}]).result;
+        const before = database.records("metadata");
+        const newPassword = "replacement master password";
+        const closed = Promise.withResolvers(), canCommit = Promise.withResolvers();
+        a.left.addEventListener("close", closed.resolve, {once:true});
+        const disconnect = () => a.right.dispatchEvent(new Event("close"));
+        if (committed) database.onNextCommit("metadata", disconnect);
+        else database.beforeNextCommit("metadata", canCommit.resolve);
+        let acknowledged = false;
+        const request = a.invoke("changePassword", [{currentPassword:password, newPassword}]);
+        void request.result.then(() => { acknowledged = true; });
+        if (!committed) {
+            const complete = await canCommit.promise;
+            disconnect();
+            complete();
+        }
+        await closed.promise;
+        await flush();
+        assert.equal(acknowledged, false);
+        assert.equal((await b.invoke("ready").result).value, committed ? "locked" : "unlocked");
+        if (!committed) assert.deepEqual(database.records("metadata"), before);
+        else assert.notDeepEqual(database.records("metadata"), before);
+        assert.equal((await b.invoke("unlock", [{password:committed ? password : newPassword}]).result).type, "failure");
+        assert.equal((await b.invoke("unlock", [{password:committed ? newPassword : password}]).result).type, "result");
+    });
+}
+
 test("the worker rejects the removed Connection rename request", async () => {
     const port = rawPort(host());
     await port.open();

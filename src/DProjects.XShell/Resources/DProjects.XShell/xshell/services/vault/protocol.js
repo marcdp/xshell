@@ -1,6 +1,6 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 11;
+export const VERSION = 12;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -57,8 +57,8 @@ export function sequence(value) { return Number.isSafeInteger(value) && value >=
 const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "connections.has", "connections.listProviders"]);
 
 export function requiresSession(method) {
-    // The settings mutation and protected entity operations require the current session.
-    return method === "setSessionMinutes" || (method.includes(".") && !lockedEntityMethods.has(method));
+    // Credential and settings changes, like protected entity operations, require the current session.
+    return method === "changePassword" || method === "setSessionMinutes" || (method.includes(".") && !lockedEntityMethods.has(method));
 }
 
 export function validSessionMinutes(minutes) {
@@ -68,6 +68,7 @@ export function validSessionMinutes(minutes) {
 const credentials = Object.freeze({
     initialize:["Vault initialization", "password"],
     unlock:["Vault password unlock", "password"],
+    changePassword:["Vault password change", "currentPassword", "newPassword"],
     unlockWithPasskey:["Vault passkey selection", "id"],
     "passkeys.add":["Passkey enrollment", "id", "label", "description", "password"]
 });

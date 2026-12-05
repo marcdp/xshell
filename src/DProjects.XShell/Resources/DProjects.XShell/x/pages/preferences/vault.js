@@ -25,6 +25,7 @@ export default {
 
         <x-toolbar slot="header-actions" x-if="state.ready">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
+            <x-button x-if="state.status == 'unlocked'" label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
             <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
@@ -429,6 +430,12 @@ export default {
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to open the Vault editor.";
                 }
+            },
+
+            async changePassword() {
+                // Open the password editor without passing any context or query values.
+                if (!alive || state.busy || vault.status !== "unlocked") return;
+                await this.openEditor("page:x:/pages/preferences/vault-password.js");
             },
 
             async add() {

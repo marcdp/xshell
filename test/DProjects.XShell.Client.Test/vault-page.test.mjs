@@ -4,6 +4,7 @@ import test from "node:test";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-secret.js";
 import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
+import PasswordPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-password.js";
 import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
 import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
 import ConnectionPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-connection.js";
@@ -171,7 +172,7 @@ test("management opens Connection editors and rejects stale removal confirmation
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
     for (const [definition, properties] of [
-        [VaultPage, []], [SecretPage, ["secretName"]], [PasskeyPage, ["passkeyId"]],
+        [VaultPage, []], [PasswordPage, []], [SecretPage, ["secretName"]], [PasskeyPage, ["passkeyId"]],
         [KeyPage, ["keyName"]], [CertificatePage, ["certificateName"]]
     ]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
@@ -183,6 +184,21 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
             assert.equal(Object.hasOwn(definition.contract.properties[property], "context"), false);
         }
     }
+});
+
+test("management opens the password editor only while unlocked and passes no credentials", async () => {
+    const {calls, controller, page, changeStatus, state} = createPage();
+    assert.match(VaultPage.template, /x-if="state.status == 'unlocked'"[^>]*label="Change master password"[^>]*command="changePassword"/u);
+    await controller.load();
+    await controller.changePassword();
+    assert.deepEqual(calls.navigate, []);
+    await changeStatus("unlocked");
+    await controller.changePassword();
+    assert.deepEqual(calls.navigate, [{href:"page:x:/pages/preferences/vault-password.js", page, open:"stack", params:{}}]);
+    await changeStatus("locked");
+    await controller.changePassword();
+    assert.equal(state.status, "locked");
+    assert.equal(calls.navigate.length, 1);
 });
 
 test("management discovers an uninitialized or locked vault without reading its lists", async () => {

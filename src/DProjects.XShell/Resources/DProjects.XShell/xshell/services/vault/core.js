@@ -23,22 +23,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
 
-function checkPassword(options) {
+function checkPassword(password) {
     // Validate the master password input.
-    const password = options?.password;
     if (typeof password !== "string" || !password.length) {
         throw new TypeError("A non-empty master password is required.");
     }
     return password;
 }
 
-function checkInitializationPassword(options) {
-    // Apply the minimum only when creating a master password.
-    const password = checkPassword(options);
+function checkNewPassword(password) {
+    // Apply the Unicode code-point minimum only when setting a new password.
     let length = 0;
-    for (const character of password) {
-        if (++length === MIN_PASSWORD_LENGTH) return password;
-    }
+    for (const character of checkPassword(password)) if (++length === MIN_PASSWORD_LENGTH) return password;
     throw new TypeError(`The master password must contain at least ${MIN_PASSWORD_LENGTH} Unicode code points.`);
 }
 
@@ -215,6 +211,13 @@ function validateMetadata(metadata) {
     return metadata;
 }
 
+function samePasswordWrapper(original, current) {
+    // Compare validated wrappers from independent IndexedDB reads by value.
+    return original.kdf.algorithm === current.kdf.algorithm && original.kdf.iterations === current.kdf.iterations &&
+        sameBytes(original.kdf.salt, current.kdf.salt) && sameBytes(original.wrappedDek.iv, current.wrappedDek.iv) &&
+        sameBytes(original.wrappedDek.ciphertext, current.wrappedDek.ciphertext);
+}
+
 function validatePasskey(record) {
     // Validate a persisted passkey registration.
     if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
@@ -345,14 +348,14 @@ export default class VaultCore {
     async initialize(options = {}, signal) {
         // Admit one authentication attempt without blocking unrelated requests.
         checkCredentials("initialize", options);
-        const password = checkInitializationPassword(options);
+        const password = checkNewPassword(options.password);
         return this.#authenticate(signal, epoch => this.#initialize(password, epoch, signal));
     }
 
     async unlock(options = {}, signal) {
         // Validate the complete credential object before starting password authentication.
         checkCredentials("unlock", options);
-        const password = checkPassword(options);
+        const password = checkPassword(options.password);
         return this.#authenticate(signal, epoch => this.#unlock(password, epoch, signal));
     }
 
@@ -364,6 +367,46 @@ export default class VaultCore {
     }
 
     lock() { this.#lock(); }
+
+    async changePassword(options = {}, request) {
+        // Reauthenticate the current wrapper even in a passkey-authenticated session.
+        checkCredentials("changePassword", options);
+        const currentPassword = checkPassword(Object.hasOwn(options, "currentPassword") ? options.currentPassword : undefined);
+        const newPassword = checkNewPassword(Object.hasOwn(options, "newPassword") ? options.newPassword : undefined);
+        if (currentPassword === newPassword) throw new TypeError("The new master password must differ from the current password.");
+        const session = await this.#session(request);
+        const check = () => this.assertSession(session);
+        const metadata = await this.#loadMetadata(check, session.signal);
+
+        // Wrap the same DEK under a fresh password key before opening a write transaction.
+        const rawDek = await this.#unwrapWithPassword(currentPassword, metadata, check);
+        let password;
+        try {
+            check();
+            const salt = randomBytes(16);
+            const key = await derivePasswordKey(newPassword, salt, KDF_ITERATIONS);
+            check();
+            const wrappedDek = await encrypt(key, rawDek, `wrapped-dek:password:${metadata.vaultId}`);
+            password = {kdf:{algorithm:"PBKDF2-SHA-256", iterations:KDF_ITERATIONS, salt}, wrappedDek};
+        } finally {
+            rawDek.fill(0);
+        }
+
+        // Replace only the matching wrapper, merging unrelated changes in the latest record.
+        let saved;
+        await this.#writeRecord(META_STORE, session, store => store.get(VAULT_ID), (store, current) => {
+            validateMetadata(current);
+            if (current.vaultId !== metadata.vaultId || !samePasswordWrapper(metadata.password, current.password)) {
+                throw new Error("Vault password metadata changed during the operation.");
+            }
+            saved = {...current, password};
+            return store.put(saved);
+        });
+
+        // Commit is authoritative even when the request owner disconnected too late to abort it.
+        this.#metadata = saved;
+        this.#lock();
+    }
 
     async setSessionMinutes(minutes, request) {
         // Compare and update the latest record in a single protected transaction.
@@ -473,7 +516,7 @@ export default class VaultCore {
         check();
         const rawDek = await this.#unwrapWithPassword(password, metadata, check);
         try {
-            await this.#activate(rawDek, metadata, epoch, "unlocking", signal);
+            await this.#activate(rawDek, metadata, epoch, "unlocking", signal, true);
         } finally {
             rawDek.fill(0);
         }
@@ -1427,7 +1470,7 @@ export default class VaultCore {
         const id = checkPasskeyId(options?.id);
         const label = checkLabel(options?.label);
         const description = options?.description === undefined ? "" : checkDescription(options.description);
-        const password = checkPassword(options);
+        const password = checkPassword(options.password);
         const session = await this.#session(request);
         const check = () => this.assertSession(session);
         const authentication = request?.authentication ?? this.#authentication;
@@ -1505,8 +1548,8 @@ export default class VaultCore {
             wrappedDek,
             ...this.#newNamedRevision()
         };
-        // Check both identities and insert atomically across concurrent registrations.
-        await this.#writeRecord(PASSKEY_STORE, session, store => store.getAll(), (store, current) => {
+        // Serialize enrollment with password changes as well as concurrent registrations.
+        await this.#writeRecord([PASSKEY_STORE, META_STORE], session, store => store.getAll(), (store, current) => {
             check();
             if (current.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
             if (current.some(item => item.credentialId === credentialId)) {
@@ -1808,7 +1851,7 @@ export default class VaultCore {
         return records.map(validatePasskey);
     }
 
-    async #activate(rawDek, metadata, epoch, operation, signal) {
+    async #activate(rawDek, metadata, epoch, operation, signal, usedPassword = false) {
         // Install a non-extractable DEK only if authentication is still current.
         const check = () => this.#assertAuthentication(epoch, operation, signal);
         check();
@@ -1819,6 +1862,9 @@ export default class VaultCore {
         const current = await this.#loadMetadata(check, signal);
         check();
         if (current.vaultId !== metadata.vaultId) throw new Error("Vault identity changed during authentication.");
+        if (usedPassword && !samePasswordWrapper(metadata.password, current.password)) {
+            throw new Error("Vault password metadata changed during authentication.");
+        }
         this.#metadata = current;
         this.#startSession(dek);
         return {epoch:epoch + 1, signal};

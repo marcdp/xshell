@@ -642,6 +642,48 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
     }, {serve});
 });
 
+test("Chromium commits exactly one cross-tab password change, broadcasts the lock and retains the Vault after restart",
+    {...chromiumOnly, timeout:30_000}, async () => withVaultBrowserFixture(async ({origin, profile}) => {
+        const passwords = ["  first synthetic replacement 🗝️  ", "  second synthetic replacement 🔑  "];
+        let winner;
+        await withChromiumPage(profile, async a => {
+            assert.equal(await setup(a, origin), "uninitialized");
+            await a.evaluate(`(async () => {
+                await fixture.vault.initialize({password:${literal(password)}});
+                await fixture.vault.secrets.set("token", "keep");
+                await fixture.vault.setSessionMinutes(137);
+            })()`);
+            const b = await a.createPage();
+            assert.equal(await setup(b, origin), "unlocked");
+
+            // Load the Page from the versioned x module, then race two real SharedWorker requests.
+            assert.equal(await a.evaluate(`import("/_assets/x/${version}/pages/preferences/vault-password.js").then(({default: page}) => page.meta.title)`),
+                "Change master password");
+            const results = await Promise.all([a, b].map((page, index) => page.evaluate(`(async () => {
+                try {
+                    const value = await fixture.vault.changePassword({currentPassword:${literal(password)}, newPassword:${literal(passwords[index])}});
+                    return {ok:value === undefined, status:fixture.vault.status, deadline:fixture.vault.sessionExpiresAt, minutes:fixture.vault.sessionMinutes};
+                } catch { return {ok:false}; }
+            })()`)));
+            assert.equal(results.filter(result => result.ok).length, 1);
+            winner = results.findIndex(result => result.ok);
+            assert.deepEqual(results[winner], {ok:true, status:"locked", deadline:null, minutes:137});
+            for (const page of [a, b]) await eventually(() => page.evaluate(`fixture.signals.some(signal =>
+                signal.event === "vault:status-changed" && signal.detail.status === "locked" && signal.local === "locked")`),
+            "The tab did not see the authoritative global lock");
+        });
+        await withChromiumPage(profile, async page => {
+            assert.equal(await setup(page, origin), "locked");
+            for (const obsolete of [password, passwords[1 - winner], passwords[winner].trim()]) {
+                assert.equal(await page.evaluate(`fixture.vault.unlock({password:${literal(obsolete)}}).then(() => false, () => true)`), true);
+            }
+            assert.equal(await page.evaluate(`(async () => {
+                await fixture.vault.unlock({password:${literal(passwords[winner])}});
+                return fixture.vault.secrets.get("token", {interactive:false});
+            })()`), "keep");
+        });
+    }));
+
 test("Chromium enforces conditional Connection mutations across tabs using native IndexedDB", chromiumOnly, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
         assert.equal(await setup(a, origin), "uninitialized");

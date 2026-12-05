@@ -171,7 +171,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.equal(contracts.getContractById("vault"), contract);
 
     // Match the exact public Service surface and reject assignment through read-only getters.
-    const lifecycle = ["initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
+    const lifecycle = ["changePassword", "initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
     const properties = ["certificates", "connections", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
@@ -2690,6 +2690,148 @@ test("initialization and unlock reject unknown authentication properties", async
     await assert.rejects(vault.unlockWithPasskey({id:"device", remember:true}), /unknown property/u);
     assert.equal(vault.status, "locked");
 });
+
+test("password changes rewrap the same DEK and preserve all stored entities, passkeys, and settings", async () => {
+    const database = createIndexedDB();
+    const webauthn = installEnvironment(database);
+    const vault = new Vault({logger});
+    const currentPassword = "  original synthetic 🔑  ";
+    const newPassword = "  e\u0301 🗝️🗝️🗝️  ";
+    const options = {currentPassword, newPassword};
+    await vault.initialize({password:currentPassword});
+    await vault.setSessionMinutes(137);
+    await vault.secrets.set("token", {value:"synthetic"});
+    await vault.keys.create("signature");
+    await vault.certificates.import("certificate", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"certificate.der"});
+    await vault.connections.create("service", {type:"httpBearer", realm:"https://service.test/", data:{token:"synthetic"}});
+    await vault.passkeys.add({id:"laptop", label:"Laptop", password:currentPassword});
+    const oldDek = await unwrapTestDek(database, currentPassword);
+    const [before] = database.records("metadata");
+    const snapshot = () => Object.fromEntries(Object.keys(database.schema()).filter(store => store !== "metadata")
+        .map(store => [store, database.records(store)]));
+    const entities = snapshot();
+
+    // Both an incorrect credential and a failed metadata write leave storage and the session untouched.
+    const deadline = vault.sessionExpiresAt;
+    await assert.rejects(vault.changePassword({...options, currentPassword:currentPassword.trim()}), /Invalid master password/u);
+    database.failNextPut("metadata");
+    await assert.rejects(vault.changePassword(options));
+    assert.deepEqual(database.records("metadata"), [before]);
+    assert.equal(vault.status, "unlocked");
+    assert.equal(vault.sessionExpiresAt, deadline);
+
+    await vault.unlockWithPasskey({id:"laptop"});
+    const usedEntities = snapshot();
+    assert.deepEqual({...usedEntities, passkeys:entities.passkeys}, entities);
+    await assert.rejects(vault.changePassword({newPassword}), TypeError);
+    await assert.rejects(vault.changePassword({...options, currentPassword:"wrong password"}), /Invalid master password/u);
+    assert.equal(await vault.changePassword(options), undefined);
+    assert.equal(vault.status, "locked");
+    assert.equal(vault.sessionExpiresAt, null);
+    assert.equal(vault.sessionMinutes, 137);
+    const [after] = database.records("metadata");
+    assert.deepEqual({...after, password:before.password}, before);
+    assert.deepEqual(snapshot(), usedEntities);
+    assert.equal(after.password.kdf.algorithm, "PBKDF2-SHA-256");
+    assert.equal(after.password.kdf.iterations, 600_000);
+    assert.equal(after.password.kdf.salt.byteLength, 16);
+    assert.equal(after.password.wrappedDek.iv.byteLength, 12);
+    assert.notDeepEqual(after.password.kdf.salt, before.password.kdf.salt);
+    assert.notDeepEqual(after.password.wrappedDek.iv, before.password.wrappedDek.iv);
+    assert.notDeepEqual(after.password.wrappedDek.ciphertext, before.password.wrappedDek.ciphertext);
+    const newDek = await unwrapTestDek(database, newPassword);
+    assert.equal(newDek.extractable, false);
+    const proof = key => crypto.subtle.encrypt({name:"AES-GCM", iv:new Uint8Array(12)}, key, Uint8Array.of(42));
+    assert.deepEqual(await proof(newDek), await proof(oldDek));
+
+    // Rediscover the persisted Vault in a new worker, then authenticate with both remaining credentials.
+    installEnvironment(database, webauthn);
+    const restarted = new Vault({logger});
+    assert.equal(await restarted.ready(), "locked");
+    for (const password of [currentPassword, newPassword.trim(), newPassword.normalize()]) {
+        await assert.rejects(restarted.unlock({password}), /Invalid master password/u);
+    }
+    await restarted.unlock({password:newPassword});
+    assert.deepEqual(await restarted.secrets.get("token", {interactive:false}), {value:"synthetic"});
+    const payload = Uint8Array.of(42);
+    assert.equal(await restarted.keys.verify("signature", payload, await restarted.keys.sign("signature", payload)), true);
+    assert.equal((await restarted.certificates.getInfo("certificate")).size, 2);
+    assert.equal((await restarted.connections.getInfo("service")).type, "httpBearer");
+    await restarted.lock();
+    await restarted.unlockWithPasskey({id:"laptop"});
+    assert.equal(restarted.status, "unlocked");
+    const creates = webauthn.calls.create.length;
+    const enrollment = {id:"second", label:"Second"};
+    await assert.rejects(restarted.passkeys.add({...enrollment, password:currentPassword}), /Invalid master password/u);
+    assert.equal(webauthn.calls.create.length, creates);
+    assert.equal((await restarted.passkeys.add({...enrollment, password:newPassword})).id, "second");
+});
+
+test("password change rejects malformed, unknown, and short credentials and never prompts", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const currentPassword = "original synthetic passphrase";
+    const newPassword = "🗝".repeat(12);
+    const options = {currentPassword, newPassword};
+    let prompts = 0;
+    const vault = new Vault({logger, dialog:{open() { prompts++; }}}, {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
+    await assert.rejects(vault.changePassword(options), /Vault is locked/u);
+    await vault.initialize({password:currentPassword});
+    const before = database.records("metadata");
+    const hidden = Object.defineProperty({...options}, "confirmation", {value:newPassword});
+    for (const value of [undefined, null, [], "bad", {}, {currentPassword}, {...options, currentPassword:7},
+        {...options, newPassword:null}, {...options, newPassword:"🗝".repeat(11)}, {...options, newPassword:currentPassword},
+        {...options, confirmPassword:newPassword}, {...options, [Symbol()]:true}, hidden]) {
+        await assert.rejects(vault.changePassword(value), TypeError);
+    }
+    assert.deepEqual(database.records("metadata"), before);
+    assert.equal(vault.status, "unlocked");
+    await vault.lock();
+    await assert.rejects(vault.changePassword(options), /Vault is locked/u);
+    assert.equal(prompts, 0);
+    await vault.unlock({password:currentPassword});
+    await vault.changePassword(options);
+    await vault.unlock({password:newPassword});
+});
+
+for (const interruption of ["lock", "expiration", "cancellation", "session replacement", "conflict"]) {
+    test(`password change clears the raw DEK and rejects ${interruption} during rewrapping`, {timeout:10_000}, async () => {
+        const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+        const database = createIndexedDB();
+        installEnvironment(database);
+        const core = makeCore({logger});
+        const currentPassword = "original synthetic passphrase";
+        const newPassword = "new synthetic passphrase";
+        await core.initialize({password:currentPassword});
+        let expected = database.records("metadata");
+        const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+        interceptCrypto({
+            async encrypt(encrypt, parameters, key, plaintext) {
+                entered.resolve(plaintext);
+                await proceed.promise;
+                return encrypt(parameters, key, plaintext);
+            }
+        });
+        const abort = new AbortController();
+        const rejection = assert.rejects(core.changePassword({currentPassword, newPassword}, {epoch:core.sessionEpoch(), signal:abort.signal}),
+            interruption === "cancellation" ? {name:"AbortError"} : interruption === "conflict" ? /metadata changed/u : /locked during/u);
+        const rawDek = await entered.promise;
+        if (interruption === "lock") core.lock();
+        if (interruption === "expiration") clock.advance(60 * minute, {runTimers:false});
+        if (interruption === "cancellation") abort.abort();
+        if (interruption === "session replacement") await core.unlock({password:currentPassword});
+        if (interruption === "conflict") {
+            // Replace one ciphertext byte to prove the final write compares persisted content, not object identity alone.
+            new Uint8Array(expected[0].password.wrappedDek.ciphertext)[0] ^= 1;
+            database.putRecord("metadata", expected[0]);
+        }
+        proceed.resolve();
+        await rejection;
+        assert.ok(rawDek.every(value => value === 0));
+        assert.deepEqual(database.records("metadata"), expected);
+        assert.equal(core.status, ["lock", "expiration"].includes(interruption) ? "locked" : "unlocked");
+    });
+}
 
 test("Certificate filenames reject Windows devices with superscript digits", async () => {
     installEnvironment(createIndexedDB());

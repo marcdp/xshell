@@ -48,6 +48,19 @@
         }
       }
     },
+    "passwordChangeCredentials": {
+      "type": "object",
+      "description": "The current master password and a different new password of at least 12 Unicode code points. Values are used as supplied (including whitespace and Unicode), never persisted or logged. Confirmation belongs to the UI.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["currentPassword", "newPassword"],
+        "properties": {
+          "currentPassword": { "type": "string", "minLength": 1 },
+          "newPassword": { "type": "string", "minLength": 12 }
+        }
+      }
+    },
     "passkeyEnrollment": {
       "type": "object",
       "description": "Unique immutable passkey ID, display label, optional plaintext description, and master password used to reauthenticate enrollment.",
@@ -968,6 +981,11 @@
     "unlockWithPasskey": {
       "description": "Uses a registered credential's WebAuthn PRF result to authenticate and unwrap the data encryption key. The session is shared across the application's connected tabs and lasts only in the worker's memory. Fails without PRF output and never falls back to password unlocking.",
       "parameters": [{ "name": "options", "ref": "passkeySelection", "required": false, "default": {} }],
+      "returns": { "type": "void" }
+    },
+    "changePassword": {
+      "description": "Requires an initialized, unlocked Vault and cryptographic verification of the current password, even after passkey unlock. Atomically replaces only the password wrapper, preserving the DEK, encrypted entities, passkeys, and settings. Rejects invalid credentials and stale or interrupted operations before commit; a committed change remains effective if its acknowledgement is lost. Never prompts or retries automatically. Resolves after the worker globally locks the Vault.",
+      "parameters": [{ "name": "options", "ref": "passwordChangeCredentials", "required": true }],
       "returns": { "type": "void" }
     },
     "setSessionMinutes": {

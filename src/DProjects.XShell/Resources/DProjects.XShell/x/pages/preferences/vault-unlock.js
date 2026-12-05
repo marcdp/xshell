@@ -1,5 +1,4 @@
-const MIN_PASSWORD_LENGTH = 12;
-
+import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault-password-policy.js";
 import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
 
 export default {
@@ -199,7 +198,7 @@ export default {
                 if (!alive || closing || state.busy) return;
                 state.error = "";
                 if (!state.password) return void (state.error = "Enter a master password.");
-                if ([...state.password].length < MIN_PASSWORD_LENGTH) {
+                if (!meetsPasswordMinimum(state.password)) {
                     return void (state.error = `The master password must contain at least ${MIN_PASSWORD_LENGTH} characters.`);
                 }
                 if (state.password !== state.confirmPassword) return void (state.error = "Passwords do not match.");

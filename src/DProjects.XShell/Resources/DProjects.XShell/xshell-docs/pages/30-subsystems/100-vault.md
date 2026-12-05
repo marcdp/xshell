@@ -65,7 +65,7 @@ const { pageUnlock, pageManager } = vault.options;
 await vault.lock();
 ```
 
-All five lifecycle methods are asynchronous. Explicit locking applies to every tab. Inside the worker, lock immediately invalidates the epoch
+The lifecycle methods are asynchronous. Explicit locking applies to every tab. Inside the worker, lock immediately invalidates the epoch
 and authentication attempts, clears the DEK reference and deadline, and aborts active protected IndexedDB transactions. The document's
 `vault.lock()` Promise resolves after worker acknowledgement. Call `await vault.lock()` before depending on the new state.
 Protected calls carry the session revision observed by their tab when the call began. The worker checks expiration and rejects stale revisions
@@ -76,6 +76,31 @@ The worker authorizes protected calls. `vault.status`, `vault.sessionExpiresAt`,
 The Service updates lifecycle state before emitting `vault:status-changed` on its local Bus. The worker broadcasts changes to every connected tab,
 including the initiator. Successful entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action`
 (`saved` or `removed`).
+
+### Changing the master password
+
+In unlocked Vault Preferences, choose **Change master password**, enter the current password, and confirm the new one. The Service API takes
+only the two credentials; confirmation is handled by the Page:
+
+```js
+await vault.changePassword({ currentPassword, newPassword });
+// vault.status is now "locked".
+```
+
+Changing the password requires an initialized, unlocked Vault and the current master password, even after passkey unlock. The new password must
+differ from the current one and contain at least 12 Unicode code points. Passwords are accepted as supplied, including spaces and Unicode, and are
+never persisted or logged. The operation never prompts for authentication or retries automatically.
+
+The worker verifies the current wrapper, derives a new KEK with a fresh 128-bit salt and PBKDF2-SHA-256 (600,000 iterations), and rewraps the
+same DEK with AES-256-GCM and a fresh IV. A protected transaction checks the original wrapper and Vault identity, then atomically replaces
+only the password wrapper. Concurrent settings changes are preserved. Bad credentials, superseded sessions, or conflicting writes cannot
+replace the wrapper. The worker locks all connected tabs after a successful commit and before acknowledging it. If the initiating tab loses
+its connection too late to abort the write, the committed password is still authoritative.
+
+The previous password no longer unlocks the current password wrapper. Existing encrypted items and passkeys remain valid. Previously exported
+Vault backups are not invalidated. Someone with an earlier password wrapper and its corresponding password may still recover the unchanged
+DEK. Changing the password does not recover from a compromised DEK. Using a passkey to reset a forgotten master password is not supported, and
+full DEK rotation would be a separate feature.
 
 ### Operational usage
 
@@ -537,7 +562,8 @@ side effects.
 
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows status, the session countdown, and metadata for all five collections. Unlock Vault to edit the duration for the next session. The entry also opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
+| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows status, the session countdown, and metadata for all five collections. Unlock Vault to edit the duration for the next session or open the password editor. The entry also opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
+| `x/pages/preferences/vault-password.js` | Confirms and changes the master password without exposing credentials through navigation or a close result. On success it closes, returning to the locked Vault management Page. |
 | `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `vault.secrets.get(name, { interactive: false })`. |
 | `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
 | `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
