@@ -28,6 +28,33 @@ test("combineUrls preserves URI scheme-qualified targets", () => {
     }
 });
 
+test("IndexedDB names append profile slugs without changing the mount namespace", () => {
+    for (const [service, path, profile, expected] of [
+        ["preferences", "/", "default", "xshell-preferences"],
+        ["preferences", "/", "work", "xshell-preferences@work"],
+        ["vault", "/", "default", "xshell-vault"],
+        ["vault", "/", "work", "xshell-vault@work"],
+        ["logs", "/", "development", "xshell-logs@development"],
+        ["x-identity", "/", "customer-a", "xshell-x-identity@customer-a"],
+        ["preferences", "/admin/", "work", "admin-xshell-preferences@work"],
+        ["vault", "/admin", "work", "admin-xshell-vault@work"],
+        ["logs", "https://example.test/admin/?view=all", "work", "admin-xshell-logs@work"],
+        ["x-identity", "/admin/", "customer-a", "admin-xshell-x-identity@customer-a"],
+        ["vault", "/a@b", "work", "a%40b-xshell-vault@work"],
+        ["vault", "/a%40b", "work", "a%2540b-xshell-vault@work"],
+        ["profiles", "/", undefined, "xshell-profiles"],
+        ["profiles", "/admin/", undefined, "admin-xshell-profiles"]
+    ]) assert.equal(indexedDBName(service, path, profile), expected);
+});
+
+test("IndexedDB service names cannot disguise a profile suffix or application mount", () => {
+    for (const service of ["vault@work", "xshell-vault", "vault-xshell-vault", "", " ", 42]) {
+        assert.throws(() => indexedDBName(service, "/"), /Database service/);
+        assert.throws(() => indexedDBName(service, "/", "work"), /Database service/);
+    }
+    assert.equal(indexedDBName("logs:custom", "/"), "xshell-logs:custom");
+});
+
 test("combineUrls resolves colons in query and fragment references relatively", () => {
     assert.equal(combineUrls("/pages/current.js", "details?time=10:30"), "/pages/details?time=10:30");
     assert.equal(combineUrls("/pages/current.js", "details#section:advanced"), "/pages/details#section:advanced");

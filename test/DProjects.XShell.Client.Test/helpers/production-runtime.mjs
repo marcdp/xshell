@@ -294,6 +294,8 @@ async function verifyProfilesPreferences(page, firstZip) {
     const add = control('x-button[command="add"]', null);
     const edit = control('x-button[icon="x-edit"][data-id="browser-work"]', null);
     const remove = control('x-button[icon="x-close"][data-id="browser-work"]', null);
+    const workSwitch = control('x-button[icon="x-toggle-off"][data-id="browser-work"]', null);
+    const workRow = `(${vaultControl})("x-listview-item", "browser-work", true)`;
     const type = (label, value) => page.evaluate(`(() => {
         const field = ${control("x-datafield", label)};
         field.value = ${JSON.stringify(value)};
@@ -307,8 +309,9 @@ async function verifyProfilesPreferences(page, firstZip) {
     };
 
     await manage("Default");
-    await waitFor(page, matches('x-listview-item[label="default"] x-chip[label="Active"]'), "Default was not marked active");
-    assert.equal(await page.evaluate(matches('x-button[icon="x-close"][data-id="default"]')), false);
+    const activeToggle = control('x-button[icon="x-toggle-on"][data-id="default"]', null);
+    const defaultRemove = control('x-button[icon="x-close"][data-id="default"]', null);
+    await waitFor(page, `${activeToggle}?.disabled && ${defaultRemove}?.disabled`, "Default did not show its active and non-removable state");
     await clickControl(add, "Add Profile");
     await waitFor(page, control("x-datafield", "ID"), "The Profile editor did not open");
     await type("Label", "Work browser");
@@ -318,7 +321,8 @@ async function verifyProfilesPreferences(page, firstZip) {
     await type("ID", "browser-work");
     await click("Save");
     await waitFor(page, matches('x-listview-item[label="browser-work"][description="Work browser"]'), "The created profile did not render");
-    await clickControl(edit, "Edit");
+    // Let x-listview generate the activation payload from a nested element in the row.
+    await page.evaluate(`${workRow}.children[1].dispatchEvent(new MouseEvent("dblclick", {bubbles:true, composed:true}))`);
     await waitFor(page, `${control("x-datafield", "ID")}?.readOnly && ${control("x-datafield", "ID")}.value === "browser-work"`,
         "The profile ID was not read-only during editing");
     const revision = control("x-datafield", "Revision");
@@ -334,10 +338,8 @@ async function verifyProfilesPreferences(page, firstZip) {
     await waitFor(page, matches('x-listview-item[label="browser-work"][description="Updated browser"]'), "The edited profile did not refresh");
 
     // Switch directly from Preferences, then return to Default using the global selector.
-    const workSwitch = 'x-button[data-id="browser-work"][icon="x-arrow-forward"][label="Switch"]';
-    await waitFor(page, matches(workSwitch), "The profile row did not display a switch icon");
     const beforeWork = await page.evaluate("performance.timeOrigin");
-    await click("Switch");
+    await clickControl(workSwitch, "Switch to profile");
     await click("Yes");
     await waitFor(page, `performance.timeOrigin !== ${beforeWork} && ${button("Updated browser")}`, "Preferences did not reload into Work");
     await page.send("Page.navigate", {url:await page.evaluate("location.origin + '/'")});
@@ -351,7 +353,7 @@ async function verifyProfilesPreferences(page, firstZip) {
     assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
 
     await manage("Default");
-    await waitFor(page, `(${vaultControl})("x-listview-item", "browser-work", true)?.querySelector("span")?.textContent?.match(/\\d/)`,
+    await waitFor(page, `${workRow}?.children[2]?.textContent?.match(/\\d/)`,
         "The Profiles list did not display the last-used timestamp");
     await clickControl(edit, "Edit");
     await waitFor(page, `${revision}?.valueAsNumber === 2 && ${lastUsed}?.value && ${lastUsed}.value !== "Not recorded"`,

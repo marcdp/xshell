@@ -58,14 +58,20 @@ export class LogDatabase {
 
     // methods private
     async #resolveName() {
-        // Standalone providers with an explicit name need no application configuration.
+        // Standalone providers lack the Core naming utility, but must honor its raw custom-name reservations.
         const {services} = this.#dependencies ?? {};
         const hasProfiles = services?.has?.("profiles");
-        if (this.#customName !== undefined && !hasProfiles) return this.#customName;
+        if (this.#customName !== undefined && !hasProfiles) {
+            const name = this.#customName;
+            if (name.startsWith(":logs:") || /^(?:(?:[\w.!~*'()]|%[0-9A-F]{2})+-)*xshell-/u.test(name)) {
+                throw new Error("Custom log database name uses a reserved XShell namespace. Omit databaseName for standard logs or choose another name.");
+            }
+            return name;
+        }
         const {config, resolver} = this.#dependencies;
         const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
         const {activeProfileId, indexedDBName, profileLogStorage} = await import(resource.url);
-        return this.#customName === undefined ? indexedDBName("logs", config.app.basePath ?? "", hasProfiles ? activeProfileId(services) : undefined)
+        return this.#customName === undefined ? indexedDBName("logs", config.app.basePath ?? "", activeProfileId(services))
             : services.resolve("profiles")[profileLogStorage](this.#customName);
     }
 

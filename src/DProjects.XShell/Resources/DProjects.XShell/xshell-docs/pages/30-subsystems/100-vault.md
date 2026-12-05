@@ -717,8 +717,9 @@ entity operations, using `vault/crypto.js` and `vault/storage.js` for confidenti
 
 The worker script URL is resolved relative to the loaded Service in the versioned [asset namespace](../10-architecture/110-service-worker.md),
 whether the controlling Service Worker maps it to development resources or to a production ZIP. Its name is
-`indexedDBName("vault", config.app.basePath, profiles.current.id)`, not an asset generation. The handshake checks the mount and profile ID
-against the worker name. An exclusive, non-persistent Web Lock of that same name prevents distinct URLs from owning the same Vault database
+`indexedDBName("vault", config.app.basePath, profiles.current.id)` (for example, `xshell-vault@work` at the root), not an asset generation.
+The handshake checks the mount and profile ID against the worker name. An exclusive, non-persistent Web Lock of that same name prevents
+distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Close other application tabs and reload to reconnect.
 

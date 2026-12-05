@@ -53,13 +53,30 @@ opening Default. A profile that disappears during admission is not opened. Local
 
 ## Storage scope and compatibility
 
-The two-argument `indexedDBName(service, basePath)` keeps its legacy behavior. Default uses those exact names: `xshell-preferences`,
-`xshell-vault`, `xshell-logs`, and `xshell-x-identity` at the root. Existing records and Vault passwords need no data migration.
-Other profiles use `:profile:<encoded path>:<id>:db:<encoded service>`. The path is normalized with leading and trailing slashes
-and then URI-encoded; the service is JSON-string encoded and URI-encoded. For example, the root Vault for `work` is
-`:profile:%2F:work:db:%22vault%22`. The leading colon cannot occur in a legacy generated name, and field encoding keeps mount paths,
-service names, and slugs distinct. Explicit custom log names use their own `:logs:` field in this namespace; only Default retains the
-unmodified custom database name. The `:profile:` prefix is reserved and cannot be used as a raw custom log database name.
+The two-argument `indexedDBName(service, basePath)` and the Default profile keep the existing names. Other profiles append
+`@profile-id` to that same application-scoped database name. The registry is shared by all profiles at a mount and never gets a suffix.
+
+| Resource | Root, Default | Root, `work` | `/admin/`, Default | `/admin/`, `work` |
+| --- | --- | --- | --- | --- |
+| Profiles registry | `xshell-profiles` | Shared | `admin-xshell-profiles` | Shared |
+| Preferences | `xshell-preferences` | `xshell-preferences@work` | `admin-xshell-preferences` | `admin-xshell-preferences@work` |
+| Vault | `xshell-vault` | `xshell-vault@work` | `admin-xshell-vault` | `admin-xshell-vault@work` |
+| Logs | `xshell-logs` | `xshell-logs@work` | `admin-xshell-logs` | `admin-xshell-logs@work` |
+| Identity keys | `xshell-x-identity` | `xshell-x-identity@work` | `admin-xshell-x-identity` | `admin-xshell-x-identity@work` |
+
+Mount paths retain their existing normalization and segment encoding: `/a@b/` becomes `a%40b`, and `/a-b/` and `/a/b/` remain distinct.
+The service identifier must be nonblank and cannot contain `@`, start with `xshell-`, or contain `-xshell-`. This prevents a service
+from imitating a profile suffix or a different mount. Ambiguous service identifiers are rejected rather than renamed.
+
+Non-default custom logs use `:logs:<application-scoped standard log name>:<custom name>@<profile-id>`, for example
+`:logs:admin-xshell-logs:custom logs@work`. Ordinary characters stay readable; percent signs, `@`, ASCII controls, and lone surrogates
+are escaped to preserve the configured identity. The reserved `:logs:` prefix separates these names from standard databases.
+In Default, custom names are unchanged unless they start with `:logs:` or use the standard `xshell-` namespace (root or encoded mount).
+Those conflicting names are rejected, not redirected. See [Persistent logging](150-logging.md) for configuration guidance.
+
+Default data, including existing Vault passwords and encrypted records, needs no migration. Databases created using the previous
+non-default `:profile:` convention are left untouched: profile-aware storage neither opens nor migrates them, and profile removal does not
+delete them. A non-default profile uses only its new database names; any data under the previous names is not available in that runtime.
 
 | Resource | Scope |
 | --- | --- |
@@ -80,8 +97,9 @@ Core language switching is still a placeholder, and the Keyboard Shortcuts Page 
 language or shortcut customization. Module-specific settings stored through Preferences are automatically profile-local.
 
 Preferences keeps its existing API, record format, transaction revisions, and local Bus events. Vault uses the same profile-aware
-identity for its database, worker name, and Web Lock. Its handshake validates the mount and ID and rejects incompatible protocol
-generations. Each worker has its own encryption key, authentication state and expiration policy. A reload leaves other tabs and
+identity (for example, `xshell-vault@work`) for its database, SharedWorker name, and generation Web Lock. Its handshake validates the
+mount and ID and rejects incompatible protocol generations. Each worker has its own encryption key, authentication state and expiration
+policy. A reload leaves other tabs and
 any retained previous worker on their original profile. Older workers with the same Default name may have to terminate before
 an upgraded tab can connect; close older tabs and reload if Vault reports an incompatible worker.
 
@@ -103,8 +121,8 @@ A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pendi
 the native requests are unresolved. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
 partially fails, **Incomplete removals** offers a retry; the profile stays unavailable. Completed removals retain only a private
 retirement marker; this implementation never reuses a removed ID, including after reload or interrupted cleanup.
-Cooperative locks cannot control arbitrary same-origin code or older runtimes. Older XShell builds use only legacy Default names;
-Default cannot be removed. Other software that opens a profile-owned database can still block removal.
+Cooperative locks cannot control arbitrary same-origin code or older runtimes. Default cannot be removed. Other software that opens
+a profile-owned database can still block removal.
 
 The unchanged `x-backup` module only supports Default. A composition containing it cannot select or start a non-default profile:
 the Core rejects the combination before Logger and module controllers initialize, not just in the UI. To recover if startup is

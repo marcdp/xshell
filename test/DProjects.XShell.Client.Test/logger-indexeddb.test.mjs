@@ -4,6 +4,7 @@ import {setImmediate as waitTurn} from "node:timers/promises";
 
 import LoggerIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-indexeddb.js";
 import LogReaderIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/log-reader-indexeddb.js";
+import {customProfileLogName, profileLogStorage} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 
 function installIndexedDB(t, value) {
     // Node can omit this browser global entirely.
@@ -46,6 +47,25 @@ test("IndexedDB log reader validates its configuration and reports storage failu
     unsubscribe();
     await assert.rejects(reader.query(), /Open failed/);
     assert.deepEqual(open.mock.calls[0].arguments, ["historical", 1]);
+});
+
+test("Raw custom logs cannot open standard or profile-owned custom databases", async t => {
+    const open = t.mock.fn(() => { throw new Error("Open attempted."); });
+    installIndexedDB(t, {open});
+    const profiles = {[profileLogStorage]: name => customProfileLogName("/", "default", name)};
+    const config = {xshell:{assets:{path:"xshell"}}};
+    const resolver = {resolve: () => ({url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url).href})};
+    const services = {has: () => true, resolve: () => profiles};
+    for (const dependencies of [{}, {config, resolver, services}]) {
+        for (const databaseName of ["xshell-vault", "a%40b-xshell-preferences@work", ":logs:xshell-logs:customer-a@work"]) {
+            await assert.rejects(new LogReaderIndexedDB(dependencies, {databaseName}).query(), /reserved XShell namespace/);
+        }
+    }
+    assert.equal(open.mock.callCount(), 0);
+
+    // Non-conflicting Default names, even with an @, remain literal.
+    await assert.rejects(new LogReaderIndexedDB({config, resolver, services}, {databaseName:"logs@internal"}).query(), /Open attempted/);
+    assert.deepEqual(open.mock.calls[0].arguments, ["logs@internal", 1]);
 });
 
 test("Unavailable IndexedDB warns once through native console and never accesses the XShell logger", async t => {

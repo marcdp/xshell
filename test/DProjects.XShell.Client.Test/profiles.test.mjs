@@ -8,6 +8,7 @@ import {
 } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
+import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
 
 test("profile slugs and the Service contract accept the same exact identities", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
@@ -26,6 +27,141 @@ test("profile slugs and the Service contract accept the same exact identities", 
     }
 });
 
+function profilesPage() {
+    // Model a nested click target distinct from the host that owns data-id.
+    const click = id => ({event:{target:{dataset:{id:"nested"}}, currentTarget:{dataset:{id}}}});
+    const state = structuredClone(preferences.state);
+    const page = {};
+    const calls = [];
+    let records = [{id:"default"}, {id:"work"}], pending = [], notify;
+    const profiles = {
+        current:{id:"default"},
+        async list() { return records; },
+        async listPendingRemovals() { return pending; },
+        async select(id) { calls.push(["select", id]); },
+        async remove(id) { calls.push(["remove", id]); records = records.filter(record => record.id !== id); }
+    };
+    const dialog = {async confirm() { return "yes"; }};
+    const controller = preferences.controller({state, page, profiles, dialog, bus:{},
+        navigation:{async navigate(options) { calls.push(["navigate", options.params]); }},
+        events:{on(_, type, method) {
+            assert.equal(type, "profiles:changed");
+            notify = () => controller[method]();
+        }}});
+    return {controller, calls, state, profiles, dialog, click, notify:() => notify(), setPending:ids => { pending = ids; }};
+}
+
+test("the Profiles Page serializes switching, handles cancellation and errors, and uses the button ID", async () => {
+    const {controller, calls, state, profiles, dialog, click} = profilesPage();
+    const confirmation = Promise.withResolvers();
+    dialog.confirm = () => confirmation.promise;
+    const switching = controller.switchProfile(click("work"));
+    assert.equal(state.busy, true);
+    await controller.switchProfile(click("other"));
+    await controller.remove(click("other"));
+    assert.deepEqual(calls, []);
+    confirmation.resolve("yes");
+    await switching;
+    assert.deepEqual(calls, [["select", "work"]]);
+    assert.equal(profiles.current.id, "default");
+    assert.equal(state.busy, false);
+
+    dialog.confirm = async () => "no";
+    await controller.switchProfile(click("other"));
+    assert.deepEqual(calls, [["select", "work"]]);
+    assert.equal(state.busy, false);
+
+    dialog.confirm = async () => "yes";
+    profiles.select = async () => { throw new Error("Could not save the selected profile."); };
+    profiles.list = async () => { throw new Error("Could not refresh the profiles."); };
+    await controller.switchProfile(click("work"));
+    assert.equal(state.error, "Could not save the selected profile.");
+    assert.equal(state.busy, false);
+});
+
+test("the Profiles Page ignores confirmation and refresh completions after unload", async () => {
+    for (const action of ["switchProfile", "remove"]) {
+        const {controller, calls, state, profiles, dialog} = profilesPage();
+        const confirmation = Promise.withResolvers(), inventory = Promise.withResolvers();
+        dialog.confirm = () => confirmation.promise;
+        profiles.list = () => inventory.promise;
+        const actionResult = controller[action]({event:{currentTarget:{dataset:{id:"work"}}}});
+        const refresh = controller.refresh();
+        controller.unload();
+        const snapshot = structuredClone(state);
+        confirmation.resolve("yes");
+        inventory.resolve([{id:"other"}]);
+        await Promise.all([actionResult, refresh]);
+        assert.deepEqual(state, snapshot);
+        assert.deepEqual(calls, []);
+    }
+});
+
+test("the Profiles Page serializes removal, handles errors, and refreshes the inventory", async () => {
+    const {controller, calls, state, profiles, dialog, click} = profilesPage();
+    await controller.load();
+    dialog.confirm = async () => "no";
+    await controller.remove(click("work"));
+    assert.deepEqual(calls, []);
+    assert.equal(state.busy, false);
+
+    dialog.confirm = async () => "yes";
+    const removal = Promise.withResolvers();
+    const remove = profiles.remove;
+    profiles.remove = id => removal.promise.then(() => remove(id));
+    const removing = controller.remove(click("work"));
+    assert.equal(state.busy, true);
+    await controller.remove(click("other"));
+    await controller.switchProfile(click("other"));
+    removal.reject(new Error("Profile is in use by another XShell tab."));
+    await removing;
+    assert.deepEqual(calls, []);
+    assert.equal(state.error, "Profile is in use by another XShell tab.");
+    assert.equal(state.busy, false);
+    assert.ok(state.profiles.some(profile => profile.id === "work"));
+
+    profiles.remove = remove;
+    await controller.remove(click("work"));
+    assert.deepEqual(calls, [["remove", "work"]]);
+    assert.deepEqual(state.profiles.map(profile => profile.id), ["default"]);
+    assert.equal(state.error, "");
+    assert.equal(state.busy, false);
+});
+
+test("pending removal stays visible, retries through confirmation, and clears on a registry notification", async () => {
+    const {controller, calls, state, profiles, dialog, click, notify, setPending} = profilesPage();
+    await controller.load();
+    profiles.remove = async id => {
+        calls.push(["remove", id]);
+        setPending(["work"]);
+        throw Object.assign(new Error("Profile removal is still pending."), {code:"profile-removal-pending"});
+    };
+    await controller.remove(click("work"));
+    assert.equal(state.error, "Profile removal is still pending.");
+    assert.deepEqual(state.pending, ["work"]);
+    assert.equal(state.busy, false);
+
+    dialog.confirm = async () => "no";
+    await controller.remove(click("work"));
+    assert.equal(calls.length, 1);
+    assert.equal(state.error, "Profile removal is still pending.");
+    dialog.confirm = async () => "yes";
+    await controller.remove(click("work"));
+    assert.deepEqual(calls, [["remove", "work"], ["remove", "work"]]);
+
+    setPending([]);
+    await notify();
+    assert.deepEqual(state.pending, []);
+    assert.equal(state.error, "");
+});
+
+test("profile editing uses the x-listview activation payload or the button's data-id", async () => {
+    const {controller, calls, click} = profilesPage();
+    await controller.edit({event:{detail:{value:"work"}, target:{value:"nested"}, currentTarget:{}}});
+    await controller.edit(click("other"));
+    assert.deepEqual(calls, [["navigate", {"profile-id":"work"}], ["navigate", {"profile-id":"other"}]]);
+});
+
 test("profile storage identities separate legacy names, services, slugs, mounts, and custom log options", () => {
     assert.equal(indexedDBName("preferences", ""), "xshell-preferences");
     assert.equal(indexedDBName("vault", "/", "default"), "xshell-vault");
@@ -35,16 +171,19 @@ test("profile storage identities separate legacy names, services, slugs, mounts,
     assert.equal(preferredProfileKey("/demo-app/shared/"), "demo%2Dapp-shared-xshell-profile");
     assert.equal(profileLifecycleName("/app/", "work"), profileLifecycleName("/app", "work"));
     assert.notEqual(profileLifecycleName("/app", "work"), profileLifecycleName("/app", "worker"));
-    assert.equal(indexedDBName("vault", "/", "work"), ':profile:%2F:work:db:%22vault%22');
     assert.equal(customProfileLogName("/", "default", "old-log name"), "old-log name");
     assert.throws(() => customProfileLogName("/", "default", indexedDBName("vault", "/", "work")), /reserved/);
+    assert.equal(customProfileLogName("/", "work", "custom logs"), ":logs:xshell-logs:custom logs@work");
+    assert.equal(customProfileLogName("/admin/", "work", "customer-a"), ":logs:admin-xshell-logs:customer-a@work");
+    assert.equal(customProfileLogName("/a@b", "work", "team@home% 📝"), ":logs:a%40b-xshell-logs:team%40home%25 📝@work");
+    assert.equal(customProfileLogName("/", "work", "\uD800"), ":logs:xshell-logs:%D800@work");
     const names = new Set();
     const add = name => { assert.ok(!names.has(name), name); names.add(name); };
-    for (const path of ["/", "/a-b", "/a/b", "/a//b", "/a/%2Fb", "/a%2Fb", "/xshell/vault", "/a:profile:b"]) {
+    for (const path of ["/", "/a-b", "/a/b", "/a//b", "/a/%2Fb", "/a%2Fb", "/xshell/vault", "/a@b", "/a%40b"]) {
         for (const id of ["work", "work-dev", "dev"]) {
-            for (const service of ["vault", "vault-work", "x-identity", "logs", "logs:custom", "db:%22vault%22", ":profile:vault"]) {
-                add(indexedDBName(service, path, id));
-                add(customProfileLogName(path, id, service));
+            for (const service of ["vault", "vault-work", "x-identity", "logs", "logs:custom"]) add(indexedDBName(service, path, id));
+            for (const name of ["logs", "vault@dev", "vault%40dev", "vault:dev", "vault%3Adev", "\uD800", "%D800"]) {
+                add(customProfileLogName(path, id, name));
             }
         }
     }

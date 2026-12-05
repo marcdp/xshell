@@ -52,7 +52,7 @@ export default {
     `,
     state: {profiles:[], pending:[], currentId:"", error:"", busy:false},
     controller({state, page, profiles, events, bus, dialog, navigation}) {
-        let alive = true, refreshGeneration = 0, pendingNoticeId;
+        let alive = true, refreshGeneration = 0, pendingNotice;
         return {
             load() {
                 // load
@@ -75,51 +75,55 @@ export default {
                             lastUsedDisplay:formatProfileTimestamp(profile.lastUsedAt)
                         }));
                         Object.assign(state, {profiles:rows, pending});
-                        if (pendingNoticeId && !pending.includes(pendingNoticeId)) {
-                            pendingNoticeId = undefined;
-                            state.error = "";
+                        if (pendingNotice && !pending.includes(pendingNotice.id)) {
+                            if (state.error === pendingNotice.message) state.error = "";
+                            pendingNotice = undefined;
                         }
                     }
                 } catch (error) {
-                    if (alive && generation === refreshGeneration) state.error = error.message;
+                    if (alive && generation === refreshGeneration) state.error ||= error.message;
                 }
             },
             async add({event}) {
                 // add
+                if (!alive || state.busy) return;
                 await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page});
             },
             async edit({event}) {
-                // edit
-                const profileId = event.target.value || event.target.dataset.id;
+                // List activation supplies the row value. Button clicks supply the ID on the button.
+                if (!alive || state.busy) return;
+                const profileId = event.detail?.value ?? event.currentTarget.dataset.id;
+                if (!profileId) return;
                 try {
-                    await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page, params:profileId ? {"profile-id":profileId} : {}});
+                    await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page, params:{"profile-id":profileId}});
                 } catch (error) { if (alive) state.error = error.message; }
             },
             switchProfile({event}) {
-                // switchProfile
-                const profileId = event.target.value || event.target.dataset.id;
-                confirmProfileSwitch(profiles, dialog, profileId, () => alive);
+                // Read the button ID before awaiting the shared confirmation workflow.
+                const profileId = event.currentTarget.dataset.id;
+                return this.run(() => confirmProfileSwitch(profiles, dialog, profileId, () => alive));
             },
-            async remove({event}) {
-                // remove
-                const profileId = event.target.value || event.target.dataset.id;
-                const choice = await dialog.confirm({
-                    title:"Permanently remove profile?",
-                    message:`Remove '${profileId}', including its Preferences, Vault, identity keys, and persistent logs?`,
-                    variant:"yesno"
-                });
-                if (choice === "yes" && alive) await profiles.remove(profileId);
+            remove({event}) {
+                // Ordinary removal and retry share the same confirmation and cleanup path.
+                const profileId = event.currentTarget.dataset.id;
+                return this.run(async () => {
+                    const choice = await dialog.confirm({
+                        title:"Permanently remove profile?",
+                        message:`Remove '${profileId}', including its Preferences, Vault, identity keys, and persistent logs?`,
+                        variant:"yesno"
+                    });
+                    if (choice === "yes" && alive) await profiles.remove(profileId);
+                }, profileId);
             },
             async run(action, removalId) {
-                // run
-                if (state.busy) return;
+                // Serialize confirmation and execution, retaining pending cleanup notices until the registry confirms completion.
+                if (!alive || state.busy) return;
                 state.busy = true;
-                state.error = "";
-                pendingNoticeId = undefined;
+                state.error = pendingNotice?.message ?? "";
                 try { await action(); }
                 catch (error) {
                     if (alive) {
-                        if (error.code === "profile-removal-pending") pendingNoticeId = removalId;
+                        if (error.code === "profile-removal-pending") pendingNotice = {id:removalId, message:error.message};
                         state.error = error.message;
                     }
                 }

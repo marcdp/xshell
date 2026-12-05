@@ -139,7 +139,11 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         await other.evaluate('fixture.profiles.create({id:"work",label:"Other application"})');
         await other.evaluate('localStorage.setItem(fixture.key, "work")');
         const otherWork = await tab("?mount=/other");
-        await otherWork.evaluate('fixture.preferences.set("theme", "other application")');
+        await otherWork.evaluate(`(async () => {
+            await fixture.preferences.set("theme", "other application");
+            fixture.customWriter.log("info", "profiles-test", "other custom log");
+        })()`);
+        await eventually(otherWork, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "other custom log")');
 
         const preSwitch = await sibling.evaluate("performance.timeOrigin");
         // A failed persistence attempt must not trigger browser navigation.
@@ -194,12 +198,23 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
             })()`), [[prefix + " log"], [prefix + " custom log"]]);
         }
 
+        // Check the physical names before exercising removal, including unrelated storage that shares the suffix.
+        const owned = ["xshell-preferences@work", "xshell-vault@work", "xshell-logs@work", "xshell-x-identity@work", ":logs:xshell-logs:custom logs@work"];
+        const preserved = ["xshell-profiles", "other-xshell-profiles", "xshell-preferences", "xshell-vault", "xshell-logs", "custom logs",
+            "other-xshell-preferences@work", ":logs:other-xshell-logs:custom logs@work", "xshell-vault@development", "unrelated@work"];
+        const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
+        await root.evaluate(`Promise.all(["xshell-vault@development", "unrelated@work"].map(name =>
+            fixture.request(indexedDB.open(name)).then(db => db.close())))`);
+        const before = await root.evaluate(databaseNames);
+        for (const name of [...owned, ...preserved]) assert.ok(before.includes(name), name);
+        assert.ok(!before.some(name => name.includes("xshell-profiles@")));
+        assert.ok(await root.evaluate('navigator.locks.query().then(({held}) => held.some(lock => lock.name === "xshell-vault@work"))'));
+
         // Connect a raw port with no application lease, to keep the worker alive beyond the last work tab.
         assert.deepEqual(await root.evaluate(`(async () => {
             const url = new URL("/resources/xshell/services/vault/worker.js", location.href);
-            const {indexedDBName} = fixture.urls;
             const handshake = profileId => new Promise(resolve => {
-                const worker = new SharedWorker(url, {type:"module", name:indexedDBName("vault", "", "work"), extendedLifetime:true});
+                const worker = new SharedWorker(url, {type:"module", name:"xshell-vault@work", extendedLifetime:true});
                 worker.port.onmessage = ({data}) => {
                     if (profileId === "work") window.retained = worker;
                     else worker.port.close();
@@ -226,10 +241,9 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
-        const names = await root.evaluate("indexedDB.databases().then(dbs => dbs.map(db => db.name))");
-        assert.ok(names.includes("xshell-profiles") && names.includes("xshell-vault") && names.includes("custom logs"));
-        assert.ok(names.some(name => name.startsWith(":profile:%2Fother%2F:work:")));
-        assert.ok(names.every(name => !name.startsWith(":profile:%2F:work:")));
+        const names = await root.evaluate(databaseNames);
+        for (const name of owned) assert.ok(!names.includes(name), name);
+        for (const name of preserved) assert.ok(names.includes(name), name);
         assert.equal(await otherWork.evaluate('fixture.preferences.get("theme")'), "other application");
         assert.equal(await root.evaluate('caches.match("/app.zip").then(response => response.text())'), "package");
         assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");

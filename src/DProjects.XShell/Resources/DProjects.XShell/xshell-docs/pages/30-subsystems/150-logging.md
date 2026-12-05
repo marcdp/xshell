@@ -63,10 +63,15 @@ in the same manifest.
 | `maxEntries` | Positive safe integer | 10,000 |
 | `retentionDays` | Positive finite number, including fractions | 7 |
 
-The application version stays out of the database name. The reader and writer resolve the name from the active [profile](170-profiles.md).
-In Default, the existing database name is preserved; applications explicitly choosing the same custom name can still share Default logs in
-the same origin and partition. Non-default profiles namespace even explicit custom names, tracking them for removal. Use a plain custom
-name such as `my-application-logs`; URL-like manifest values follow ordinary manifest normalization and `:profile:` is reserved for Core storage.
+The application version stays out of the database name. The reader and writer resolve the same name from the active [profile](170-profiles.md).
+With no `databaseName` option, Work uses `xshell-logs@work` at the root or `admin-xshell-logs@work` at `/admin/`. Explicit names in a
+non-default profile use a distinct namespace and are registered before opening for exact profile cleanup. For example, `my-application-logs`
+at `/admin/` in Work becomes `:logs:admin-xshell-logs:my-application-logs@work`.
+
+Default and standalone providers use explicit names literally, except for reserved names: `:logs:`, the standard root `xshell-` prefix,
+and its mount-prefixed forms (for example, `admin-xshell-`). Omit the option for standard logs or choose a non-conflicting custom name.
+Applications that choose the same allowed Default custom name can still share logs in the same origin and storage partition.
+URL-like manifest values follow ordinary manifest normalization.
 
 The version 1 database has a `logs` object store with an auto-incrementing `id` and non-unique `timestamp` and `level` indexes. Each record
 contains `{id, timestamp, level, category, args}`. The timestamp is epoch milliseconds captured when the logger receives the call. The reader
