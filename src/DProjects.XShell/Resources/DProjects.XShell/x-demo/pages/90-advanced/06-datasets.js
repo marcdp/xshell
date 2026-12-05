@@ -1,8 +1,11 @@
 
+const staticSource = "dataset:static:S=Suspended|I=Inactive|A=Active|R=Réactive|P=Pending|E=Active";
+const querySource = "dataset:query:demo.statuses";
+
 export default {
     meta: {
         title: "DataSets",
-        description: "Demonstrates DataSet resources, tables, rows, static data, and declarative loading."
+        description: "Demonstrates DataSet resources, declarative loading, and interactive DataSet processing."
     },
 
     dependencies: {
@@ -11,6 +14,24 @@ export default {
 
     template: `
         <p>DataSets are structured data resources loaded through XShell's Resolver and Loader. A DataSet contains one or more tables, each with a name, optional column metadata, and an array of rows.</p>
+
+        <h2>DataSet explorer</h2>
+        <p>Apply the same options to the static and Query-backed <code>items</code> tables. With the Query source, clear <code>table</code> to see both tables or enter <code>archived</code> and clear the search to see its row.</p>
+        <p>Try <code>value asc,key desc</code> or <code>value desc,key asc</code> to change how equal values are ordered. Enter just <code>key</code> in <code>select</code> to keep searching and sorting by <code>value</code> without displaying it.</p>
+        <x-datafields columns="2">
+            <x-datafield type="select" label="Source" x-prop:domain="state.sources" x-model="state.source"></x-datafield>
+            <x-datafield type="text" label="table" placeholder="All tables" x-model="state.table"></x-datafield>
+            <x-datafield type="search" label="search" x-model="state.search"></x-datafield>
+            <x-datafield type="text" label="searchin" placeholder="key,value" x-model="state.searchin"></x-datafield>
+            <x-datafield type="text" label="orderby" placeholder="value asc,key desc" x-model="state.orderby"></x-datafield>
+            <x-datafield type="text" label="select" placeholder="value,key" x-model="state.select"></x-datafield>
+            <x-datafield type="number" label="Page size (limit)" min="1" x-model="state.size"></x-datafield>
+        </x-datafields>
+        <p><x-button label="Apply options" command="applyProcessing"></x-button></p>
+        <x-code language="text" x-prop:value="state.resource"></x-code>
+        <p role="status" x-if="state.processingStatus">{{ state.processingStatus }}</p>
+        <x-dataset x-if="state.result" x-prop:value="state.result"></x-dataset>
+        <x-pager x-if="state.result" x-prop:index="state.index" x-prop:size="state.appliedSize" x-prop:has-more="state.hasMore" x-on:change="changePage"></x-pager>
 
         <h2>DataSet structure</h2>
         <p>A DataSet is a plain JavaScript object containing a <code>tables</code> array.</p>
@@ -117,10 +138,10 @@ const rows = table.rows;</x-code>
     "dataset:url:api/customers"
 );</x-code>
         <p>The endpoint must return valid DataSet JSON. XShell does not automatically transform arbitrary API responses into DataSet tables.</p>
-        <p>For the built-in URL rule, use an application-relative path without a leading slash. Query parameters are not preserved by the current Resolver.</p>
+        <p>For the built-in URL rule, use an application-relative path without a leading slash. Options on the logical resource process the DataSet locally; they are not sent to the endpoint.</p>
 
         <h2>DataSet limitations</h2>
-        <p>In the current implementation, DataSets are fully materialized JSON objects. They do not provide built-in querying, pagination, streaming, database relations, or persistent CRUD operations.</p>
+        <p>DataSets return fully materialized JSON objects. Resource options support simple filtering, sorting, paging, and projection, not streaming, database relations, or persistent CRUD operations.</p>
         <p>Application code can read and transform the returned rows, but DataSets are not database connections or live data-source handles.</p>
 
         <h2>When to use DataSets</h2>
@@ -129,6 +150,20 @@ const rows = table.rows;</x-code>
     `,
 
     state: {
+        sources: [{value: "static", label: "Static DataSet"}, {value: "query", label: "Query-backed DataSet"}],
+        source: "static",
+        table: "items",
+        search: "active",
+        searchin: "value",
+        orderby: "value asc,key desc",
+        select: "value,key",
+        size: 2,
+        appliedSize: 2,
+        index: 0,
+        hasMore: false,
+        resource: "",
+        result: null,
+        processingStatus: "",
         status: "Ready",
         rows: [],
         staticRows: [],
@@ -140,10 +175,67 @@ const rows = table.rows;</x-code>
     },
 
     controller({loader, dependencies, state}) {
+        let appliedSource, appliedParams, revision = 0;
         return {
             load() {
-                state.dependencyCount =
-                    dependencies.statuses.tables[0].rows.length;
+                // Load the initial explorer example alongside the declarative dependency.
+                state.dependencyCount = dependencies.statuses.tables[0].rows.length;
+                return this.applyProcessing();
+            },
+
+            applyProcessing() {
+                // Capture an applied set of options so paging never uses unapplied edits.
+                const size = Number(state.size);
+                if (!Number.isSafeInteger(size) || size < 1) {
+                    ++revision;
+                    state.processingStatus = "Page size must be a positive whole number.";
+                    state.result = null;
+                    return;
+                }
+                appliedSource = state.source === "query" ? querySource : staticSource;
+                appliedParams = new URLSearchParams();
+                for (const name of ["table", "search", "searchin", "orderby", "select"]) {
+                    if (state[name]) appliedParams.set(name, state[name]);
+                }
+                state.appliedSize = size;
+                return this.loadPage(0);
+            },
+
+            changePage({event}) {
+                // Apply the requested zero-based index to each table.
+                return this.loadPage(event.detail.index);
+            },
+
+            async loadPage(index) {
+                // Use the same processing options for the visible page and the one-row next-page probe.
+                const current = ++revision;
+                const size = state.appliedSize;
+                const source = appliedSource;
+                const params = new URLSearchParams(appliedParams);
+                params.set("offset", index * size);
+                params.set("limit", size);
+                const resource = `${source}?${params}`;
+                state.resource = resource;
+                state.result = null;
+                state.processingStatus = "Loading…";
+                try {
+                    const dataset = await loader.load(resource);
+                    if (current !== revision) return;
+                    let hasMore = false;
+                    if (dataset.tables.some(table => table.rows.length === size)) {
+                        params.set("offset", (index + 1) * size);
+                        params.set("limit", 1);
+                        const next = await loader.load(`${source}?${params}`);
+                        if (current !== revision) return;
+                        hasMore = next.tables.some(table => table.rows.length > 0);
+                    }
+                    state.index = index;
+                    state.hasMore = hasMore;
+                    state.result = dataset;
+                    state.processingStatus = "";
+                } catch (error) {
+                    if (current === revision) state.processingStatus = error.message;
+                }
             },
 
             async loadStatuses() {

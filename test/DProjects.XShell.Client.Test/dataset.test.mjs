@@ -3,6 +3,8 @@ import test from "node:test";
 import datasetDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dataset.js";
 import LoaderDatasetUrl from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/dataset-url.js";
 import datasetSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/dataset.schema.json" with { type: "json" };
+import {applyDatasetOptions, parseDatasetResource} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/dataset.js";
+import {deepFreeze} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/object.js";
 
 function deferred() {
     let resolve;
@@ -134,4 +136,108 @@ test("dataset-url returns valid DataSets and rejects invalid parsed values", asy
         dataset = value;
         await assert.rejects(loader.load("invalid.json", context), /Invalid dataset: invalid\.json/);
     }
+});
+
+const products = deepFreeze({$schema: "./dataset.schema.json", tables: [
+    {name: "catalog", columns: [
+        {name: "id", label: "Product ID", type: "string"},
+        {name: "label", label: "Product", type: "string"},
+        {name: "stock", type: "number"},
+        {name: "note"}
+    ], rows: [
+        {id: "a", label: "Thé vert", stock: 2, note: false},
+        {id: "b", label: "Tea", stock: 10, note: "THÉ"},
+        {id: "c", label: "Thé noir", stock: 20, note: true, extra: "undeclared"},
+        {id: "d", label: "THÉ vert", stock: 20, note: {label: "object only"}},
+        {id: "e", label: "Thé rouge", stock: null},
+        {id: "f", label: "Thé blanc"}
+    ]},
+    {name: "archivé", rows: [{id: "g", label: "Thé brun"}, {id: "h", stock: 100, "étiquette": "été & +" }]}
+]});
+
+function process(dataset, query) {
+    const {options} = parseDatasetResource(`dataset:test?${query}`);
+    return applyDatasetOptions(dataset, options);
+}
+
+test("DataSet table names match exactly and unselected tables are processed in order", () => {
+    assert.strictEqual(process(products, ""), products);
+    assert.deepEqual(process(products, "table=archiv%C3%A9").tables, [products.tables[1]]);
+    assert.throws(() => process(products, "table=Catalog"), /Unknown DataSet table 'Catalog'/);
+    assert.throws(() => process(products, "table=+catalog"), /Unknown DataSet table ' catalog'/);
+    const duplicates = {tables: [...products.tables, products.tables[0]]};
+    assert.throws(() => process(duplicates, "table=catalog"), /Ambiguous DataSet table 'catalog'/);
+    assert.deepEqual(process(products, "orderby=id+desc&offset=1&limit=1").tables.map(table => [table.name, table.rows[0].id]),
+        [["catalog", "e"], ["archivé", "g"]]);
+});
+
+test("DataSet processing searches and sorts before paging and projecting, without changing its source", () => {
+    const original = structuredClone(products);
+    const result = process(products, "table=catalog&search=%20the%20&searchin=label&orderby=stock+desc&offset=1&limit=2&select=label%2Cid");
+    assert.deepEqual(result, {$schema: products.$schema, tables: [{
+        name: "catalog", columns: [products.tables[0].columns[1], products.tables[0].columns[0]],
+        rows: [{label: "THÉ vert", id: "d"}, {label: "Thé vert", id: "a"}]
+    }]});
+    assert.deepEqual(Object.keys(result.tables[0].rows[0]), ["label", "id"]);
+    assert.deepEqual(products, original);
+    assert.deepEqual(process(products, "table=catalog&limit=0&select=label").tables[0], {
+        name: "catalog", columns: [products.tables[0].columns[1]], rows: []
+    });
+});
+
+test("DataSet infers columns across all original rows, including rows removed by search or paging", () => {
+    const projected = process(products, new URLSearchParams({
+        table: "archivé", search: "ete & +", searchin: "étiquette", orderby: "étiquette desc", select: "étiquette, id"
+    })).tables[0];
+    assert.deepEqual(projected, {name: "archivé", columns: [{name: "étiquette"}, {name: "id"}], rows: [{"étiquette": "été & +", id: "h"}]});
+    assert.deepEqual(process(products, "table=archiv%C3%A9&limit=1&select=stock,id").tables[0].rows, [{id: "g"}]);
+    assert.throws(() => process(products, "select=note"), /Unknown column 'note'.*table 'archivé'/);
+});
+
+test("DataSet search uses scalar row values by default and validates searchin even without a search", () => {
+    const ids = query => process(products, `table=catalog&${query}`).tables[0].rows.map(row => row.id);
+    assert.deepEqual(ids("search=ThE"), ["a", "b", "c", "d", "e", "f"]);
+    assert.deepEqual(ids("search=ThE&searchin=label"), ["a", "c", "d", "e", "f"]);
+    assert.deepEqual(ids("search=undeclared"), ["c"]);
+    assert.deepEqual(ids("search=true"), ["c"]);
+    assert.deepEqual(ids("search=object"), []);
+    assert.deepEqual(ids("search=%20&searchin=label"), ["a", "b", "c", "d", "e", "f"]);
+    assert.throws(() => ids("searchin=missing"), /Unknown column 'missing'.*searchin/);
+});
+
+test("DataSet sorting is stable and typed, with null, missing and invalid values last in either direction", () => {
+    const ids = orderby => process(products, new URLSearchParams({table: "catalog", orderby})).tables[0].rows.map(row => row.id);
+    assert.deepEqual(ids("stock"), ["a", "b", "c", "d", "e", "f"]);
+    assert.deepEqual(ids("stock DESC"), ["c", "d", "b", "a", "e", "f"]);
+    assert.deepEqual(ids("stock desc, id desc"), ["d", "c", "b", "a", "f", "e"]);
+    assert.deepEqual(ids("label asc"), ["d", "b", "f", "c", "e", "a"]);
+    const typed = {tables: [{name: "typed", columns: [{name: "date", type: "date"}, {name: "flag", type: "boolean"}], rows: [
+        {id: "future", date: "2026-03-01", flag: false},
+        {id: "early", date: "2025-01-02T00:01:00+02:00", flag: true},
+        {id: "later", date: "2025-01-01T23:00:00Z", flag: true},
+        {id: "invalid", date: "2025-02-29", flag: "false"},
+        {id: "missing"}
+    ]}]};
+    assert.deepEqual(process(typed, "orderby=date").tables[0].rows.map(row => row.id), ["early", "later", "future", "invalid", "missing"]);
+    assert.deepEqual(process(typed, "orderby=flag+desc,date+asc").tables[0].rows.map(row => row.id),
+        ["early", "later", "future", "invalid", "missing"]);
+    const mixed = {tables: [{name: "mixed", rows: [{v: "1"}, {v: 10}, {v: true}, {v: 2}, {v: false}, {v: null}, {v: []}]}]};
+    assert.deepEqual(process(mixed, "orderby=v").tables[0].rows.map(row => row.v), [false, true, 2, 10, "1", null, []]);
+});
+
+test("DataSet rejects invalid column lists, sort clauses and pagination values", () => {
+    for (const parameter of ["select", "searchin", "orderby"]) {
+        assert.throws(() => process(products, `${parameter}=id,,label`), /Empty column/);
+        assert.throws(() => process(products, `${parameter}=id,%20id`), /Duplicate column 'id'/);
+        assert.throws(() => process(products, `${parameter}=missing`), /Unknown column 'missing'/);
+    }
+    for (const expression of ["id descending", "id asc desc", "id desc,", "asc id"]) {
+        assert.throws(() => process(products, new URLSearchParams({orderby: expression})), /Invalid DataSet orderby|Empty column/);
+    }
+    assert.throws(() => process(products, "orderby=id+asc,id+desc"), /Duplicate column 'id'/);
+    assert.throws(() => process(products, "select=id&select=label"), /Duplicate DataSet parameter 'select'/);
+    for (const value of ["", "-1", "2.5", "0x10", "10abc", "9007199254740992"]) {
+        assert.throws(() => process(products, `offset=${value}`), /non-negative safe integer/);
+    }
+    assert.deepEqual(process(products, "offset=+02+&limit=1").tables[0].rows.map(row => row.id), ["c"]);
 });

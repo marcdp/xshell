@@ -37,7 +37,7 @@ component-js
 page-js
     → load or build a Page component
 
-dataset-static / dataset-url
+dataset-static / dataset-url / dataset-query
     → return a materialized DataSet JSON object
 ```
 

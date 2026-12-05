@@ -179,6 +179,40 @@ async function waitForPage(page, text) {
         (${domMatches})("p", ${JSON.stringify(text)})`, "The rendered Page did not contain " + text);
 }
 
+async function verifyDatasets(page, base) {
+    // Load the explorer through normal navigation and exercise the real rendered components.
+    await page.send("Page.navigate", {url: base + "/cookbook/advanced/datasets"});
+    await waitForPage(page, "Apply the same options to the static and Query-backed");
+    const component = selector => `((selector) => {
+        const roots = [document];
+        for (const root of roots) {
+            const element = root.querySelector(selector);
+            if (element) return element;
+            for (const child of root.querySelectorAll("*")) if (child.shadowRoot) roots.push(child.shadowRoot);
+        }
+    })(${JSON.stringify(selector)})`;
+    const keys = `(${component("x-dataset")})?.value?.tables[0]?.rows.map(row => row.key).join(",")`;
+    const pager = `(${component("x-pager")})`;
+    await waitFor(page, `${keys} === "E,A" && ${pager}?.hasMore === true`, "The static first page did not render");
+    const next = `${pager}?.shadowRoot?.querySelector("x-button.next")?.shadowRoot?.querySelector("button")`;
+    await waitFor(page, `${next}?.disabled === false`, "Missing or disabled DataSet Next button");
+    await page.evaluate(`${next}.click()`);
+    await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The static second page did not render");
+
+    // Switch to the Query-backed source and verify the same first page from the packaged Query.
+    const source = `(${component('x-datafield[label="Source"]')})?.shadowRoot?.querySelector("select")`;
+    await waitFor(page, `${source}?.options.length >= 2`, "The DataSet source selector did not render");
+    await page.evaluate(`(() => {
+        const select = ${source};
+        select.value = "query";
+        select.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    const apply = `(${component('x-button[label="Apply options"]')})?.shadowRoot?.querySelector("button")`;
+    await page.evaluate(`${apply}.click()`);
+    await waitFor(page, `${keys} === "E,A" && (${domMatches})("code", "dataset:query:demo.statuses?")`,
+        "The Query-backed first page did not render");
+}
+
 async function effectiveConfig(page) {
     const init = page.events.findLast(({method, params}) =>
         method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init");
@@ -719,6 +753,12 @@ async function runSite(packages, name, prefix) {
         await waitFor(page, `(${clickHtmlPageLink})()`, "The Basic Page's HTML Page link did not render");
         await waitForPage(page, htmlPage);
         assert.ok(virtualRequests().some(response => response.url.endsWith("/02-html-page.js") && response.fromServiceWorker));
+        if (name === "root") {
+            await verifyDatasets(page, base);
+            for (const path of ["/loaders/dataset-query.js", "/queries/demo.statuses.js"]) {
+                assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
+            }
+        }
         assert.equal(countDownloads(firstZip), 1);
         assertBrowserHealthy(page);
 

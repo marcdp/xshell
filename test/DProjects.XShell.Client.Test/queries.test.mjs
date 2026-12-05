@@ -9,6 +9,7 @@ import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import Services, {serviceForConsumer} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import InvokePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/invoke.js";
 import queriesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/pages/90-advanced/10-queries.js";
+import datasetsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/pages/90-advanced/06-datasets.js";
 import DiagnosticsQueries from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/queries.js";
 import { fillResolverRules } from "./helpers/manifest-composition.mjs";
 
@@ -31,7 +32,7 @@ function createConfig() {
             services: {queries: {...registration, implementation: "/xshell" + registration.implementation}},
             files: [
                 {path: "/xshell/contracts/queries.json"},
-                ...["query", "service", "contract"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
+                    ...["query", "service", "contract", "dataset"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
                 queryFile("xshell", "runtime.version"),
                 {path: "/xshell/commands/runtime.version.js"}
             ]
@@ -56,9 +57,14 @@ function createConfig() {
     };
 }
 
-async function createRuntime(t, {definitions = {}, register} = {}) {
+async function createRuntime(t, {definitions = {}, register, datasets = false} = {}) {
     // Assemble the same Services, Resolver, Loader and schema loader used by the runtime.
     const config = createConfig();
+    if (datasets) {
+        const manifest = readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8");
+        config.xshell.resolver.dataset = JSON.parse(manifest.match(/"dataset":\s*(\{[\s\S]*?\n\s*\})/)[1]);
+        config.modules["x-demo"].files.push(queryFile("x-demo", "demo.statuses"));
+    }
     fillResolverRules(config);
     for (const [id, source] of Object.entries(definitions)) {
         config.xshell.resolver.query[id] = {src: sourceUrl(source), loader: "query-js", cache: true, moduleId: "catalog"};
@@ -88,13 +94,151 @@ async function createRuntime(t, {definitions = {}, register} = {}) {
     register?.(root);
     await root.init();
     t.after(() => root.dispose());
-    return {queries: root.resolve("queries"), config, resolver, loader, root, module, fetched};
+    services.queries = root.resolve("queries");
+    return {queries: services.queries, config, resolver, loader, root, module, fetched};
 }
 
 function definition(method, controller, types = {}) {
     // Keep fixtures on the dynamic module import path.
     return `export default {contract: {query: ${JSON.stringify(method)}, types: ${JSON.stringify(types)}}, controller: ${controller}};`;
 }
+
+test("DataSet options work end to end for static, URL, module and local Query locators", async t => {
+    const {loader, fetched} = await createRuntime(t, {datasets: true});
+    const staticSrc = "dataset:static:A=Active|I=Inactive|S=Suspended";
+    assert.deepEqual((await loader.load(staticSrc)).tables[0].rows, [
+        {key: "A", value: "Active"}, {key: "I", value: "Inactive"}, {key: "S", value: "Suspended"}
+    ]);
+    assert.deepEqual((await loader.load(staticSrc + "?search=active&orderby=value+desc&offset=1&limit=1&select=value")).tables[0].rows,
+        [{value: "Active"}]);
+    const options = "?select=label,code&orderby=label+desc&search=active&limit=1#ignored";
+    const moduleDataset = await loader.load("dataset:x-demo:statuses" + options);
+    const urlDataset = await loader.load("dataset:url:x-demo/datasets/statuses.json" + options);
+    assert.deepEqual(urlDataset, moduleDataset);
+    assert.equal(fetched.filter(url => url === new URL("x-demo/datasets/statuses.json", resources).href).length, 2);
+    assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", code: "I"}]);
+    const archive = await loader.load("dataset:query:demo.statuses?table=archived&select=value");
+    assert.deepEqual(archive.tables[0].rows, [{value: "Archived"}]);
+    assert.deepEqual(await loader.load("dataset:query:x-demo:demo.statuses?table=archived&select=value"), archive);
+    assert.strictEqual(await loader.load("query:demo.statuses"), await loader.load("query:demo.statuses"));
+});
+
+test("DataSet explorer applies equivalent processing and pages through static and Query-backed results", async t => {
+    const {loader} = await createRuntime(t, {datasets: true});
+    const state = structuredClone(datasetsPage.state);
+    const dependencies = {statuses: await loader.load("dataset:x-demo:statuses")};
+    const explorer = datasetsPage.controller({state, dependencies, loader});
+    await explorer.load();
+    const first = state.result;
+    assert.deepEqual(first.tables[0].rows, [{value: "Active", key: "E"}, {value: "Active", key: "A"}]);
+    assert.equal(state.hasMore, true);
+    await explorer.changePage({event: {detail: {index: 1}}});
+    const second = state.result;
+    assert.match(state.resource, /offset=2&limit=2$/);
+    assert.deepEqual(second.tables[0].rows, [{value: "Inactive", key: "I"}, {value: "Réactive", key: "R"}]);
+    assert.equal(state.hasMore, false);
+    state.source = "query";
+    await explorer.applyProcessing();
+    assert.deepEqual(state.result, first);
+    await explorer.changePage({event: {detail: {index: 1}}});
+    assert.deepEqual(state.result, second);
+    state.table = "missing";
+    await explorer.applyProcessing();
+    assert.equal(state.result, null);
+    assert.match(state.processingStatus, /Unknown DataSet table 'missing'/);
+});
+
+const argument = (name, type, extra = {}) => ({name, type, ...extra});
+
+function datasetQuery(parameters) {
+    // Observe the arguments and honor the processing promised by the declared Query parameters.
+    const utility = new URL("xshell/utils/dataset.js", resources).href;
+    const names = parameters.map(parameter => parameter.name);
+    return `import {applyDatasetOptions, parseDatasetResource} from ${JSON.stringify(utility)};
+        ${definition({parameters, returns: {type: "object"}}, `({datasetRecorder}) => ({query(...values) {
+            datasetRecorder.record(values);
+            const names = ${JSON.stringify(names)};
+            const pairs = names.map((name, index) => [name, values[index]]).filter(([name, value]) => value !== undefined);
+            const {options} = parseDatasetResource("dataset:test?" + new URLSearchParams(pairs));
+            const rows = [{id: "a", label: "Café", stock: 5}, {id: "b", label: "Cafe noir", stock: 20},
+                {id: "c", label: "Tea", stock: 50}, {id: "d", label: "CAFÉ", stock: 10}];
+            const columns = [{name: "id"}, {name: "label"}, {name: "stock", type: "number"}];
+            return applyDatasetOptions({tables: [{name:"items", columns, rows}]}, options);
+        }})`)}`;
+}
+
+test("Query-backed DataSets delegate an ordered prefix once and preserve Query argument conversion and caching", async t => {
+    const calls = [];
+    const parameters = [argument("search", "string"), argument("searchin", "string"), argument("orderby", "string"),
+        argument("offset", "integer"), argument("limit", "integer"), argument("enabled", "boolean", {default: true}),
+        argument("settings", "object")];
+    const {loader} = await createRuntime(t, {datasets: true, definitions: {delegates: datasetQuery(parameters)},
+        register: root => root.register("datasetRecorder", {record: values => calls.push(values)})});
+    const suffix = new URLSearchParams({search: "cafe", searchin: "label", orderby: "stock desc", offset: "01", limit: 1,
+        select: "id", enabled: false, settings: JSON.stringify({name: "été & +"})});
+    const resource = `dataset:query:delegates?${suffix}`;
+    const first = await loader.load(resource);
+    assert.deepEqual(first.tables[0], {name: "items", columns: [{name: "id"}], rows: [{id: "d"}]});
+    const second = await loader.load(resource);
+    assert.deepEqual(second, first);
+    assert.notStrictEqual(second, first);
+    const expected = ["cafe", "label", "stock desc", 1, 1, false, {name: "été & +"}];
+    assert.deepEqual(calls, [expected, expected]);
+    assert.equal(loader.registry.filter(item => item.resource === "query:delegates").length, 1);
+    await assert.rejects(loader.load("dataset:query:delegates?unknown=yes"), /Unknown argument 'unknown'/);
+    await assert.rejects(loader.load("dataset:query:delegates?enabled=true&enabled=false"), /Duplicate argument 'enabled'/);
+    await assert.rejects(loader.load("dataset:query:delegates?enabled=nope"), /Invalid argument 'enabled'/);
+    await assert.rejects(loader.load("dataset:query:delegates?settings=42"), /Invalid argument 'settings'/);
+});
+
+test("Query-backed DataSets prevent local processing before delegated pagination and coordinate search arguments", async t => {
+    const calls = [];
+    const definitions = {
+        paging: datasetQuery([argument("limit", "integer")]),
+        partial: datasetQuery([argument("search", "string"), argument("limit", "integer")]),
+        requiredSearch: datasetQuery([argument("search", "string", {required: true})]),
+        defaultLimit: datasetQuery([argument("limit", "integer", {default: 1})]),
+        offsetOnly: datasetQuery([argument("offset", "integer")]),
+        fullSearch: datasetQuery([argument("search", "string"), argument("searchin", "string")]),
+        fullPipeline: datasetQuery([argument("table", "string"), argument("search", "string"), argument("searchin", "string"),
+            argument("orderby", "string"), argument("offset", "integer"), argument("limit", "integer"), argument("select", "string")])
+    };
+    const {loader} = await createRuntime(t, {datasets: true, definitions,
+        register: root => root.register("datasetRecorder", {record: values => calls.push(values)})});
+    for (const [resource, error] of [
+        ["paging?orderby=stock&limit=1", /local 'orderby'.*delegated 'limit'/],
+        ["paging?search=tea&limit=1", /local 'search\/searchin'.*delegated 'limit'/],
+        ["paging?table=items&limit=1", /local 'table'.*delegated 'limit'/],
+        ["partial?search=cafe&searchin=label&limit=1", /local 'search\/searchin'.*delegated 'limit'/],
+        ["requiredSearch?search=cafe&searchin=label", /'search\/searchin' must run as one operation/],
+        ["defaultLimit?orderby=stock", /local 'orderby'.*delegated 'limit'/],
+        ["paging?offset=1&limit=1", /local 'offset'.*delegated 'limit'/]
+    ]) await assert.rejects(loader.load(`dataset:query:${resource}`), error);
+    assert.deepEqual(calls, []);
+    assert.deepEqual((await loader.load("dataset:query:partial?search=tea&searchin=label&select=id")).tables[0].rows, [{id: "c"}]);
+    assert.deepEqual((await loader.load("dataset:query:defaultLimit?select=id")).tables[0].rows, [{id: "a"}]);
+    assert.deepEqual((await loader.load("dataset:query:offsetOnly?offset=1&limit=1&select=id")).tables[0].rows, [{id: "b"}]);
+    assert.deepEqual((await loader.load("dataset:query:fullSearch?search=tea&searchin=label&limit=1&select=id")).tables[0].rows, [{id: "c"}]);
+    assert.deepEqual((await loader.load("dataset:query:paging?search=+&offset=0&limit=1&select=id")).tables[0].rows, [{id: "a"}]);
+    const full = await loader.load("dataset:query:fullPipeline?table=items&search=cafe&searchin=label&orderby=stock+desc&offset=1&limit=1&select=id");
+    assert.deepEqual(full.tables[0].rows, [{id: "d"}]);
+    assert.deepEqual(calls, [[undefined, undefined], [1], [1], ["tea", "label"], [1], ["items", "cafe", "label", "stock desc", 1, 1, "id"]]);
+});
+
+test("Query-backed DataSets preserve Query defaults, named types and both result validation boundaries", async t => {
+    const definitions = {
+        custom: definition({parameters: [{name: "count", ref: "count", default: 2}], returns: {type: "object"}},
+            "() => ({query(count) {return {tables: [{name: 'items', rows: [{count}]}]};}})", {count: {type: "integer"}}),
+        invalidDataset: definition({returns: {type: "object"}}, "() => ({query() {return {tables: []};}})"),
+        invalidResult: definition({returns: {type: "integer"}}, "() => ({query() {return {};}})")
+    };
+    const {loader} = await createRuntime(t, {datasets: true, definitions});
+    t.mock.method(console, "error", () => {});
+    assert.deepEqual((await loader.load("dataset:query:custom")).tables[0].rows, [{count: 2}]);
+    assert.deepEqual((await loader.load("dataset:query:custom?count=3&select=count")).tables[0].rows, [{count: 3}]);
+    await assert.rejects(loader.load("dataset:query:invalidDataset"), /Invalid dataset: dataset:query:invalidDataset/);
+    await assert.rejects(loader.load("dataset:query:invalidResult"), /Invalid return value for Query 'invalidResult'/);
+});
 
 test("Queries discover immutable descriptors across effective inventories without imports or requests", async t => {
     const {queries, root, loader, resolver, config, fetched} = await createRuntime(t);

@@ -15,7 +15,7 @@ Loader
 materialized DataSet JSON object
 ```
 
-V0 returns a plain, fully materialized object. It does not return a data-source handle or an object with a `query()` method. The DataSet-specific
+The Loader returns a plain, fully materialized object. It does not return a data-source handle or an object with a `query()` method. The DataSet-specific
 loaders also differ from generic JSON loading: the `dataset:` prefix selects a DataSet resolver rule and loader, while a generic JSON loader only
 parses JSON for its own resource type.
 
@@ -127,9 +127,9 @@ the normal Loader error path. `dataset-static` directly constructs a DataSet usi
 URL loading follows browser Fetch restrictions. When a custom rule resolves a DataSet to a cross-origin URL, that request requires CORS permission,
 and the application's Content Security Policy must permit the destination through `connect-src`.
 
-The current Resolver removes the first query string and any fragment from every logical resource before rule matching. Consequently,
-`dataset:url:api/customers?page=2` fetches the application-base `api/customers` URL without `?page=2`. Fragments are removed as well. V0 therefore
-does not support query parameters in URL DataSet locators.
+The Resolver removes the query string and fragment before rule matching. The DataSet loader reads standardized options from the original logical
+resource rather than sending them to the server. For example, `dataset:url:api/customers?search=acme&limit=20` fetches `api/customers` without
+those parameters and processes the validated JSON locally. A query string written into a custom rule's resolved `src` is part of the actual fetch URL.
 
 ## Module-owned DataSets
 
@@ -181,6 +181,65 @@ Page requests it, so the consuming resource's own module does not change its mea
 provides `datasets/statuses.json`, and the **Advanced / DataSets** Page at `pages/90-advanced/06-datasets.js` loads it. The `orders` locators above
 are deliberately generic examples of the two generated rule forms; they do not identify cookbook resources.
 
+## Processing DataSets
+
+Static, URL, module-owned, and Query-backed DataSets use the same seven resource options:
+
+| Parameter | Example | Effect |
+|---|---|---|
+| `table` | `table=customers` | Keep one table by exact name. |
+| `search` | `search=active` | Match scalar values by case- and accent-insensitive substring. |
+| `searchin` | `searchin=name,description` | Restrict search to these columns. With no search term, validate the columns without filtering. |
+| `orderby` | `orderby=name asc,created desc` | Sort stably by columns in the listed order. An omitted direction means ascending. |
+| `offset` | `offset=20` | Skip matching, sorted rows in each table. |
+| `limit` | `limit=20` | Return at most this many rows from each table. |
+| `select` | `select=id,name,icon` | Return only these columns, in the requested metadata order. |
+
+After materialization, the pipeline is `table → search/searchin → orderby → offset → limit → select`. Without `table`, all tables are kept in
+their original order and each is processed independently. Search and sorting can use fields that do not appear in the final projection.
+
+```text
+dataset:static:A=Active|I=Inactive?search=active
+dataset:x-demo:statuses?select=label,code&orderby=label
+dataset:myapp:inventory?table=products&select=id,name,price
+dataset:query:demo.statuses?table=items&search=active&searchin=value&orderby=value+asc,key+desc&offset=2&limit=2&select=value
+```
+
+Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. The
+[DataSet JSON specification](../50-specifications/dataset.md#resource-parameters) defines validation, comparison, and name rules. The
+**Advanced / DataSets** explorer shows the generated identifier and lets you apply the same options to static and Query-backed examples.
+
+## Query-backed DataSets
+
+`dataset:query:<id>` resolves the same Query as `query:<id>` and executes it through the [Queries Service](../30-subsystems/95-queries.md).
+The result must conform to both the Query's return contract and the DataSet JSON schema. The seven DataSet parameter names are reserved for the
+processing semantics above. Other suffix parameters are named Query arguments; they use the Query's inline parameter types, including type
+references, for conversion from URL text. Strings, dates, and `any` are passed as decoded text; numbers, integers, booleans, objects, and arrays
+are read as JSON. Numeric `offset` and `limit` use the already parsed DataSet counts. The Queries Service still owns argument validation,
+default binding, and the invocation lifecycle.
+
+```text
+dataset:query:crm.customers?region=north&search=acme&orderby=name&offset=20&limit=20
+```
+
+Delegation is determined only by the Query's existing parameter declarations:
+
+1. If the Query declares none of the requested processing parameters, the loader passes only Query-specific arguments and processes the result locally.
+2. A Query that declares a requested parameter receives that argument and is responsible for performing the corresponding operation, in pipeline
+   order, including checking table and column references. The loader does not repeat delegated operations. The Query receives decoded URL values
+   converted by contract type, not a parsed expression tree.
+3. `search` and `searchin` are one stage. Delegate it only when the Query declares every supplied member. Otherwise both are local, unless a
+   required argument without a default or an active default prevents that; then the load fails.
+4. Active delegated stages must come before active local stages. Undeclared options can form a local suffix, such as `select` after delegated
+   pagination, provided the Query returns the columns needed by the local operation. A local search or sort before delegated paging is rejected
+   rather than applied to an already paged result. The same guard applies to other out-of-order combinations.
+5. Omitted arguments are left to ordinary Query defaults. Defaults on standardized parameters count as delegated work for this ordering check;
+   blank search text and zero offset are no-ops. Queries that want callers to process locally should omit those parameters or make unused
+   parameters optional without active defaults.
+
+A Query contract that opts into delegation is a promise about its implementation. The loader cannot verify that the Query really filtered or
+sorted unseen rows correctly. Use Queries for business-specific filters, aggregation, or data retrieval, not as a second generic query language.
+
 ## Additional rules and loaders
 
 Modules may contribute more entries under `xshell.resolver.dataset`. A rule can select a built-in loader or a module-provided resource-specific
@@ -207,21 +266,21 @@ object. This extends the existing Resolver → Loader mechanism; it does not cre
 
 ## Caching
 
-The built-in `static:`, `url:`, and generated module-owned rules do not enable Loader caching. Browser HTTP caching can still apply to fetched
-resources independently. A custom resolver rule may set `cache: true` and optionally choose `cacheMode: "full"` or `cacheMode: "path"` as described
-in [Loaders](90-loaders.md#cache-identity). Query removal during Resolver resolution remains a separate V0 limitation.
+The built-in `static:`, `url:`, `query:`, and generated module-owned DataSet rules do not cache DataSet results in the Loader. Browser HTTP
+caching can still apply to fetched resources, and ordinary Query class caching still applies. A custom rule may set `cache: true`; use the
+default `cacheMode: "full"` when the result depends on the resource options. See [Loaders](90-loaders.md#cache-identity).
 
 ## V0 boundaries
 
 V0 does not provide:
 
-- dynamic querying or searching;
-- paging, streaming, or incremental materialization;
+- general-purpose query expressions, joins, or aggregation;
+- streaming, incremental materialization, or a total-count envelope;
 - CRUD operations or mutation persistence;
 - database-specific operations;
 - relations or constraints between tables;
 - automatic conversion of arbitrary HTTP response shapes;
-- query strings in DataSet URL locators;
+- forwarding logical resource parameters to HTTP endpoints;
 - cross-origin absolute URLs through the built-in `dataset:url:` rule.
 
 Application code reads the returned JSON object directly, normally beginning with `dataset.tables[0]`. See the

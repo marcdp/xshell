@@ -1,5 +1,9 @@
+import {applyDatasetOptions, parseDatasetResource} from "../utils/dataset.js";
+
+// class
 export default class LoaderDatasetStatic {
 
+    // methods
     async load(url, context) {
         // static:a=1|b=2|c=3
         const definition = url.substring("static:".length);
@@ -17,10 +21,8 @@ export default class LoaderDatasetStatic {
                 value: entry.substring(index + 1)
             };
         });
-        return {
-            tables: [
-                { name: "items", columns, rows }
-            ]
-        };
+        // Process the materialized table using the logical resource's options.
+        const {options} = parseDatasetResource(context?.resource);
+        return applyDatasetOptions({tables: [{name: "items", columns, rows}]}, options);
     }
 }
