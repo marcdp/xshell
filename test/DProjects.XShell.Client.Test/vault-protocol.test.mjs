@@ -80,12 +80,17 @@ test("password changes require an admitted revision and strict credential envelo
     const stale = await port.invoke("changePassword", [options], {revision:port.revision() - 1}).result;
     assert.equal(stale.error.code, STALE_SESSION);
     assert.equal(stale.state.status, "unlocked");
+    const equivalent = await port.invoke("changePassword", [{...options, newPassword:password + "\u0000"}]).result;
+    assert.deepEqual(equivalent.error, {name:"TypeError", message:"The new master password must be cryptographically different from the current password."});
+    assert.deepEqual(equivalent.state, stale.state);
     const success = await port.invoke("changePassword", [options]).result;
     assert.equal(success.type, "result");
     assert.equal(success.value, undefined);
     assert.equal(success.state.status, "locked");
     assert.equal(success.state.barrier, stale.state.barrier + 1);
     assert.equal(success.state.revision, stale.state.revision + 1);
+    assert.equal((await port.invoke("unlock", [{password}]).result).type, "failure");
+    assert.equal((await port.invoke("unlock", [{password:options.newPassword}]).result).type, "result");
 });
 
 test("the password commit preserves settings and invalidates obsolete unlock, enrollment, and protected network work", {timeout:10_000}, async () => {
@@ -165,6 +170,7 @@ test("the password commit preserves settings and invalidates obsolete unlock, en
         assert.equal((await port.invoke("ready").result).value, "locked");
         assert.ok(port.queued.some(({event, state}) => event === "vault:status-changed" && state.status === "locked"));
     }
+    assert.equal((await a.invoke("unlock", [{password}]).result).type, "failure");
     assert.equal((await a.invoke("unlock", [{password:passwords[winner]}]).result).type, "result");
 });
 

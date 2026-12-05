@@ -160,14 +160,14 @@ export default {
         :host label {display:var(--x-datafield-label-display, none); padding-bottom:.5em; width:100%; font-weight:bold;}
         :host label span.label {font-weight:600; }
         :host label span.required {}
-        :host label .icon-collapsible {display:none;}
+        :host label .icon-collapsible {display:none; }
 
         :host label span.langs {float:right; display:inline-flex; gap:.15em; position:absolute; right:0; top:-.7em;}
         :host label span.langs div {display:flex; gap:.15em}
         :host label span.langs x-button {}
         :host label[label-mode='hidden'] {display:none;}
 
-        :host .description {font-size:var(--x-font-size-small); margin-top:-.25em; margin-bottom:.5em; padding:0; }
+        :host .description {font-size:var(--x-font-size-small); margin-top:-.5em; margin-bottom:.5em; padding:0; }
         :host .message {font-size:var(--x-font-size-small); margin-top:.5em; margin-bottom:0; padding:0; }
 
         .input {
@@ -357,11 +357,8 @@ export default {
         /* collapsible */
         .label-container:has(label.collapsed) ~ .input {display:none;}
         label.collapsible span.caption {cursor:pointer;}
-        label.collapsible .icon-collapsible {
-            display:inline-block;
-            transition:transform var(--x-transition-duration) ease;
-        }
-        label.collapsible:not(.collapsed) .icon-collapsible {transform:rotate(90deg);}
+        label.collapsible .icon-collapsible { display:inline-block; transition:transform var(--x-transition-duration) ease; margin-bottom:-.25em;}
+        label.collapsible:not(.collapsed) .icon-collapsible {transform:rotate(-90deg);}
         
         /* collapse animation */
         .label-container:has(label.collapsible) ~ .input.slot {
@@ -403,7 +400,7 @@ export default {
                     <span class="caption" x-on:click="toggleCollapse">
                         <span class="label" x-if="state.label" x-text="state.label"></span>
                         <span class="required" x-if="state.required">*</span>
-                        <x-icon class="icon-collapsible" icon="x-keyboard-arrow-right"></x-icon>
+                        <x-icon class="icon-collapsible" icon="x-keyboard-arrow-down"></x-icon>
                     </span>
                     
                     <span class="langs" x-if="state.isI18n" >

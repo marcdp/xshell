@@ -656,6 +656,14 @@ test("Chromium commits exactly one cross-tab password change, broadcasts the loc
             const b = await a.createPage();
             assert.equal(await setup(b, origin), "unlocked");
 
+            // Native Web Crypto must reject a distinct string that derives an equivalent credential.
+            const readSession = page => page.evaluate("[fixture.vault.status, fixture.vault.sessionExpiresAt, fixture.signals.length]");
+            const sessions = await Promise.all([a, b].map(readSession));
+            const equivalent = literal({currentPassword:password, newPassword:password + "\u0000"});
+            assert.match(await a.evaluate(`fixture.vault.changePassword(${equivalent}).then(() => "changed", error => error.message)`),
+                /must be cryptographically different/u);
+            assert.deepEqual(await Promise.all([a, b].map(readSession)), sessions);
+
             // Load the Page from the versioned x module, then race two real SharedWorker requests.
             assert.equal(await a.evaluate(`import("/_assets/x/${version}/pages/preferences/vault-password.js").then(({default: page}) => page.meta.title)`),
                 "Change master password");

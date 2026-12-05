@@ -88,14 +88,21 @@ await vault.changePassword({ currentPassword, newPassword });
 ```
 
 Changing the password requires an initialized, unlocked Vault and the current master password, even after passkey unlock. The new password must
-differ from the current one and contain at least 12 Unicode code points. Passwords are accepted as supplied, including spaces and Unicode, and are
-never persisted or logged. The operation never prompts for authentication or retries automatically.
+be cryptographically different from the current one and contain at least 12 Unicode code points. Distinct strings can produce equivalent
+credentials. Passwords are accepted as supplied, including spaces and Unicode, and are never persisted or logged. The operation never prompts
+for authentication or retries automatically.
 
 The worker verifies the current wrapper, derives a new KEK with a fresh 128-bit salt and PBKDF2-SHA-256 (600,000 iterations), and rewraps the
-same DEK with AES-256-GCM and a fresh IV. A protected transaction checks the original wrapper and Vault identity, then atomically replaces
-only the password wrapper. Concurrent settings changes are preserved. Bad credentials, superseded sessions, or conflicting writes cannot
-replace the wrapper. The worker locks all connected tabs after a successful commit and before acknowledging it. If the initiating tab loses
-its connection too late to abort the write, the committed password is still authoritative.
+same DEK with AES-256-GCM and a fresh IV. The worker tests the current password against that proposed wrapper and rejects the change if the
+password still unwraps it. This rejection leaves the active session and its deadline intact. A protected transaction checks the original wrapper
+and Vault identity, then atomically replaces only the password wrapper. Concurrent settings changes are preserved. Bad credentials, superseded
+sessions, or conflicting writes cannot replace the wrapper. The worker locks all connected tabs after a successful commit and before acknowledging it.
+
+While the editor shows **Changing password**, Cancel, the stack back button, the backdrop, and Escape are disabled for dismissal. The worker's
+acknowledgement closes the editor and returns to the locked Vault management Page. A failed submission with the original session still active
+allows another attempt. Browser history, navigation that removes the editor, and tab or browser closure can still dismiss it. The editor clears
+its fields when it unmounts and discards late results. The worker aborts an uncommitted write when it observes request cancellation in time.
+If the write has committed, the new password is authoritative and Vault locks even if the initiating document cannot receive the acknowledgement.
 
 The previous password no longer unlocks the current password wrapper. Existing encrypted items and passkeys remain valid. Previously exported
 Vault backups are not invalidated. Someone with an earlier password wrapper and its corresponding password may still recover the unchanged

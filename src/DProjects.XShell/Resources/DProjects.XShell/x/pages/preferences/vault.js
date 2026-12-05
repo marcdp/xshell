@@ -25,7 +25,7 @@ export default {
 
         <x-toolbar slot="header-actions" x-if="state.ready">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-            <x-button x-if="state.status == 'unlocked'" label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+            <x-button x-if="state.status == 'unlocked'" alabel="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
             <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
@@ -52,12 +52,41 @@ export default {
                 </p>
             </x-datafield>
 
-            <x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration"
-                description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations"
-                x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required></x-datafield>
-            <p class="description" x-if="state.status == 'unlocked' && state.sessionMinutesDraft == '0'">
-                Vault remains unlocked until explicitly locked or its SharedWorker terminates.
-            </p>
+            <x-details label="Authentication" description="Lorem ipsum">
+                <x-datafields x-if="state.ready">
+                    <x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required></x-datafield>
+                    <p class="description" x-if="state.status == 'unlocked' && state.sessionMinutesDraft == '0'">
+                        Vault remains unlocked until explicitly locked or its SharedWorker terminates.
+                    </p>
+
+                    <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
+                        <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
+                        <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
+                            <x-listview-head>
+                                <x-listview-column label="Passkey"></x-listview-column>
+                                <x-listview-column label="Created" width="7em"></x-listview-column>
+                                <x-listview-column label="Last used" width="10em"></x-listview-column>
+                                <x-listview-column label="Actions" width="5em" style="text-align:right">
+                                    <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                                </x-listview-column>
+                            </x-listview-head>
+                            <x-listview-body>
+                                <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
+                                    <span x-text="passkey.createdDisplay"></span>
+                                    <span x-text="passkey.lastUsedDisplay"></span>
+                                    <div style="text-align:right">
+                                        <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
+                                        <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
+                                    </div>
+                                </x-listview-item>
+                            </x-listview-body>
+                        </x-listview>
+                        <x-empty x-else icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added.">
+                            <x-button icon="x-add" label="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                        </x-empty>
+                    </x-datafield>
+                </x-datafields>
+            </x-details>
 
 
             <x-datafield x-attr:label="'Certificates' + (state.certificates.length > 0 ? ' (' + state.certificates.length + ')' : ' (0)')" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.certificates.length == 0">
@@ -154,32 +183,7 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
-                <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
-                <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
-                    <x-listview-head>
-                        <x-listview-column label="Passkey"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="10em"></x-listview-column>
-                        <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
-                            <span x-text="passkey.createdDisplay"></span>
-                            <span x-text="passkey.lastUsedDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-else icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added.">
-                    <x-button icon="x-add" label="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
-                </x-empty>
-            </x-datafield>
+
 
             <x-datafield x-attr:label="'Secrets' + (state.items.length > 0 ? ' (' + state.items.length + ')' : ' (0)')" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.items.length == 0">
                 <x-listview view="details" x-on:activate="edit" x-if="state.items.length > 0">

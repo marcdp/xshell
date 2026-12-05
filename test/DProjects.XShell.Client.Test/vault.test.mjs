@@ -2791,8 +2791,115 @@ test("password change rejects malformed, unknown, and short credentials and neve
     assert.equal(prompts, 0);
     await vault.unlock({password:currentPassword});
     await vault.changePassword(options);
+    await assert.rejects(vault.unlock({password:currentPassword}), /Invalid master password/u);
     await vault.unlock({password:newPassword});
 });
+
+for (const [equivalence, currentPassword, newPassword] of [
+    ["identical strings", "synthetic-password", "synthetic-password"],
+    ["HMAC key padding", "synthetic-password", "synthetic-password\u0000"],
+    ["Unicode surrogate replacement", "synthetic-password\uD800", "synthetic-password\uFFFD"]
+]) {
+    test(`password change rejects ${equivalence} without changing storage or the session`, async () => {
+        const database = createIndexedDB();
+        installEnvironment(database);
+        const core = makeCore({logger});
+        await core.initialize({password:currentPassword});
+        await core.secrets.set("token", "synthetic");
+        const snapshot = () => Object.fromEntries(Object.keys(database.schema()).map(store => [store, database.records(store)]));
+        const before = snapshot(), epoch = core.sessionEpoch(), deadline = core.sessionExpiresAt;
+        const plaintexts = [];
+        interceptCrypto({
+            async decrypt(decrypt, ...args) {
+                const result = await decrypt(...args);
+                plaintexts.push(new Uint8Array(result));
+                return result;
+            }
+        });
+
+        await assert.rejects(core.changePassword({currentPassword, newPassword}), {
+            name:"TypeError", message:equivalence === "identical strings"
+                ? "The new master password must differ from the current password."
+                : "The new master password must be cryptographically different from the current password."
+        });
+        assert.equal(plaintexts.length, equivalence === "identical strings" ? 0 : 2);
+        assert.ok(plaintexts.every(plaintext => plaintext.every(value => value === 0)));
+        assert.equal(database.putCount("metadata"), 0);
+        assert.deepEqual(snapshot(), before);
+        assert.equal(core.sessionEpoch(), epoch);
+        assert.equal(core.sessionExpiresAt, deadline);
+        assert.equal(core.status, "unlocked");
+        assert.equal(await core.secrets.get("token"), "synthetic");
+    });
+}
+
+for (const interruption of ["lock", "expiration", "cancellation", "session replacement"]) {
+    test(`password change rejects ${interruption} during credential verification and clears both DEK buffers`, {timeout:10_000}, async () => {
+        const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+        const database = createIndexedDB();
+        installEnvironment(database);
+        const core = makeCore({logger});
+        const currentPassword = "synthetic-password";
+        await core.initialize({password:currentPassword});
+        const before = database.records("metadata");
+        const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+        let unwraps = 0, rawDek;
+        interceptCrypto({
+            async decrypt(decrypt, ...args) {
+                const result = await decrypt(...args);
+                if (++unwraps === 1) rawDek = new Uint8Array(result);
+                if (unwraps === 2) {
+                    entered.resolve(new Uint8Array(result));
+                    await proceed.promise;
+                }
+                return result;
+            }
+        });
+
+        const abort = new AbortController();
+        const rejection = assert.rejects(core.changePassword({currentPassword, newPassword:currentPassword + "\u0000"},
+            {epoch:core.sessionEpoch(), signal:abort.signal}), interruption === "cancellation" ? {name:"AbortError"} : /locked during/u);
+        const verifiedDek = await entered.promise;
+        assert.ok(rawDek.every(value => value === 0));
+        if (interruption === "lock") core.lock();
+        if (interruption === "expiration") clock.advance(60 * minute, {runTimers:false});
+        if (interruption === "cancellation") abort.abort();
+        if (interruption === "session replacement") await core.unlock({password:currentPassword});
+        proceed.resolve();
+        await rejection;
+        assert.ok(verifiedDek.every(value => value === 0));
+        assert.equal(database.putCount("metadata"), 0);
+        assert.deepEqual(database.records("metadata"), before);
+        assert.equal(core.status, ["lock", "expiration"].includes(interruption) ? "locked" : "unlocked");
+    });
+}
+
+for (const [operation, invocation, failure] of [
+    ["deriveKey", 3, new DOMException("Synthetic derivation failure.", "OperationError")],
+    ["decrypt", 2, new DOMException("Synthetic key failure.", "InvalidAccessError")]
+]) {
+    test(`password change propagates an unexpected ${operation} failure during credential verification`, async () => {
+        const database = createIndexedDB();
+        installEnvironment(database);
+        const core = makeCore({logger});
+        const currentPassword = "synthetic-password";
+        await core.initialize({password:currentPassword});
+        const before = database.records("metadata"), epoch = core.sessionEpoch();
+        let calls = 0;
+        interceptCrypto({
+            [operation](method, ...args) {
+                if (++calls === invocation) throw failure;
+                return method(...args);
+            }
+        });
+
+        await assert.rejects(core.changePassword({currentPassword, newPassword:"genuinely different synthetic password"}),
+            error => error === failure);
+        assert.equal(database.putCount("metadata"), 0);
+        assert.deepEqual(database.records("metadata"), before);
+        assert.equal(core.sessionEpoch(), epoch);
+    });
+}
 
 for (const interruption of ["lock", "expiration", "cancellation", "session replacement", "conflict"]) {
     test(`password change clears the raw DEK and rejects ${interruption} during rewrapping`, {timeout:10_000}, async () => {

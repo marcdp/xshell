@@ -50,7 +50,7 @@
     },
     "passwordChangeCredentials": {
       "type": "object",
-      "description": "The current master password and a different new password of at least 12 Unicode code points. Values are used as supplied (including whitespace and Unicode), never persisted or logged. Confirmation belongs to the UI.",
+      "description": "The current master password and a cryptographically different new password of at least 12 Unicode code points. Distinct strings that can unlock the same password wrapper are rejected. Values are used as supplied (including whitespace and Unicode), never persisted or logged. Confirmation belongs to the UI.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -984,7 +984,7 @@
       "returns": { "type": "void" }
     },
     "changePassword": {
-      "description": "Requires an initialized, unlocked Vault and cryptographic verification of the current password, even after passkey unlock. Atomically replaces only the password wrapper, preserving the DEK, encrypted entities, passkeys, and settings. Rejects invalid credentials and stale or interrupted operations before commit; a committed change remains effective if its acknowledgement is lost. Never prompts or retries automatically. Resolves after the worker globally locks the Vault.",
+      "description": "Requires an initialized, unlocked Vault and cryptographic verification of the current password, even after passkey unlock. Rejects a replacement that would still let the current password unwrap the DEK. Atomically replaces only the password wrapper, preserving the DEK, encrypted entities, passkeys, and settings. Rejects invalid credentials and stale or interrupted operations before commit; a committed change remains effective if its acknowledgement is lost. Never prompts or retries automatically. Resolves after the worker globally locks the Vault.",
       "parameters": [{ "name": "options", "ref": "passwordChangeCredentials", "required": true }],
       "returns": { "type": "void" }
     },

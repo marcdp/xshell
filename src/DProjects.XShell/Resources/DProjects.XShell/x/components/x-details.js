@@ -49,62 +49,25 @@ export default {
 
     // style
     style: `
-        :host {
-            display: block;
-        }
- 
-        .header {
-            display: flex;
-            align-items: center;
-            color:var(--x-color-text)
-            gap: .5em;
-            min-height: 2.5em;
-            padding: 0 .75em;
-            padding-left:0;
-            cursor: pointer;
-            user-select: none;
-            font-weight:500;
-        }
+        :host {display: block;}
 
+        .header {color:var(--x-color-text)gap: .5em;min-height: 2.5em;padding: 0 .75em;padding-left:0;cursor: pointer;user-select: none;}
         :host([disabled]) .header { cursor: default; opacity: .6; }
-
         .header:hover {cursor:pointer;}
         .header:hover span {}
-        .header > .label { flex: 1; display:flex; align-items: baseline; }
-
+        .header > .label { flex: 1; display:flex; align-items: baseline; font-weight:500;}
         .chevron {flex: none; transition: transform var(--x-transition-duration); }
+        .header > .label + .description { display:block; font-size:var(--x-font-size-small); margin-top:-.15em; margin-bottom:.5em; padding:0; color:var(--x-color-text-x-gray)}
+        .header > .label + .description:empty {display:none; margin-bottom:10em;}
 
         .header[open] .chevron {transform: rotate(-90deg);}
 
-        .body {
-            display: grid;
-            grid-template-rows: 0fr;
-            transition: grid-template-rows var(--x-transition-duration) ease;
-        }
-
-        .body[open] {
-            grid-template-rows: 1fr;
-        }
-
-        .body > div {
-            overflow: hidden;
-        }
-
-        .content {
-        }
+        .body {display: grid;grid-template-rows: 0fr;transition: grid-template-rows var(--x-transition-duration) ease;}
+        .body[open] {grid-template-rows: 1fr;}
+        .body > div {overflow: hidden;}
 
         /* .card */
-        :host(.card) {
-            padding-left:1em;
-            border:var(--x-card-border); 
-            border-radius:var(--x-card-border-radius); 
-            box-shadow:var(--x-card-shadow); 
-            position:relative;
-        }
-        :host(.card) .label span.label {font-weight: 600;}
-        :host(.card) .label span.description {color: var(--x-color-text-x-gray); }
-        :host(.card) .label span.description:before {content:": "}
-        :host(.card) .label:hover {}
+        :host(.card) {padding-left:1em;border:var(--x-card-border); border-radius:var(--x-card-border-radius); box-shadow:var(--x-card-shadow); position:relative;}
         :host(.card) x-icon { right:.5em; position:absolute;}
         :host(.card) .body .content { padding: .5em 1em 1.5em; }
         :host(.card) ::slotted(p:first-child) {}
@@ -117,9 +80,9 @@ export default {
                 <slot name="summary">
                     <span class="label" x-text="state.label"></span>                    
                 </slot>
-                <x-icon class="chevron" icon="x-arrow-down-fill"></x-icon>
-                <span class="description" x-if="state.description" x-text="state.description"></span>
+                <x-icon class="chevron" icon="x-keyboard-arrow-down"></x-icon>
             </div>            
+            <span class="description" x-if="state.description" x-text="state.description"></span>
         </div>
         <div class="body" x-attr:open="state.open">
             <div>

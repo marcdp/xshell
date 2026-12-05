@@ -23,9 +23,9 @@ export default {
                 <x-datafield ref="confirmPassword" type="password" label="Confirm new password" autocomplete="new-password" required x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
             <x-button slot="footer" class="submit" label="Change password" command="submit" x-attr:disabled="state.busy"></x-button>
-            <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
+            <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
-        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
+        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
     `,
 
     state: {ready:false, busy:false, error:"", passwordPolicy:`Use at least ${MIN_PASSWORD_LENGTH} Unicode code points for the new password.`},
@@ -35,6 +35,10 @@ export default {
         let closing = false;
         let observing = false;
         let invalidated = false;
+        const guardClose = event => {
+            // Back, backdrop and Escape share this event before the host handles it.
+            if (state.busy) event.stopImmediatePropagation();
+        };
 
         return {
             async load() {
@@ -60,15 +64,25 @@ export default {
                 }
             },
 
+            mount() {
+                // Intercept the stack's close request before the host's default listener.
+                page.host.addEventListener("queryClose", guardClose, true);
+            },
+
             unmount() {
-                // Clear the inputs before the Page releases its host.
+                // Release the close guard and invalidate pending work if navigation removed the editor.
+                page.host?.removeEventListener("queryClose", guardClose, true);
                 this.clearPasswords();
+                if (!alive || !state.busy) return;
+                invalidated = true;
+                state.ready = state.busy = false;
+                state.error = "The change was not confirmed in this editor. Check which password unlocks Vault.";
             },
 
             unload() {
                 // Clear the form and ignore completions once the stack entry is disposed.
                 alive = false;
-                this.clearPasswords();
+                this.unmount();
             },
 
             onStatusChanged(event) {
@@ -79,7 +93,6 @@ export default {
                 state.ready = false;
                 if (locked && state.busy) return; // Only the RPC acknowledgement can confirm this submission committed.
                 invalidated = true;
-                state.busy = false;
                 state.error = locked ? "Vault is locked. Unlock it and reopen the editor." : "The Vault session changed. Reopen the editor.";
             },
 
@@ -105,18 +118,24 @@ export default {
                     await pending;
                 } catch (error) {
                     // Report local, sanitized messages; a lost acknowledgement does not prove rollback.
-                    if (!alive || closing || invalidated) return;
+                    if (!alive || closing) return;
                     state.busy = false;
+                    if (invalidated) return;
                     if (!state.ready || vault.status !== "unlocked") {
                         invalidated = true;
                         state.error = "Vault locked before the change was confirmed. Check which password unlocks it.";
+                    } else if (error?.message === "The new master password must be cryptographically different from the current password.") {
+                        state.error = error.message;
                     } else {
                         state.error = error?.message === "Invalid master password or damaged Vault."
                             ? "The current password could not be verified." : "Unable to change the master password.";
                     }
                     return;
                 }
-                if (alive && !closing && !invalidated) await this.close();
+                // Only a current acknowledgement can close the editor after the worker's own lock.
+                if (!alive || closing) return;
+                if (invalidated) state.busy = false;
+                else await this.close();
             },
 
             async close() {
@@ -135,7 +154,8 @@ export default {
             },
 
             async cancel() {
-                // Leaving the editor cannot undo a submitted change that commits.
+                // Wait for the worker result before allowing normal cancellation.
+                if (state.busy) return;
                 await this.close();
             }
         };

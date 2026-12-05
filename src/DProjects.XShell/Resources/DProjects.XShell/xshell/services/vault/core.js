@@ -385,6 +385,7 @@ export default class VaultCore {
         const metadata = await this.#loadMetadata(check, session.signal);
 
         // Wrap the same DEK under a fresh password key before opening a write transaction.
+        const purpose = `wrapped-dek:password:${metadata.vaultId}`;
         const rawDek = await this.#unwrapWithPassword(currentPassword, metadata, check);
         let password;
         try {
@@ -392,11 +393,29 @@ export default class VaultCore {
             const salt = randomBytes(16);
             const key = await derivePasswordKey(newPassword, salt, KDF_ITERATIONS);
             check();
-            const wrappedDek = await encrypt(key, rawDek, `wrapped-dek:password:${metadata.vaultId}`);
+            const wrappedDek = await encrypt(key, rawDek, purpose);
             password = {kdf:{algorithm:"PBKDF2-SHA-256", iterations:KDF_ITERATIONS, salt}, wrappedDek};
         } finally {
             rawDek.fill(0);
         }
+
+        // Test the current credential against the proposed wrapper with its own salt and KDF parameters.
+        const {kdf, wrappedDek} = password;
+        check();
+        const currentKey = await derivePasswordKey(currentPassword, kdf.salt, kdf.iterations);
+        check();
+        if (!bytes(wrappedDek.ciphertext, 48)) throw new Error("Invalid password-wrapped data encryption key.");
+        let decrypted;
+        try {
+            decrypted = await decrypt(currentKey, wrappedDek, purpose);
+        } catch (error) {
+            // With a valid IV, tag length and ciphertext size, AES-GCM reports failed authentication as OperationError.
+            if (!(error instanceof DOMException) || error.name !== "OperationError") throw error;
+        } finally {
+            decrypted?.fill(0);
+        }
+        check();
+        if (decrypted) throw new TypeError("The new master password must be cryptographically different from the current password.");
 
         // Replace only the matching wrapper, merging unrelated changes in the latest record.
         let saved;
