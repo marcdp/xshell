@@ -1,5 +1,13 @@
 function copy(value) { return structuredClone(value); }
 
+function indexValue(record, keyPath) {
+    return Array.isArray(keyPath) ? keyPath.map(field => record[field]) : record[keyPath];
+}
+
+function sameKey(left, right) {
+    return Array.isArray(left) ? Array.isArray(right) && left.length === right.length && left.every((value, i) => value === right[i]) : left === right;
+}
+
 export function createIndexedDB(seed = {}) {
     const stores = new Map();
     const opens = [];
@@ -21,15 +29,17 @@ export function createIndexedDB(seed = {}) {
     function schemaStore(definition) {
         return {
             keyPath:definition.keyPath,
-            indexNames: { contains(name) { return definition.indexes.has(name); } },
+            autoIncrement:false,
+            indexNames: [...definition.indexes.keys()],
             createIndex(name, keyPath, options = {}) {
                 if (options.unique) {
                     const values = new Set();
                     for (const record of definition.records.values()) {
-                        const value = record[keyPath];
-                        if (value === undefined) continue;
-                        if (values.has(value)) throw new DOMException("Index value already exists.", "ConstraintError");
-                        values.add(value);
+                        const value = indexValue(record, keyPath);
+                        if (value === undefined || (Array.isArray(value) && value.includes(undefined))) continue;
+                        const key = JSON.stringify(value);
+                        if (values.has(key)) throw new DOMException("Index value already exists.", "ConstraintError");
+                        values.add(key);
                     }
                 }
                 definition.indexes.set(name, {keyPath, unique:options.unique === true});
@@ -147,8 +157,9 @@ export function createIndexedDB(seed = {}) {
                 const keyFor = value => value[definition.keyPath];
                 const checkUniqueIndexes = (value, key) => {
                     for (const index of definition.indexes.values()) {
-                        if (!index.unique || value[index.keyPath] === undefined) continue;
-                        if ([...definition.records].some(([existingKey, record]) => existingKey !== key && record[index.keyPath] === value[index.keyPath])) {
+                        const candidate = indexValue(value, index.keyPath);
+                        if (!index.unique || candidate === undefined || (Array.isArray(candidate) && candidate.includes(undefined))) continue;
+                        if ([...definition.records].some(([existingKey, record]) => existingKey !== key && sameKey(indexValue(record, index.keyPath), candidate))) {
                             throw new DOMException("Index value already exists.", "ConstraintError");
                         }
                     }
@@ -201,10 +212,13 @@ export function createIndexedDB(seed = {}) {
                         return {
                             keyPath:index.keyPath, unique:index.unique, multiEntry:false,
                             get(value) {
-                                return operation(() => copy([...definition.records.values()].find(record => record[index.keyPath] === value)));
+                                return operation(() => copy([...definition.records.values()].find(record => sameKey(indexValue(record, index.keyPath), value))));
+                            },
+                            getAll(value) {
+                                return operation(() => [...definition.records.values()].filter(record => sameKey(indexValue(record, index.keyPath), value)).map(copy));
                             },
                             getKey(value) {
-                                return operation(() => [...definition.records].find(([, record]) => record[index.keyPath] === value)?.[0]);
+                                return operation(() => [...definition.records].find(([, record]) => sameKey(indexValue(record, index.keyPath), value))?.[0]);
                             }
                         };
                     }
@@ -221,20 +235,32 @@ export function createIndexedDB(seed = {}) {
             queueMicrotask(() => {
                 const database = {
                     onversionchange: null,
-                    objectStoreNames: { contains(name) { return stores.has(name); } },
+                    objectStoreNames: { length:stores.size, contains(name) { return stores.has(name); } },
                     createObjectStore(name, { keyPath }) {
                         if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), failNextPut: false, failNextDelete: false, nextAdd:null, beforeCommit:null, nextCommit:null });
+                        database.objectStoreNames.length = stores.size;
                         return schemaStore(stores.get(name));
                     },
                     transaction(name, mode) { return createTransaction(name, mode); },
                     close() {}
                 };
                 request.result = database;
+                if (requestedVersion < version) {
+                    request.error = new DOMException("Version too low.", "VersionError");
+                    return request.onerror?.();
+                }
                 if (requestedVersion > version) {
+                    const oldVersion = version;
                     version = requestedVersion;
-                    request.transaction = { objectStore(name) { return schemaStore(stores.get(name)); } };
-                    request.onupgradeneeded?.();
+                    let aborted = false;
+                    request.transaction = { objectStore(name) { return schemaStore(stores.get(name)); }, abort() { aborted = true; } };
+                    request.onupgradeneeded?.({oldVersion});
                     request.transaction = null;
+                    if (aborted) {
+                        version = oldVersion;
+                        request.error = new DOMException("Upgrade aborted.", "AbortError");
+                        return request.onerror?.();
+                    }
                 }
                 request.onsuccess?.();
             });

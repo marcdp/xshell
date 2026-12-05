@@ -4,6 +4,8 @@
 
 Implemented in the optional `x-identity` module.
 
+[ADR-0010](0010-vault-identities.md) records the separate Vault Identity model. This decision still describes Principal and its optional module.
+
 ## Context
 
 Statically hosted XShell applications can use multiple HTTP destinations and credentials. Each destination can scope a credential to an origin

@@ -77,7 +77,7 @@ namespace DProjects.XShell.Test {
             // Compile each Preferences Vault Page through the module file pipeline.
             var directory = Path.Combine(GetResourceDirectory(), "x");
             var compiler = new ModuleFileCompiler();
-            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-certificate.js", "vault-unlock.js" };
+            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-certificate.js", "vault-unlock.js", "vault-identity.js", "vault-connection.js" };
             foreach (var file in pages) {
                 var result = await compiler.CompileAsync(Path.Combine(directory, "manifest.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);

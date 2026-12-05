@@ -7,12 +7,12 @@ const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0
 
 export default {
     contract: {
-        description: "Manage the vault, secrets, passkeys, keys, certificates, and Connections."
+        description: "Manage the vault, secrets, passkeys, keys, certificates, and Identities."
     },
 
     meta: {
         title:"Vault",
-        description:"Manage your encrypted vault, secrets, passkeys, keys, certificates, and Connections.",
+        description:"Manage your encrypted vault, secrets, passkeys, keys, certificates, and Identities.",
         icon:"x-key"
     },
 
@@ -124,35 +124,37 @@ export default {
                 </x-empty>
             </x-datafield>
 
-            <x-datafield x-attr:label="'Connections' + (state.connections.length > 0 ? ' (' + state.connections.length + ')' : ' (0)')" description="Connections to various services stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.connections.length == 0">
-                <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
-                <x-listview x-elseif="state.connections.length > 0" view="details" x-on:activate="editConnection">
+            <x-datafield x-attr:label="'Identities' + (state.identities.length > 0 ? ' (' + state.identities.length + ')' : ' (0)')" description="Identities and their owned Connections" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.identities.length == 0">
+                <x-notice x-if="state.identitiesError" type="error" label="Unable to load Identities" x-attr:message="state.identitiesError"></x-notice>
+                <x-listview x-elseif="state.identities.length > 0" view="details" x-on:activate="editIdentity">
                     <x-listview-head>
-                        <x-listview-column label="Connection"></x-listview-column>
+                        <x-listview-column label="Identity"></x-listview-column>
                         <x-listview-column label="Realm"></x-listview-column>
-                        <x-listview-column label="Provider" width="9em"></x-listview-column>
+                        <x-listview-column label="Issuer"></x-listview-column>
+                        <x-listview-column label="Connections"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
+                            <x-button class="anchor" icon="x-add" tooltip="Add Identity" command="addIdentity" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="connection in state.connections" x-key="id" x-prop:value="connection.name" x-attr:path="connection.id"
-                            x-attr:label="connection.name" x-attr:description="connection.label" icon="x-link">
-                            <span x-text="connection.realm"></span>
-                            <span x-text="connection.type"></span>
-                            <span x-text="connection.createdDisplay"></span>
-                            <span x-text="connection.lastUsedDisplay"></span>
+                        <x-listview-item x-for="identity in state.identities" x-key="id" x-prop:value="identity.id" x-attr:path="identity.id"
+                            x-attr:label="identity.label || identity.subject" x-attr:description="identity.subject" icon="x-link">
+                            <span x-text="identity.realm"></span>
+                            <span x-text="identity.issuer || 'None'"></span>
+                            <span x-text="identity.connectionCount"></span>
+                            <span x-text="identity.createdDisplay"></span>
+                            <span x-text="identity.lastUsedDisplay"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="connection.name" x-on:click="editConnection" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="connection.id" x-on:click="removeConnection" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="identity.id" x-on:click="editIdentity" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="identity.id" x-on:click="removeIdentity" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <x-empty x-else icon="x-link" label="No Connections" message="Add a Connection to your vault.">
-                    <x-button icon="x-add" label="Add Connection" command="addConnection" x-attr:disabled="state.busy"></x-button>
+                <x-empty x-else icon="x-link" label="No Identities" message="Add an Identity to your vault.">
+                    <x-button icon="x-add" label="Add Identity" command="addIdentity" x-attr:disabled="state.busy"></x-button>
                 </x-empty>
             </x-datafield>
 
@@ -230,8 +232,8 @@ export default {
         keysError: "",
         certificates: [],
         certificatesError: "",
-        connections: [],
-        connectionsError: "",
+        identities: [],
+        identitiesError: "",
         passkeySupported: false
     },
 
@@ -264,8 +266,8 @@ export default {
                 state.keysError = "";
                 state.certificates = [];
                 state.certificatesError = "";
-                state.connections = [];
-                state.connectionsError = "";
+                state.identities = [];
+                state.identitiesError = "";
             },
 
             syncStatus() {
@@ -348,10 +350,17 @@ export default {
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
-                    // Report Key, Certificate and Connection loading errors independently of the other lists.
-                    const [items, passkeys, [keys, certificates, connections]] = await Promise.all([
+                    // Report Key, Certificate and Identity loading errors independently of the other lists.
+                    const [items, passkeys, [keys, certificates, identities]] = await Promise.all([
                         vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([
-                            vault.keys.list(), vault.certificates.list(), vault.connections.list()
+                            vault.keys.list(), vault.certificates.list(), (async () => {
+                                // Count owned Connections through the protected Identity handle.
+                                const items = await vault.identities.list();
+                                return Promise.all(items.map(async item => {
+                                    const owner = await vault.identities.get(item.id);
+                                    return {...item, connectionCount:owner ? (await owner.connections.list()).length : 0};
+                                }));
+                            })()
                         ])
                     ]);
 
@@ -379,10 +388,10 @@ export default {
                         lastUsedDisplay:this.formatLastUsed(certificate.lastUsedAt)
                     })) : [];
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
-                    state.connections = connections.status === "fulfilled" ? connections.value.map(connection => ({
-                        ...connection, createdDisplay:this.formatDate(connection.createdAt), lastUsedDisplay:this.formatLastUsed(connection.lastUsedAt)
+                    state.identities = identities.status === "fulfilled" ? identities.value.map(identity => ({
+                        ...identity, createdDisplay:this.formatDate(identity.createdAt), lastUsedDisplay:this.formatLastUsed(identity.lastUsedAt)
                     })) : [];
-                    state.connectionsError = connections.status === "rejected" ? connections.reason?.message || "Unable to load Connections." : "";
+                    state.identitiesError = identities.status === "rejected" ? identities.reason?.message || "Unable to load Identities." : "";
                 } catch (error) {
                     if (!current()) return;
                     this.syncStatus();
@@ -493,24 +502,24 @@ export default {
                 if (name) await this.openEditor("page:x:/pages/preferences/vault-certificate.js", {"certificate-name":name});
             },
 
-            async addConnection() {
-                if (state.busy || state.connectionsError) return;
-                await this.openEditor("page:x:/pages/preferences/vault-connection.js");
+            async addIdentity() {
+                if (state.busy || state.identitiesError) return;
+                await this.openEditor("page:x:/pages/preferences/vault-identity.js");
             },
 
-            async editConnection({event}) {
-                if (state.busy || state.connectionsError) return;
-                const name = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (name) await this.openEditor("page:x:/pages/preferences/vault-connection.js", {"connection-name":name});
+            async editIdentity({event}) {
+                if (state.busy || state.identitiesError) return;
+                const id = event.detail?.value ?? event.currentTarget.dataset.id;
+                if (id) await this.openEditor("page:x:/pages/preferences/vault-identity.js", {"identity-id":id});
             },
 
-            async removeConnection({event}) {
-                const item = state.connections.find(item => item.id === event.currentTarget.dataset.id);
+            async removeIdentity({event}) {
+                // Warn about the cascade before removing the exact revision shown in the list.
+                const item = state.identities.find(item => item.id === event.currentTarget.dataset.id);
                 if (!item) return;
-                // Confirm against the selected identity and revision even if the list refreshes during the dialog.
-                const {name, id:expectedId, revision:expectedRevision} = item;
-                await this.confirmRemoval({title:"Remove Connection", message:`Remove Connection '${name}'?`},
-                    () => vault.connections.remove(name, {expectedId, expectedRevision}));
+                const {id:expectedId, revision:expectedRevision, label, subject} = item;
+                await this.confirmRemoval({title:"Remove Identity", message:`Remove Identity '${label || subject}' and all of its Connections?`},
+                    () => vault.identities.remove(expectedId, {expectedId, expectedRevision}));
             },
 
             async confirmRemoval(options, remove) {

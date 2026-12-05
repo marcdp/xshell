@@ -687,6 +687,15 @@ export default {
             x-attr:autocomplete="state.autocomplete"
         />
 
+        <x-tags x-elseif="state.type=='tags'"
+            class="input"
+            x-model="state.value"
+            x-attr:label="state.label"
+            x-attr:placeholder="state.placeholder"
+            x-attr:disabled="state.disabled"
+            x-attr:readonly="state.readonly">
+        </x-tags>
+
         <input 
             x-else
             class="input"
@@ -1246,6 +1255,22 @@ export default {
                         }
                         result.push(...errors);
                     }
+                } else if (state.type == "tags") {
+                    const values = state.value ?? [];
+                    if (!Array.isArray(values) || values.some(value => typeof value !== "string" || !value.trim())) {
+                        result.push({type:"error", label:host.label, message:"Invalid values"});
+                    } else if (state.required && values.length == 0) {
+                        result.push({type:"error", label:host.label, message:"Required"});
+                    } else if (state.minlength && values.length < state.minlength) {
+                        result.push({type:"error", label:host.label, message:"Too few items"});
+                    } else if (state.maxlength && values.length > state.maxlength) {
+                        result.push({type:"error", label:host.label, message:"Too many items"});
+                    } else if (state.pattern) {
+                        const re = new RegExp("^(?:" + state.pattern + ")$");
+                        if (values.some(value => !re.test(value))) {
+                            result.push({type:"error", label:host.label, message:"Invalid format"});
+                        }
+                    }                
                 }
                 //path
                 if (detail) {
@@ -1270,7 +1295,7 @@ export default {
             },
 
             focus() {
-                host.shadowRoot.querySelector("input, textarea, select")?.focus();
+                host.shadowRoot.querySelector("input, textarea, select, x-tags")?.focus();
             }
         };
     }

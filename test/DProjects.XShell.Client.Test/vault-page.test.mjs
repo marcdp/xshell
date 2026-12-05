@@ -7,6 +7,7 @@ import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x
 import PasswordPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-password.js";
 import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
 import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
+import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-identity.js";
 import ConnectionPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-connection.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };
@@ -29,16 +30,16 @@ const certificate = {
     fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
-const connection = {id:"connection-id", name:"storage", label:"Storage", type:"httpBearer", realm:"https://example.test/",
+const identity = {id:"identity-id", subject:"storage", label:"Storage", issuer:null, realm:"https://example.test/",
     createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null, revision:1};
-const connectionButton = {event:{currentTarget:{dataset:{id:connection.id, name:connection.name}}}};
+const identityButton = {event:{currentTarget:{dataset:{id:identity.id, name:identity.subject}}}};
 
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
     // Record calls at the Vault, Navigation, Dialog, and Bus boundaries.
     const state = structuredClone(VaultPage.state);
     const calls = {
         list:0, listPasskeys:0, listKeys:0, listCertificates:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[],
-        removeCertificate:[], removeConnection:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
+        removeCertificate:[], removeIdentity:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
     };
     let controller;
     let onStatusChanged;
@@ -46,7 +47,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
     let onSettingsChanged;
     let keys = [key];
     let certificates = [certificate];
-    let connections = [connection];
+    let identities = [identity];
     const dispatch = async (listener, detail) => {
         if (typeof listener === "string") return await controller[listener]({detail});
         return await listener?.({detail});
@@ -88,16 +89,17 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
                 await dispatch(onChanged, {kind:"certificate", action:"removed"});
             }
         },
-        connections:{
-            async list() { return connections; },
-            async remove(name, expected) {
-                calls.removeConnection.push([name, expected]);
-                const current = connections.find(item => item.name === name);
+        identities:{
+            async get(id) { return id === identity.id ? {id, connections:{async list() { return [{}]; }}} : undefined; },
+            async list() { return identities; },
+            async remove(id, expected) {
+                calls.removeIdentity.push([id, expected]);
+                const current = identities.find(item => item.id === id);
                 if (current?.id !== expected.expectedId || current.revision !== expected.expectedRevision) {
-                    throw new Error("This Connection changed. Reload it before continuing.");
+                    throw new Error("This Identity changed. Reload it before continuing.");
                 }
-                connections = connections.filter(item => item.name !== name);
-                await dispatch(onChanged, {kind:"connection", action:"removed"});
+                identities = identities.filter(item => item.id !== id);
+                await dispatch(onChanged, {kind:"identity", action:"removed"});
             }
         },
         async lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
@@ -135,45 +137,45 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             return dispatch(onSettingsChanged, {sessionMinutes:minutes});
         },
         change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); },
-        replaceConnection(item) { connections = [item]; return dispatch(onChanged, {kind:"connection", action:"saved"}); }
+        replaceIdentity(item) { identities = [item]; return dispatch(onChanged, {kind:"identity", action:"saved"}); }
     };
 }
 
-test("management opens Connection editors and rejects stale removal confirmations", async () => {
+test("management opens Identity editors and rejects stale removal confirmations", async () => {
     const f = createPage({status:"unlocked"});
     await f.controller.load();
-    assert.deepEqual(f.state.connections, [{...connection, createdDisplay:new Date(connection.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
-    assert.match(VaultPage.template, /<x-listview-column label="Provider"[\s\S]*?<x-listview-column label="Created"/);
-    assert.match(VaultPage.template, /x-text="connection.createdDisplay"/);
-    await f.controller.addConnection();
-    await f.controller.editConnection(connectionButton);
+    assert.deepEqual(f.state.identities, [{...identity, connectionCount:1, createdDisplay:new Date(identity.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
+    assert.match(VaultPage.template, /<x-listview-column label="Issuer"[\s\S]*?<x-listview-column label="Created"/);
+    assert.match(VaultPage.template, /x-text="identity.createdDisplay"/);
+    await f.controller.addIdentity();
+    await f.controller.editIdentity(identityButton);
     assert.deepEqual(f.calls.navigate.map(({href, params}) => [href, params]), [
-        ["page:x:/pages/preferences/vault-connection.js", {}],
-        ["page:x:/pages/preferences/vault-connection.js", {"connection-name":"storage"}]
+        ["page:x:/pages/preferences/vault-identity.js", {}],
+        ["page:x:/pages/preferences/vault-identity.js", {"identity-id":"identity-id"}]
     ]);
     // Refresh the list while confirmation is pending, but keep the original snapshot for the worker.
     const confirm = f.dialog.confirm;
     const entered = Promise.withResolvers(), answer = Promise.withResolvers();
     f.dialog.confirm = () => { entered.resolve(); return answer.promise; };
-    const removal = f.controller.removeConnection(connectionButton);
+    const removal = f.controller.removeIdentity(identityButton);
     await entered.promise;
-    await f.replaceConnection({...connection, revision:2});
+    await f.replaceIdentity({...identity, revision:2});
     answer.resolve("yes");
     await removal;
-    assert.deepEqual(f.calls.removeConnection, [["storage", {expectedId:connection.id, expectedRevision:1}]]);
-    assert.match(f.state.error, /Connection changed.*Reload/);
-    assert.equal(f.state.connections[0].revision, 2);
+    assert.deepEqual(f.calls.removeIdentity, [[identity.id, {expectedId:identity.id, expectedRevision:1}]]);
+    assert.match(f.state.error, /Identity changed.*Reload/);
+    assert.equal(f.state.identities[0].revision, 2);
 
     f.dialog.confirm = confirm;
-    await f.controller.removeConnection(connectionButton);
-    assert.deepEqual(f.calls.removeConnection.at(-1), ["storage", {expectedId:connection.id, expectedRevision:2}]);
-    assert.deepEqual(f.state.connections, []);
+    await f.controller.removeIdentity(identityButton);
+    assert.deepEqual(f.calls.removeIdentity.at(-1), [identity.id, {expectedId:identity.id, expectedRevision:2}]);
+    assert.deepEqual(f.state.identities, []);
 });
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
     for (const [definition, properties] of [
         [VaultPage, []], [PasswordPage, []], [SecretPage, ["secretName"]], [PasskeyPage, ["passkeyId"]],
-        [KeyPage, ["keyName"]], [CertificatePage, ["certificateName"]]
+        [KeyPage, ["keyName"]], [CertificatePage, ["certificateName"]], [IdentityPage, ["identityId"]]
     ]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
@@ -184,6 +186,41 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
             assert.equal(Object.hasOwn(definition.contract.properties[property], "context"), false);
         }
     }
+});
+
+test("the Identity editor owns its Connection navigation and saves validated claim metadata conditionally", async () => {
+    const id = crypto.randomUUID(), connectionId = crypto.randomUUID();
+    const state = {...structuredClone(IdentityPage.state), identityId:id};
+    const claims = [{type:"role", value:"reader"}, {type:"role", value:"author"}];
+    const item = {...identity, id, description:"", claims:[], revision:4};
+    const calls = [];
+    const owner = {id, connections:{
+        async list() { return [{id:connectionId, name:"login", authType:"httpBasic", createdAt:item.createdAt, revision:1}]; },
+        async remove(...args) { calls.push(["remove", ...args]); }
+    }};
+    const vault = {status:"unlocked", async ready() {}, identities:{
+        async get() { return owner; },
+        async getInfo() { return item; },
+        async update(...args) { calls.push(["update", ...args]); }
+    }};
+    const page = {refs:{claims:{value:{claims}, validate:() => []}}, async close() { calls.push(["close"]); }};
+    const controller = IdentityPage.controller({state, page, vault, dialog:{async confirm() { return "yes"; }},
+        bus:{}, events:{on() {}}, navigation:{async navigate({href, params}) { calls.push([href, params]); }}});
+    await controller.load();
+    assert.ok(state.editing && state.ready);
+    assert.equal(state.connections[0].id, connectionId);
+    await controller.addConnection();
+    await controller.editConnection({event:{detail:{value:connectionId}}});
+    await controller.removeConnection({event:{currentTarget:{dataset:{id:connectionId}}}});
+    state.label = "Updated";
+    await controller.save();
+    assert.deepEqual(calls, [
+        ["page:x:/pages/preferences/vault-connection.js", {"identity-id":id}],
+        ["page:x:/pages/preferences/vault-connection.js", {"identity-id":id, "connection-id":connectionId}],
+        ["remove", "login", {expectedId:connectionId, expectedRevision:1}],
+        ["update", id, {label:"Updated", description:"", claims}, {expectedId:id, expectedRevision:4}],
+        ["close"]
+    ]);
 });
 
 // Read complete opening tags so quoted X Template expressions can contain greater-than signs.
@@ -229,13 +266,13 @@ test("management keeps Passkeys in Authentication and stored collections below i
         const label = attributes(tag[0])["x-attr:label"]?.match(/^'([^']+)'/u)?.[1];
         return label ? [{label, tag}] : [];
     });
-    assert.deepEqual(collections.map(({label}) => label), ["Passkeys", "Certificates", "Connections", "Keys", "Secrets"]);
+    assert.deepEqual(collections.map(({label}) => label), ["Passkeys", "Certificates", "Identities", "Keys", "Secrets"]);
     const start = VaultPage.template.indexOf(authentication);
     const end = start + authentication.length;
     for (const [{label, tag}, add, edit, remove] of [
         [collections[0], "addPasskey", "editPasskey", "removePasskey"],
         [collections[1], "addCertificate", "editCertificate", "removeCertificate"],
-        [collections[2], "addConnection", "editConnection", "removeConnection"],
+        [collections[2], "addIdentity", "editIdentity", "removeIdentity"],
         [collections[3], "addKey", "editKey", "removeKey"],
         [collections[4], "add", "edit", "remove"]
     ]) {
@@ -655,7 +692,7 @@ test("management lists Certificates before Keys, refreshes mutations, and isolat
 
 test("all five collections and saved entity editors display read-only usage metadata", async () => {
     assert.equal([...VaultPage.template.matchAll(/label="Created"[^>]*><\/x-listview-column>\s+<x-listview-column label="Last used"[^>]*><\/x-listview-column>\s+<x-listview-column label="Actions"/gu)].length, 5);
-    for (const page of [SecretPage, KeyPage, CertificatePage, PasskeyPage, ConnectionPage]) {
+    for (const page of [SecretPage, KeyPage, CertificatePage, PasskeyPage, IdentityPage, ConnectionPage]) {
         assert.match(page.template, /label="Last used" readonly x-prop:value="state.lastUsedDisplay"/u);
         assert.equal(page.state.lastUsedDisplay, "");
     }
@@ -663,7 +700,7 @@ test("all five collections and saved entity editors display read-only usage meta
     // Normal refreshes pick up committed usage without a usage-specific event.
     const {state, vault, controller} = createPage({status:"unlocked"});
     await controller.load();
-    for (const row of [state.certificates, state.connections, state.keys, state.passkeys, state.items]) {
+    for (const row of [state.certificates, state.identities, state.keys, state.passkeys, state.items]) {
         assert.equal(row[0].lastUsedDisplay, "Never");
     }
     let lastUsedAt = "2026-12-04T15:31:00.002Z";

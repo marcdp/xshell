@@ -2,7 +2,7 @@ import {registerHooks} from "node:module";
 import {readFileSync} from "node:fs";
 import {performance} from "node:perf_hooks";
 
-// Run with node benchmark-vault-routing.mjs [path-to-baseline-core.js].
+// Run with node benchmark-vault-routing.mjs [path-to-compatible-core.js].
 const coreUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js", import.meta.url).href;
 const original = process.argv[2] ? readFileSync(process.argv[2], "utf8") : null;
 let metrics;
@@ -10,17 +10,17 @@ let metrics;
 const hook = registerHooks({load(url, context, next) {
     if (url !== coreUrl) return next(url, context);
     const source = original ?? readFileSync(new URL(url), "utf8");
-    const select = "async #selectConnection(target, session) {";
+    const select = "async #selectConnection(target, identityId, session) {";
     const authenticate = "async #authenticateName(record, session, purpose, kind) {";
     if (!source.includes(select) || !source.includes(authenticate)) throw new Error("Vault routing instrumentation no longer matches core.js.");
     const instrumented = source
         .replace(select,
-            `async #selectConnection(target, session) {
+            `async #selectConnection(target, identityId, session) {
                 const started = performance.now();
-                try { return await this.#measureSelection(target, session); }
+                try { return await this.#measureSelection(target, identityId, session); }
                 finally { globalThis.measureVaultRouting("resolutionMs", performance.now() - started); }
             }
-            async #measureSelection(target, session) {`)
+            async #measureSelection(target, identityId, session) {`)
         .replace(authenticate,
             `async #authenticateName(record, session, purpose, kind) {
                 if (kind === "Connection") globalThis.measureVaultRouting("authentications", 1);`);
@@ -33,7 +33,7 @@ hook.deregister();
 
 const read = VaultStorage.prototype.read;
 VaultStorage.prototype.read = function(store, ...args) {
-    if (store === "connections") globalThis.measureVaultRouting("reads", 1);
+    if (store?.includes("connections")) globalThis.measureVaultRouting("reads", 1);
     return read.call(this, store, ...args);
 };
 const password = "synthetic routing benchmark password";
@@ -46,7 +46,7 @@ for (const connections of [1, 5, 20, 100]) {
     let started;
     // Time worker admission from delivery of the Fetch RPC until the controlled native Fetch stub.
     const environment = createWorkerEnvironment(setGlobal, (_, message) => {
-        if (message.method === "connections.fetch") started = performance.now();
+        if (message.method === "identities.fetch") started = performance.now();
     });
     setGlobal("fetch", async () => {
         metrics.admissionMs += performance.now() - started;
@@ -55,8 +55,9 @@ for (const connections of [1, 5, 20, 100]) {
     try {
         const vault = new Vault();
         await vault.initialize({password});
+        const owner = await vault.identities.create({realm:"test-account", subject:"benchmark"});
         for (let index = 0; index < connections; index++) {
-            await vault.connections.create("realm-" + index, {type:"httpBearer", realm:realm(index), data:{token:"synthetic-token"}});
+            await owner.connections.create("realm-" + index, {authType:"httpBearer", realm:realm(index), authInfo:{token:"synthetic-token"}});
         }
 
         // Every cold sample starts a fresh authenticated session. Warm samples use the same session.
@@ -70,7 +71,7 @@ for (const connections of [1, 5, 20, 100]) {
                 }
                 started = undefined;
                 metrics = totals;
-                await vault.connections.fetch(realm(phase === "warm repeated" ? 0 : index % connections), {interactive:false});
+                await vault.identities.fetch(realm(phase === "warm repeated" ? 0 : index % connections), {interactive:false});
                 metrics = null;
                 if (!Number.isFinite(totals.admissionMs)) throw new Error("Fetch RPC timing marker was not found.");
             }

@@ -451,7 +451,7 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     const calls = [];
     const response = new Response("denied", {status:403});
     let result = Promise.resolve(response);
-    services.register("vault", {connections:{fetch(input, init) { calls.push([input, init]); return result; }}});
+    services.register("vault", {identities:{fetch(input, init) { calls.push([input, init]); return result; }}});
     await services.init();
     assert.equal(services.getServiceInfo("authenticatedFetch").state, "");
     const instance = services.resolve("authenticatedFetch");
@@ -462,13 +462,13 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     for (const type of ["page", "component", "module", "command", "query"]) {
         assert.equal(services.resolve("authenticatedFetch", {type, id:"example"}), injected);
     }
-    assert.equal(injected.connections, undefined);
+    assert.equal(injected.identities, undefined);
     assert.equal(injected.fetch, undefined);
 
     // Preserve native input identity, unconsumed bodies, the AbortSignal, and the original Promise.
     const controller = new AbortController();
     const input = new Request("https://example.test/items", {method:"POST", body:"synthetic"});
-    const init = {body:new Blob(["synthetic"]), signal:controller.signal, interactive:false};
+    const init = {body:new Blob(["synthetic"]), signal:controller.signal, interactive:false, identity:crypto.randomUUID()};
     assert.equal(injected(input, init), result);
     assert.equal(await result, response);
     assert.equal(calls[0][0], input);

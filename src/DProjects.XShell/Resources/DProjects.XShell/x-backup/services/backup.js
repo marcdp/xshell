@@ -217,7 +217,7 @@ export default class Backup {
             const zip = openZip(await decryption);
             const manifest = readJson(await zip.read("manifest.json", signal));
             manifestIndex(zip, manifest);
-            const [{indexedDBName}, {preferencesSchema}, {vaultSchema}] = await Promise.all([
+            const [{indexedDBName}, {preferencesSchema}, {vaultSchema, validVaultOwnership}] = await Promise.all([
                 this.#frameworkImport("utils/urls.js"), this.#frameworkImport("services/preferences-schema.js"),
                 this.#frameworkImport("services/vault/storage-schema.js")
             ]);
@@ -253,6 +253,8 @@ export default class Backup {
                         const payload = await indexeddb.validate(source, entries, budget, signal);
                         if (schemaShape(payload.schema) !== layouts[id]) {
                             reason = `This backup does not use a supported ${label} layout.`;
+                        } else if (id === "vault" && !validVaultOwnership(payload.contents)) {
+                            reason = "This backup contains incompatible Vault Identity or Connection records.";
                         } else if (!target) {
                             reason = `The local ${label} database name exceeds the backup limits.`;
                         } else if (!selection || selection.has(id)) data = payload;

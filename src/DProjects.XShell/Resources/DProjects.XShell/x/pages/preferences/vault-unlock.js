@@ -9,7 +9,6 @@ export default {
 
     template: `
         <x-notice x-if="!state.ready || state.busy" type="working" x-attr:label="state.message"></x-notice>
-        <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
         <p x-if="state.ready && !state.busy && state.sessionDescription" x-text="state.sessionDescription"></p>
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
@@ -23,6 +22,7 @@ export default {
                     <x-datafield type="checkbox" label="Set up a default passkey" x-model="state.createPasskey"></x-datafield>
                 </x-datafields>
             </x-details>
+            <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
             <x-button slot="footer" class="submit" label="Create vault" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
@@ -30,6 +30,7 @@ export default {
         <x-form x-if="state.ready && state.setupPasskey && !state.busy" command="enrollPasskey">
             <h2>Vault created successfully</h2>
             <p>You can add a passkey to unlock your vault more easily next time. Your master password will remain available for recovery.</p>
+            <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
             <x-button slot="footer" class="submit" label="Create passkey" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Not now" command="skipPasskey" x-attr:disabled="state.busy"></x-button>
         </x-form>
@@ -39,6 +40,7 @@ export default {
                 <x-datafield x-if="state.credentials.length > 1" type="radios" label="Method" x-prop:domain="state.credentials" x-model="state.credential" required></x-datafield>
                 <x-datafield x-if="state.credential == 'password'" type="password" label="Master password" autocomplete="current-password" required x-model="state.password"></x-datafield>
             </x-datafields>
+            <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
             <x-button slot="footer" class="submit" label="Unlock" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>

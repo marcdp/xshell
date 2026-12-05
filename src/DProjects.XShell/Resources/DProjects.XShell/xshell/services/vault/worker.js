@@ -7,7 +7,7 @@ import VaultStorage from "./storage.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
-    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, interactiveAccess, binaryView, wireError, readError, timeout
+    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, interactiveAccess, checkIdentityId, binaryView, wireError, readError, timeout
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -46,15 +46,22 @@ const operations = Object.freeze({
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
     "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)],
-    "connections.create": [2, 2, (c, a, r) => c.connections.create(a[0], a[1], r)],
-    "connections.has": [1, 1, (c, a) => c.connections.has(a[0])],
-    "connections.getInfo": [1, 1, (c, a, r) => c.connections.getInfo(a[0], r)],
-    "connections.list": [0, 0, (c, a, r) => c.connections.list(r)],
-    "connections.listProviders": [0, 0, c => c.connections.listProviders()],
-    "connections.update": [2, 3, (c, a, r) => c.connections.update(a[0], a[1], a[2], r)],
-    "connections.remove": [1, 2, (c, a, r) => c.connections.remove(a[0], a[1], r)],
-    "connections.fetch": [1, 1, (c, a, r) => c.connections.fetch(a[0], r)],
-    "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
+    "identities.create": [1, 1, (c, a, r) => c.identities.create(a[0], r)],
+    "identities.has": [1, 1, (c, a, r) => c.identities.has(a[0], r)],
+    "identities.get": [1, 1, (c, a, r) => c.identities.get(a[0], r)],
+    "identities.getInfo": [1, 1, (c, a, r) => c.identities.getInfo(a[0], r)],
+    "identities.list": [0, 0, (c, a, r) => c.identities.list(r)],
+    "identities.update": [2, 3, (c, a, r) => c.identities.update(a[0], a[1], a[2], r)],
+    "identities.remove": [1, 2, (c, a, r) => c.identities.remove(a[0], a[1], r)],
+    "identities.listConnectionProviders": [0, 0, c => c.identities.listConnectionProviders()],
+    "connections.create": [3, 3, (c, a, r) => c.connections.create(a[0], a[1], a[2], r)],
+    "connections.has": [2, 2, (c, a, r) => c.connections.has(a[0], a[1], r)],
+    "connections.getInfo": [2, 2, (c, a, r) => c.connections.getInfo(a[0], a[1], r)],
+    "connections.list": [1, 1, (c, a, r) => c.connections.list(a[0], r)],
+    "connections.update": [3, 4, (c, a, r) => c.connections.update(a[0], a[1], a[2], a[3], r)],
+    "connections.remove": [2, 3, (c, a, r) => c.connections.remove(a[0], a[1], a[2], r)],
+    "identities.fetch": [2, 2, (c, a, r) => c.identities.fetch(a[0], a[1], r)],
+    "connections.test": [2, 2, (c, a, r) => c.connections.test(a[0], a[1], r)]
 });
 
 function ownDatabase(name, start, stop) {
@@ -222,7 +229,7 @@ export class VaultWorkerHost {
         const {id, method, args, revision, resume} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
-        const fetch = method === "connections.fetch";
+        const fetch = method === "identities.fetch";
         const testing = method === "connections.test";
         const network = fetch || testing;
         const controller = new AbortController();
@@ -276,6 +283,7 @@ export class VaultWorkerHost {
             }
             if (fetch) {
                 checkFetchMetadata(args[0]);
+                if (args[1] !== null) checkIdentityId(args[1]);
                 if (epoch === null && args[0].interactive) code = AUTH_REQUIRED;
             }
             if (protectedOperation && epoch === null) throw new Error("Vault is locked.");

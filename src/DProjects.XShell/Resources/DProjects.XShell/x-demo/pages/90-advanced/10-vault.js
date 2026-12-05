@@ -81,8 +81,8 @@ await vault.secrets.set("x-demo:vault-example", {
 const entries = await vault.secrets.list();
 await vault.secrets.remove("x-demo:vault-example");</x-code>
 
-        <h2>Vault Connections</h2>
-        <p>Discover provider schemas even when locked. Configure a Connection in Vault Preferences, then request a URL in its realm.
+        <h2>Authenticated requests</h2>
+        <p>Discover provider schemas even when locked. Add a Connection to an Identity in Vault Preferences, then request a URL in the Connection realm.
         This example is illustrative and does not send a request.</p>
         <p>Use an authenticated read-only endpoint with <strong>Test connection</strong> in Preferences. HTTP Message Signature signs the
         test GET and supports uploads up to 8 MiB. HTTP Digest handles a challenge before sending the authenticated GET and also supports HEAD.</p>

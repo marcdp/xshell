@@ -14,7 +14,7 @@ export default {
             <p>Create encrypted backups of your XShell configuration and restore them in another compatible installation.</p>
             <x-datafields>
                 <x-datafield label="Preferences">Application settings and preferences.</x-datafield>
-                <x-datafield label="Vault">Secrets, keys, certificates, and connections.</x-datafield>
+                <x-datafield label="Vault">Secrets, keys, certificates, and identities with their connections.</x-datafield>
             </x-datafields>
             <p>Backups are password-encrypted and never uploaded.</p>
         </x-card>

@@ -1,7 +1,7 @@
 // IndexedDB storage for the fresh Vault layout.
 
-import {CONNECTION_STORE, NAME_INDEX, REALM_INDEX, STORES, vaultSchema} from "./storage-schema.js";
-export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX} from "./storage-schema.js";
+import {STORES, vaultSchema} from "./storage-schema.js";
+export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, IDENTITY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
 
 function abort(transaction) {
     try { transaction?.abort(); } catch { /* The transaction may already be inactive. */ }
@@ -21,7 +21,7 @@ export default class VaultStorage {
 
     // methods
     open(onVersionChange) {
-        // Create the six stores on first use; never migrate or replace existing data.
+        // Create the stores on first use and preserve incompatible existing databases.
         return new Promise((resolve, reject) => {
             if (!globalThis.indexedDB) {
                 reject(new Error("Vault requires IndexedDB and Web Crypto."));
@@ -29,15 +29,20 @@ export default class VaultStorage {
             }
             const request = indexedDB.open(this.#name, vaultSchema.version);
             let blocked = false;
-            request.onupgradeneeded = () => {
+            let incompatible = false;
+            request.onupgradeneeded = event => {
                 // A blocked request can still run later, after its worker startup attempt has failed.
                 if (blocked) return abort(request.transaction);
+                if (event.oldVersion !== 0) {
+                    incompatible = true;
+                    return abort(request.transaction);
+                }
                 for (const layout of vaultSchema.stores) {
                     const store = request.result.createObjectStore(layout.name, layout);
                     for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
                 }
             };
-            request.onerror = () => reject(request.error?.name === "VersionError"
+            request.onerror = () => reject(incompatible || request.error?.name === "VersionError"
                 ? new Error("Vault database uses an incompatible storage version.") : request.error || new Error("Vault database could not be opened."));
             request.onblocked = () => {
                 blocked = true;
@@ -46,21 +51,23 @@ export default class VaultStorage {
             request.onsuccess = () => {
                 const database = request.result;
                 if (blocked) return database.close();
-                if (!STORES.every(name => database.objectStoreNames.contains(name))) {
-                    database.close();
-                    reject(new Error("Vault database is missing a required store."));
-                    return;
-                }
-                // Do not admit a manually altered layout that cannot enforce atomic Connection uniqueness.
+                // Verify the exact store and index constraints before allowing any operation.
                 try {
-                    const connections = database.transaction(CONNECTION_STORE, "readonly").objectStore(CONNECTION_STORE);
-                    if (connections.keyPath !== "id" || ![NAME_INDEX, REALM_INDEX].every(name => {
-                        const index = connections.index(name);
-                        return index.keyPath === name && index.unique && !index.multiEntry;
-                    })) throw new Error();
+                    if (database.objectStoreNames.length !== STORES.length) throw new Error();
+                    const transaction = database.transaction(STORES, "readonly");
+                    for (const layout of vaultSchema.stores) {
+                        const store = transaction.objectStore(layout.name);
+                        if (store.keyPath !== layout.keyPath || store.autoIncrement !== layout.autoIncrement ||
+                            store.indexNames.length !== layout.indexes.length) throw new Error();
+                        for (const expected of layout.indexes) {
+                            const index = store.index(expected.name);
+                            if (JSON.stringify(index.keyPath) !== JSON.stringify(expected.keyPath) ||
+                                index.unique !== expected.unique || index.multiEntry !== expected.multiEntry) throw new Error();
+                        }
+                    }
                 } catch {
                     database.close();
-                    reject(new Error("Vault database has incompatible Connection indexes."));
+                    reject(new Error("Vault database has an incompatible store or index layout."));
                     return;
                 }
                 this.#database = database;
@@ -117,7 +124,7 @@ export default class VaultStorage {
                 transaction.oncomplete = () => { cleanup(); resolve(result); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
                 transaction.onerror = () => {};
-                // A scoped write can serialize with another store while operating on the first store only.
+                // Read coordinated snapshots and queue dependent writes in the same active transaction.
                 const store = transaction.objectStore(Array.isArray(name) ? name[0] : name);
                 const observe = (request, onSuccess) => {
                     request.onsuccess = () => {
@@ -129,12 +136,24 @@ export default class VaultStorage {
                 };
                 const commit = current => {
                     checkCurrent();
-                    const request = write(store, current);
+                    const requests = write(store, current, transaction);
                     // Recheck the session and cancellation while the successful write request is still abortable.
-                    if (request) observe(request, checkCurrent);
+                    for (const request of [].concat(requests ?? [])) observe(request, checkCurrent);
                 };
-                if (read) observe(read(store), write ? commit : value => { checkCurrent?.(); result = value; });
-                else commit();
+                if (!read) return commit();
+                const requests = read(store, transaction);
+                const accept = value => {
+                    checkCurrent?.();
+                    if (write) commit(value);
+                    else result = value;
+                };
+                if (!Array.isArray(requests)) return observe(requests, accept);
+                const values = [];
+                let remaining = requests.length;
+                requests.forEach((request, index) => observe(request, value => {
+                    values[index] = value;
+                    if (--remaining === 0) accept(values);
+                }));
             } catch (error) {
                 cleanup();
                 fail(error);

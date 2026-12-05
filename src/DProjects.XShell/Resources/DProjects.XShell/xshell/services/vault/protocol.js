@@ -1,6 +1,8 @@
 // Vault-specific wire constants and structured-clone validation.
 
-export const VERSION = 12;
+import {UUID_PATTERN} from "./storage-schema.js";
+
+export const VERSION = 13;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -17,6 +19,22 @@ export const STALE_ACCESS = "Vault was locked during access or the session chang
 export const STATUS_EVENT = "vault:status-changed";
 export const CHANGE_EVENT = "vault:changed";
 export const SETTINGS_EVENT = "vault:settings-changed";
+
+const routingMessages = Object.freeze({
+    "identity-not-found":"Vault Identity was not found.",
+    "connection-not-found":"No Vault Connection matches this destination.",
+    "connection-ambiguous":"Multiple Vault Connections match this destination equally."
+});
+
+export function checkIdentityId(id) {
+    // Validate selectors before authentication or body admission.
+    if (typeof id !== "string" || !UUID_PATTERN.test(id)) throw new TypeError("Vault Identity requires a UUID.");
+    return id;
+}
+
+export function routingError(code) {
+    return Object.assign(new Error(routingMessages[code]), {code});
+}
 
 export function validConnectionTestResult(value) {
     // Accept only local diagnostics. The remote reason phrase never crosses the port.
@@ -54,7 +72,7 @@ export function isJsonValue(value, ancestors = new Set()) {
 
 export function sequence(value) { return Number.isSafeInteger(value) && value >= 0; }
 
-const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "connections.has", "connections.listProviders"]);
+const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "identities.listConnectionProviders"]);
 
 export function requiresSession(method) {
     // Credential and settings changes, like protected entity operations, require the current session.
@@ -115,6 +133,7 @@ export function wireError(error) {
     // Preserve Vault's actionable messages, not native failure details, stacks, or causes.
     const name = error?.name;
     if (name === "AbortError") return {name, message:"Vault operation cancelled or interrupted."};
+    if (Object.hasOwn(routingMessages, error?.code)) return {name:"Error", message:routingMessages[error.code], code:error.code};
     if (typeof name === "string" && Object.hasOwn(errorTypes, name)) return {name, message:String(error.message).slice(0, 1000)};
     if (name === "ConstraintError") return {name:"Error", message:"A Vault record with that identity already exists."};
     return {name:"Error", message:"Vault operation failed."};
@@ -125,6 +144,7 @@ export function readError(value) {
         typeof value.message !== "string" || value.message.length > 1000) return null;
     if (value.name === "AbortError") return new DOMException(value.message, "AbortError");
     if (!Object.hasOwn(errorTypes, value.name)) return null;
+    if (Object.hasOwn(routingMessages, value.code)) return routingError(value.code);
     return new errorTypes[value.name](value.message);
 }
 

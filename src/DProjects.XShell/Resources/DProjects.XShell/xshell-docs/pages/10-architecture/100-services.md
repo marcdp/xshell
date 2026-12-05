@@ -162,8 +162,8 @@ container-managed lifecycle and can be created again on each resolution.
 
 #### Authenticated Fetch
 
-The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [Vault Connections](../30-subsystems/100-vault.md#connections)
-using the existing Vault singleton. Consumers that only make requests can inject the callable capability without depending on Vault.
+The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.identities.fetch()`](../30-subsystems/100-vault.md#identities)
+using the existing Vault singleton. Use the optional `identity` UUID to restrict routing when multiple Identities have equally specific Connections. Consumers that only make requests can inject the callable capability without depending on Vault.
 The `authenticated-fetch` instance contract declares `fetch(input, init?)`; Service validation checks
 that instance, not the facade.
 

@@ -18,7 +18,7 @@ export default class AuthenticatedFetch {
 
     // methods
     fetch(input, init) {
-        return this.#vault.connections.fetch(input, init);
+        return this.#vault.identities.fetch(input, init);
     }
 
     [serviceForConsumer]() {

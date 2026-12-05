@@ -216,31 +216,32 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                 }
             }
             await vault.initialize({password});
+            const identity = await vault.identities.create({realm:"production-fixture", subject:"package-test", label:"Package Identity"});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
-            await vault.connections.create("package-connection", {type:"httpBasic", realm:"https://example.invalid/package",
-                data:{username:"package-test", password:"synthetic"}});
-            const connection = await vault.connections.getInfo("package-connection");
+            await identity.connections.create("package-connection", {authType:"httpBasic", realm:"https://example.invalid/package",
+                authInfo:{username:"package-test", password:"synthetic"}});
+            const connection = await identity.connections.getInfo("package-connection");
             // Exercise the configured facade and explicit Service through the same Vault singleton.
             const realm = ${JSON.stringify(realm)};
-            await vault.connections.create("authenticated-fetch-test", {type:"httpBasic", realm,
-                data:{username:"package-test", password:"synthetic"}});
+            await identity.connections.create("authenticated-fetch-test", {authType:"httpBasic", realm,
+                authInfo:{username:"package-test", password:"synthetic"}});
             const service = services.resolve("authenticatedFetch");
             const authenticatedFetch = services.resolve("authenticatedFetch", {type:"service", id:"browser-fixture"});
             const response = await authenticatedFetch(new Request(realm + "items"), {interactive:false});
             const explicit = await service.fetch(new URL(realm + "items"));
             const communication = [response instanceof Response, response.status, await response.json(), explicit.status, await explicit.json()];
-            const usage = await vault.connections.getInfo("authenticated-fetch-test");
+            const usage = await identity.connections.getInfo("authenticated-fetch-test");
             if (!usage.lastUsedAt || usage.revision !== 1 || usage.modifiedAt !== usage.createdAt) {
                 throw new Error("AuthenticatedFetch did not record usage independently of the Connection revision.");
             }
-            await vault.connections.remove("authenticated-fetch-test");
+            await identity.connections.remove("authenticated-fetch-test");
             // Check the localhost policy through the actual framework asset mapping.
-            const localOptions = {type:"httpBearer", realm:"http://localhost:5000/service1/", data:{token:"fixture-bearer"}};
+            const localOptions = {authType:"httpBearer", realm:"http://localhost:5000/service1/", authInfo:{token:"fixture-bearer"}};
             let localRealm;
             try {
-                localRealm = (await vault.connections.create("local-test", localOptions)).realm;
-                await vault.connections.remove("local-test");
+                localRealm = (await identity.connections.create("local-test", localOptions)).realm;
+                await identity.connections.remove("local-test");
             } catch (error) {
                 localRealm = error.message;
             }
@@ -248,14 +249,15 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             await vault.setSessionMinutes(240);
             const unchangedDeadline = deadline === vault.sessionExpiresAt;
             await vault.lock();
-            const providers = await vault.connections.listProviders();
+            const providers = await vault.identities.listConnectionProviders();
             if (${exercisePreferences}) {
                 globalThis.vaultTest = {
-                    vault,
+                    vault, identity,
                     unlock: () => vault.unlock({password}),
                     open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"}),
-                    openConnection: (name = "package-connection") => services.resolve("navigation").navigate({
-                        href:"page:x:/pages/preferences/vault-connection.js", params:name ? {"connection-name":name} : {}, open:"stack"
+                    openIdentity: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault-identity.js", params:{"identity-id":identity.id}, open:"stack"}),
+                    openConnection: (id = connection.id) => services.resolve("navigation").navigate({
+                        href:"page:x:/pages/preferences/vault-connection.js", params:{"identity-id":identity.id, ...(id && {"connection-id":id})}, open:"stack"
                     })
                 };
             }
@@ -269,9 +271,9 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
         "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"], true]);
 }
 
-function vaultControl(selector, label, host = false) {
+function vaultControl(selector, label, host = false, anchorLabel) {
     // Find a Vault control through the Page and Component shadow roots.
-    const roots = [document];
+    const roots = anchorLabel ? [vaultControl("x-datafield", anchorLabel, true)?.closest("x-form")].filter(Boolean) : [document];
     for (const root of roots) {
         const match = [...root.querySelectorAll(selector)].find(element => element.getAttribute("label") === label);
         if (match) return host ? match : match.shadowRoot?.querySelector("select, button, input");
@@ -358,14 +360,15 @@ async function verifyVaultPreferences(page) {
 
 async function verifyConnectionPreferences(page) {
     // Load the real editor and its generated confidential controls through XShell navigation and dependency loading.
-    const control = label => `(${vaultControl})("x-datafield", ${JSON.stringify(label)})`;
+    const withinEditor = (selector, label) => `(${vaultControl})(${JSON.stringify(selector)}, ${JSON.stringify(label)}, false, "Realm URL")`;
+    const control = label => withinEditor("x-datafield", label);
     const mode = control("Provider configuration"), password = control("Password"), username = control("Username");
-    const save = `(${vaultControl})("x-button", "Save")`;
-    const test = `(${vaultControl})("x-button", "Test connection")`, testUrl = control("Test URL");
+    const save = withinEditor("x-button", "Save");
+    const test = withinEditor("x-button", "Test connection"), testUrl = control("Test URL");
     const noticeSelector = `x-notice[message="Test URL must be within the Connection's realm."]`;
     const destinationError = `(${domMatches})(${JSON.stringify(noticeSelector)})`;
     const metadata = async () => page.evaluate(`(async () => {
-        const info = await vaultTest.vault.connections.getInfo("package-connection");
+        const info = await vaultTest.identity.connections.getInfo("package-connection");
         return [
             ${control("Created")}?.value === new Date(info.createdAt).toLocaleString() && ${control("Created")}?.readOnly,
             ${control("Modified")}?.value === new Date(info.modifiedAt).toLocaleString() && ${control("Modified")}?.readOnly,
@@ -380,15 +383,16 @@ async function verifyConnectionPreferences(page) {
         })()`);
         await waitFor(page, `${password}?.type === "password" && ${username}?.value === ""`, "The replacement editor did not render fresh provider fields");
     };
-    await waitFor(page, `(async () => {
-        const info = await vaultTest.vault.connections.getInfo("package-connection");
-        return (${domMatches})('x-listview-item[label="package-connection"]', new Date(info.createdAt).toLocaleDateString());
-    })()`, "The Connections list did not show the created date");
-    const provider = control("Provider"), cancel = `(${vaultControl})("x-button", "Cancel")`;
+    await waitFor(page, `(${domMatches})('x-listview-item[label="Package Identity"]')`, "The Vault did not list its Identity");
+    await page.evaluate("vaultTest.openIdentity()");
+    await waitFor(page, `(${domMatches})('x-listview-item[label="package-connection"]')`, "The Identity did not list its Connection");
+    const provider = control("Provider"), cancel = withinEditor("x-button", "Cancel");
     await page.evaluate("vaultTest.openConnection(null)");
     await waitFor(page, `${provider}?.options?.length > 1`, "The new Connection did not load provider choices");
-    assert.equal(await page.evaluate(`${provider}.value === "" &&
-        ${provider}.selectedOptions[0].textContent === "Select a provider" && !${password} && ${save}.disabled && ${test}.disabled`), true);
+    const initialEditor = await page.evaluate(`[
+        ${provider}?.value, ${provider}?.selectedOptions[0]?.textContent, Boolean(${password}), ${save}?.disabled, ${test}?.disabled
+    ]`);
+    assert.deepEqual(initialEditor, ["", "Select a provider", false, true, true]);
     const selectProvider = value => page.evaluate(`(() => {
         const select = ${provider};
         select.value = ${JSON.stringify(value)};
@@ -467,7 +471,7 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, destinationError, "Testing a replacement draft did not display the destination error");
     assert.equal(await page.evaluate(`${password}.value === "replacement password"`), true);
     await page.evaluate(`${save}.click()`);
-    await waitFor(page, 'vaultTest.vault.connections.getInfo("package-connection").then(info => info.revision === 2)',
+    await waitFor(page, 'vaultTest.identity.connections.getInfo("package-connection").then(info => info.revision === 2)',
         "The generated Connection editor did not persist a valid Basic configuration");
     await waitFor(page, `!${mode} && !${password}`, "Saving did not close the editor and clear its values");
     await page.evaluate("vaultTest.openConnection()");

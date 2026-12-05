@@ -112,6 +112,11 @@ the same next generated key as on the source.
 
 ### Vault and authentication portability
 
+Vault backups use the schema-version 2 layout with encrypted Identity metadata and separate, owned Connection records. Restore validates the
+store and compound index definitions, supported Identity and Connection record versions, and the presence of a parent Identity for each Connection
+before it modifies destination storage. The Vault worker authenticates encrypted ownership when the restored records are used. Use the original
+Vault master password after restoration. Backups with the former root-level Connections layout are preserved as archives and rejected for restore.
+
 The core [Vault](100-vault.md) stores encrypted records and key material in IndexedDB and uses a SharedWorker that can keep the database
 open while an application is active. The backup module does not interpret or re-encrypt its records. Chromium integration verifies
 that an ordinary database backup can be restored in a separate clean profile or into an already-unlocked Vault with different key material.

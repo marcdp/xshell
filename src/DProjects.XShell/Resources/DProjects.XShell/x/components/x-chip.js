@@ -51,7 +51,7 @@ export default {
             border-radius:var(--x-chip-border-radius, 1em);
 
             font-size:var(--x-chip-font-size, var(--x-font-size-small));
-            line-height:1.1;
+            line-height:var(--x-chip-line-height, 1.1em);
         }
 
         .chip x-icon {

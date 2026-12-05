@@ -19,6 +19,7 @@ export default {
             <x-datafield type="tel" label="Telephone" placeholder="+34 600 000 000"></x-datafield>
             <x-datafield type="search" label="Search" placeholder="Search..."></x-datafield>
             <x-datafield type="number" label="Number" min="0" max="100" step="1"></x-datafield>
+            <x-datafield type="tags" label="Tags" placeholder="Add tag..." x-model="state.tags"></x-datafield>
         </x-datafields>
         <x-code language="html" x-pre>&lt;x-datafield type="text" label="Name" placeholder="Enter name"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="email" label="Email" required&gt;&lt;/x-datafield&gt;

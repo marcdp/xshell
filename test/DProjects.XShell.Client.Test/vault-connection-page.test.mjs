@@ -11,16 +11,16 @@ import normalizeRealm from "../../src/DProjects.XShell/Resources/DProjects.XShel
 
 const available = [...listProviders(), {id:"testProvider", label:"Synthetic Test Provider", description:"",
     optionsSchema:{type:"object", properties:{newSecret:{type:"string", writeOnly:true, minLength:1}}, required:["newSecret"], additionalProperties:false}}];
-const info = {id:"uuid", name:"existing", label:"Label", description:"Description", type:"testProvider",
+const info = {id:"uuid", name:"existing", label:"Label", description:"Description", authType:"testProvider",
     realm:"https://example.test/", createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-03T11:00:00.000Z", revision:1};
 const expected = {expectedId:info.id, expectedRevision:info.revision};
 
 function fixture(editing = false) {
-    const state = {...structuredClone(Page.state), connectionName:editing ? info.name : ""};
+    const state = {...structuredClone(Page.state), identityId:"owner", connectionId:editing ? info.id : ""};
     const calls = [], listeners = new Map(), mounted = new Map();
-    const vault = {status:"unlocked", async ready() {}, connections:{
-        async listProviders() { calls.push(["providers"]); return structuredClone(available); },
-        async getInfo(name) { calls.push(["info", name]); return {...info}; },
+    const connections = {
+        async list() { calls.push(["info", info.name]); return [await this.getInfo(info.name)]; },
+        async getInfo(name) { return {...info}; },
         async create(...args) { calls.push(["create", ...structuredClone(args)]); },
         async update(...args) { calls.push(["update", ...structuredClone(args)]); },
         async rename(...args) { calls.push(["rename", ...structuredClone(args)]); },
@@ -28,6 +28,11 @@ function fixture(editing = false) {
             calls.push(["test", structuredClone(options), signal]);
             return {status:200, statusText:"", duration:183};
         }
+    };
+    const vault = {status:"unlocked", async ready() {}, identities:{
+        async get() { return {id:"owner", connections}; },
+        async has() { return true; },
+        async listConnectionProviders() { calls.push(["providers"]); return structuredClone(available); }
     }};
     const page = {host:{querySelector(selector) { return mounted.get(Number(selector.match(/data-revision="(\d+)"/)?.[1])); }},
         async close() { calls.push(["close"]); }};
@@ -47,14 +52,14 @@ function fixture(editing = false) {
         return node;
     };
     const emit = (event, detail) => controller[listeners.get(event)]({detail});
-    return {state, calls, vault, controller, render, emit};
+    return {state, calls, vault, connections, controller, render, emit};
 }
 
 test("the Connection editor validates as an XShell Page and builds fields for registry metadata only", async () => {
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /<x-schema[\s\S]*x-prop:schema="editor.schema"/);
     assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|httpAuthorization|httpSignature|httpDigest|apiKey|username|token/);
-    assert.ok(Manager.template.indexOf("x-attr:label=\"'Connections'") > Manager.template.indexOf("x-attr:label=\"'Certificates'"));
+    assert.ok(Manager.template.indexOf("x-attr:label=\"'Identities'") > Manager.template.indexOf("x-attr:label=\"'Certificates'"));
     const f = fixture();
     await f.controller.load();
     assert.deepEqual(f.calls, [["providers"]]);
@@ -81,8 +86,8 @@ test("the Connection editor validates as an XShell Page and builds fields for re
     assert.deepEqual(f.state.editors[0].schema, available.at(-1).optionsSchema);
     const newEditor = f.render({newSecret:"synthetic"});
     await f.controller.save();
-    assert.deepEqual(f.calls.slice(1), [["create", "test", {label:"", description:"", data:{newSecret:"synthetic"},
-        realm:"https://example.test/", type:"testProvider"}], ["close"]]);
+    assert.deepEqual(f.calls.slice(1), [["create", "test", {label:"", description:"", authInfo:{newSecret:"synthetic"},
+        realm:"https://example.test/", authType:"testProvider"}], ["close"]]);
     assert.deepEqual(newEditor.value, {});
     assert.deepEqual(f.state.editors, []);
 });
@@ -106,7 +111,7 @@ test("editing loads metadata only and never submits a configuration unless expli
     assert.deepEqual(replacing.state.editors[0].schema, available.at(-1).optionsSchema);
     const draft = replacing.render({newSecret:"synthetic replacement"});
     await replacing.controller.save();
-    assert.deepEqual(replacing.calls.slice(2), [["update", "existing", {data:{newSecret:"synthetic replacement"}}, expected], ["close"]]);
+    assert.deepEqual(replacing.calls.slice(2), [["update", "existing", {authInfo:{newSecret:"synthetic replacement"}}, expected], ["close"]]);
     assert.deepEqual(draft.value, {});
 });
 
@@ -121,7 +126,7 @@ test("the editor collects IDs on creation and saves changes against the original
     f.controller.configModeChanged();
     const draft = f.render({newSecret:"replacement"});
     await f.controller.save();
-    assert.deepEqual(f.calls.slice(2), [["update", info.name, {label:"New label", data:{newSecret:"replacement"}}, expected], ["close"]]);
+    assert.deepEqual(f.calls.slice(2), [["update", info.name, {label:"New label", authInfo:{newSecret:"replacement"}}, expected], ["close"]]);
     assert.deepEqual(draft.value, {});
 });
 
@@ -148,8 +153,8 @@ test("the editor ignores an update result after the Vault session is replaced", 
     await f.controller.load();
     f.state.label = "Saved before lock";
     const started = Promise.withResolvers(), proceed = Promise.withResolvers();
-    const update = f.vault.connections.update;
-    f.vault.connections.update = async (...args) => {
+    const update = f.connections.update;
+    f.connections.update = async (...args) => {
         await update(...args);
         started.resolve();
         await proceed.promise;
@@ -170,12 +175,27 @@ test("a cross-tab change invalidates a stale editor and clears replacement value
     f.state.configMode = "replace";
     f.controller.configModeChanged();
     const draft = f.render({newSecret:"stale"});
-    f.vault.connections.getInfo = async () => ({...info, revision:2});
+    f.connections.getInfo = async () => ({...info, revision:2});
     await f.emit("vault:changed", {kind:"connection", action:"saved"});
     assert.match(f.state.error, /changed/);
     assert.deepEqual(draft.value, {});
     await f.controller.save();
     assert.equal(f.calls.length, 2);
+});
+
+test("parent removal invalidates an unsaved Connection and clears its provider draft", async () => {
+    const f = fixture();
+    await f.controller.load();
+    f.state.type = "testProvider";
+    f.controller.providerChanged();
+    const draft = f.render({newSecret:"unsaved"});
+    f.vault.identities.has = async () => false;
+    await f.emit("vault:changed", {kind:"identity", action:"removed"});
+    assert.deepEqual(draft.value, {});
+    assert.equal(f.state.ready, false);
+    assert.match(f.state.error, /owning Identity was removed/);
+    await f.controller.save();
+    assert.equal(f.calls.some(([method]) => method === "create"), false);
 });
 
 test("the Test connection section uses saved or draft credentials and does not gate saving", async () => {
@@ -189,7 +209,7 @@ test("the Test connection section uses saved or draft credentials and does not g
         await f.controller.load();
         if (mode === "create") {
             Object.assign(f.state, {name:"new", realm:info.realm});
-            f.state.type = info.type;
+            f.state.type = info.authType;
             f.controller.providerChanged();
         } else if (mode === "replace") {
             f.state.configMode = "replace";
@@ -197,15 +217,15 @@ test("the Test connection section uses saved or draft credentials and does not g
         }
         const draft = f.render({newSecret:"draft"});
         if (mode !== "create") f.state.testUrl = info.realm + "check";
-        const send = f.vault.connections.test;
-        f.vault.connections.test = async (...args) => {
+        const send = f.connections.test;
+        f.connections.test = async (...args) => {
             await send(...args);
             return {status:401, statusText:"remote text", duration:183};
         };
         await f.controller.testConnection();
         const [, options, signal] = f.calls.at(-1);
         assert.deepEqual(options, {
-            ...(mode === "keep" ? {name:info.name, ...expected} : {type:info.type, realm:info.realm, data:{newSecret:"draft"}}),
+            ...(mode === "keep" ? {name:info.name, ...expected} : {authType:info.authType, realm:info.realm, authInfo:{newSecret:"draft"}}),
             ...(mode === "create" ? {} : {url:info.realm + "check"})
         });
         assert.ok(signal instanceof AbortSignal);
@@ -255,10 +275,10 @@ test("the editor gives origin-specific help when the browser cannot complete a t
     const f = fixture();
     await f.controller.load();
     f.state.realm = "http://localhost:5000/service1/";
-    f.state.type = info.type;
+    f.state.type = info.authType;
     f.controller.providerChanged();
     f.render({synthetic:"value"});
-    f.vault.connections.test = async () => { throw new TypeError("Unable to complete the connection test."); };
+    f.connections.test = async () => { throw new TypeError("Unable to complete the connection test."); };
     await f.controller.testConnection();
     assert.match(f.state.testResult.message, /CORS permits http:\/\/127\.0\.0\.1:5000 and the authentication header/);
 
@@ -281,7 +301,7 @@ test("the editor clears diagnostics on input changes and ignores cancelled or su
         const editor = action === "change" ? f : fixture(true);
         if (editor !== f) await editor.controller.load();
         const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
-        editor.vault.connections.test = (_options, {signal}) => { entered.resolve(signal); return proceed.promise; };
+        editor.connections.test = (_options, {signal}) => { entered.resolve(signal); return proceed.promise; };
         const pending = editor.controller.testConnection();
         const signal = await entered.promise;
         await editor.controller.testConnection();
@@ -291,7 +311,7 @@ test("the editor clears diagnostics on input changes and ignores cancelled or su
         if (action === "change") editor.controller.resetTest();
         if (action === "external") {
             const refreshed = Promise.withResolvers();
-            editor.vault.connections.getInfo = () => refreshed.promise;
+            editor.connections.getInfo = () => refreshed.promise;
             const refresh = editor.emit("vault:changed", {kind:"connection", action:"saved"});
             proceed.resolve({status:200, duration:12});
             assert.equal(editor.state.testResult, null);
@@ -327,7 +347,7 @@ test("x-schema renders the new providers and keeps replacement confidential fiel
         ["httpAuthorization", "scheme", "token"], ["httpSignature", "keyId", "key", "algorithm"], ["httpDigest", "username", "password"]
     ]) {
         const editor = fixture(true);
-        editor.vault.connections.getInfo = async () => ({...info, type});
+        editor.connections.getInfo = async () => ({...info, authType:type});
         await editor.controller.load();
         assert.deepEqual(editor.state.editors, []);
         editor.state.configMode = "replace";
