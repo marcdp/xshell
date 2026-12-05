@@ -204,6 +204,17 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             const before = await vault.ready();
             const defaultDuration = vault.sessionMinutes;
             const password = "production integration Vault passphrase";
+            if (${exercisePreferences}) {
+                // Open Preferences before creating the Vault to check its uninitialized rendering.
+                await services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"});
+                const matches = ${domMatches};
+                for (let attempt = 0; attempt < 160 && !matches('x-button[label="Create vault"]'); attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                }
+                if (!matches('x-button[label="Create vault"]') || matches('x-details[label="Authentication"]')) {
+                    throw new Error("Vault Preferences did not render the uninitialized state without Authentication.");
+                }
+            }
             await vault.initialize({password});
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
@@ -258,25 +269,47 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
         "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"], true]);
 }
 
-function vaultControl(selector, label) {
+function vaultControl(selector, label, host = false) {
     // Find a Vault control through the Page and Component shadow roots.
     const roots = [document];
     for (const root of roots) {
         const match = [...root.querySelectorAll(selector)].find(element => element.getAttribute("label") === label);
-        if (match) return match.shadowRoot?.querySelector("select, button, input");
+        if (match) return host ? match : match.shadowRoot?.querySelector("select, button, input");
         for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
     }
 }
 
 async function verifyVaultPreferences(page) {
-    // Exercise automatic duration saving through the real Preferences selector.
+    // Verify the unlocked disclosure and header actions on the rendered Page.
+    const authentication = `(${vaultControl})("x-details", "Authentication", true)`;
+    const unlock = `(${vaultControl})("x-button", "Unlock vault")`;
+    const password = `(${vaultControl})("x-button", "Change master password")`;
     const select = `(${vaultControl})("x-datafield", "Session duration")`;
     const save = `(${vaultControl})("x-button", "Save duration")`;
     await page.evaluate("vaultTest.open()");
-    assert.equal(await page.evaluate(`!${select}`), true);
+    await waitFor(page, `${unlock} && !${authentication} && !${select}`, "The locked Vault displayed Authentication");
     await page.evaluate("vaultTest.unlock()");
     await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
     await waitFor(page, `(${domMatches})('x-listview-column[label="Last used"]', "")`, "The unlocked Vault did not display usage columns");
+    const disclosure = await page.evaluate(`(() => {
+        const section = ${authentication};
+        const header = section.shadowRoot.querySelector(".header");
+        return {
+            open: section.open,
+            variant: section.classList.contains("datafield"),
+            chevron: getComputedStyle(header.querySelector(".chevron")).transform,
+            fields: [...section.querySelectorAll("x-datafield")].map(field => field.label),
+            password: !!section.querySelector('x-button[label="Change master password"][command="changePassword"]'),
+            headerActions: [...section.getRootNode().querySelectorAll('x-toolbar[slot="header-actions"] x-button')].map(button => button.command)
+        };
+    })()`);
+    assert.deepEqual(disclosure, {open:false, variant:true, chevron:"matrix(0, -1, 1, 0, 0, 0)",
+        fields:["Session duration", "Master password", "Passkeys (0)"], password:true, headerActions:["lock"]});
+    await page.evaluate(`${authentication}.shadowRoot.querySelector(".header").dispatchEvent(new MouseEvent("mousedown", {bubbles:true}))`);
+    await waitFor(page, `getComputedStyle(${authentication}.shadowRoot.querySelector(".chevron")).transform === "none"`,
+        "Authentication did not expand and turn its chevron down");
+
+    // Exercise automatic duration saving through the native Preferences selector.
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
     // Hold the first save until the field and its options have rendered the busy state.
     await page.evaluate(`(() => {
@@ -296,6 +329,7 @@ async function verifyVaultPreferences(page) {
         control.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
     await waitFor(page, `${select}?.disabled && ${select}.querySelector('option[value="120"]').disabled`, "The duration selector did not reflect the pending save");
+    await waitFor(page, `${password}?.disabled`, "The password action stayed enabled during the pending save");
     await page.evaluate("vaultTest.resumeDurationSave()");
     await waitFor(page, "vaultTest.vault.sessionMinutes === 120", "The Vault duration did not save automatically");
     await waitFor(page, `${select}?.disabled === false && !${select}.querySelector("option:disabled")`,
@@ -303,7 +337,7 @@ async function verifyVaultPreferences(page) {
     assert.equal(await page.evaluate(`!${save}`), true);
     assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
     await page.evaluate("vaultTest.vault.lock()");
-    await waitFor(page, `!${select}`, "The locked Vault still displayed the duration selector");
+    await waitFor(page, `!${authentication} && !${select}`, "The locked Vault still displayed Authentication");
 
     // Display a custom persisted value, then save an unlimited duration from the real selector.
     await page.evaluate("vaultTest.unlock()");
@@ -315,9 +349,8 @@ async function verifyVaultPreferences(page) {
         control.value = "0";
         control.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
-    await waitFor(page, `(${domMatches})("p", "Vault remains unlocked until explicitly locked or its SharedWorker terminates.")`,
-        "The Vault did not explain the unlimited duration");
     await waitFor(page, "vaultTest.vault.sessionMinutes === 0", "The Vault did not save the unlimited duration automatically");
+    await waitFor(page, `${select}?.selectedOptions[0]?.textContent === "Never automatically lock"`, "The Vault did not display the unlimited duration");
     await page.evaluate("vaultTest.vault.lock().then(() => vaultTest.unlock())");
     await waitFor(page, `(${domMatches})("span", "(automatic locking disabled)") && !(${domMatches})("x-countdown")`,
         "The unlimited session still displayed a countdown");
@@ -680,7 +713,7 @@ async function runBackupOptIn() {
                 await services.resolve("preferences").set("backup-production-fixture", true);
                 localStorage.setItem("backup-production-excluded", "true");
                 const {resources} = await backup.list();
-                const {id} = resources.find(item => item.label === "Preferences");
+                const {id} = resources.find(item => item.id === "preferences" && item.available);
                 if (resources.some(item => item.label !== "Preferences" && item.label !== "Vault")) throw new Error("Unrelated storage appeared in the inventory.");
                 const task = await commands.run({id: "x-backup.export", args: {resources: [id], takePassword: () => "production backup fixture"}});
                 const url = await task.getResult();
@@ -690,7 +723,7 @@ async function runBackupOptIn() {
                 const preferences = services.resolve("preferences");
                 await preferences.set("backup-production-fixture", false);
                 const restore = await backup.restore(file, {resources:[id], password:"production backup fixture",
-                    authorizeReplacement:true, safetyBackup:false});
+                    authorizeReplacement:true});
                 if (restore.resources[0].status !== "completed" || await preferences.get("backup-production-fixture") !== true) {
                     throw new Error("The production package did not restore Preferences.");
                 }
@@ -701,10 +734,15 @@ async function runBackupOptIn() {
         if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
         assert.deepEqual(result.result.value, ["Backup & Restore", true, "finished", 2, true]);
         await waitFor(page, `(${domMatches})("x-anchor", "Create backup")`, "The compiled Backup & Restore Page did not render");
-        const backupAssets = app + config.modules["x-backup"].assets.path;
-        for (const resource of ["/services/backup.js", "/commands/x-backup.export.js", "/pages/preferences/backup.js", "/services/configuration-resources.js"]) {
+        const backupAssets = app + config.modules["x-backup"].assets.path, frameworkAssets = app + config.xshell.assets.path;
+        const expectedResources = [
+            ...["/services/backup.js", "/commands/x-backup.export.js", "/pages/preferences/backup.js", "/services/configuration-resources.js"]
+                .map(path => backupAssets + path),
+            frameworkAssets + "/services/preferences-schema.js", frameworkAssets + "/services/vault/storage-schema.js"
+        ];
+        for (const resource of expectedResources) {
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-                params.response.url === backupAssets + resource && params.response.fromServiceWorker), resource);
+                params.response.url === resource && params.response.fromServiceWorker), resource);
         }
         assertBrowserHealthy(page);
     });

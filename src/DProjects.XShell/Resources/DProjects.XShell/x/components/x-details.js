@@ -51,27 +51,27 @@ export default {
     style: `
         :host {display: block;}
 
-        .header {color:var(--x-color-text)gap: .5em;min-height: 2.5em;padding: 0 .75em;padding-left:0;cursor: pointer;user-select: none;}
+        .header {color:var(--x-color-text);min-height: 2.5em;padding: 0 .75em;padding-left:0;cursor: pointer;user-select: none;}
         :host([disabled]) .header { cursor: default; opacity: .6; }
         .header:hover {cursor:pointer;}
         .header:hover span {}
         .header > .label { flex: 1; display:flex; align-items: baseline; font-weight:500;}
         .chevron {flex: none; transition: transform var(--x-transition-duration); }
-        .header > .label + .description { display:block; font-size:var(--x-font-size-small); margin-top:-.15em; margin-bottom:.5em; padding:0; color:var(--x-color-text-x-gray)}
+        .header > .label + .description { display:block; font-size:var(--x-font-size-small); margin-top:-.15em; margin-bottom:.5em; padding:0; color:var(--x-color-text-xx-gray)}
         .header > .label + .description:empty {display:none; margin-bottom:10em;}
-        .header[open] .chevron {transform: rotate(-90deg);}
+        .header:not([open]) .chevron {transform:rotate(-90deg);}
         .body {display: grid;grid-template-rows: 0fr;transition: grid-template-rows var(--x-transition-duration) ease;}
         .body[open] {grid-template-rows: 1fr;}
         .body > div {overflow: hidden;}
 
         /* .datafield */
         :host(.datafield) .body .content {margin-top:.5em;
-            border:var(--x-card-border); 
             background:var(--x-datafield-background);
             border-radius: var(--x-datafield-border-radius);
             border: var(--x-datafield-border); 
             padding: var(--x-datafield-padding);
             padding-left: var(--x-datafield-padding-left);
+            padding-right: var(--x-datafield-padding-left);
             position:relative;
         }
 

@@ -186,9 +186,78 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
     }
 });
 
+// Read complete opening tags so quoted X Template expressions can contain greater-than signs.
+const tags = (template, name) => [...template.matchAll(new RegExp(
+    '<' + name + '(?=\\s|>)(?:[^"<>]|"[^"]*")*>', "gu"
+))];
+const attributes = tag => Object.fromEntries([...tag.matchAll(/\s+([^\s=>]+)(?:="([^"]*)")?/gu)]
+    .map(([, name, value]) => [name, value ?? ""]));
+const authentication = VaultPage.template.match(/<x-details(?=\s)[\s\S]*?<\/x-details>/u)?.[0] ?? "";
+const toolbar = VaultPage.template.match(/<x-toolbar(?=\s)[\s\S]*?<\/x-toolbar>/u)?.[0] ?? "";
+
+test("management groups authentication controls under the ready and unlocked disclosure", () => {
+    const [details] = tags(authentication, "x-details");
+    const section = attributes(details[0]);
+    assert.equal(section.label, "Authentication");
+    assert.equal(section.description, "Manage authentication methods and session settings.");
+    assert.equal(section["x-if"], "state.status == 'unlocked' && state.ready");
+    assert.equal(section.class, "datafield");
+    assert.equal(Object.hasOwn(section, "open") || Object.hasOwn(section, "x-attr:open"), false);
+    assert.equal(Object.hasOwn(attributes(tags(authentication, "x-datafields")[0][0]), "x-if"), false);
+
+    const buttons = tags(authentication, "x-button").map(([tag]) => attributes(tag));
+    const password = buttons.find(button => button.command === "changePassword");
+    assert.equal(password?.label, "Change master password");
+    assert.equal(password["x-attr:disabled"], "state.busy");
+    assert.equal(Object.hasOwn(password, "x-if"), false);
+    assert.equal(attributes(tags(toolbar, "x-toolbar")[0][0]).slot, "header-actions");
+    const headerCommands = tags(toolbar, "x-button").map(([tag]) => attributes(tag).command);
+    assert.deepEqual(headerCommands, ["openUnlock", "lock"]);
+
+    const duration = tags(authentication, "x-datafield").map(([tag]) => attributes(tag))
+        .find(field => field.label === "Session duration");
+    assert.equal(duration?.type, "select");
+    assert.equal(duration["x-model"], "state.sessionMinutesDraft");
+    assert.equal(duration["x-on:change"], "saveSessionMinutes");
+    assert.equal(duration["x-attr:disabled"], "state.busy");
+    assert.equal(Object.hasOwn(duration, "x-if"), false);
+    assert.doesNotMatch(VaultPage.template, /Save duration/u);
+});
+
+test("management keeps Passkeys in Authentication and stored collections below it", () => {
+    const collections = tags(VaultPage.template, "x-datafield").flatMap(tag => {
+        const label = attributes(tag[0])["x-attr:label"]?.match(/^'([^']+)'/u)?.[1];
+        return label ? [{label, tag}] : [];
+    });
+    assert.deepEqual(collections.map(({label}) => label), ["Passkeys", "Certificates", "Connections", "Keys", "Secrets"]);
+    const start = VaultPage.template.indexOf(authentication);
+    const end = start + authentication.length;
+    for (const [{label, tag}, add, edit, remove] of [
+        [collections[0], "addPasskey", "editPasskey", "removePasskey"],
+        [collections[1], "addCertificate", "editCertificate", "removeCertificate"],
+        [collections[2], "addConnection", "editConnection", "removeConnection"],
+        [collections[3], "addKey", "editKey", "removeKey"],
+        [collections[4], "add", "edit", "remove"]
+    ]) {
+        const field = attributes(tag[0]);
+        if (label === "Passkeys") {
+            assert.ok(tag.index > start && tag.index < end);
+            assert.equal(Object.hasOwn(field, "x-if"), false);
+        } else {
+            assert.ok(tag.index >= end);
+            assert.equal(field["x-if"], "state.status == 'unlocked'");
+        }
+        const body = VaultPage.template.slice(tag.index, VaultPage.template.indexOf("</x-datafield>", tag.index));
+        const buttons = tags(body, "x-button").map(([button]) => attributes(button));
+        assert.ok(buttons.some(button => button.command === add), label + " add action");
+        assert.ok(buttons.some(button => button["x-on:click"] === edit), label + " edit action");
+        assert.ok(buttons.some(button => button["x-on:click"] === remove), label + " removal action");
+        assert.ok(tags(body, "x-listview").some(([list]) => attributes(list)["x-on:activate"] === edit), label + " activation");
+    }
+});
+
 test("management opens the password editor only while unlocked and passes no credentials", async () => {
     const {calls, controller, page, changeStatus, state} = createPage();
-    assert.match(VaultPage.template, /x-if="state.status == 'unlocked'"[^>]*label="Change master password"[^>]*command="changePassword"/u);
     await controller.load();
     await controller.changePassword();
     assert.deepEqual(calls.navigate, []);
@@ -227,8 +296,6 @@ test("management saves duration changes automatically while unlocked without res
         ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["480", "8 hours"],
         ["1440", "24 hours"], ["4320", "3 days"], ["10080", "7 days"], ["43200", "30 days"], ["0", "Never automatically lock"]
     ]);
-    assert.match(VaultPage.template, /<x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration"[\s\S]*?x-on:change="saveSessionMinutes" x-attr:disabled="state.busy"/u);
-    assert.doesNotMatch(VaultPage.template, /Save duration/u);
     await select("240");
     assert.deepEqual(calls.setSessionMinutes, []);
     const deadline = "2026-12-01T10:00:00Z";
@@ -438,8 +505,6 @@ test("management ignores confirmation from a previous vault session", async () =
 test("management displays Keys only while unlocked and refreshes after Key mutations", async () => {
     const {state, vault, calls, controller, change, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
-    assert.match(VaultPage.template, /x-attr:label="'Keys'.*?x-if="state.status == 'unlocked'"/u);
-    assert.ok(VaultPage.template.indexOf("x-attr:label=\"'Keys'") < VaultPage.template.indexOf("x-attr:label=\"'Passkeys'"));
     assert.deepEqual(state.keys, [{
         id:key.id, name:key.name, label:key.label, algorithmDisplay:"ECDSA P-256", createdDisplay:new Date(key.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"
     }]);

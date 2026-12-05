@@ -358,7 +358,7 @@ export default {
         .label-container:has(label.collapsed) ~ .input {display:none;}
         label.collapsible span.caption {cursor:pointer;}
         label.collapsible .icon-collapsible { display:inline-block; transition:transform var(--x-transition-duration) ease; margin-bottom:-.25em;}
-        label.collapsible:not(.collapsed) .icon-collapsible {transform:rotate(-90deg);}
+        label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg);}
         
         /* collapse animation */
         .label-container:has(label.collapsible) ~ .input.slot {

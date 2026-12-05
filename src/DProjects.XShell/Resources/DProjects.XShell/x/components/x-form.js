@@ -152,9 +152,10 @@ export default {
             border-bottom: var(--x-form-border);
         }
 
-        .footer {display:flex; align-items:end; margin-top:1em; }
+        .footer {display:flex; align-items:end; margin-top:1em; justify-content:flex-end;}
         .footer x-button {min-width: var(--x-button-width-wide); }
-        .footer > div {display:flex; justify-content:flex-end; gap:.25em; margin-left:.25em; padding-top:1em; flex:1;}
+        .footer > div.footer-cancel {flex:1; }
+        .footer > div {display:flex; justify-content:flex-end; gap:.25em; margin-left:.25em; padding-top:1em; }
         .footer ::slotted(x-button) {min-width: var(--x-button-width-wide);}
 
         @media only screen and (max-width: 768px) {
@@ -198,13 +199,15 @@ export default {
                 <div class="footer-separator"></div>
                 
                 <div class="footer">
-                    <slot name="cancel"></slot>
-                    <div x-if="state.wizard">
+                    <div class="footer-cancel">
+                        <slot name="cancel"></slot>
+                    </div>
+                    <div class="footer-wizard" x-if="state.wizard">
                         <x-button x-if="state.wizardIndex > 0" label="Prev" x-on:click="wizardPrev"></x-button>
                         <x-button x-if="state.wizardIndex < state.wizardPanels.length - 1" label="Next" x-on:click="wizardNext"></x-button>
                         <slot x-else name="footer"></slot>
                     </div>
-                    <div x-else>
+                    <div class="footer-buttons" x-else>
                         <slot name="footer"></slot>
                     </div>
                 </div>

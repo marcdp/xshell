@@ -19,7 +19,8 @@ admission, cancels or drains admitted work, disposes runtime state and closes it
 grant, not a count of messages or tabs, proves that all participating storage owners have stopped.
 
 A restorer takes exclusive locks on only the selected destination databases in stable order, with bounded and abortable acquisition.
-It holds these locks across destination checks, optional encrypted safety backup and all restore commits or aborts. Cancellation after
+It holds these locks across destination checks and all restore commits or aborts. A separate preparatory export happens outside
+this barrier. Cancellation after
 acquisition does not release a barrier while writes can still commit. New consumers contend at the same admission point. In browsers without
 the necessary coordination capabilities, the backup module refuses any write. Restore does not gain access to arbitrary databases.
 

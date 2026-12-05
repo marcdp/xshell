@@ -9,7 +9,6 @@ export default {
             parameters: [
                 {name: "resources", type: "array", required: true},
                 {name: "takePassword", type: "function", required: true, description: "One-shot reader for the backup password."},
-                {name: "compression", type: "string", description: "auto (default) or store for maximum ZIP portability."},
                 {name: "onDownload", type: "function", description: "Receives the filename and exact Blob URL expiry."}
             ],
             returns: {type: "string", format: "blob-url", description: "Encrypted backup URL. Revoke when done; expires after five minutes."}
@@ -18,10 +17,10 @@ export default {
 
     controller({task, backup}) {
         return {
-            async execute(resources, takePassword, compression, onDownload) {
+            async execute(resources, takePassword, onDownload) {
                 try {
                     // Transfer no plaintext data to the Task or to its diagnostic output.
-                    const {file, filename} = await backup.export({resources, compression, password: readPassword(takePassword),
+                    const {file, filename} = await backup.export({resources, password: readPassword(takePassword),
                         signal: task.signal, onProgress: taskProgress(task)});
                     task.signal.throwIfAborted();
                     const url = URL.createObjectURL(file);

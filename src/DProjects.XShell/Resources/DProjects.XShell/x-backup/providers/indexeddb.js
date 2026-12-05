@@ -1,7 +1,7 @@
 import {jsonBytes, nameSegment, readJson} from "../utils/archive.js";
 import {encodeRecords, decodeRecords, prepareRecord} from "../utils/serialization.js";
 import {BackupError, checkpoint, invalid, limits, pause, requireBackup} from "../utils/limits.js";
-import {identity, validName} from "../utils/resources.js";
+import {validName} from "../utils/resources.js";
 
 const WAIT = 5000;
 const identifier = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u;
@@ -115,7 +115,7 @@ function readSchema(db, tx) {
     })};
 }
 
-function shape(schema) {
+export function schemaShape(schema) {
     // Normalize property order, store order and index order for an exact comparison.
     const sort = (a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;
     return JSON.stringify([schema.version, [...schema.stores].sort(sort).map(store => [
@@ -238,21 +238,16 @@ async function currentSchema(db, signal) {
 }
 
 export default {
-    technology: "indexeddb",
     serialization: 1,
 
-    async list(names) {
-        // Enumeration alone cannot create a database or notify existing connections.
-        const factory = getFactory();
-        if (!factory) return {status: "unavailable", reason: "IndexedDB is unavailable.", resources: []};
-        if (typeof factory.databases !== "function") return {status: "unsupported", reason: "This browser cannot enumerate IndexedDB databases.", resources: []};
+    async available(names) {
+        // Filter metadata to the requested names without opening or creating any database.
+        const factory = getFactory(), available = new Map();
+        if (typeof factory?.databases !== "function") return {available, reason: "This browser cannot check configuration availability."};
         try {
-            const databases = await factory.databases();
-            return {status: "supported", resources: databases.filter(({name}) => names.has(name)).map(({name, version}) => validName(name)
-                ? {...identity("indexeddb", name), version}
-                : {id: null, technology: "indexeddb", container: null, name: name ?? "", version,
-                    reason: "This database name cannot be represented within the backup limits."})};
-        } catch { return {status: "unavailable", reason: "IndexedDB database enumeration was denied.", resources: []}; }
+            for (const {name, version} of await factory.databases()) if (names.has(name)) available.set(name, version);
+            return {available};
+        } catch { return {available, reason: "The browser denied access to configuration availability."}; }
     },
 
     async export(selected, budget, signal) {
@@ -264,7 +259,7 @@ export default {
         const validKey = keyValidator(factory, budget);
         let schema;
         try {
-            requireBackup(db.version === selected.version, "destination-changed", "The database version changed. Refresh the inventory and retry.");
+            requireBackup(db.version === selected.version, "destination-changed", "The configuration database changed while preparing export. Try again.");
             if (!names.length) schema = readSchema(db);
             else await transaction(db, names, "readonly", signal, (tx, fail) => {
                 schema = readSchema(db, tx);
@@ -337,8 +332,8 @@ export default {
         if (!entries.some(entry => entry.name === resource.name)) return {mode: "create"};
         const db = await openDatabase(factory, resource.name, signal);
         try {
-            if (shape(await currentSchema(db, signal)) !== shape(schema)) return {reason:
-                "The existing IndexedDB version or schema differs. Nothing was deleted; restore in a clean browser profile."};
+            if (schemaShape(await currentSchema(db, signal)) !== schemaShape(schema)) return {reason:
+                "The existing configuration layout is incompatible. Nothing was changed; try a clean browser profile."};
             return {mode: "replace"};
         } finally { db.close(); }
     },
@@ -363,7 +358,7 @@ export default {
         const db = await openDatabase(factory, resource.name, signal);
         const names = Array.from(db.objectStoreNames);
         try {
-            const check = actual => requireBackup(shape(actual) === shape(schema), "destination-changed",
+            const check = actual => requireBackup(schemaShape(actual) === schemaShape(schema), "destination-changed",
                 "The destination schema changed; no data was replaced.");
             if (!names.length) check(readSchema(db));
             else await transaction(db, names, "readwrite", signal, tx => {

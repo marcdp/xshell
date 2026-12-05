@@ -1,15 +1,13 @@
 import {BackupError, checkpoint} from "./limits.js";
 
 const descriptions = {
-    discovering: "Discovering browser storage…",
-    exporting: "Reading selected storage…",
-    compressing: "Creating ZIP archive…",
+    discovering: "Checking configuration availability…",
+    exporting: "Reading selected configuration…",
+    archiving: "Creating ZIP archive…",
     encrypting: "Encrypting backup…",
     authenticating: "Authenticating backup…",
     validating: "Validating archive…",
     preparing: "Waiting for storage consumers…",
-    "safety-backup": "Creating an encrypted safety backup…",
-    "saving-safety-backup": "Waiting for confirmation that you saved the safety backup…",
     restoring: "Restoring selected resources…",
     complete: "Backup operation complete"
 };

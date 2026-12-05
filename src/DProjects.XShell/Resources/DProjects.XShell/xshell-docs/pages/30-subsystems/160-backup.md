@@ -1,8 +1,8 @@
 # Backup & Restore
 
-`x-backup` exports the current XShell application's **Preferences** and **Vault** to password-encrypted `.xbackup` files. Each is a selectable
-IndexedDB database. The backup includes stored preference values and encrypted Vault records, such as secrets, keys and connections.
-Application databases, logs, Local Storage and files are outside this scope. Include the optional module in the root module's repository
+`x-backup` provides **encrypted backup and restoration of XShell application configuration**. It covers **Preferences** (application settings)
+and **Vault** (encrypted records such as secrets, keys, certificates, and connections). Application databases, logs, Local Storage,
+Session Storage, Cache Storage, OPFS, and Storage Buckets are outside its scope. The module is optional: include it in the root module's repository
 dependencies.
 
 ```jsonc
@@ -11,43 +11,35 @@ dependencies.
 }
 ```
 
-Discovery lists only configuration databases for the current application's mount. The current origin and browser storage partition are
-the destination. Each source and proposed destination is shown independently. The backup and passwords stay in the browser.
+The backup and passwords stay in the browser. The current application's mount, origin, and browser storage partition determine which configuration
+is available to export and where restored configuration is written.
 [Modules](../10-architecture/30-modules.md) · [Packaging](../10-architecture/50-packaging.md)
 
 ## Preferences workflow
 
-Open **Preferences → Backup & Restore**. In **Create backup**, select Preferences, Vault, or both. Enter and confirm a long, unique
-backup passphrase (for example, several randomly chosen words). The short-passphrase hint does not enforce a new password rule;
-existing archives with short passwords remain readable. By default, export uses native DEFLATE where available and beneficial.
-Select **Use ZIP STORE for maximum compatibility** if the destination browser may lack raw DEFLATE. Download the timestamped encrypted
-file when the Task finishes. Keep the password somewhere safe: the module cannot recover it.
+Open **Preferences → Backup & Restore**. In **Create backup**, both available resources are selected initially; deselect anything you don't want
+to include. Enter and confirm a long, unique passphrase, then download the timestamped encrypted `.xbackup` file. The passphrase cannot be recovered.
+New archives use ZIP STORE. Older v1 archives that use ZIP DEFLATE can still be imported in browsers that support raw DEFLATE decoding.
 
-In **Restore backup**, choose the file and enter its password for inspection. The Page shows counts, sizes, source identities and
-proposed destination identities. It distinguishes creating a database, replacing an existing one and resources that cannot be restored.
-Inspection does not return records or reserve the destination. Select resources explicitly, approve any cross-mount mappings,
-authorize replacement and re-enter the archive password. Reload after reviewing the report to refresh views that may still display old data.
-Vault session invalidation is handled before restore and does not depend on reloading.
+In **Restore backup**, choose a file and enter its passphrase to inspect it. Inspection shows which resources can be restored and whether each
+would create or replace configuration. It does not write or reserve the destination. Select the resources explicitly, authorize restoring them
+into the current application, and re-enter the passphrase. Review the report and reload the application if any configuration changed. Vault
+session invalidation happens before the restore and does not depend on reloading.
 
 ### Safety backup
 
-**Create a safety backup before restoring** is enabled by default on the Page. You can explicitly turn it off. If a selected, compatible
-destination already exists, enter and confirm a separate safety archive password. Restore acquires maintenance protection and then reads
-only the existing destinations it is about to replace. New databases are not included. The encrypted ZIP STORE safety file uses the same
-v1 format and ordinary storage provider as export.
-
-Download the safety file and verify that it was actually saved, then confirm in the Page. The browser does not report successful
-downloads to the Page. Selected consumers remain paused between snapshot and replacement. If saving is declined, times out after two
-minutes, or the backup fails, nothing is replaced. Cancel or retry with a valid password or an explicit opt-out. A saved safety file can
-be restored manually; there is no automatic rollback. Its exact recovery-point guarantee applies to participating consumers only.
+Restoration replaces the selected resources rather than merging their data. If you need the current configuration, use **Back up current
+configuration first** to open the normal export Page. Download the encrypted archive and verify it was saved before returning to restore.
+The browser does not confirm that a download was saved. No maintenance locks are held while you decide what to restore or while you save a file.
+The separate backup may not reflect the exact state immediately before replacement; there is no automatic rollback.
 
 ### Destination mapping
 
-Same-mount resources retain their original target. On a different mount, only a canonical Preferences name can map to local Preferences,
-and only a canonical Vault name can map to local Vault. The source schema must match a supported core storage layout. Existing
-destinations must also match the source version and schema. Explicit approval names the already-proposed local destination ID;
-the archive cannot grant authority to write to another name. Duplicate targets and attempts to retarget an entry are rejected.
-Source manifest identities and entry paths are never rewritten. Authentication does not establish archive provenance: use archives you trust.
+Preferences always restores to the current application's Preferences, and Vault always restores to its Vault, whether the source mount is the
+same or different. Source identities and ZIP entry paths are preserved. The archive cannot choose a destination. The reader recognizes canonical
+v1 database identities and supported layouts defined by the owning services, even when the local database does not exist. It rejects ambiguous
+archives with multiple sources for the same configuration. Existing destinations must also match the source version and layout. Authentication
+and schema validation do not establish provenance or validate all application-specific record semantics. Only restore archives you trust.
 
 ## Service and Commands
 
@@ -55,31 +47,24 @@ Resolve the singleton with `services.resolve("backup")`. All operations are asyn
 
 | Method | Result |
 | --- | --- |
-| `list({signal}?)` | `{resources, capabilities, warnings}`. Does not open IndexedDB databases. |
-| `export({resources, password, compression?, signal?, onProgress?})` | `{file: Blob, filename, resources, warnings}`; the Blob is encrypted. Compression is `"auto"` (default) or `"store"`. |
-| `inspect(file, {password, signal?, onProgress?})` | `{version, createdAt, resources, maintenanceAvailable, warnings}`. A resource includes its own identity, counts, proposed `destination`, `mappingRequired`, and the tentative compatibility result. |
-| `restore(file, {resources, password, authorizeReplacement: true, mappings?, safetyBackup?, signal?, onProgress?})` | `{resources, warnings, canceled, reloadRequired}`. Each resource identifies the source, destination and write outcome. |
-| `lastRestoreReport()` | A copy of the last report in this application session that modified storage, or `null`. It survives Page closure, not application reload. |
+| `list({signal}?)` | `{resources}` with `id`, `label`, `available`, and an optional `reason` for each of the two supported resources. Does not open databases. |
+| `export({resources, password, signal?, onProgress?})` | `{file: Blob, filename}`; the Blob is encrypted. |
+| `inspect(file, {password, signal?, onProgress?})` | `{version, createdAt, resources, maintenanceAvailable, warnings}`. Each resource has `id`, `label`, `restorable`, and either `mode` (`"create"` or `"replace"`) or a reason. Unsupported legacy resources have `id: null` and cannot be selected. |
+| `restore(file, {resources, password, authorizeReplacement: true, signal?, onProgress?})` | `{resources, warnings, canceled, reloadRequired}`. Each resource has its logical ID and label, status, whether it was modified, and a reason if applicable. |
+| `lastRestoreReport()` | A copy of the last report in this application session that modified configuration, or `null`. It survives Page closure, not application reload. |
 
-`file` is a local `File` or `Blob`. `resources` is a nonempty array of distinct IDs from discovery or inspection. IDs use
-`indexeddb/default/<encoded-name>` and `container: null`. For cross-mount restore pass `mappings: {[sourceId]: destinationId}`
-for selected resources. `authorizeReplacement: true` only authorizes the operation; it does not establish readiness. Legacy
-`quiescent` is ignored. For a safety backup pass `{takePassword, save}` as `safetyBackup`; the Service calls `save({file, filename}, signal)`
-with an encrypted Blob and requires `true` after saving or explicit user confirmation. `false` or omission opts out for programmatic
-callers (including older callers). Password callbacks must be one-shot; no callback runs when no compatible existing target needs a backup.
-
-Progress is `{stage, value, max}` with `value: null` for indeterminate work. Stages include preparation, safety backup, waiting for save,
-and restoring. Use an `AbortSignal` for cooperative cancellation, including from progress callbacks. A local `backup:restored` Bus event
-with `{reloadRequired: true}` is emitted after maintenance releases if any resource changed; retrieve the report from the Service.
+`file` is a local `File` or `Blob`. Select one or both distinct logical IDs: `"preferences"` and `"vault"`. `authorizeReplacement: true` only
+authorizes the operation; the Service verifies readiness itself. Pass an `AbortSignal` for cooperative cancellation. Progress callbacks receive
+`{stage, value, max}` with `value: null` for indeterminate work. The Service emits a local `backup:restored` Bus event with
+`{reloadRequired: true}` after releasing maintenance locks if any resource changed.
 
 Use [Commands](90-commands.md) for Task-backed execution:
 
-- `x-backup.export`: arguments `resources`, `takePassword`, optional `compression` and `onDownload({filename, expiresAt})`. The result
-  stays a `blob-url`. The caller should revoke it when done; the Command also revokes it on cancellation or after five minutes. The
-  Page revokes it when leaving or starting another export and hides the link at expiry.
-- `x-backup.import`: arguments `file`, `resources`, `takePassword`, `authorizeReplacement`, required `onReport`, optional `mappings` and
-  `safetyBackup`. The deprecated `quiescent` argument is accepted and ignored. The callback receives the report even when a
-  partial restore cancels and [`getResult()`](80-tasks.md) rejects. Failure or cancellation before destination work can reject without a report.
+- `x-backup.export`: `resources`, `takePassword`, and optional `onDownload({filename, expiresAt})`. The result is a `blob-url`. The caller should
+  revoke it when done; the Command also revokes it on cancellation or after five minutes. The Page revokes it on exit or a new export and hides the
+  link at expiry.
+- `x-backup.import`: `file`, `resources`, `takePassword`, `authorizeReplacement`, and required `onReport`. The callback receives the report even
+  if cancellation causes [`getResult()`](80-tasks.md) to reject. Failure or cancellation before destination work can reject without a report.
 
 `takePassword` is a one-shot function, not a string argument. Clear its captured secret on consumption and if execution never starts.
 The Pages use native password controls and keep secrets out of reactive state, navigation, Task output and datafield event details.
@@ -169,8 +154,8 @@ serialization version, record count, and ordered entry references `{path, size}`
 The reader checks ZIP header consistency, lengths, CRCs and compression output. Older v1 archives can contain other resources, such as
 Local Storage. Inspection marks those resources outside the restore scope and checks record counts for the supported payloads.
 
-The classic ZIP profile uses STORE or standard raw DEFLATE, with local sizes and checksums already present. DEFLATE is used when both
-native compression and decompression are available and compression saves space. ZIP STORE removes only the raw-DEFLATE dependency;
+The classic ZIP profile uses STORE or standard raw DEFLATE, with local sizes and checksums already present. New archives use STORE.
+The reader still accepts raw DEFLATE in existing v1 archives. ZIP STORE removes only the raw-DEFLATE dependency;
 it does not replace Web Crypto, IndexedDB, or the restore coordination capabilities. A compressed archive in a browser without
 raw DEFLATE reports a capability error rather than a password error. The format does not support ZIP64, ZIP comments, extra fields or data descriptors.
 This archive is unrelated to XShell module package ZIPs.

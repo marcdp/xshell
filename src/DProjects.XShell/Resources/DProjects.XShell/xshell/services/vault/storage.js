@@ -1,17 +1,7 @@
 // IndexedDB storage for the fresh Vault layout.
 
-const DB_VERSION = 1;
-export const META_STORE = "metadata";
-export const SECRET_STORE = "secrets";
-export const KEY_STORE = "keys";
-export const CERTIFICATE_STORE = "certificates";
-export const PASSKEY_STORE = "passkeys";
-export const CONNECTION_STORE = "connections";
-export const NAME_INDEX = "name";
-export const REALM_INDEX = "realm";
-
-const NAMED_STORES = [SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, CONNECTION_STORE];
-const STORES = [META_STORE, ...NAMED_STORES, PASSKEY_STORE];
+import {CONNECTION_STORE, NAME_INDEX, REALM_INDEX, STORES, vaultSchema} from "./storage-schema.js";
+export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX} from "./storage-schema.js";
 
 function abort(transaction) {
     try { transaction?.abort(); } catch { /* The transaction may already be inactive. */ }
@@ -37,15 +27,14 @@ export default class VaultStorage {
                 reject(new Error("Vault requires IndexedDB and Web Crypto."));
                 return;
             }
-            const request = indexedDB.open(this.#name, DB_VERSION);
+            const request = indexedDB.open(this.#name, vaultSchema.version);
             let blocked = false;
             request.onupgradeneeded = () => {
                 // A blocked request can still run later, after its worker startup attempt has failed.
                 if (blocked) return abort(request.transaction);
-                for (const name of STORES) {
-                    const store = request.result.createObjectStore(name, {keyPath:"id"});
-                    if (NAMED_STORES.includes(name)) store.createIndex(NAME_INDEX, "name", {unique:true});
-                    if (name === CONNECTION_STORE) store.createIndex(REALM_INDEX, "realm", {unique:true});
+                for (const layout of vaultSchema.stores) {
+                    const store = request.result.createObjectStore(layout.name, layout);
+                    for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
                 }
             };
             request.onerror = () => reject(request.error?.name === "VersionError"

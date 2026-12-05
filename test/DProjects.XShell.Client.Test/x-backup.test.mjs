@@ -119,7 +119,7 @@ test("ZIP verifies native deflate bounds, CRC, duplicate names, path traversal a
     const archive = await writeZip(new Map([["abcd.json", payload], ["wxyz.json", Uint8Array.of(1, 2)]]));
     const zip = openZip(archive);
     assert.deepEqual(await zip.read("abcd.json"), payload);
-    assert.ok(archive.length < payload.length);
+    assert.equal(new DataView(archive.buffer).getUint16(8, true), 0);
     assert.equal(new Set(["", "/", "\\", "a", "A", "é", "é", "💾", "\ud800"].map(nameSegment)).size, 9);
     const end = archive.length - 22;
     const directory = new DataView(archive.buffer).getUint32(end + 16, true);
@@ -135,10 +135,16 @@ test("ZIP verifies native deflate bounds, CRC, duplicate names, path traversal a
         assert.throws(() => openZip(copy), error);
     }
     assert.throws(() => openZip(archive.slice(1)), {code: "invalid"});
-    const large = corrupt((bytes, view) => { view.setUint32(22, limits.entry + 1, true); view.setUint32(directory + 24, limits.entry + 1, true); });
-    assert.throws(() => openZip(large), /uncompressed size/);
-    const bomb = corrupt((bytes, view) => { view.setUint32(22, 1, true); view.setUint32(directory + 24, 1, true); });
-    await assert.rejects(openZip(bomb).read("abcd.json"), /allowed size/);
+    const bomb = await decrypt(new Blob([await readFile(new URL("./fixtures/x-backup/v1-deflate.xbackup", import.meta.url))]), "v1");
+    const bombView = new DataView(bomb.buffer);
+    const bombDirectory = bombView.getUint32(bomb.length - 6, true);
+    const firstPath = openZip(bomb).sizes.keys().next().value;
+    bombView.setUint32(22, limits.entry + 1, true);
+    bombView.setUint32(bombDirectory + 24, limits.entry + 1, true);
+    assert.throws(() => openZip(bomb), /uncompressed size/);
+    bombView.setUint32(22, 1, true);
+    bombView.setUint32(bombDirectory + 24, 1, true);
+    await assert.rejects(openZip(bomb).read(firstPath), /allowed size/);
     const badCRC = corrupt(bytes => { bytes[secondHeader + 39] ^= 1; });
     await assert.rejects(openZip(badCRC).read("wxyz.json"), /corrupt/i);
     await assert.rejects(writeZip(new Map([["a/../b", payload]])), /invalid/i);
@@ -146,11 +152,11 @@ test("ZIP verifies native deflate bounds, CRC, duplicate names, path traversal a
 });
 
 test("backup validates authenticated configuration archives and skips legacy resources outside the scope", async () => {
-    const urls = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url);
+    const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
     const config = {app: {basePath: ""}, xshell: {assets: {path: "/_assets/xshell/test"}}};
     const resolver = {resolve(resource) {
-        assert.match(resource, /^esm:\/_assets\/xshell\/test\/utils\/(urls|storage-maintenance)\.js$/);
-        return {url: new URL(resource.split("/").at(-1), urls).href};
+        assert.ok(resource.startsWith("esm:/_assets/xshell/test/"));
+        return {url: new URL(resource.slice("esm:/_assets/xshell/test/".length), framework).href};
     }};
     const backup = new Backup({config, resolver});
     const name = "xshell-preferences", id = resourceId("indexeddb", null, name), local = resourceId("localstorage", null, "");
@@ -166,14 +172,18 @@ test("backup validates authenticated configuration archives and skips legacy res
     const archive = async manifest => encrypt(await writeZip(new Map([
         ["manifest.json", jsonBytes(manifest)], [path, schema], ["localstorage.json", data]
     ])), password);
-    const file = await archive(manifest), options = {resources: [id], password, authorizeReplacement: true, quiescent: true};
+    const file = await archive(manifest), options = {resources: ["preferences"], password, authorizeReplacement: true};
     const inspection = await backup.inspect(file, {password});
     assert.equal(inspection.resources[0].label, "Preferences");
     assert.equal(inspection.resources[1].restorable, false);
     assert.match(inspection.resources[1].reason, /Preferences and Vault/);
-    const legacy = await backup.restore(file, {...options, resources: [local]});
-    assert.equal(legacy.resources[0].status, "skipped");
-    assert.equal(legacy.reloadRequired, false);
+    assert.deepEqual(inspection.resources.map(item => item.id), ["preferences", null]);
+    assert.match(inspection.resources[0].reason, /not use a supported Preferences layout/);
+    const unsupportedLayout = await backup.restore(file, options);
+    assert.equal(unsupportedLayout.resources[0].status, "skipped");
+    assert.equal(unsupportedLayout.reloadRequired, false);
+    await assert.rejects(backup.restore(file, {...options, resources: [local]}), {code: "selection"});
+    await assert.rejects(backup.restore(file, {...options, resources: ["vault"]}), {code: "selection"});
     await assert.rejects(backup.restore(file, {...options, authorizeReplacement: false}), {code: "authorization"});
     await assert.rejects(backup.restore(file, {...options, password: "wrong"}), {code: "authentication"});
     for (const mutate of [manifest => manifest.version++, manifest => manifest.resources.push(manifest.resources[0]),
@@ -219,13 +229,14 @@ test("v1 encrypted STORE and DEFLATE fixtures retain their original format and g
 
 test("STORE remains readable without raw DEFLATE and compressed archives give a capability error", async () => {
     const bytes = new Uint8Array(1024);
-    const raw = await writeZip(new Map([["sample", bytes]]), undefined, "store");
-    const compressed = await writeZip(new Map([["sample", bytes]]));
+    const raw = await writeZip(new Map([["sample", bytes]]));
+    const compressed = await decrypt(new Blob([await readFile(new URL("./fixtures/x-backup/v1-deflate.xbackup", import.meta.url))]), "v1");
+    const zip = openZip(compressed), compressedPath = zip.sizes.keys().next().value;
     const native = globalThis.DecompressionStream;
     try {
         globalThis.DecompressionStream = undefined;
         assert.deepEqual(await openZip(raw).read("sample"), bytes);
-        await assert.rejects(openZip(compressed).read("sample"), {code: "compression-unavailable"});
+        await assert.rejects(zip.read(compressedPath), {code: "compression-unavailable"});
     } finally { globalThis.DecompressionStream = native; }
 });
 
@@ -279,48 +290,52 @@ test("decoding large entries yields to an abort before reconstructing records", 
     await assert.rejects(decodeRecords(data, 1, newBudget(), controller.signal), {name: "AbortError"});
 });
 
-test("cross-mount restore plans reject forged, unapproved and ambiguous destinations", async () => {
-    const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/", import.meta.url);
+test("logical selection rejects physical IDs, ambiguity, forged sources and unsupported layouts", async () => {
+    const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
     const config = {app:{basePath:"/destination"}, xshell:{assets:{path:"/xshell"}}};
-    const backup = new Backup({config, resolver:{resolve: resource => ({url:new URL(resource.split("/").at(-1), framework).href})}});
-    const {indexedDBName} = await import(new URL("urls.js", framework));
+    const backup = new Backup({config, resolver:{resolve: resource => ({url:new URL(resource.slice("esm:/xshell/".length), framework).href})}});
+    const {indexedDBName} = await import(new URL("utils/urls.js", framework));
     const id = name => resourceId("indexeddb", null, name);
-    const first = indexedDBName("preferences", "/first"), second = indexedDBName("preferences", "/second");
-    const local = indexedDBName("preferences", config.app.basePath);
-    const vault = indexedDBName("vault", config.app.basePath);
-    const old = indexedDBName("preferences", "/old"), forged = "%2f-xshell-preferences";
-    const entries = new Map(), resources = [];
-    for (const [name, version] of [[first, 1], [second, 1], [old, 9], [forged, 1]]) {
-        const prefix = "default/indexeddb/" + nameSegment(name) + "/";
-        const path = prefix + "stores/" + nameSegment("preferences") + ".cbor";
-        const schema = jsonBytes({name, version, stores:[{name:"preferences", records:0, keyPath:"id", autoIncrement:false,
-            indexes:[{name:"name", keyPath:"name", unique:true, multiEntry:false}]}]});
-        entries.set(prefix + "schema.json", schema);
-        entries.set(path, new Uint8Array(0));
-        resources.push({id:id(name), name, technology:"indexeddb", container:null, serialization:1, records:0,
-            entries:[{path:prefix + "schema.json", size:schema.length}, {path, size:0}]});
-    }
-    const manifest = {format:"xshell-backup", version:1, createdAt:"2026-01-02T03:04:05.000Z", resources,
-        compatibility:{scope:"origin-storage-partition", crossResourceAtomic:false, portableCredentials:false}};
-    entries.set("manifest.json", jsonBytes(manifest));
-    const file = await encrypt(await writeZip(entries), password);
-    const inspected = await backup.inspect(file, {password});
-    const [item, , outdated, forgedItem] = inspected.resources;
-    assert.equal(item.name, first);
-    assert.equal(item.destination.id, id(local));
-    assert.equal(item.mappingRequired, true);
-    assert.match(outdated.reason, /not a supported cross-mount/);
-    assert.equal(forgedItem.destination, null);
+    const first = indexedDBName("preferences", "/first//nested%20path"), second = indexedDBName("preferences", "/second");
+    const local = indexedDBName("preferences", config.app.basePath), forged = "%2f-xshell-preferences";
+    const archive = async (...sources) => {
+        const entries = new Map(), resources = [];
+        for (const [name, version, physicalId = id(name)] of sources) {
+            const prefix = "default/indexeddb/" + nameSegment(name) + "/";
+            const path = prefix + "stores/" + nameSegment("preferences") + ".cbor";
+            const schema = jsonBytes({name, version, stores:[{name:"preferences", records:0, keyPath:"id", autoIncrement:false,
+                indexes:[{name:"name", keyPath:"name", unique:true, multiEntry:false}]}]});
+            entries.set(prefix + "schema.json", schema);
+            entries.set(path, new Uint8Array(0));
+            resources.push({id:physicalId, name, technology:"indexeddb", container:null, serialization:1, records:0,
+                entries:[{path:prefix + "schema.json", size:schema.length}, {path, size:0}]});
+        }
+        entries.set("manifest.json", jsonBytes({format:"xshell-backup", version:1, createdAt:"2026-01-02T03:04:05.000Z", resources,
+            compatibility:{scope:"origin-storage-partition", crossResourceAtomic:false, portableCredentials:false}}));
+        return encrypt(await writeZip(entries), password);
+    };
+    const file = await archive([first, 1], [forged, 1]);
     const options = {password, authorizeReplacement:true};
-    const unapproved = await backup.restore(file, {...options, resources:[id(first)]});
-    assert.match(unapproved.resources[0].reason, /explicitly approve/);
-    await assert.rejects(backup.restore(file, {...options, resources:[id(first)], mappings:{[id(first)]:id(vault)}}), {code:"mapping"});
-    await assert.rejects(backup.restore(file, {...options, resources:[id(first), id(second)],
-        mappings:{[id(first)]:id(local), [id(second)]:id(local)}}), {code:"mapping"});
-    await assert.rejects(backup.restore(file, {...options, resources:[id(forged)], mappings:{[id(forged)]:id(local)}}), {code:"mapping"});
-    resources[0].id = id(local);
-    entries.set("manifest.json", jsonBytes(manifest));
-    await assert.rejects(backup.inspect(await encrypt(await writeZip(entries), password), {password}), {code:"invalid"});
+    const [item, forgedItem] = (await backup.inspect(file, {password})).resources;
+    assert.equal(item.id, "preferences");
+    assert.equal(item.label, "Preferences");
+    assert.ok(!("name" in item) && !("destination" in item));
+    assert.deepEqual([forgedItem.id, forgedItem.restorable], [null, false]);
+    for (const resources of [[id(first)], ["preferences", "preferences"], ["unknown"]]) {
+        await assert.rejects(backup.restore(file, {...options, resources}), {code:"selection"});
+        await assert.rejects(backup.export({password, resources}), {code:"selection"});
+    }
+    const ambiguous = await archive([first, 1], [second, 1]);
+    await assert.rejects(backup.inspect(ambiguous, {password}), /same configuration/);
+    await assert.rejects(backup.restore(ambiguous, {...options, resources:["preferences"]}), /same configuration/);
+    await assert.rejects(backup.inspect(await archive([first, 1, id(local)]), {password}), {code:"invalid"});
+    for (const name of [first, local, indexedDBName("vault", "/first")]) {
+        const layout = await archive([name, name.endsWith("-vault") ? 1 : 9]);
+        const [resource] = (await backup.inspect(layout, {password})).resources;
+        assert.match(resource.reason, /not use a supported .* layout/);
+        const report = await backup.restore(layout, {...options, resources:[resource.id]});
+        assert.deepEqual([report.resources[0].status, report.reloadRequired], ["skipped", false]);
+    }
 });
 
 test("bounded seeded structured-clone graphs preserve identities and arbitrary property names", async () => {

@@ -8,7 +8,7 @@ export default {
     meta: {
         title:"Change master password",
         icon:"x-password",
-        classes:["size-narrow"]
+        classes:["size-compact"]
     },
 
     template: `

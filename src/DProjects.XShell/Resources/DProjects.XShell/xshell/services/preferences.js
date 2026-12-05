@@ -2,10 +2,9 @@
 
 import {useStorage} from "../utils/storage-maintenance.js";
 import {indexedDBName} from "../utils/urls.js";
+import {NAME_INDEX, preferencesSchema, STORE_NAME} from "./preferences-schema.js";
 
-const DB_VERSION = 1;
-const STORE_NAME = "preferences";
-const NAME_INDEX = "name";
+const [preferencesStore] = preferencesSchema.stores;
 
 function checkName(name) {
     // Require a stable non-empty logical key without changing caller-supplied whitespace.
@@ -240,7 +239,7 @@ export default class Preferences {
 
         let opening;
         opening = new Promise((resolve, reject) => {
-            const request = globalThis.indexedDB.open(this.#databaseName, DB_VERSION);
+            const request = globalThis.indexedDB.open(this.#databaseName, preferencesSchema.version);
             let settled = false;
             const fail = error => {
                 if (settled) return;
@@ -255,8 +254,10 @@ export default class Preferences {
                 const database = request.result;
                 const store = database.objectStoreNames.contains(STORE_NAME)
                     ? request.transaction.objectStore(STORE_NAME)
-                    : database.createObjectStore(STORE_NAME, {keyPath:"id"});
-                if (!store.indexNames.contains(NAME_INDEX)) store.createIndex(NAME_INDEX, "name", {unique:true});
+                    : database.createObjectStore(STORE_NAME, preferencesStore);
+                for (const index of preferencesStore.indexes) {
+                    if (!store.indexNames.contains(index.name)) store.createIndex(index.name, index.keyPath, index);
+                }
             };
             request.onerror = () => fail(request.error || new Error("Preferences database could not be opened."));
             request.onblocked = () => fail(new Error("Opening the Preferences database is blocked by another tab."));

@@ -1,14 +1,13 @@
-import {configurationResources, mappingsFor} from "./configuration-resources.js";
-import indexeddb from "../providers/indexeddb.js";
-import {compressionAvailable, jsonBytes, openZip, readJson, writeZip} from "../utils/archive.js";
-import {cryptoAvailable, decrypt, encrypt, validatePassword} from "../utils/encryption.js";
+import {configurationResources, configurationTypes, sourceType} from "./configuration-resources.js";
+import indexeddb, {schemaShape} from "../providers/indexeddb.js";
+import {jsonBytes, openZip, readJson, writeZip} from "../utils/archive.js";
+import {decrypt, encrypt, validatePassword} from "../utils/encryption.js";
 import {BackupError, checkpoint, invalid, limits, observe, requireBackup} from "../utils/limits.js";
 import {validateIdentity} from "../utils/resources.js";
 import {newBudget} from "../utils/serialization.js";
 
 const scope = "origin-storage-partition", format = "xshell-backup", version = 1;
 const warnings = [
-    "Backups cover Preferences and Vault for this XShell application.",
     "Restoration is atomic per database, not across databases. Close older XShell tabs and stop any nonparticipating storage writers.",
     "Browser-bound credentials and sign-in sessions may not work after restoration. IndexedDB internal key-generator state is not backed up."
 ];
@@ -21,9 +20,9 @@ function progress(callback, stage, value = null, max = 100) {
 }
 
 function selection(ids) {
-    requireBackup(Array.isArray(ids) && ids.length > 0 && ids.length <= limits.resources &&
-        ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 2112) &&
-        new Set(ids).size === ids.length, "selection", "Select one or more distinct backup resources.");
+    requireBackup(Array.isArray(ids) && ids.length > 0 && ids.length <= configurationTypes.size &&
+        ids.every(id => configurationTypes.has(id)) &&
+        new Set(ids).size === ids.length, "selection", "Select Preferences, Vault, or both without duplicates.");
     return [...ids];
 }
 
@@ -51,7 +50,6 @@ function manifestIndex(zip, manifest) {
         }
     }
     invalid(paths.size === zip.sizes.size, "Unreferenced backup archive entries.");
-    return ids;
 }
 
 async function destination(resource, data, signal) {
@@ -86,57 +84,48 @@ export default class Backup {
     async list({signal} = {}) {
         // Discover the application stores without opening databases or reading their contents.
         checkpoint(signal);
-        const {names} = await this.#configurationResources();
-        const maintenance = await this.#maintenance();
-        const {resources: found, ...capability} = await indexeddb.list(names);
-        checkpoint(signal);
-        const resources = found.map(resource => ({...resource, label: names.get(resource.name)}));
-        const capabilities = [{technology: indexeddb.technology, ...capability}];
-        capabilities.push({technology: "webcrypto", status: cryptoAvailable() ? "supported" : "unavailable",
-            reason: cryptoAvailable() ? "" : "A secure context with Web Crypto is required."});
-        capabilities.push({technology: "storage-maintenance", status: maintenance.storageMaintenanceAvailable() ? "supported" : "unavailable",
-            reason: maintenance.storageMaintenanceAvailable() ? "" : coordinationUnavailable});
-        return {resources, capabilities, warnings: [...warnings, ...(!compressionAvailable(true)
-            ? ["This browser cannot read backups that use ZIP DEFLATE."] : [])]};
+        const local = await this.#localResources();
+        const {available, reason} = await this.#availability(local, signal);
+        const resources = Array.from(local.values(), ({id, label, storage}) => available.has(storage?.name) ? {id, label, available: true} :
+            {id, label, available: false, reason: reason ?? `No ${label} is available to back up for this application.`});
+        return {resources};
     }
 
-    async export({resources, password, compression = "auto", signal, onProgress} = {}) {
-        // Require an explicit selection. An unsupported value fails the entire export.
+    async export({resources, password, signal, onProgress} = {}) {
+        // Require an explicit selection of available local configuration.
         const selected = selection(resources);
         validatePassword(password);
-        requireBackup(compression === "auto" || compression === "store", "compression", "Choose Auto or ZIP STORE compression.");
         try {
             progress(onProgress, "discovering");
-            const inventory = await this.list({signal});
-            const available = new Map(inventory.resources.filter(resource => resource.id).map(resource => [resource.id, resource]));
+            const local = await this.#localResources();
+            const {available, reason} = await this.#availability(local, signal);
             const entries = new Map(), metadata = [], budget = newBudget();
             for (const [i, id] of selected.entries()) {
                 checkpoint(signal);
-                const resource = available.get(id);
-                requireBackup(resource, "unavailable-resource", "Select an available Preferences or Vault database for this application.");
+                const {storage: resource, label} = local.get(id);
+                requireBackup(available.has(resource?.name), "unavailable-resource", reason ?? `No ${label} is available to back up for this application.`);
                 progress(onProgress, "exporting", i, selected.length);
-                const output = await indexeddb.export(resource, budget, signal);
+                const output = await indexeddb.export({...resource, version: available.get(resource.name)}, budget, signal);
                 requireBackup(entries.size + output.entries.size < limits.entries, "limit", "Too many backup archive entries.");
                 for (const [path, bytes] of output.entries) {
                     invalid(!entries.has(path), "Duplicate exported entry.");
                     entries.set(path, bytes);
                 }
-                const {name, technology, container} = resource;
-                metadata.push({id, name, technology, container, serialization: indexeddb.serialization, records: output.records,
+                metadata.push({...resource, serialization: indexeddb.serialization, records: output.records,
                     entries: Array.from(output.entries, ([path, value]) => ({path, size: value.length}))});
             }
             const createdAt = new Date().toISOString();
             entries.set("manifest.json", jsonBytes({format, version, createdAt, resources: metadata,
                 compatibility: {scope, crossResourceAtomic: false, portableCredentials: false}}));
-            progress(onProgress, "compressing");
-            const zip = await writeZip(entries, signal, compression);
+            progress(onProgress, "archiving");
+            const zip = await writeZip(entries, signal);
             entries.clear();
             progress(onProgress, "encrypting");
             const encryption = encrypt(zip, password, signal);
             password = null;
             const file = await encryption;
             progress(onProgress, "complete", selected.length, selected.length);
-            return {file, filename: "xshell-" + createdAt.replace(/[:.]/g, "-") + ".xbackup", resources: metadata, warnings: [...warnings]};
+            return {file, filename: "xshell-" + createdAt.replace(/[:.]/g, "-") + ".xbackup"};
         } catch (error) {
             checkpoint(signal);
             if (error instanceof BackupError) throw error;
@@ -146,9 +135,9 @@ export default class Backup {
 
     async inspect(file, {password, signal, onProgress} = {}) {
         // Return only a safe projection, with read-only destination compatibility checks.
-        const reading = this.#read(file, password, null, signal, onProgress, async ({resource, target, data, reason, mappingRequired}) => {
+        const reading = this.#read(file, password, null, signal, onProgress, async ({id, label, target, data, reason}) => {
             const plan = reason ? {reason} : await destination(target, data, signal);
-            return {...resource, ...plan, destination: target ?? null, mappingRequired, restorable: !!plan.mode};
+            return {id, label, ...plan, restorable: !!plan.mode};
         });
         password = null;
         const {createdAt, items: resources} = await reading;
@@ -162,33 +151,18 @@ export default class Backup {
         return this.#lastReport ? structuredClone(this.#lastReport) : null;
     }
 
-    async restore(file, {resources, password, authorizeReplacement, mappings, safetyBackup, signal, onProgress} = {}) {
-        // Validate every explicit mapping before asking storage consumers to stop.
-        requireBackup(authorizeReplacement === true, "authorization", "Explicit authorization is required to replace storage.");
-        const selected = selection(resources), mapping = mappingsFor(mappings, selected);
-        requireBackup(safetyBackup === undefined || safetyBackup === false ||
-            (typeof safetyBackup?.takePassword === "function" && typeof safetyBackup?.save === "function"), "safety-backup",
-        "Supply a one-shot safety backup password and a save confirmation, or explicitly decline the safety backup.");
+    async restore(file, {resources, password, authorizeReplacement, signal, onProgress} = {}) {
+        // Require authorization for the local configuration before asking storage consumers to stop.
+        requireBackup(authorizeReplacement === true, "authorization", "Explicit authorization is required to restore this application's configuration.");
+        const selected = selection(resources);
         requireBackup(!this.#restoring, "busy", "Another backup restoration is running.");
         this.#restoring = true;
         try {
             const reading = this.#read(file, password, new Set(selected), signal, onProgress);
             password = null;
             const {items} = await reading;
-            const used = new Set();
-            for (const item of items) {
-                const {resource, target, mappingRequired} = item;
-                const mapped = mapping.has(resource.id);
-                if (mapped) requireBackup(target && mapping.get(resource.id) === target.id, "mapping",
-                    "The requested destination is not authorized for this archive resource.");
-                if (mappingRequired && !mapped) item.reason ||= "Select and explicitly approve the proposed destination mapping.";
-                if (target && (!mappingRequired || mapped)) {
-                    requireBackup(!used.has(target.name), "mapping", "More than one resource maps to the same destination.");
-                    used.add(target.name);
-                }
-            }
             const names = items.filter(item => !item.reason).map(item => item.target.name);
-            const run = () => this.#replace(items, selected, safetyBackup, signal, onProgress);
+            const run = () => this.#replace(items, selected, signal, onProgress);
             if (!names.length) return await run();
             const maintenance = await this.#maintenance();
             requireBackup(maintenance.storageMaintenanceAvailable(), "maintenance-unavailable", coordinationUnavailable);
@@ -212,16 +186,26 @@ export default class Backup {
     }
 
     // methods private
-    async #maintenance() {
-        const {url} = this.#resolver.resolve(`esm:${this.#config.xshell.assets.path}/utils/storage-maintenance.js`);
+    #frameworkImport(path) {
+        const {url} = this.#resolver.resolve(`esm:${this.#config.xshell.assets.path}/${path}`);
         return import(url);
     }
 
-    async #configurationResources() {
-        // Use the same database naming and application mount path as the owning services.
-        const {url} = this.#resolver.resolve(`esm:${this.#config.xshell.assets.path}/utils/urls.js`);
-        const {indexedDBName} = await import(url);
+    #maintenance() {
+        return this.#frameworkImport("utils/storage-maintenance.js");
+    }
+
+    async #localResources() {
+        // Use the owning services' mount naming, not an archive-supplied destination.
+        const {indexedDBName} = await this.#frameworkImport("utils/urls.js");
         return configurationResources(indexedDBName, this.#config.app.basePath ?? "");
+    }
+
+    async #availability(local, signal) {
+        const names = new Set(Array.from(local.values(), item => item.storage?.name).filter(Boolean));
+        const inventory = await indexeddb.available(names);
+        checkpoint(signal);
+        return inventory;
     }
 
     async #read(file, password, selection, signal, onProgress, project) {
@@ -232,31 +216,45 @@ export default class Backup {
             password = null;
             const zip = openZip(await decryption);
             const manifest = readJson(await zip.read("manifest.json", signal));
-            const ids = manifestIndex(zip, manifest);
-            if (selection) for (const id of selection) requireBackup(ids.has(id), "selection", "A selected resource is not in this backup.");
-            const policy = await this.#configurationResources();
+            manifestIndex(zip, manifest);
+            const [{indexedDBName}, {preferencesSchema}, {vaultSchema}] = await Promise.all([
+                this.#frameworkImport("utils/urls.js"), this.#frameworkImport("services/preferences-schema.js"),
+                this.#frameworkImport("services/vault/storage-schema.js")
+            ]);
+            const local = configurationResources(indexedDBName, this.#config.app.basePath ?? "");
+            const layouts = {preferences: schemaShape(preferencesSchema), vault: schemaShape(vaultSchema)};
+            const sources = new Map(), logicalIds = new Set();
+            for (const source of manifest.resources) {
+                const id = sourceType(source, indexedDBName);
+                invalid(!id || !logicalIds.has(id), "More than one archive resource identifies the same configuration.");
+                if (id) logicalIds.add(id);
+                sources.set(source, id);
+            }
+            if (selection) for (const id of selection) requireBackup(logicalIds.has(id), "selection", "A selected resource is not in this backup.");
+
             const items = [], budget = newBudget();
             for (const [i, source] of manifest.resources.entries()) {
                 progress(onProgress, "validating", i, manifest.resources.length);
-                const {id, name, technology, container, serialization, records} = source;
                 const entries = new Map();
                 let bytes = 0;
                 for (const {path, size} of source.entries) {
                     entries.set(path, await zip.read(path, signal));
                     bytes += size;
                 }
-                const {target, mappingRequired = false, service} = policy.propose(source) ?? {};
-                const resource = {id, name, technology, container, serialization, records, bytes, label: target?.label};
+                const id = sources.get(source);
+                const {storage: target, label = "Unsupported resource"} = local.get(id) ?? {};
                 let data, reason;
-                if (!target) {
-                    reason = "Only supported XShell Preferences and Vault databases can be restored.";
-                } else if (indexeddb.serialization !== serialization) {
+                if (!id) {
+                    reason = "Only supported XShell Preferences and Vault can be restored.";
+                } else if (indexeddb.serialization !== source.serialization) {
                     reason = "This backup uses an unsupported IndexedDB serialization version.";
                 } else {
                     try {
-                        const payload = await indexeddb.validate(resource, entries, budget, signal);
-                        if (mappingRequired && !policy.compatible(service, payload.schema)) {
-                            reason = "This database layout is not a supported cross-mount configuration profile.";
+                        const payload = await indexeddb.validate(source, entries, budget, signal);
+                        if (schemaShape(payload.schema) !== layouts[id]) {
+                            reason = `This backup does not use a supported ${label} layout.`;
+                        } else if (!target) {
+                            reason = `The local ${label} database name exceeds the backup limits.`;
                         } else if (!selection || selection.has(id)) data = payload;
                     } catch (error) {
                         if (error instanceof BackupError && error.code === "unsupported-value") reason = error.message;
@@ -264,7 +262,7 @@ export default class Backup {
                     }
                 }
                 if (!selection || selection.has(id)) {
-                    const item = {resource, target, mappingRequired, data, reason};
+                    const item = {id: id ?? null, label, target, bytes, data, reason};
                     items.push(project ? await project(item) : item);
                 }
             }
@@ -277,41 +275,9 @@ export default class Backup {
         } finally { password = null; }
     }
 
-    async #saveSafetyBackup(items, safetyBackup, signal, onProgress) {
-        // Keep maintenance admission from the snapshot through the user's save confirmation and every subsequent commit.
-        progress(onProgress, "safety-backup");
-        try {
-            const resources = items.map(item => item.target.id);
-            let password = safetyBackup.takePassword();
-            requireBackup(typeof password === "string" && password.length > 0, "password",
-                "Enter a safety backup password. Inspect the archive again if destination availability changed.");
-            const exporting = this.export({resources, password, compression: "store", signal});
-            password = null;
-            const archive = await exporting;
-            checkpoint(signal);
-            progress(onProgress, "saving-safety-backup");
-            const deadline = AbortSignal.timeout(120_000);
-            const saving = signal ? AbortSignal.any([signal, deadline]) : deadline;
-            const interrupted = Promise.withResolvers();
-            const stop = () => interrupted.resolve(false);
-            saving.addEventListener("abort", stop, {once: true});
-            if (saving.aborted) stop();
-            try {
-                const confirmation = Promise.resolve().then(() => !saving.aborted && safetyBackup.save(
-                    {file: archive.file, filename: archive.filename}, saving));
-                requireBackup(await Promise.race([confirmation, interrupted.promise]) === true && !saving.aborted, "safety-backup",
-                    "Safety backup saving was not confirmed. No destination was changed.");
-            } finally { saving.removeEventListener("abort", stop); }
-        } catch (error) {
-            checkpoint(signal);
-            if (error instanceof BackupError) throw error;
-            throw new BackupError("safety-backup", "The encrypted safety backup could not be created or saved. No destination was changed.");
-        }
-    }
-
-    async #replace(items, selected, safetyBackup, signal, onProgress) {
+    async #replace(items, selected, signal, onProgress) {
         // Preflight every selected destination before starting the first write.
-        const byId = new Map(items.map(item => [item.resource.id, item]));
+        const byId = new Map(items.map(item => [item.id, item]));
         const work = selected.map(id => byId.get(id));
         const report = {resources: [], warnings: [...warnings], reloadRequired: false, canceled: false};
         for (const item of work) {
@@ -321,7 +287,7 @@ export default class Backup {
         }
         if (!canceled(signal)) {
             // Quota is origin-wide and only advisory; free space can change and replacement can reuse space.
-            const expected = work.reduce((sum, item) => sum + (item.plan?.mode ? item.resource.bytes : 0), 0);
+            const expected = work.reduce((sum, item) => sum + (item.plan?.mode ? item.bytes : 0), 0);
             try {
                 const {usage, quota} = await globalThis.navigator?.storage?.estimate?.() ?? {};
                 if (Number.isFinite(usage) && Number.isFinite(quota) && quota - usage < expected) {
@@ -330,13 +296,10 @@ export default class Backup {
             } catch { report.warnings.push("The browser could not estimate available storage quota."); }
         }
 
-        const replacements = work.filter(item => item.plan?.mode === "replace");
-        if (safetyBackup && replacements.length && !canceled(signal)) await this.#saveSafetyBackup(replacements, safetyBackup, signal, onProgress);
-
         // A canceled transaction is not reported as complete; a commit that beat cancellation is.
         for (const [i, item] of work.entries()) {
-            const {id, name, technology, label} = item.resource;
-            const summary = {id, name, technology, label, destination: item.target ?? null, modified: false};
+            const {id, label} = item;
+            const summary = {id, label, modified: false};
             if (canceled(signal)) Object.assign(summary, {status: "unattempted", reason: "Restoration was canceled before this resource started."});
             else if (!item.plan?.mode) Object.assign(summary, {status: "skipped", reason: item.plan?.reason});
             else {

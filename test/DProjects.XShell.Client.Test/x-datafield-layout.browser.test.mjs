@@ -49,7 +49,7 @@ async function verifyDatafield() {
         return {resolve: name => name === "events" ? events : services[name], async dispose() { events.dispose(); }};
     }};
     const fileScenario = location.search === "?files";
-    for (const name of fileScenario ? ["x-button", "x-datafield"] : ["x-datafield", "x-datafields"]) {
+    for (const name of fileScenario ? ["x-button", "x-datafield"] : ["x-datafield", "x-datafields", "x-details"]) {
         const file = "/components/" + name + ".js";
         const modulePath = "/_assets/x/current";
         const path = modulePath + file;
@@ -211,33 +211,71 @@ async function verifyDatafield() {
     // Exercise inherited error modes and the grid's slotted-field override.
     const fixture = document.createElement("section");
     fixture.style.cssText = "width:320px; font-size:16px; --x-datafield-label-display:block; --x-datafield-error-color:rgb(200, 0, 0);"
-        + "--x-datafield-border:1px solid black; --x-font-size-small:12px";
+        + "--x-datafield-border:1px solid black; --x-font-size-small:12px; --x-transition-duration:.15s;"
+        + "--x-color-text:rgb(10, 20, 30); --x-datafield-background:rgb(230, 240, 250); --x-datafield-border-radius:8px;"
+        + "--x-datafield-padding:.25em; --x-datafield-padding-left:1em; --x-card-border:3px solid blue";
     fixture.innerHTML = `
         <x-datafield id="standard" type="text" label="Name" required></x-datafield>
         <x-datafields class="grid"><x-datafield id="grid" type="text" label="Name" required></x-datafield></x-datafields>
         <x-datafield id="collapsible" label="Progress" collapsed collapsible><p>Details</p></x-datafield>
         <x-datafield id="menu" class="menuitem" type="select" label="Status" required></x-datafield>
+        <x-details id="details" class="datafield" label="Authentication" description="Manage authentication methods and session settings."><p>Details</p></x-details>
+        <x-details id="card" class="card" label="Card" open><p>Details</p></x-details>
     `;
     document.body.append(fixture);
 
     const field = id => fixture.querySelector("#" + id);
     const find = (id, selector) => field(id).shadowRoot?.querySelector(selector);
     const visible = element => getComputedStyle(element).display !== "none";
+    const pointsRight = icon => getComputedStyle(icon).transform === "matrix(0, -1, 1, 0, 0, 0)";
+    const pointsDown = icon => getComputedStyle(icon).transform === "none";
     for (const id of ["standard", "grid", "menu"]) {
         await until(() => find(id, ".error-inline") && find(id, ".error-label"), id + " did not render validation errors");
     }
     check(find("grid", ".input").getBoundingClientRect().width > 0, "Slotted grid input is missing");
     check(field("grid").validate().some(error => error.message === "Required"), "Grid validation did not report the required error");
 
-    // Verify the collapse toggle on the slotted input, including a second click.
+    // Verify the collapse toggle, indicator and transition on the slotted input.
     await until(() => find("collapsible", ".input.slot"), "Collapsible field did not render");
     const collapsibleInput = find("collapsible", ".input.slot");
     const caption = find("collapsible", ".caption");
-    check(!visible(collapsibleInput), "Initially collapsed field is visible");
+    const fieldChevron = find("collapsible", ".icon-collapsible");
+    check(fieldChevron.getAttribute("icon") === "x-keyboard-arrow-down" && pointsRight(fieldChevron),
+        "The collapsed field chevron does not point right");
+    check(getComputedStyle(fieldChevron).transitionProperty === "transform" && getComputedStyle(fieldChevron).transitionDuration === "0.25s"
+        && getComputedStyle(collapsibleInput).transitionProperty.includes("grid-template-rows"), "The field disclosure lost its transitions");
+    check(getComputedStyle(collapsibleInput).visibility === "hidden", "Initially collapsed field is visible");
     caption.click();
-    await until(() => visible(collapsibleInput), "Clicking the label did not expand the field");
+    await until(() => getComputedStyle(collapsibleInput).visibility === "visible" && pointsDown(fieldChevron),
+        "Clicking the label did not expand the field and turn its chevron down");
     caption.click();
-    await until(() => !visible(collapsibleInput), "Clicking the label again did not collapse the field");
+    await until(() => getComputedStyle(collapsibleInput).visibility === "hidden" && pointsRight(fieldChevron),
+        "Clicking the label again did not collapse the field and turn its chevron right");
+
+    // Verify disclosure styling, the slotted body, and the disabled toggle in real layout.
+    await until(() => find("details", ".content") && find("card", ".content"), "The details variants did not render");
+    const header = find("details", ".header"), body = find("details", ".body"), chevron = find("details", ".chevron");
+    const content = getComputedStyle(find("details", ".content"));
+    check(getComputedStyle(header).color === "rgb(10, 20, 30)" && getComputedStyle(header).gap === "normal", "The details header has incorrect CSS");
+    check(content.borderTopWidth === "1px" && content.borderTopColor === "rgb(0, 0, 0)" && content.borderTopLeftRadius === "8px"
+        && content.backgroundColor === "rgb(230, 240, 250)" && content.paddingLeft === "16px", "The details datafield variant lost its theme");
+    check(getComputedStyle(field("card")).borderTopWidth === "3px" && pointsDown(find("card", ".chevron")), "The card variant did not render open");
+    check(getComputedStyle(chevron).transitionProperty === "transform" && getComputedStyle(chevron).transitionDuration === "0.15s"
+        && getComputedStyle(body).transitionProperty === "grid-template-rows", "The details disclosure lost its transitions");
+    check(chevron.getAttribute("icon") === "x-keyboard-arrow-down" && pointsRight(chevron) && body.offsetHeight === 0,
+        "Details did not start collapsed with its chevron pointing right");
+    const toggle = () => header.dispatchEvent(new MouseEvent("mousedown", {bubbles:true, cancelable:true}));
+    toggle();
+    await until(() => body.hasAttribute("open") && body.offsetHeight > 0 && pointsDown(chevron),
+        "Details did not reveal its body and turn its chevron down");
+    field("details").setAttribute("disabled", "");
+    check(toggle(), "The disabled disclosure handled its header event");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    check(body.hasAttribute("open") && pointsDown(chevron), "The disabled disclosure collapsed");
+    field("details").removeAttribute("disabled");
+    toggle();
+    await until(() => !body.hasAttribute("open") && body.offsetHeight === 0 && pointsRight(chevron),
+        "Details did not hide its body and turn its chevron right");
 
     // Check layout independently of the selected error presentation.
     for (const mode of ["inline", "label"]) {
@@ -273,7 +311,7 @@ async function verifyDatafield() {
     check(getComputedStyle(find("grid", ".input")).borderTopColor === "rgb(0, 0, 0)", "Correcting the value did not clear invalid styling");
 }
 
-test("x-datafield preserves grid suppression, collapse toggling and menu layout", chromiumOnly, async () => {
+test("x-datafield preserves grid and menu layout, and x-datafield and x-details disclose with themed, animated indicators", chromiumOnly, async () => {
     await runInChromium(verifyDatafield, [""], {realTime: true});
 });
 
