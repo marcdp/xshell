@@ -1,27 +1,35 @@
 import JsonValidator from "../services/json-validator.js";
+import optionsSchema from "../schemas/dataset-options.schema.json" with {type: "json"};
 
-// Group search and searchin into one stage for both local and delegated processing.
-const stages = [["table"], ["search", "searchin"], ["orderby"], ["offset"], ["limit"], ["select"]];
-const parameters = new Set(stages.flat());
+const validator = new JsonValidator();
+const parameters = new Set(Object.keys(optionsSchema.properties));
+export const datasetOptionsParameter = "datasetOptions";
 
 export async function validateDataset(dataset, source, loader) {
     // Validate materialized external results against the same structural schema.
     const schema = await loader.load("schema:dataset");
-    const result = new JsonValidator().validate(dataset, schema);
+    const result = validator.validate(dataset, schema);
     if (!result.valid) {
         console.error(`Invalid dataset: ${source}`, result.errors);
         throw new Error(`Invalid dataset: ${source}`, {cause: result.errors});
     }
 }
 
-export function parseDatasetResource(resource = "") {
+export function parseDatasetResource(resource = "", {query = false} = {}) {
     // Read the logical suffix that the Resolver deliberately leaves out of the resolved URL.
     const locator = resource.split("#", 1)[0];
     const index = locator.indexOf("?");
     const params = new URLSearchParams(index < 0 ? "" : locator.slice(index + 1));
     const options = {};
+    const queryArgs = new Map();
     for (const [name, value] of params) {
-        if (!parameters.has(name)) continue;
+        if (!parameters.has(name)) {
+            if (!query) throw new Error(`Unknown DataSet parameter '${name}'.`);
+            if (name === datasetOptionsParameter) throw new Error(`Reserved DataSet parameter '${name}' must be set by the loader.`);
+            if (queryArgs.has(name)) throw new Error(`Duplicate argument '${name}' for DataSet Query.`);
+            queryArgs.set(name, value);
+            continue;
+        }
         if (Object.hasOwn(options, name)) throw new Error(`Duplicate DataSet parameter '${name}'.`);
         switch (name) {
             case "table":
@@ -48,11 +56,40 @@ export function parseDatasetResource(resource = "") {
                 break;
         }
     }
-    return {options, params};
+    validateDatasetOptions(options);
+    return {options, queryArgs};
 }
 
-export function applyDatasetOptions(dataset, options) {
+export function validateDatasetOptions(options) {
+    // Validate the same normalized object for URL and programmatic callers.
+    if (!options || typeof options !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(options))) {
+        throw new TypeError("Invalid DataSet options: expected a plain object.");
+    }
+    let result;
+    try {
+        result = validator.validate(options, optionsSchema);
+    } catch (error) {
+        throw new TypeError("Invalid DataSet options: expected JSON values.", {cause: error});
+    }
+    if (!result.valid) {
+        const detail = result.errors.findLast(error => error.error && error.keyword !== "false");
+        const message = detail ? ` (${detail.instanceLocation}: ${detail.error})` : "";
+        throw new TypeError(`Invalid DataSet options${message}`, {cause: result.errors});
+    }
+
+    // A sort column is unique even when its direction differs.
+    if (options.orderby) {
+        const names = new Set();
+        for (const {name} of options.orderby) {
+            if (names.has(name)) throw new Error(`Duplicate column '${name}' in DataSet parameter 'orderby'.`);
+            names.add(name);
+        }
+    }
+}
+
+export function applyDatasetOptions(dataset, options = {}) {
     // Match exact table names before validating column references against each remaining table.
+    validateDatasetOptions(options);
     if (Object.keys(options).length === 0) return dataset;
     let tables = dataset.tables;
     if (options.table !== undefined) {
@@ -61,51 +98,6 @@ export function applyDatasetOptions(dataset, options) {
         if (tables.length > 1) throw new Error(`Ambiguous DataSet table '${options.table}'.`);
     }
     return {...dataset, tables: tables.map(table => processTable(table, options))};
-}
-
-export function planDatasetQuery({options, params}, declarations, id) {
-    // Keep Query-specific arguments separate and track every active stage in pipeline order.
-    const declared = new Map(declarations.map(parameter => [parameter.name, parameter]));
-    const args = new Map();
-    for (const [name, value] of params) {
-        if (parameters.has(name)) continue;
-        if (args.has(name)) throw new Error(`Duplicate argument '${name}' for Query '${id}'.`);
-        args.set(name, value);
-    }
-    const local = {};
-    let firstLocal;
-    const incompatible = (earlier, later) =>
-        new Error(`Incompatible DataSet processing for Query '${id}': local '${earlier}' cannot run before delegated '${later}'.`);
-    for (const stage of stages) {
-        const requested = stage.filter(name => Object.hasOwn(options, name));
-        const defaults = stage.filter(name => !requested.includes(name) && Object.hasOwn(declared.get(name) ?? {}, "default") &&
-            !isNoOp(name, declared.get(name).default));
-        if (!requested.length && !defaults.length) continue;
-
-        // A partially supported search stays local as a unit unless a Query default or required argument prevents that.
-        const delegates = requested.every(name => declared.has(name));
-        if (!delegates) {
-            const required = stage.find(name => declared.get(name)?.required && !Object.hasOwn(declared.get(name), "default"));
-            if (defaults.length || required) {
-                throw new Error(`Incompatible DataSet processing for Query '${id}': '${stage.join("/")}' must run as one operation.`);
-            }
-            for (const name of requested) local[name] = options[name];
-            if (requested.some(name => !isNoOp(name, options[name]))) firstLocal ??= stage.join("/");
-        } else {
-            // A Query may only run a prefix; a later delegated operation cannot see locally transformed rows.
-            if (firstLocal && (defaults.length || requested.some(name => !isNoOp(name, options[name])))) {
-                throw incompatible(firstLocal, stage.join("/"));
-            }
-            for (const name of requested) args.set(name, params.get(name));
-        }
-    }
-    return {local, args, declared};
-}
-
-function isNoOp(name, value) {
-    // Empty search and zero offset are harmless even on opposite sides of the delegation boundary.
-    return (name === "search" && typeof value === "string" && !value.trim()) ||
-        (name === "offset" && (value === 0 || (typeof value === "string" && /^0+$/u.test(value.trim()))));
 }
 
 function parsePageValue(name, value) {
@@ -119,15 +111,10 @@ function parsePageValue(name, value) {
 
 function parseColumns(parameter, value, parse) {
     // Decode at the query-string boundary, then trim each comma-separated entry.
-    const seen = new Set();
     return value.split(",").map(entry => {
         const token = entry.trim();
         if (!token) throw new Error(`Empty column in DataSet parameter '${parameter}'.`);
-        const column = parse(token);
-        const name = typeof column === "string" ? column : column.name;
-        if (seen.has(name)) throw new Error(`Duplicate column '${name}' in DataSet parameter '${parameter}'.`);
-        seen.add(name);
-        return column;
+        return parse(token);
     });
 }
 
@@ -155,7 +142,7 @@ function processTable(table, {search, searchin, orderby, offset = 0, limit, sele
 
     // Search, stably sort and slice before projecting without mutating source arrays or objects.
     let rows = table.rows;
-    const term = normalizeSearch(search ?? "");
+    const term = normalizeSearch(search?.trim() ?? "");
     if (term) rows = rows.filter(row => (searchin ? searchin.map(name => readColumn(row, name)) : Object.values(row))
         .some(value => isScalar(value) && normalizeSearch(String(value)).includes(term)));
     if (sort) rows = sortRows(rows, sort);

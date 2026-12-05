@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xshell.dev/schemas/dataset-options.schema.json",
+  "title": "XShell DataSet Options",
+  "description": "Normalized processing options for an XShell DataSet.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "table": {"type": "string", "minLength": 1},
+    "search": {"type": "string"},
+    "searchin": {"$ref": "#/$defs/columnList"},
+    "orderby": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["name", "descending"],
+        "properties": {
+          "name": {"$ref": "#/$defs/columnName"},
+          "descending": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "offset": {"$ref": "#/$defs/rowCount"},
+    "limit": {"$ref": "#/$defs/rowCount"},
+    "select": {"$ref": "#/$defs/columnList"}
+  },
+  "$defs": {
+    "columnName": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "columnList": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/columnName"}},
+    "rowCount": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+  }
+}

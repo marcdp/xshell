@@ -5,6 +5,7 @@ export default class LoaderDatasetUrl {
 
     // methods
     async load(url, context) {
+        const {options} = parseDatasetResource(context.resource);
         // fetch the dataset from the given URL
         const response = await fetch(url);
         if (!response.ok) {
@@ -15,7 +16,6 @@ export default class LoaderDatasetUrl {
         const dataset = await response.json();
         // Validate the fetched DataSet before processing logical parameters locally.
         await validateDataset(dataset, url, context.services.loader);
-        const {options} = parseDatasetResource(context.resource);
         return applyDatasetOptions(dataset, options);
     }
 }

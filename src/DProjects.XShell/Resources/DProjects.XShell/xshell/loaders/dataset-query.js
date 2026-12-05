@@ -1,4 +1,4 @@
-import {applyDatasetOptions, parseDatasetResource, planDatasetQuery, validateDataset} from "../utils/dataset.js";
+import {applyDatasetOptions, datasetOptionsParameter, parseDatasetResource, validateDataset} from "../utils/dataset.js";
 
 // class
 export default class LoaderDatasetQuery {
@@ -8,30 +8,29 @@ export default class LoaderDatasetQuery {
         // Inspect the same Loader-cached Query class used by the Queries Service.
         const id = url.slice("query:".length);
         const {loader, queries} = context.services;
-        const request = parseDatasetResource(context.resource);
-        let args = {}, local = {};
-        if (request.params.size) {
-            const {contract} = await loader.load(url);
-            const plan = planDatasetQuery(request, contract?.query?.parameters ?? [], id);
-            local = plan.local;
-            args = Object.fromEntries([...plan.args].map(([name, value]) => {
-                const declaration = plan.declared.get(name);
-                const type = declaration?.ref === undefined ? declaration?.type : contract.types?.[declaration.ref]?.type;
-                const pageValue = name === "offset" || name === "limit" ? request.options[name] : undefined;
-                return [name, this.#convertArgument(id, name, value, type, pageValue)];
-            }));
+        const {options, queryArgs} = parseDatasetResource(context.resource, {query: true});
+        const {contract} = await loader.load(url);
+        const declarations = new Map((contract?.query?.parameters ?? []).map(parameter => [parameter.name, parameter]));
+        const types = contract?.types ?? {};
+        const typeOf = parameter => parameter?.ref === undefined ? parameter?.type : types[parameter.ref]?.type;
+        const queryOwnsProcessing = declarations.has(datasetOptionsParameter);
+        if (queryOwnsProcessing && typeOf(declarations.get(datasetOptionsParameter)) !== "object") {
+            throw new TypeError(`Query '${id}' must declare '${datasetOptionsParameter}' as an object for DataSet resources.`);
         }
 
-        // Reuse ordinary Query binding, validation, invocation and disposal, then apply only the local suffix.
+        // Convert business arguments and bind the complete options object for an opted-in Query.
+        const args = Object.fromEntries([...queryArgs].map(([name, value]) => [name, this.#convertArgument(id, name, value, typeOf(declarations.get(name)))]));
+        if (queryOwnsProcessing) args[datasetOptionsParameter] = options;
+
+        // Reuse ordinary Query execution and validate the materialized result before returning it.
         const dataset = await queries.run({id, args});
         await validateDataset(dataset, context.resource, loader);
-        return applyDatasetOptions(dataset, local);
+        return queryOwnsProcessing ? dataset : applyDatasetOptions(dataset, options);
     }
 
     // methods private
-    #convertArgument(id, name, value, type, pageValue) {
+    #convertArgument(id, name, value, type) {
         // Convert URL text by contract type and leave final value validation to the Queries Service.
-        if ((type === "integer" || type === "number") && pageValue !== undefined) return pageValue;
         if (!["integer", "number", "boolean", "object", "array"].includes(type)) return value;
         try {
             return JSON.parse(value);

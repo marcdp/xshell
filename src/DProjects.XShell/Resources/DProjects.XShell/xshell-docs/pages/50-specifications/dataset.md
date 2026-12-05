@@ -55,7 +55,7 @@ column declaration for each row property.
 
 ## Resource parameters
 
-These are options on the logical DataSet resource, not new JSON properties. Processing runs in the following order after materialization:
+The logical resource suffix supplies processing options. The result uses the DataSet JSON structure described above. Processing follows this order.
 
 ```text
 table → search / searchin → orderby → offset → limit → select
@@ -81,9 +81,9 @@ columns and no rows cannot resolve a column reference. Unknown or ambiguous colu
 invalid page counts, and repeated standardized parameters reject the load. Projection preserves the original metadata for declared columns
 and emits only `{ "name": … }` metadata for inferred columns. The `columns` array is authoritative for display order.
 
-Build the suffix with `URLSearchParams`. It decodes percent escapes and treats `+` as a space (encode a literal plus as `%2B`); fragments
-are ignored. Encode literal `&`, `#`, and other reserved characters inside values. Non-standard suffix parameters are ignored by the
-static and URL loaders and bound as Query arguments by the Query loader.
+Build the suffix with `URLSearchParams`. It decodes percent escapes, treats `+` as a space, and accepts a literal plus encoded as `%2B`.
+Encode literal `&`, `#`, and other reserved characters inside values. The parser ignores fragments. Static, URL, and module-owned DataSets
+reject unknown parameters. Query-backed DataSets bind other parameters as Query arguments and reserve `datasetOptions` for automatic binding.
 
 ```js
 const params = new URLSearchParams({
@@ -92,6 +92,32 @@ const params = new URLSearchParams({
 });
 const dataset = await loader.load(`dataset:query:crm.customers?${params}`);
 ```
+
+## Normalized DataSet options
+
+The options schema lives at `xshell/schemas/dataset-options.schema.json` and is available as `schema:dataset-options`. All properties are optional
+and `{}` is valid.
+
+```js
+const options = {
+    table: "customers",
+    search: "café",
+    searchin: ["name", "description"],
+    orderby: [{name: "created", descending: true}, {name: "name", descending: false}],
+    offset: 10,
+    limit: 20,
+    select: ["id", "name"]
+};
+const page = applyDatasetOptions(dataset, options);
+```
+
+The schema requires string values for `table` and `search`, non-empty arrays of unique non-blank column names for `searchin` and `select`,
+and non-negative safe integers for `offset` and `limit`. Each `orderby` entry contains a non-blank `name` and a boolean `descending`.
+The array must contain at least one entry when present. Unknown properties are invalid. The shared validator also rejects repeated sorting
+columns, including a column repeated with a different direction. The parser and `applyDatasetOptions()` both use this validation.
+
+Programmatic callers can pass the object directly to `applyDatasetOptions()` or to a Query that accepts `datasetOptions`. The shared local
+pipeline resolves table and column names against the DataSet and trims surrounding search whitespace.
 
 ### Sorting comparisons
 
@@ -116,10 +142,9 @@ against `dataset.schema.json`; invalid DataSets reject through the normal Loader
 DataSet using its predefined `items` table structure. The `dataset-query` loader validates the Query result as a DataSet after the Queries Service
 validates it against the Query's return contract.
 
-All loaders share the logical parameter parser and local processing pipeline. For a Query-backed resource, the declared Query parameters
-can delegate an ordered prefix of that pipeline; only the remaining operations run locally. A combination that requires a local operation
-to precede a delegated one is rejected. Delegated operations must observe the same rules, including reference validation, in the Query
-implementation. See [Query-backed DataSets](../10-architecture/95-datasets.md#query-backed-datasets) for argument conversion and delegation.
+All built-in DataSet loaders share the logical parameter parser. The loader runs the full pipeline locally for static, URL, module-owned,
+and ordinary Query results. A Query that declares an object argument named `datasetOptions` receives the complete normalized request and owns
+all processing and reference validation. See [Query-backed DataSets](../10-architecture/95-datasets.md#query-backed-datasets).
 
 The returned value is a materialized JSON object. There is no DataSet class, `query()` API, relation engine, or mutation contract in V0. See
 [DataSets](../10-architecture/95-datasets.md) for locators, resolution, loading, and examples.

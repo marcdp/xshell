@@ -32,7 +32,7 @@ function createConfig() {
             services: {queries: {...registration, implementation: "/xshell" + registration.implementation}},
             files: [
                 {path: "/xshell/contracts/queries.json"},
-                    ...["query", "service", "contract", "dataset"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
+                ...["query", "service", "contract", "dataset", "dataset-options"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
                 queryFile("xshell", "runtime.version"),
                 {path: "/xshell/commands/runtime.version.js"}
             ]
@@ -63,7 +63,7 @@ async function createRuntime(t, {definitions = {}, register, datasets = false} =
     if (datasets) {
         const manifest = readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8");
         config.xshell.resolver.dataset = JSON.parse(manifest.match(/"dataset":\s*(\{[\s\S]*?\n\s*\})/)[1]);
-        config.modules["x-demo"].files.push(queryFile("x-demo", "demo.statuses"));
+        config.modules["x-demo"].files.push(...["demo.statuses", "demo.statuses.local"].map(id => queryFile("x-demo", id)));
     }
     fillResolverRules(config);
     for (const [id, source] of Object.entries(definitions)) {
@@ -90,6 +90,7 @@ async function createRuntime(t, {definitions = {}, register, datasets = false} =
     services.services = root;
     root.register("config", config);
     root.register("loader", loader);
+    root.register("resolver", resolver);
     root.register("jsonValidator", new JsonValidator());
     register?.(root);
     await root.init();
@@ -104,7 +105,7 @@ function definition(method, controller, types = {}) {
 }
 
 test("DataSet options work end to end for static, URL, module and local Query locators", async t => {
-    const {loader, fetched} = await createRuntime(t, {datasets: true});
+    const {loader, fetched, resolver} = await createRuntime(t, {datasets: true});
     const staticSrc = "dataset:static:A=Active|I=Inactive|S=Suspended";
     assert.deepEqual((await loader.load(staticSrc)).tables[0].rows, [
         {key: "A", value: "Active"}, {key: "I", value: "Inactive"}, {key: "S", value: "Suspended"}
@@ -117,10 +118,16 @@ test("DataSet options work end to end for static, URL, module and local Query lo
     assert.deepEqual(urlDataset, moduleDataset);
     assert.equal(fetched.filter(url => url === new URL("x-demo/datasets/statuses.json", resources).href).length, 2);
     assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", code: "I"}]);
-    const archive = await loader.load("dataset:query:demo.statuses?table=archived&select=value");
+    const archive = await loader.load("dataset:query:demo.statuses.local?table=archived&select=value");
     assert.deepEqual(archive.tables[0].rows, [{value: "Archived"}]);
     assert.deepEqual(await loader.load("dataset:query:x-demo:demo.statuses?table=archived&select=value"), archive);
     assert.strictEqual(await loader.load("query:demo.statuses"), await loader.load("query:demo.statuses"));
+    assert.equal(resolver.resolve("schema:dataset-options").path, "/xshell/schemas/dataset-options.schema.json");
+    assert.equal((await loader.load("schema:dataset-options")).title, "XShell DataSet Options");
+    for (const resource of [staticSrc, "dataset:x-demo:statuses", "dataset:url:x-demo/datasets/statuses.json"]) {
+        await assert.rejects(loader.load(resource + "?unknown=1"), /Unknown DataSet parameter 'unknown'/);
+        await assert.rejects(loader.load(resource + "?limit=1&limit=2"), /Duplicate DataSet parameter 'limit'/);
+    }
 });
 
 test("DataSet explorer applies equivalent processing and pages through static and Query-backed results", async t => {
@@ -137,11 +144,13 @@ test("DataSet explorer applies equivalent processing and pages through static an
     assert.match(state.resource, /offset=2&limit=2$/);
     assert.deepEqual(second.tables[0].rows, [{value: "Inactive", key: "I"}, {value: "Réactive", key: "R"}]);
     assert.equal(state.hasMore, false);
-    state.source = "query";
-    await explorer.applyProcessing();
-    assert.deepEqual(state.result, first);
-    await explorer.changePage({event: {detail: {index: 1}}});
-    assert.deepEqual(state.result, second);
+    for (const source of ["local", "query"]) {
+        state.source = source;
+        await explorer.applyProcessing();
+        assert.deepEqual(state.result, first);
+        await explorer.changePage({event: {detail: {index: 1}}});
+        assert.deepEqual(state.result, second);
+    }
     state.table = "missing";
     await explorer.applyProcessing();
     assert.equal(state.result, null);
@@ -150,86 +159,88 @@ test("DataSet explorer applies equivalent processing and pages through static an
 
 const argument = (name, type, extra = {}) => ({name, type, ...extra});
 
-function datasetQuery(parameters) {
-    // Observe the arguments and honor the processing promised by the declared Query parameters.
-    const utility = new URL("xshell/utils/dataset.js", resources).href;
-    const names = parameters.map(parameter => parameter.name);
-    return `import {applyDatasetOptions, parseDatasetResource} from ${JSON.stringify(utility)};
-        ${definition({parameters, returns: {type: "object"}}, `({datasetRecorder}) => ({query(...values) {
-            datasetRecorder.record(values);
-            const names = ${JSON.stringify(names)};
-            const pairs = names.map((name, index) => [name, values[index]]).filter(([name, value]) => value !== undefined);
-            const {options} = parseDatasetResource("dataset:test?" + new URLSearchParams(pairs));
-            const rows = [{id: "a", label: "Café", stock: 5}, {id: "b", label: "Cafe noir", stock: 20},
-                {id: "c", label: "Tea", stock: 50}, {id: "d", label: "CAFÉ", stock: 10}];
-            const columns = [{name: "id"}, {name: "label"}, {name: "stock", type: "number"}];
-            return applyDatasetOptions({tables: [{name:"items", columns, rows}]}, options);
-        }})`)}`;
-}
-
-test("Query-backed DataSets delegate an ordered prefix once and preserve Query argument conversion and caching", async t => {
+test("Query-owned DataSets bind complete normalized options alongside business arguments", async t => {
     const calls = [];
-    const parameters = [argument("search", "string"), argument("searchin", "string"), argument("orderby", "string"),
-        argument("offset", "integer"), argument("limit", "integer"), argument("enabled", "boolean", {default: true}),
-        argument("settings", "object")];
-    const {loader} = await createRuntime(t, {datasets: true, definitions: {delegates: datasetQuery(parameters)},
+    const parameters = [argument("countryId", "string", {required: true}), {name: "datasetOptions", ref: "processing", default: {limit: 3}},
+        argument("enabled", "boolean", {default: true}), argument("settings", "object")];
+    const owned = definition({parameters, returns: {type: "object"}}, `({datasetRecorder}) => ({query(...args) {
+        datasetRecorder.record(args);
+        return {tables: [{name: "items", rows: []}]};
+    }})`, {processing: {type: "object"}});
+    const {loader, queries} = await createRuntime(t, {datasets: true, definitions: {owned},
         register: root => root.register("datasetRecorder", {record: values => calls.push(values)})});
-    const suffix = new URLSearchParams({search: "cafe", searchin: "label", orderby: "stock desc", offset: "01", limit: 1,
-        select: "id", enabled: false, settings: JSON.stringify({name: "été & +"})});
-    const resource = `dataset:query:delegates?${suffix}`;
+    const suffix = new URLSearchParams({countryId: "ES", table: "catalog", search: " café ", searchin: "label, note",
+        orderby: "stock desc, id", offset: "01", limit: 1, select: "id,label", enabled: false, settings: JSON.stringify({name: "été & +"})});
+    const resource = `dataset:query:owned?${suffix}`;
     const first = await loader.load(resource);
-    assert.deepEqual(first.tables[0], {name: "items", columns: [{name: "id"}], rows: [{id: "d"}]});
+    assert.deepEqual(first, {tables: [{name: "items", rows: []}]});
     const second = await loader.load(resource);
     assert.deepEqual(second, first);
     assert.notStrictEqual(second, first);
-    const expected = ["cafe", "label", "stock desc", 1, 1, false, {name: "été & +"}];
-    assert.deepEqual(calls, [expected, expected]);
-    assert.equal(loader.registry.filter(item => item.resource === "query:delegates").length, 1);
-    await assert.rejects(loader.load("dataset:query:delegates?unknown=yes"), /Unknown argument 'unknown'/);
-    await assert.rejects(loader.load("dataset:query:delegates?enabled=true&enabled=false"), /Duplicate argument 'enabled'/);
-    await assert.rejects(loader.load("dataset:query:delegates?enabled=nope"), /Invalid argument 'enabled'/);
-    await assert.rejects(loader.load("dataset:query:delegates?settings=42"), /Invalid argument 'settings'/);
+    const expected = ["ES", {table: "catalog", search: "café", searchin: ["label", "note"],
+        orderby: [{name: "stock", descending: true}, {name: "id", descending: false}], offset: 1, limit: 1, select: ["id", "label"]},
+    false, {name: "été & +"}];
+    await loader.load("dataset:query:owned?countryId=ES");
+    await queries.run({id: "owned", args: {countryId: "ES"}});
+    assert.deepEqual(calls, [expected, expected, ["ES", {}, true, undefined], ["ES", {limit: 3}, true, undefined]]);
+    assert.equal(loader.registry.filter(item => item.resource === "query:owned").length, 1);
+    for (const [suffix, error] of [
+        ["unknown=yes", /Unknown argument 'unknown'/],
+        ["enabled=true&enabled=false", /Duplicate argument 'enabled'/],
+        ["enabled=nope", /Invalid argument 'enabled'/],
+        ["settings=42", /Invalid argument 'settings'/],
+        ["select=id,id", /Duplicate items/],
+        ["orderby=id,id+desc", /Duplicate column 'id'/],
+        ["limit=1&limit=2", /Duplicate DataSet parameter 'limit'/]
+    ]) await assert.rejects(loader.load(`dataset:query:owned?countryId=ES&${suffix}`), error);
+    await assert.rejects(loader.load("dataset:query:owned?limit=1"), /Missing required argument 'countryId'/);
+    assert.equal(calls.length, 4);
 });
 
-test("Query-backed DataSets prevent local processing before delegated pagination and coordinate search arguments", async t => {
-    const calls = [];
+test("DataSet resource names stay reserved while direct Queries can bind ordinary arguments", async t => {
+    const returns = {type: "object"};
     const definitions = {
-        paging: datasetQuery([argument("limit", "integer")]),
-        partial: datasetQuery([argument("search", "string"), argument("limit", "integer")]),
-        requiredSearch: datasetQuery([argument("search", "string", {required: true})]),
-        defaultLimit: datasetQuery([argument("limit", "integer", {default: 1})]),
-        offsetOnly: datasetQuery([argument("offset", "integer")]),
-        fullSearch: datasetQuery([argument("search", "string"), argument("searchin", "string")]),
-        fullPipeline: datasetQuery([argument("table", "string"), argument("search", "string"), argument("searchin", "string"),
-            argument("orderby", "string"), argument("offset", "integer"), argument("limit", "integer"), argument("select", "string")])
+        ordinary: definition({parameters: [argument("limit", "integer", {default: 7})], returns},
+            "() => ({query(limit) {return {tables: [{name: 'items', rows: [{limit}, {limit}]}]};}})"),
+        required: definition({parameters: [argument("search", "string", {required: true})], returns},
+            "() => ({query(search) {return {search};}})"),
+        incompatible: definition({parameters: [argument("datasetOptions", "string")], returns},
+            "() => ({query(datasetOptions) {return {datasetOptions};}})"),
+        constrained: definition({parameters: [argument("datasetOptions", "object", {schema: {required: ["limit"]}})], returns},
+            "() => ({query() {return {tables: [{name: 'items', rows: []}]};}})")
     };
-    const {loader} = await createRuntime(t, {datasets: true, definitions,
-        register: root => root.register("datasetRecorder", {record: values => calls.push(values)})});
-    for (const [resource, error] of [
-        ["paging?orderby=stock&limit=1", /local 'orderby'.*delegated 'limit'/],
-        ["paging?search=tea&limit=1", /local 'search\/searchin'.*delegated 'limit'/],
-        ["paging?table=items&limit=1", /local 'table'.*delegated 'limit'/],
-        ["partial?search=cafe&searchin=label&limit=1", /local 'search\/searchin'.*delegated 'limit'/],
-        ["requiredSearch?search=cafe&searchin=label", /'search\/searchin' must run as one operation/],
-        ["defaultLimit?orderby=stock", /local 'orderby'.*delegated 'limit'/],
-        ["paging?offset=1&limit=1", /local 'offset'.*delegated 'limit'/]
-    ]) await assert.rejects(loader.load(`dataset:query:${resource}`), error);
-    assert.deepEqual(calls, []);
-    assert.deepEqual((await loader.load("dataset:query:partial?search=tea&searchin=label&select=id")).tables[0].rows, [{id: "c"}]);
-    assert.deepEqual((await loader.load("dataset:query:defaultLimit?select=id")).tables[0].rows, [{id: "a"}]);
-    assert.deepEqual((await loader.load("dataset:query:offsetOnly?offset=1&limit=1&select=id")).tables[0].rows, [{id: "b"}]);
-    assert.deepEqual((await loader.load("dataset:query:fullSearch?search=tea&searchin=label&limit=1&select=id")).tables[0].rows, [{id: "c"}]);
-    assert.deepEqual((await loader.load("dataset:query:paging?search=+&offset=0&limit=1&select=id")).tables[0].rows, [{id: "a"}]);
-    const full = await loader.load("dataset:query:fullPipeline?table=items&search=cafe&searchin=label&orderby=stock+desc&offset=1&limit=1&select=id");
-    assert.deepEqual(full.tables[0].rows, [{id: "d"}]);
-    assert.deepEqual(calls, [[undefined, undefined], [1], [1], ["tea", "label"], [1], ["items", "cafe", "label", "stock desc", 1, 1, "id"]]);
+    const {loader, queries} = await createRuntime(t, {datasets: true, definitions});
+    assert.deepEqual((await loader.load("dataset:query:ordinary?limit=1")).tables[0].rows, [{limit: 7}]);
+    assert.deepEqual((await queries.run({id: "ordinary", args: {limit: 1}})).tables[0].rows, [{limit: 1}, {limit: 1}]);
+    await assert.rejects(loader.load("dataset:query:required?search=test"), /Missing required argument 'search'/);
+    await assert.rejects(loader.load("dataset:query:incompatible"), /must declare 'datasetOptions' as an object/);
+    await assert.rejects(loader.load("dataset:query:constrained"), /Invalid argument 'datasetOptions'/);
+    for (const id of ["ordinary", "demo.statuses"]) {
+        await assert.rejects(loader.load(`dataset:query:${id}?datasetOptions=%7B%7D`), /Reserved DataSet parameter 'datasetOptions'/);
+    }
+    assert.deepEqual(await queries.run({id: "incompatible", args: {datasetOptions: "ordinary string"}}), {datasetOptions: "ordinary string"});
+});
+
+test("The Cookbook Query processes once and accepts normalized options in direct invocation", async t => {
+    const {loader, queries} = await createRuntime(t, {datasets: true});
+    const suffix = "?table=items&search=active&searchin=value&orderby=key+desc&offset=1&limit=1&select=key";
+    const local = await loader.load("dataset:query:demo.statuses.local" + suffix);
+    assert.deepEqual(local.tables[0].rows, [{key: "I"}]);
+    assert.deepEqual(await loader.load("dataset:query:demo.statuses" + suffix), local);
+    const datasetOptions = {table: "items", search: "active", searchin: ["value"], orderby: [{name: "key", descending: true}],
+        offset: 1, limit: 1, select: ["key"]};
+    assert.deepEqual(await queries.run({id: "demo.statuses", args: {datasetOptions}}), local);
+    assert.deepEqual(await loader.load("dataset:query:demo.statuses"), await loader.load("dataset:query:demo.statuses.local"));
+    await assert.rejects(queries.run({id: "demo.statuses", args: {datasetOptions: {select: "key"}}}), /Invalid DataSet options/);
+    await assert.rejects(queries.run({id: "demo.statuses", args: {datasetOptions: {select: ["missing"]}}}), /Unknown column 'missing'/);
 });
 
 test("Query-backed DataSets preserve Query defaults, named types and both result validation boundaries", async t => {
     const definitions = {
         custom: definition({parameters: [{name: "count", ref: "count", default: 2}], returns: {type: "object"}},
             "() => ({query(count) {return {tables: [{name: 'items', rows: [{count}]}]};}})", {count: {type: "integer"}}),
-        invalidDataset: definition({returns: {type: "object"}}, "() => ({query() {return {tables: []};}})"),
+        invalidDataset: definition({parameters: [argument("datasetOptions", "object")], returns: {type: "object"}},
+            "() => ({query() {return {tables: []};}})"),
         invalidResult: definition({returns: {type: "integer"}}, "() => ({query() {return {};}})")
     };
     const {loader} = await createRuntime(t, {datasets: true, definitions});

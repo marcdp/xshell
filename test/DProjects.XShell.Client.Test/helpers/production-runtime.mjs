@@ -199,18 +199,23 @@ async function verifyDatasets(page, base) {
     await page.evaluate(`${next}.click()`);
     await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The static second page did not render");
 
-    // Switch to the Query-backed source and verify the same first page from the packaged Query.
+    // Verify both Query models through the same controls and resource options.
     const source = `(${component('x-datafield[label="Source"]')})?.shadowRoot?.querySelector("select")`;
-    await waitFor(page, `${source}?.options.length >= 2`, "The DataSet source selector did not render");
-    await page.evaluate(`(() => {
-        const select = ${source};
-        select.value = "query";
-        select.dispatchEvent(new Event("change", {bubbles:true}));
-    })()`);
+    await waitFor(page, `${source}?.options.length >= 3`, "The DataSet source selector did not render");
     const apply = `(${component('x-button[label="Apply options"]')})?.shadowRoot?.querySelector("button")`;
-    await page.evaluate(`${apply}.click()`);
-    await waitFor(page, `${keys} === "E,A" && (${domMatches})("code", "dataset:query:demo.statuses?")`,
-        "The Query-backed first page did not render");
+    for (const [mode, id] of [["local", "demo.statuses.local"], ["query", "demo.statuses"]]) {
+        await page.evaluate(`(() => {
+            const select = ${source};
+            select.value = ${JSON.stringify(mode)};
+            select.dispatchEvent(new Event("change", {bubbles:true}));
+            ${apply}.click();
+        })()`);
+        await waitFor(page, `${keys} === "E,A" && (${domMatches})("code", "dataset:query:${id}?")`,
+            "The Query-backed first page did not render for " + id);
+        await waitFor(page, `${next}?.disabled === false`, "Missing or disabled DataSet Next button for " + id);
+        await page.evaluate(`${next}.click()`);
+        await waitFor(page, `${keys} === "I,R" && ${pager}?.hasMore === false`, "The Query-backed second page did not render for " + id);
+    }
 }
 
 async function effectiveConfig(page) {
@@ -636,6 +641,10 @@ async function runDevelopment() {
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, "Development");
             assert.match(config.xshell.assets.path, /\.dev$/);
+            await verifyDatasets(page, address);
+            assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+                params.response.url.endsWith(config.xshell.assets.path + "/schemas/dataset-options.schema.json") && params.response.fromServiceWorker));
+            console.log("Verified DataSet processing in development hosting");
             await verifyVault(page, address + config.xshell.assets.path + "/xshell.js", true);
             await verifyVaultPreferences(page);
             await verifyConnectionPreferences(page);
@@ -755,9 +764,11 @@ async function runSite(packages, name, prefix) {
         assert.ok(virtualRequests().some(response => response.url.endsWith("/02-html-page.js") && response.fromServiceWorker));
         if (name === "root") {
             await verifyDatasets(page, base);
-            for (const path of ["/loaders/dataset-query.js", "/queries/demo.statuses.js"]) {
+            for (const path of ["/loaders/dataset-query.js", "/schemas/dataset-options.schema.json",
+                "/queries/demo.statuses.local.js", "/queries/demo.statuses.js"]) {
                 assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
             }
+            console.log("Verified DataSet processing from production ZIPs");
         }
         assert.equal(countDownloads(firstZip), 1);
         assertBrowserHealthy(page);

@@ -3,7 +3,7 @@
 The application-wide `queries` service discovers and runs reusable read-only operations. Query implementations retrieve data without changing
 application or business state. This is an authoring requirement because Query controllers execute ordinary JavaScript in the browser window.
 [Commands](90-commands.md) execute actions through Tasks and return a Task handle. Queries return their declared result directly.
-Queries are independent of UI composition, [DataSets](../10-architecture/95-datasets.md), and any presentation of their results.
+Queries can return [DataSets](../10-architecture/95-datasets.md) and can expose DataSet processing through their argument contract.
 
 ## Discover Queries
 
@@ -85,3 +85,22 @@ instances are reused within one invocation, and transients are created per resol
 The returned Promise settles after scope disposal, including if controller creation, execution, or result validation fails.
 When both execution and disposal fail, the Promise rejects with an `AggregateError` containing both errors in that order.
 The Loader can cache the Query class. Each call executes a fresh invocation.
+
+## Process DataSets in a Query
+
+A Query that returns a DataSet can declare `{name: "datasetOptions", type: "object", default: {}}` alongside its business parameters. For
+`dataset:query:` resources, that declaration opts into the complete DataSet processing pipeline. The loader supplies the normalized object
+automatically. In direct calls the argument follows ordinary Query binding.
+
+```js
+const result = await queries.run({
+    id: "demo.statuses",
+    args: {datasetOptions: {table: "items", orderby: [{name: "value", descending: false}], limit: 2}}
+});
+```
+
+The Cookbook Query resolves the shared framework utility through the active framework generation and uses `applyDatasetOptions()`.
+The utility validates with the canonical options schema and checks table and column names before processing. Queries that process at the
+source can call `validateDatasetOptions()` from the same utility before using options from direct calls. Query contracts support inline JSON
+Schema constraints and contract-local named types. XShell exposes named schema resources separately through the Loader, so the Cookbook uses
+the contract's object type for argument binding and validates the detailed options in the shared utility.

@@ -228,7 +228,7 @@ test("DataSet sorting is stable and typed, with null, missing and invalid values
 test("DataSet rejects invalid column lists, sort clauses and pagination values", () => {
     for (const parameter of ["select", "searchin", "orderby"]) {
         assert.throws(() => process(products, `${parameter}=id,,label`), /Empty column/);
-        assert.throws(() => process(products, `${parameter}=id,%20id`), /Duplicate column 'id'/);
+        assert.throws(() => process(products, `${parameter}=id,%20id`), /Duplicate (items|column 'id')/);
         assert.throws(() => process(products, `${parameter}=missing`), /Unknown column 'missing'/);
     }
     for (const expression of ["id descending", "id asc desc", "id desc,", "asc id"]) {
@@ -240,4 +240,19 @@ test("DataSet rejects invalid column lists, sort clauses and pagination values",
         assert.throws(() => process(products, `offset=${value}`), /non-negative safe integer/);
     }
     assert.deepEqual(process(products, "offset=+02+&limit=1").tables[0].rows.map(row => row.id), ["c"]);
+});
+
+test("DataSet applies and validates the canonical options object directly", () => {
+    const options = {table: "catalog", search: "  the  ", searchin: ["label"], orderby: [{name:"stock", descending:true}],
+        offset: 1, limit: 1, select: ["id"]};
+    assert.deepEqual(applyDatasetOptions(products, options).tables[0].rows, [{id: "d"}]);
+    assert.strictEqual(applyDatasetOptions(products, {}), products);
+    for (const invalid of [null, [], new Date(), {extra: 1}, {table: ""}, {search: true}, {select: []}, {select: [" "]},
+        {select: ["id", "id"]}, {searchin: "label"}, {orderby: []}, {orderby: [{name: "id"}]}, {orderby: [{name: "id", descending: "asc"}]},
+        {offset: -1}, {limit: "1"}, {limit: 1.5}, {limit: undefined}, {limit: Number.MAX_SAFE_INTEGER + 1}]) {
+        assert.throws(() => applyDatasetOptions(products, invalid), /Invalid DataSet options/);
+    }
+    assert.throws(() => applyDatasetOptions(products, {orderby: [{name:"id", descending:false}, {name:"id", descending:true}]}),
+        /Duplicate column 'id'/);
+    assert.throws(() => applyDatasetOptions(products, {select: ["unknown"]}), /Unknown column 'unknown'/);
 });

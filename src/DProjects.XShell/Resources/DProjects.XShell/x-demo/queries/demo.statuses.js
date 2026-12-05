@@ -1,23 +1,24 @@
+import createStatusDataset from "../data/status-dataset.js";
+
 export default {
     contract: {
         label: "Status DataSet",
-        description: "Returns a two-table DataSet for the Cookbook DataSet explorer.",
+        description: "Applies DataSet options to a two-table status DataSet.",
         tags: ["demo", "datasets"],
         query: {
+            parameters: [{name: "datasetOptions", type: "object", default: {}}],
             returns: {type: "object"}
         }
     },
 
-    controller() {
+    async controller({config, resolver}) {
+        // Import the shared utility from the active XShell generation.
+        const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/dataset.js`);
+        const {applyDatasetOptions} = await import(resource.url);
         return {
-            query() {
-                // Use the same items as the explorer's static source and add a second table to select.
-                const columns = [{name: "key", type: "string"}, {name: "value", type: "string"}];
-                const items = [["S", "Suspended"], ["I", "Inactive"], ["A", "Active"], ["R", "Réactive"], ["P", "Pending"], ["E", "Active"]];
-                return {tables: [
-                    {name: "items", columns, rows: items.map(([key, value]) => ({key, value}))},
-                    {name: "archived", columns, rows: [{key: "X", value: "Archived"}]}
-                ]};
+            query(datasetOptions = {}) {
+                // Validate and apply the normalized options through the shared pipeline.
+                return applyDatasetOptions(createStatusDataset(), datasetOptions);
             }
         };
     }

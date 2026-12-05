@@ -195,8 +195,8 @@ Static, URL, module-owned, and Query-backed DataSets use the same seven resource
 | `limit` | `limit=20` | Return at most this many rows from each table. |
 | `select` | `select=id,name,icon` | Return only these columns, in the requested metadata order. |
 
-After materialization, the pipeline is `table → search/searchin → orderby → offset → limit → select`. Without `table`, all tables are kept in
-their original order and each is processed independently. Search and sorting can use fields that do not appear in the final projection.
+The processing order is `table → search/searchin → orderby → offset → limit → select`. Without `table`, processing keeps all tables in
+their original order and processes each independently. Search and sorting can use fields outside the final projection.
 
 ```text
 dataset:static:A=Active|I=Inactive?search=active
@@ -205,40 +205,48 @@ dataset:myapp:inventory?table=products&select=id,name,price
 dataset:query:demo.statuses?table=items&search=active&searchin=value&orderby=value+asc,key+desc&offset=2&limit=2&select=value
 ```
 
-Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. The
-[DataSet JSON specification](../50-specifications/dataset.md#resource-parameters) defines validation, comparison, and name rules. The
-**Advanced / DataSets** explorer shows the generated identifier and lets you apply the same options to static and Query-backed examples.
+Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. Static, URL, and module-owned DataSets reject
+unknown parameters. The shared parser converts resource parameters to the [normalized DataSet options](../50-specifications/dataset.md#normalized-dataset-options)
+described by `schema:dataset-options`. The **Advanced / DataSets** explorer lets you compare the same options across a static source and both
+Query processing models.
 
 ## Query-backed DataSets
 
 `dataset:query:<id>` resolves the same Query as `query:<id>` and executes it through the [Queries Service](../30-subsystems/95-queries.md).
-The result must conform to both the Query's return contract and the DataSet JSON schema. The seven DataSet parameter names are reserved for the
-processing semantics above. Other suffix parameters are named Query arguments; they use the Query's inline parameter types, including type
-references, for conversion from URL text. Strings, dates, and `any` are passed as decoded text; numbers, integers, booleans, objects, and arrays
-are read as JSON. Numeric `offset` and `limit` use the already parsed DataSet counts. The Queries Service still owns argument validation,
-default binding, and the invocation lifecycle.
+The result must conform to both the Query's return contract and the DataSet JSON schema. The Query's contract selects the processing model.
+
+- **Local processing.** A Query without `datasetOptions` returns the complete DataSet for its business arguments. The loader validates the result
+  and runs the full pipeline with `applyDatasetOptions()`. The Cookbook's `demo.statuses.local` Query uses this model.
+- **Query-owned processing.** An object parameter named `datasetOptions` opts into the complete pipeline. The loader supplies all normalized
+  options in one argument, including `{}` when the resource supplies no options. The Query validates table and column references and applies the
+  operations in order, either with `applyDatasetOptions()` or at the underlying data source. The loader validates and returns the Query result.
+  The Cookbook's `demo.statuses` Query uses this model.
+
+The seven standardized parameter names are reserved for processing. The loader constructs `datasetOptions` and rejects that name in the query
+string. Other parameters become named Query arguments. The loader passes strings, dates, and `any` as decoded text and reads numbers, integers,
+booleans, objects, and arrays as JSON using the declared or referenced type. Invalid values, unknown arguments, and repeated parameters reject
+the resource load. The Queries Service handles argument binding, defaults, validation, and invocation scopes.
 
 ```text
-dataset:query:crm.customers?region=north&search=acme&orderby=name&offset=20&limit=20
+dataset:query:crm.customers?countryId=ES&search=acme&orderby=name&limit=20
 ```
 
-Delegation is determined only by the Query's existing parameter declarations:
+For a Query that declares `countryId` and the object parameter `datasetOptions`, this resource binds the same arguments as a direct call.
 
-1. If the Query declares none of the requested processing parameters, the loader passes only Query-specific arguments and processes the result locally.
-2. A Query that declares a requested parameter receives that argument and is responsible for performing the corresponding operation, in pipeline
-   order, including checking table and column references. The loader does not repeat delegated operations. The Query receives decoded URL values
-   converted by contract type, not a parsed expression tree.
-3. `search` and `searchin` are one stage. Delegate it only when the Query declares every supplied member. Otherwise both are local, unless a
-   required argument without a default or an active default prevents that; then the load fails.
-4. Active delegated stages must come before active local stages. Undeclared options can form a local suffix, such as `select` after delegated
-   pagination, provided the Query returns the columns needed by the local operation. A local search or sort before delegated paging is rejected
-   rather than applied to an already paged result. The same guard applies to other out-of-order combinations.
-5. Omitted arguments are left to ordinary Query defaults. Defaults on standardized parameters count as delegated work for this ordering check;
-   blank search text and zero offset are no-ops. Queries that want callers to process locally should omit those parameters or make unused
-   parameters optional without active defaults.
+```js
+const dataset = await queries.run({
+    id: "crm.customers",
+    args: {countryId: "ES", datasetOptions: {search: "acme", orderby: [{name: "name", descending: false}], limit: 20}}
+});
+```
 
-A Query contract that opts into delegation is a promise about its implementation. The loader cannot verify that the Query really filtered or
-sorted unseen rows correctly. Use Queries for business-specific filters, aggregation, or data retrieval, not as a second generic query language.
+### Migrating Queries
+
+Replace individual processing arguments such as `search` and `limit` with `{name: "datasetOptions", type: "object", default: {}}` and handle
+the complete pipeline inside the Query. To use local processing, return the full DataSet for the business arguments. Individual declarations
+such as `limit` follow ordinary Query argument binding and defaults. Resource values with those reserved names always belong to DataSet
+processing. Rename business arguments that collide with reserved DataSet names when callers need to supply them through a resource. Direct
+`queries.run()` calls use the Query's declared argument names.
 
 ## Additional rules and loaders
 
