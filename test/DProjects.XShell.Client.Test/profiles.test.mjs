@@ -27,6 +27,24 @@ test("profile slugs and the Service contract accept the same exact identities", 
     }
 });
 
+test("the public Profile and metadata inputs accept only an optional string icon", async () => {
+    const url = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/profiles.json", import.meta.url);
+    const contract = JSON.parse(await readFile(url, "utf8"));
+    const validator = new JsonValidator();
+    const fields = {id:"work", label:"Work"};
+    const profile = {...fields, description:"", createdAt:null, modifiedAt:null, lastUsedAt:null, revision:1};
+    for (const [schema, value] of [
+        [contract.types.profile.schema, profile],
+        [contract.methods.create.parameters[0].schema, fields],
+        [contract.methods.update.parameters[1].schema, {label:"Work"}]
+    ]) {
+        assert.ok(validator.validate(value, schema).valid);
+        assert.ok(validator.validate({...value, icon:"x-settings"}, schema).valid);
+        for (const icon of [null, 42, {}, []]) assert.equal(validator.validate({...value, icon}, schema).valid, false);
+        assert.equal(validator.validate({...value, unexpected:true}, schema).valid, false);
+    }
+});
+
 function profilesPage() {
     // Model a nested click target distinct from the host that owns data-id.
     const click = id => ({event:{target:{dataset:{id:"nested"}}, currentTarget:{dataset:{id}}}});
@@ -192,30 +210,32 @@ test("profile storage identities separate services, slugs, mounts, and custom lo
     }
 });
 
-test("profile editor submits the displayed ID on create and updates only the original profile metadata", async () => {
+test("profile editor loads and submits icons while preserving the original profile ID", async () => {
     const calls = [];
     const profiles = {
-        async get(id) { return {id, label:"Work", description:""}; },
+        async get(id) { return {id, label:"Work", description:"", icon:"x-settings"}; },
         async update(...args) { calls.push(["update", ...args]); },
         async create(...args) { calls.push(["create", ...args]); }
     };
     const page = {async close() { calls.push(["close"]); }};
     const editState = {...detail.state, profileId:"work"};
-    const editing = detail.controller({state:editState, page, profiles});
+    const events = {on() {}};
+    const editing = detail.controller({state:editState, page, profiles, events});
     await editing.load();
     assert.equal(editState.editing, true);
     assert.equal(editState.id, "work");
-    Object.assign(editState, {profileId:"different", id:"forged", description:"Updated"});
+    assert.equal(editState.icon, "x-settings");
+    Object.assign(editState, {profileId:"different", id:"forged", description:"Updated", icon:""});
     await editing.save();
     const newState = {...detail.state, profileId:""};
-    const creating = detail.controller({state:newState, page, profiles});
+    const creating = detail.controller({state:newState, page, profiles, events});
     await creating.load();
-    Object.assign(newState, {id:"new-work", label:"Work"});
+    Object.assign(newState, {id:"new-work", label:"Work", icon:"x-check"});
     await creating.save();
     creating.unload();
     await creating.save();
     assert.deepEqual(calls, [
-        ["update", "work", {label:"Work", description:"Updated"}], ["close"],
-        ["create", {id:"new-work", label:"Work", description:""}], ["close"]
+        ["update", "work", {label:"Work", description:"Updated", icon:""}], ["close"],
+        ["create", {id:"new-work", label:"Work", description:"", icon:"x-check"}], ["close"]
     ]);
 });

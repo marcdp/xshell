@@ -7,14 +7,15 @@ const OPEN_TIMEOUT = 8000;
 const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:""});
 const registryError = "Unable to access the Profiles registry. Check that this site can use IndexedDB, close older XShell tabs, and reload.";
 
-export function newProfileRecord(fields) {
+export function newProfileRecord({icon, ...fields}) {
     // Record creation and the first revision together.
     const now = new Date().toISOString();
-    return {...fields, createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
+    return {...fields, ...(icon === undefined ? {} : {icon}), createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
 }
 
-export function profileDefinition({id, label, description, createdAt, modifiedAt, lastUsedAt, revision}) {
-    return Object.freeze({id, label, description, createdAt, modifiedAt, lastUsedAt, revision});
+export function profileDefinition({id, label, description, icon, createdAt, modifiedAt, lastUsedAt, revision}) {
+    // Project display metadata without exposing registry bookkeeping or adding a fallback icon.
+    return Object.freeze({id, label, description, ...(icon === undefined ? {} : {icon}), createdAt, modifiedAt, lastUsedAt, revision});
 }
 
 function validTimestamp(value) {
@@ -27,6 +28,7 @@ function validate(value) {
     const retired = value?.status === "retired";
     if (!validProfileId(value?.id) || (value.status !== undefined && (value.id === DEFAULT_PROFILE || !["deleting", "retired"].includes(value.status))) ||
         (!retired && (typeof value.label !== "string" || !value.label.trim() || typeof value.description !== "string" ||
+            (Object.hasOwn(value, "icon") && (typeof value.icon !== "string" || !value.icon.trim())) ||
             !validTimestamp(value.createdAt) || !validTimestamp(value.modifiedAt) || !validTimestamp(value.lastUsedAt) ||
             !Number.isSafeInteger(value.revision) || value.revision < 1)) ||
         (value.logNames !== undefined && (value.id === DEFAULT_PROFILE || !Array.isArray(value.logNames) ||

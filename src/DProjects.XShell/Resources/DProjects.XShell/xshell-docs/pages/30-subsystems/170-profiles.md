@@ -12,10 +12,14 @@ active profile, shows when each profile was last used, and offers **Add profile*
 The detail page shows the ID, creation time, last edit, last use, and revision as read-only fields. Switching asks for confirmation because
 it reloads the whole tab at its current URL. Save pending work before switching. Other tabs do not reload or change profiles.
 
-The initial profile is `{id: "default", label: "Default", description: ""}`. Its label and description can be edited, but it cannot
+The initial profile is `{id: "default", label: "Default", description: ""}`. Its label, description, and icon can be edited, but it cannot
 be removed. Every profile ID is immutable. It is an exact slug of 1–48 lowercase ASCII letters or digits, optionally separated by
 single hyphens. XShell rejects invalid, duplicate, reserved, and retired IDs rather than rewriting the supplied identity.
-Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty. Neither field affects storage names.
+Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty.
+Use the optional **Icon** field in the profile editor to enter an [icon resource identifier](../10-architecture/80-resolvers.md), such as
+`x-settings`. Clear the field to remove the custom icon. The Profiles list and editor preview display `x-profile` when no custom icon is
+configured or the resource is unavailable. The fallback is not stored. Editing an icon is an ordinary metadata edit; none of these fields
+affect the profile ID or storage names.
 New profiles start with their own empty user storage; data is not copied from Default.
 
 ## Service, registry, and startup
@@ -28,16 +32,25 @@ and the framework's `contracts/profiles.json` for the public contract.
 | `current` | Read-only profile snapshot for this runtime. Its ID is fixed; metadata can refresh. |
 | `preferred` | Syntactically valid Local Storage selection or `null`. It is not necessarily the active ID or a usable profile. |
 | `list()`, `get(id)` | Return usable definitions, ordered by ID for `list()`; `get()` returns `null` for a missing or unavailable profile. |
-| `create({id, label, description?})` | Add a new profile and return its definition. |
-| `update(id, {label?, description?})` | Edit only the supplied display metadata and return the updated definition. |
+| `create({id, label, description?, icon?})` | Add a new profile and return its definition. |
+| `update(id, {label?, description?, icon?})` | Edit only the supplied display metadata and return the updated definition. |
 | `select(id)` | Validate the target, save and verify the preference, then reload this tab. The already-active profile is a no-op (`false`). |
 | `remove(id)`, `listPendingRemovals()` | Remove an inactive profile or retry cleanup; list IDs whose cleanup has not finished. |
 
 `profiles:changed` on the XShell Bus prompts UI consumers to refresh. A mount-specific BroadcastChannel propagates registry change hints
 to participating tabs without transmitting profile records. IndexedDB, not notifications, determines the outcome of writes.
 
+The public profile definition includes `icon` only when a custom identifier is stored. Omit the field during an update to keep the current
+icon, or pass an empty or whitespace-only string to clear it.
+
+```js
+await profiles.create({id: "work", label: "Work", icon: "x-settings"});
+await profiles.update("work", {icon: ""});
+```
+
 The application-wide registry uses `indexedDBName("profiles", basePath)` with schema version 2 and one `profiles` object store,
 keyed inline by `id`. Records hold display metadata and, when needed, private cleanup state and previously used custom log names.
+Records without an icon remain valid without a migration.
 An IndexedDB read/write transaction creates Default only if absent, so concurrent startups cannot overwrite its metadata.
 New profiles start at revision 1 with UTC `createdAt` and `modifiedAt` timestamps. Saving an edit updates `modifiedAt` and advances
 `revision`. Admitting a profile at startup records `lastUsedAt` independently. Version 1 upgrades start at revision 1 and keep

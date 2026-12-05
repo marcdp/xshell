@@ -14,6 +14,7 @@
         "type":"object", "additionalProperties":false, "required":["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties":{
           "id":{"type":"string", "readOnly":true}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"},
+          "icon":{"type":"string", "description":"Optional icon identifying the profile."},
           "createdAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation timestamp, or null for a legacy profile."},
           "modifiedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation or last metadata edit timestamp, or null if unrecorded."},
           "lastUsedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Latest startup using this profile, or null if unrecorded."},
@@ -37,17 +38,17 @@
       "returns":{"type":"any", "schema":{"type":["object", "null"]}}
     },
     "create": {
-      "description":"Create a new profile with an explicitly supplied immutable ID. Description can be omitted.",
+      "description":"Create a new profile with an explicitly supplied immutable ID. Description and icon can be omitted.",
       "parameters":[{"name":"profile", "type":"object", "required":true, "schema":{
         "type":"object", "required":["id", "label"], "additionalProperties":false,
-        "properties":{"id":{"type":"string"}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"}}
+        "properties":{"id":{"type":"string"}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"}, "icon":{"type":"string"}}
       }}],
       "returns":{"ref":"profile"}
     },
     "update": {
-      "description":"Update supplied metadata fields without changing the profile's ID or storage.",
+      "description":"Update supplied metadata fields without changing the profile's ID or storage. A blank icon clears the custom icon.",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}, {"name":"metadata", "type":"object", "required":true, "schema":{
-        "type":"object", "additionalProperties":false, "properties":{"label":{"type":"string", "minLength":1}, "description":{"type":"string"}}
+        "type":"object", "additionalProperties":false, "properties":{"label":{"type":"string", "minLength":1}, "description":{"type":"string"}, "icon":{"type":"string"}}
       }}],
       "returns":{"ref":"profile"}
     },

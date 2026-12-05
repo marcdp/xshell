@@ -24,7 +24,9 @@ const fixture = `<!doctype html><script type="module">
         modules:params.has("backup") ? {"x-backup":{}} : {}};
     const key = urls.preferredProfileKey(config.app.basePath);
     const signals = [];
-    const bus = {emit(event) { signals.push(event); }};
+    const bus = Object.assign(new EventTarget(), {
+        emit(event) { signals.push(event); this.dispatchEvent(new Event(event)); }
+    });
     const logger = {error() {}, warn() {}};
     const profiles = new Profiles({config, bus});
     const resolver = {resolve() { return {url:"/resources/xshell/utils/urls.js"}; }};
@@ -37,7 +39,7 @@ const fixture = `<!doctype html><script type="module">
     const capture = promise => promise.then(() => "unexpected success", error => error.message);
     const nativeRead = Storage.prototype.getItem;
     let vault;
-    window.fixture = {profiles, key, urls, config, signals, request, capture, VERSION, get vault() { return vault ??= new Vault(dependencies); }};
+    window.fixture = {profiles, key, urls, config, bus, signals, request, capture, VERSION, get vault() { return vault ??= new Vault(dependencies); }};
     try {
         if (params.has("legacy")) {
             // Write the original database names without an active Profiles context.
@@ -78,9 +80,12 @@ async function withFixture(run) {
     const server = createServer(async (req, res) => {
         const path = new URL(req.url, "http://localhost").pathname;
         if (path === "/") return res.writeHead(200, {"Content-Type":"text/html", "Cache-Control":"no-store"}).end(fixture);
-        if (!/^\/resources\/[\w./-]+\.js$/u.test(path)) return res.writeHead(404).end();
-        try { res.writeHead(200, {"Content-Type":"text/javascript"}).end(await readFile(new URL(path.slice(11), resources))); }
-        catch { res.end(); }
+        if (!/^\/resources\/[\w./-]+\.(?:js|svg)$/u.test(path)) return res.writeHead(404).end();
+        try {
+            const content = await readFile(new URL(path.slice(11), resources));
+            const mime = path.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
+            res.writeHead(200, {"Content-Type":mime}).end(content);
+        } catch { res.writeHead(404).end(); }
     });
     const temp = await mkdtemp(join(tmpdir(), "xshell-profiles-browser-"));
     try {
@@ -123,7 +128,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.deepEqual(created.sort(), ["This profile ID already exists.", "unexpected success"]);
         await root.evaluate('fixture.profiles.update("default", {label:"Personal"})');
         await eventually(sibling, 'fixture.profiles.current.label === "Personal" && fixture.signals.includes("profiles:changed")');
-        assert.equal(await root.evaluate('fixture.capture(fixture.profiles.update("work", {id:"new"}))'), "Invalid profile fields. Only the label and description can be edited.");
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.update("work", {id:"new"}))'), /Invalid profile fields/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"default",label:"Duplicate"}))'), /reserved/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("default"))'), /default profile/);
 
@@ -411,5 +416,169 @@ test("Chromium upgrades Profile records and tracks edits separately from success
         assert.ok(Date.parse(active.lastUsedAt) >= Date.parse(edited.modifiedAt));
         assert.deepEqual({...active, lastUsedAt:null}, edited);
         assert.deepEqual(await upgraded.evaluate('fixture.profiles.list().then(records => records.find(record => record.id === "work"))'), active);
+    });
+});
+
+test("Chromium persists optional profile icons without changing registry version or active storage", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        await open(root);
+        const sibling = await tab("?tab=sibling");
+        const readDefault = 'fixture.profiles.current';
+        const original = await root.evaluate(readDefault);
+        assert.equal(Object.hasOwn(original, "icon"), false);
+        await root.evaluate('fixture.preferences.set("theme", "dark")');
+        const saved = await root.evaluate('fixture.profiles.update("default", {icon:" x-settings "})');
+        assert.equal(saved.icon, "x-settings");
+        assert.equal(saved.id, original.id);
+        assert.equal(saved.createdAt, original.createdAt);
+        assert.equal(saved.lastUsedAt, original.lastUsedAt);
+        assert.equal(saved.revision, original.revision + 1);
+        assert.ok(Date.parse(saved.modifiedAt) >= Date.parse(original.modifiedAt));
+        assert.deepEqual(await root.evaluate(readDefault), saved);
+        await eventually(sibling, 'fixture.profiles.current.icon === "x-settings"');
+        assert.equal(await root.evaluate('fixture.preferences.get("theme")'), "dark");
+
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const errors = [];
+            for (const icon of [null, 42, {}, [], undefined]) {
+                errors.push(await fixture.capture(fixture.profiles.create({id:"invalid", label:"Invalid", icon})));
+                errors.push(await fixture.capture(fixture.profiles.update("default", {icon})));
+            }
+            return errors;
+        })()`), Array(10).fill("Profile icon must be text."));
+        assert.deepEqual(await root.evaluate(readDefault), saved);
+        const work = await root.evaluate('fixture.profiles.create({id:"work", label:"Work", icon:"missing-module-icon"})');
+        assert.equal(work.icon, "missing-module-icon");
+        const blank = await root.evaluate('fixture.profiles.create({id:"blank", label:"Blank", icon:"   "})');
+        const plain = await root.evaluate('fixture.profiles.create({id:"plain", label:"Plain"})');
+        assert.ok([blank, plain].every(profile => !Object.hasOwn(profile, "icon")));
+        assert.equal(await root.evaluate('fixture.profiles.update("default", {label:"Personal"}).then(p => p.icon)'), "x-settings");
+
+        // Reload Default and select a profile even though its icon's module is unavailable.
+        const timeOrigin = await root.evaluate("performance.timeOrigin");
+        await root.send("Page.reload");
+        await eventually(root, 'performance.timeOrigin !== ' + timeOrigin + ' && window.fixture?.ready && fixture.profiles.current.icon === "x-settings"');
+        await root.evaluate('void fixture.profiles.select("work")');
+        await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
+        const active = await root.evaluate(readDefault);
+        assert.deepEqual({...active, lastUsedAt:null}, work);
+        assert.deepEqual(await root.evaluate('fixture.profiles.get("work")'), active);
+        assert.deepEqual(await root.evaluate('fixture.profiles.list().then(records => records.find(record => record.id === "work"))'), active);
+
+        const cleared = await root.evaluate('fixture.profiles.update("work", {icon:" \t "})');
+        assert.equal(cleared.revision, active.revision + 1);
+        assert.equal(Object.hasOwn(cleared, "icon"), false);
+        assert.deepEqual(await root.evaluate(readDefault), cleared);
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const database = await fixture.request(indexedDB.open("xshell-profiles"));
+            const records = await fixture.request(database.transaction("profiles").objectStore("profiles").getAll());
+            database.close();
+            return [database.version, records.map(record => [record.id, Object.hasOwn(record, "icon")])];
+        })()`), [2, [["blank", false], ["default", true], ["plain", false], ["work", false]]]);
+    });
+});
+
+async function mountProfilePages() {
+    // Wire the actual Page renderer, Components, and icon pipeline to the existing Profiles fixture.
+    const load = path => import("/resources/" + path);
+    const [
+        {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default:renderer}, {default:proxy},
+        {default:Events}, {default:Loader}, {default:Resolver}
+    ] = await Promise.all([
+        "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js",
+        "xshell/services/events.js", "xshell/services/loader.js", "xshell/services/resolver.js"
+    ].map(load));
+    const assets = "/resources/x";
+    const defaults = {renderEngine:"x-client", stateEngine:"proxy"};
+    const config = {
+        app:{baseUrl:location.origin + "/"}, modules:{x:{defaults:{page:defaults, component:defaults}}},
+        xshell:{resolver:{icon:{"x-{name}":{src:assets + "/icons/x-{name}.svg", loader:"icon-svg", cache:true}}}}
+    };
+    const {bus, profiles} = fixture;
+    const services = {config, bus, profiles, logger:console, timer:window, navigation:{}, modules:{}};
+    const icons = new Loader({bus, resolver:new Resolver({config}), services}, {appBasePath:"", xshellAssetsPath:"/resources/xshell"});
+    services.loader = {async load(resource) {
+        if (resource === "state-engine:proxy") return proxy;
+        if (resource === "render-engine:x-client") return renderer;
+        if (typeof resource !== "string" || resource.startsWith("schema:")) return {};
+        return icons.load(resource);
+    }};
+    services.services = {beginScope({context}) {
+        const events = new Events({scopeContext:context});
+        return {resolve:name => name === "events" ? events : services[name], async dispose() { events.dispose(); }};
+    }};
+    const context = (name, file) => ({
+        resourceName:name, resourcePath:assets + file, resourceDefinition:{moduleId:"x", modulePath:assets}, appBasePath:"", services
+    });
+    for (const name of ["x-icon", "x-datafield", "x-form", "x-button", "x-listview-item"]) {
+        const file = "/components/" + name + ".js";
+        const {default:definition} = await load("x" + file);
+        await createComponentClassFromJsDefinition(assets + file, context(name, file), {...definition, meta:{id:name}});
+    }
+
+    // Use real Page instances, with a small host for command forwarding and closure instead of a layout.
+    const classes = new Map();
+    fixture.mountPage = async (name, id = "") => {
+        const file = "/pages/preferences/" + name + ".js", src = assets + file + (id ? "?profile-id=" + id : "");
+        if (!classes.has(name)) {
+            const {default:definition} = await load("x" + file);
+            classes.set(name, await createPageClassFromJsDefinition(src, context(name, file), definition));
+        }
+        const Page = classes.get(name), page = new Page({src, bus, navigation:services.navigation});
+        const host = Object.assign(document.createElement("x-page"), {page, async close() { await page.unload(); host.remove(); }});
+        host.id = name;
+        host.setAttribute("src", src);
+        host.addEventListener("command", event => page.onCommand(event.detail.command, event.detail.data));
+        document.body.append(host);
+        await page.load();
+        await page.mount({host});
+    };
+    fixture.field = label => document.querySelector('#profiles-detail x-datafield[label="' + label + '"]')?.shadowRoot?.querySelector("input");
+    fixture.fill = (label, value) => {
+        const input = fixture.field(label);
+        input.value = value;
+        for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, {bubbles:true}));
+    };
+    fixture.save = () => document.querySelector('#profiles-detail x-button[command="submit"]').shadowRoot.querySelector("button").click();
+    fixture.row = id => document.querySelector('#profiles x-listview-item[label="' + id + '"]');
+}
+
+test("Chromium edits profile icons in Preferences and refreshes the rendered list across tabs", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        await open(root);
+        const sibling = await tab("?tab=sibling");
+        await root.send("Page.bringToFront");
+        await root.evaluate(`(${mountProfilePages})()`);
+        await root.evaluate('fixture.mountPage("profiles")');
+        await eventually(root, 'fixture.row("default")?.icon === "x-profile"');
+
+        // Create with an optional Icon field, and verify both its preview and the resulting row.
+        await root.evaluate('fixture.mountPage("profiles-detail")');
+        await eventually(root, 'fixture.field("Icon")?.placeholder === "x-profile" && fixture.field("Label")?.required && fixture.field("ID")');
+        assert.equal(await root.evaluate('fixture.field("Icon").required'), false);
+        await root.evaluate('fixture.fill("ID", "work"); fixture.fill("Label", "Work"); fixture.fill("Icon", "x-settings");');
+        const preview = `document.querySelector('#profiles-detail x-datafield[label="Icon preview"] x-icon')`;
+        await eventually(root, `${preview}?.icon === "x-settings" && Boolean(${preview}.shadowRoot?.querySelector("span svg"))`);
+        await root.evaluate("fixture.save()");
+        await eventually(root, '!document.querySelector("#profiles-detail") && fixture.row("work")?.icon === "x-settings"');
+        assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => p.icon)'), "x-settings");
+
+        // Reopen the editor, change the icon, and clear it after another tab changes the record.
+        await root.evaluate('fixture.mountPage("profiles-detail", "work")');
+        await eventually(root, 'fixture.field("Icon")?.value === "x-settings" && fixture.field("ID")?.disabled');
+        await root.evaluate('fixture.fill("Icon", "x-check");');
+        await eventually(root, `${preview}?.icon === "x-check"`);
+        await root.evaluate("fixture.save()");
+        await eventually(root, '!document.querySelector("#profiles-detail") && fixture.row("work")?.icon === "x-check"');
+        await sibling.evaluate('fixture.profiles.update("work", {icon:"x-settings"})');
+        await eventually(root, 'fixture.row("work")?.icon === "x-settings"');
+        await sibling.evaluate('fixture.profiles.update("work", {icon:"x-nonexistent-profile-icon"})');
+        await eventually(root, 'fixture.row("work")?.icon === "x-profile"');
+        await root.evaluate('fixture.mountPage("profiles-detail", "work")');
+        await eventually(root, `fixture.field("Icon")?.value === "x-nonexistent-profile-icon" && ${preview}?.icon === "x-profile"`);
+        await root.evaluate('fixture.fill("Icon", ""); fixture.save();');
+        await eventually(root, '!document.querySelector("#profiles-detail")');
+        assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "icon"))'), false);
+        await eventually(root, 'fixture.row("work")?.icon === "x-profile"');
     });
 });

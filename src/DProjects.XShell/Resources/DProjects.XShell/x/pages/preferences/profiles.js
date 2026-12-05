@@ -1,4 +1,4 @@
-import {confirmProfileSwitch, formatProfileTimestamp} from "../../utils/profiles.js";
+import {confirmProfileSwitch, formatProfileTimestamp, resolveProfileIcon} from "../../utils/profiles.js";
 
 export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},
@@ -20,7 +20,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" icon="x-profile">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'">
                         <span>        
                             <x-button 
                                 class="anchor" 
@@ -51,7 +51,7 @@ export default {
         </x-details>
     `,
     state: {profiles:[], pending:[], currentId:"", error:"", busy:false},
-    controller({state, page, profiles, events, bus, dialog, navigation}) {
+    controller({state, page, profiles, events, bus, dialog, navigation, loader}) {
         let alive = true, refreshGeneration = 0, pendingNotice;
         return {
             load() {
@@ -75,6 +75,7 @@ export default {
                             lastUsedDisplay:formatProfileTimestamp(profile.lastUsedAt)
                         }));
                         Object.assign(state, {profiles:rows, pending});
+                        if (rows.some(profile => profile.icon)) void this.refreshIcons(rows, generation);
                         if (pendingNotice && !pending.includes(pendingNotice.id)) {
                             if (state.error === pendingNotice.message) state.error = "";
                             pendingNotice = undefined;
@@ -83,6 +84,13 @@ export default {
                 } catch (error) {
                     if (alive && generation === refreshGeneration) state.error ||= error.message;
                 }
+            },
+            async refreshIcons(rows, generation) {
+                // Publish custom icons only for the latest list, without delaying profile actions on resource loading.
+                const resolved = await Promise.all(rows.map(async profile => ({
+                    ...profile, displayIcon:await resolveProfileIcon(loader, profile.icon)
+                })));
+                if (alive && generation === refreshGeneration) state.profiles = resolved;
             },
             async add({event}) {
                 // add

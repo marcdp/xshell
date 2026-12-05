@@ -11,8 +11,8 @@ const coordinationError = "Profile removal requires Web Locks and BroadcastChann
 function metadata(value, creating) {
     // Only the creation form accepts an identity; metadata edits can never replace it.
     if (!value || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-        Reflect.ownKeys(value).some(key => !["label", "description", ...(creating ? ["id"] : [])].includes(key))) {
-        throw new TypeError("Invalid profile fields. Only the label and description can be edited.");
+        Reflect.ownKeys(value).some(key => !["label", "description", "icon", ...(creating ? ["id"] : [])].includes(key))) {
+        throw new TypeError("Invalid profile fields. Only the label, description, and icon can be edited.");
     }
     const result = {};
     if (creating || Object.hasOwn(value, "label")) {
@@ -23,6 +23,12 @@ function metadata(value, creating) {
         if (typeof value.description !== "string") throw new TypeError("Profile description must be text.");
         result.description = value.description;
     } else if (creating) result.description = "";
+
+    // Keep an omitted icon distinct from an explicit request to clear it.
+    if (Object.hasOwn(value, "icon")) {
+        if (typeof value.icon !== "string") throw new TypeError("Profile icon must be text.");
+        result.icon = value.icon.trim() || undefined;
+    }
     return result;
 }
 
@@ -108,6 +114,7 @@ export default class Profiles {
             const current = requireUsable(existing);
             if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error("Profile revision cannot be incremented.");
             const record = {...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1};
+            if (Object.hasOwn(fields, "icon") && fields.icon === undefined) delete record.icon;
             store.put(record);
             return profileDefinition(record);
         });

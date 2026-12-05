@@ -3,6 +3,17 @@ export function formatProfileTimestamp(value) {
     return value == null ? "Not recorded" : new Date(value).toLocaleString();
 }
 
+export async function resolveProfileIcon(loader, icon) {
+    // An icon can disappear with its module. Keep the saved identifier and fall back only in the UI.
+    const name = icon?.trim();
+    if (name && name !== "x-profile") {
+        try {
+            if (await loader.load("icon:" + name)) return name;
+        } catch { /* The Resolver and Loader retain their normal diagnostics. */ }
+    }
+    return "x-profile";
+}
+
 export async function confirmProfileSwitch(profiles, dialog, id, isActive) {
     // Both entry points confirm the reload and delegate preference persistence to the core Service.
     if (id === profiles.current.id) return;
