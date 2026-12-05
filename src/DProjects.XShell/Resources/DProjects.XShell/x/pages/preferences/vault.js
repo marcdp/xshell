@@ -25,7 +25,7 @@ export default {
 
         <x-toolbar slot="header-actions" x-if="state.ready">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-            <x-button x-if="state.status == 'unlocked'" alabel="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+            
             <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
@@ -52,14 +52,16 @@ export default {
                 </p>
             </x-datafield>
 
-            <x-details label="Authentication" description="Lorem ipsum">
-                <x-datafields x-if="state.ready">
-                    <x-datafield x-if="state.status == 'unlocked'" type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required></x-datafield>
-                    <p class="description" x-if="state.status == 'unlocked' && state.sessionMinutesDraft == '0'">
-                        Vault remains unlocked until explicitly locked or its SharedWorker terminates.
-                    </p>
+            <x-details label="Authentication" description="Manage the credentials used to unlock the vault." x-if="state.status == 'unlocked' && state.ready" class="datafield">
 
-                    <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
+                <x-datafields x-if="state.ready">
+                    <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required ></x-datafield>
+
+                    <x-datafield label="Master password" description="Change your Vault password without affecting stored items." x-attr:disabled="state.busy" class="no-padding no-border">
+                        <x-button label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+                    </x-datafield>
+
+                    <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding no-border" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.passkeys.length == 0">
                         <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
                         <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
                             <x-listview-head>

@@ -64,6 +64,17 @@ export default {
         .body[open] {grid-template-rows: 1fr;}
         .body > div {overflow: hidden;}
 
+        /* .datafield */
+        :host(.datafield) .body .content {margin-top:.5em;
+            border:var(--x-card-border); 
+            background:var(--x-datafield-background);
+            border-radius: var(--x-datafield-border-radius);
+            border: var(--x-datafield-border); 
+            padding: var(--x-datafield-padding);
+            padding-left: var(--x-datafield-padding-left);
+            position:relative;
+        }
+
         /* .card */
         :host(.card) {padding-left:1em;border:var(--x-card-border); border-radius:var(--x-card-border-radius); box-shadow:var(--x-card-shadow); position:relative;}
         :host(.card) x-icon { right:.5em; position:absolute;}
