@@ -33,8 +33,9 @@ export default class KeyDatabase {
         const config = this.#services.resolve("config");
         const resolver = this.#services.resolve("resolver");
         const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
-        const {indexedDBName} = await import(resource.url);
-        const name = indexedDBName("x-identity", config.app.basePath ?? "");
+        const {activeProfileId, indexedDBName} = await import(resource.url);
+        const profileId = this.#services.has?.("profiles") ? activeProfileId(this.#services) : undefined;
+        const name = indexedDBName("x-identity", config.app.basePath ?? "", profileId);
         if (!globalThis.indexedDB) throw new Error("Identity key storage requires IndexedDB.");
 
         return new Promise((resolve, reject) => {

@@ -20,6 +20,18 @@ so the next word can follow it. Spell checking and automatic capitalization are 
 Empty values are valid unless `required` is set. `minlength`, `maxlength` and `pattern` can further constrain nonempty values.
 `validate()` reports invalid programmatically assigned values and leaves them as assigned.
 
+## Rating fields
+
+Use `type="rating"` to edit a star rating. The default maximum is five stars. Set `max` to a positive whole number and use
+`step="0.5"` for half-star editing. Arrow keys move by one step, Home clears the rating, and End selects the maximum.
+
+```html
+<x-datafield type="rating" label="Quality" max="10" step="0.5" required x-model="state.quality"></x-datafield>
+```
+
+A required rating rejects zero. Validation also checks the configured minimum, maximum, and increment. A readonly rating
+can display half stars with the default step. Use `x-rating` directly when the surrounding content provides the layout.
+
 ## Form assertions
 
 `x-form-assert` receives a boolean result through its `test` property. Expression evaluation and reactive property binding belong to

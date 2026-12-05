@@ -18,11 +18,12 @@ export default {
 
     template:`
         <x-notice x-if="state.error" type="error" label="Identity editor" x-attr:message="state.error"></x-notice>
+
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="1">
-                <x-datafield type="text" label="Realm" required x-model="state.realm" x-attr:readonly="state.editing" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="text" label="Issuer" x-model="state.issuer" x-attr:readonly="state.editing" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="text" label="Subject" required x-model="state.subject" x-attr:readonly="state.editing" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="text" label="Realm" required x-model="state.realm" x-attr:readonly="state.editing" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="text" label="Issuer" x-model="state.issuer" x-attr:readonly="state.editing" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="text" label="Subject" required x-model="state.subject" x-attr:readonly="state.editing" x-attr:disabled="state.busy || state.editing"></x-datafield>
             </x-datafields>
             <x-details label="Claims">
                 <p>Claims are locally configured information about this subject.</p>

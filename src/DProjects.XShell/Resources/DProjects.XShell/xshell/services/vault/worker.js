@@ -1,7 +1,9 @@
 // Exclusive SharedWorker host for the application Vault.
 
 import {watchStorageMaintenance} from "../../utils/storage-maintenance.js";
-import {indexedDBName} from "../../utils/urls.js";
+import {indexedDBName, normalizeUrlPrefix} from "../../utils/urls.js";
+import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
+import ProfilesRegistry from "../profiles-registry.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
@@ -185,14 +187,22 @@ export class VaultWorkerHost {
         // Validate the worker identity before starting the database and discovering Vault metadata.
         client.opening = true;
         try {
-            if (!record(message, ["type", "version", "url", "basePath"]) || message.version !== VERSION ||
-                message.url !== this.#url || typeof message.basePath !== "string") {
+            if (!record(message, ["type", "version", "url", "basePath", "profileId"]) || message.version !== VERSION ||
+                message.url !== this.#url || typeof message.basePath !== "string" || !validProfileId(message.profileId) ||
+                (message.basePath !== "" && (!/^\/(?!\/)[^?#\\\s]*$/u.test(message.basePath) ||
+                    normalizeUrlPrefix(message.basePath).slice(0, -1) !== message.basePath.replace(/\/+$/, "")))) {
                 throw new Error(INCOMPATIBLE);
             }
-            const database = indexedDBName("vault", message.basePath);
+            const {basePath, profileId} = message;
+            const database = indexedDBName("vault", basePath, profileId);
             if (database !== this.#name) throw new Error(INCOMPATIBLE);
             if (!this.#startup) {
                 this.#startup = this.#claimDatabase(database, async () => {
+                    // A late worker startup cannot reopen deleted storage. Check under the same generation lock as maintenance.
+                    if (profileId !== DEFAULT_PROFILE) {
+                        const profile = await new ProfilesRegistry(basePath).get(profileId);
+                        if (!profile || profile.status) throw new Error("Vault profile is no longer available.");
+                    }
                     // Derive the localhost exception from the worker's own framework generation, never from a port message.
                     const allowHttpLocalhost = /\/_assets\/xshell\/[^/]+\.dev\/services\/vault\/worker\.js$/u.test(new URL(this.#url).pathname);
                     this.#core = new VaultCore({

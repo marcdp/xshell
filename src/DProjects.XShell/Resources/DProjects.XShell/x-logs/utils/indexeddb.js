@@ -8,28 +8,33 @@ export function logChannelName(databaseName) {
     return `xshell:logs:${encodeURIComponent(JSON.stringify(databaseName))}`;
 }
 
+// class
 export class LogDatabase {
+    // fields
     #dependencies;
     #name;
+    #customName;
+    #naming;
     #database;
     #opening;
     #blocked = false;
 
+    // ctor
     constructor(dependencies, name) {
         // Resolve the application-scoped name only when storage or observation is needed.
         this.#dependencies = dependencies;
-        this.#name = name;
+        this.#customName = name;
     }
 
+    // methods
     async getName() {
-        // Import the named Core utility from the resolved framework generation.
-        if (this.#name === undefined) {
-            const {config, resolver} = this.#dependencies;
-            const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
-            const {indexedDBName} = await import(resource.url);
-            this.#name = indexedDBName("logs", config.app.basePath ?? "");
+        // Share identity resolution and, for custom stores, commit ownership before opening the database.
+        if (this.#name !== undefined) return this.#name;
+        const naming = this.#naming ??= this.#resolveName();
+        try { return this.#name = await naming; }
+        finally {
+            if (this.#naming === naming) this.#naming = undefined;
         }
-        return this.#name;
     }
 
     async open() {
@@ -43,6 +48,25 @@ export class LogDatabase {
         } finally {
             if (this.#opening === opening) this.#opening = undefined;
         }
+    }
+
+    close(database) {
+        // Forget a stale handle so later operations can reopen it.
+        if (this.#database === database) this.#database = undefined;
+        database.close();
+    }
+
+    // methods private
+    async #resolveName() {
+        // Standalone providers with an explicit name need no application configuration.
+        const {services} = this.#dependencies ?? {};
+        const hasProfiles = services?.has?.("profiles");
+        if (this.#customName !== undefined && !hasProfiles) return this.#customName;
+        const {config, resolver} = this.#dependencies;
+        const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
+        const {activeProfileId, indexedDBName, profileLogStorage} = await import(resource.url);
+        return this.#customName === undefined ? indexedDBName("logs", config.app.basePath ?? "", hasProfiles ? activeProfileId(services) : undefined)
+            : services.resolve("profiles")[profileLogStorage](this.#customName);
     }
 
     async #openDatabase() {
@@ -90,11 +114,5 @@ export class LogDatabase {
                 resolve(database);
             };
         });
-    }
-
-    close(database) {
-        // Forget a stale handle so later operations can reopen it.
-        if (this.#database === database) this.#database = undefined;
-        database.close();
     }
 }

@@ -9,7 +9,7 @@ import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOU
 
 const origin = "https://vault.test";
 const url = origin + "/_assets/xshell/generation/services/vault/worker.js";
-const hello = {type:"hello", version:VERSION, url, basePath:""};
+const hello = {type:"hello", version:VERSION, url, basePath:"", profileId:"default"};
 const password = "protocol-test master password";
 const locked = {status:"locked", sessionExpiresAt:null, sessionMinutes:60, revision:1, barrier:0};
 const unlocked = {...locked, status:"unlocked", sessionExpiresAt:"2026-12-01T10:00:00Z", revision:2};
@@ -426,7 +426,8 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
             this.port = left;
             right.onmessage = ({data}) => {
                 if (data.type === "hello") {
-                    assert.deepEqual(Object.keys(data).sort(), ["basePath", "type", "url", "version"]);
+                    assert.deepEqual(Object.keys(data).sort(), ["basePath", "profileId", "type", "url", "version"]);
+                    assert.equal(data.profileId, "default");
                     right.postMessage({type:"welcome", version:VERSION, instance, state:unlocked});
                 }
                 if (data.type === "request") {

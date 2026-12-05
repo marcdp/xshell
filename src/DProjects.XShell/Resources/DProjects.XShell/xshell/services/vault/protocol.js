@@ -2,7 +2,7 @@
 
 import {UUID_PATTERN} from "./storage-schema.js";
 
-export const VERSION = 13;
+export const VERSION = 14;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

@@ -1,7 +1,7 @@
 // Browser-local preferences persisted as native structured-clone values.
 
 import {useStorage} from "../utils/storage-maintenance.js";
-import {indexedDBName} from "../utils/urls.js";
+import {activeProfileId, indexedDBName} from "../utils/urls.js";
 import {NAME_INDEX, preferencesSchema, STORE_NAME} from "./preferences-schema.js";
 
 const [preferencesStore] = preferencesSchema.stores;
@@ -81,10 +81,10 @@ export default class Preferences {
     #logger;
 
     // ctor
-    constructor({bus, config, logger} = {}, _options = {}) {
+    constructor({bus, config, logger, services} = {}, _options = {}) {
         this.#bus = bus;
         this.#options = _options;
-        this.#databaseName = indexedDBName("preferences", config?.app?.basePath ?? "");
+        this.#databaseName = indexedDBName("preferences", config?.app?.basePath ?? "", activeProfileId(services));
         this.#logger = logger;
     }
 

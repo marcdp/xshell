@@ -121,6 +121,11 @@
                     "globalPrefix": "/global"
                 }
             },
+            "profiles": {
+                "contract": "profiles",
+                "implementation": "/services/profiles.js",
+                "lifetime": "singleton"
+            },
             "preferences": {
                 "contract": "preferences",
                 "implementation": "/services/preferences.js",

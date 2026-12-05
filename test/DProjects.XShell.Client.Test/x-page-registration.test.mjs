@@ -57,12 +57,16 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
     const calls = [];
     class StartupLogger extends Logger {
         constructor(dependencies) {
+            assert.equal(dependencies.profiles.current.id, "work");
             super(dependencies, enabled ? {provider: "sample", providers: {sample: {implementation: "/startup-logger.js"}}} : {});
         }
     }
     class BootstrapProbe {
         static optionsSchema = {type: "object", additionalProperties: false};
-        constructor({logger}) { logger.info("Module startup"); }
+        constructor({logger, profiles}) {
+            assert.equal(profiles.current.id, "work");
+            logger.info("Module startup");
+        }
     }
     const initShortcuts = Shortcuts.prototype.init;
     t.mock.method(Shortcuts.prototype, "init", function () {
@@ -76,6 +80,13 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
         startup.push("logger");
     });
     t.mock.method(Services.prototype, "init", async function () {
+        this.register("profiles", {
+            async init() {
+                await Promise.resolve();
+                this.current = Object.freeze({id:"work"});
+                startup.push("profiles");
+            }
+        });
         this.register("areas", { init() {}, getCurrentArea: () => null });
         this.register("menus", { init() {}, getMenus: () => [] });
         this.register("logger", null, { implementationItem: { class: StartupLogger } });
@@ -115,7 +126,7 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
     // Resolve the manifest entry without loading the factory as a Component definition.
     assert.equal(await xshell._loader.load("component:x-page"), XPage);
     assert.deepEqual(xshell._loader.registry, []);
-    assert.deepEqual(startup, [...(enabled ? ["provider load"] : []), "logger", "modules", "navigation", "shortcuts"]);
+    assert.deepEqual(startup, ["profiles", ...(enabled ? ["provider load"] : []), "logger", "modules", "navigation", "shortcuts"]);
     assert.deepEqual(calls, enabled ? [["info", "bootstrapProbe", "Module startup"]] : []);
     assert.equal(getEventListeners(window.document, "keydown").length, 1);
     await xshell._services.dispose();

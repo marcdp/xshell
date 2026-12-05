@@ -190,6 +190,10 @@ await xshell.init(config, timings, { moduleSelection });
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
 
+After registering Services, the runtime initializes [Profiles](../30-subsystems/170-profiles.md) before Logger, module controllers and Navigation.
+The active profile is runtime context, not part of the authored or effective configuration. The profile preference does not participate in
+repository resolution or Service Worker package mapping.
+
 ## User selection and recovery
 
 The host reads the browser-local module selection before dependency discovery. Bootstrap uses the pending selection when present and commits it

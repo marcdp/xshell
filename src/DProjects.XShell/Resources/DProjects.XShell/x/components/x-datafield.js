@@ -1,3 +1,4 @@
+import { getRatingMax, getRatingStep, toRatingNumber } from "../utils/rating.js";
 
 // utils
 let freeId = 0;
@@ -152,8 +153,10 @@ export default {
         .label-container {display:flex;}
         .label-container > div:first-child {flex:1;}
         .label-container.error {}
-        .label-container.error ~ .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
-        .label-container.error ~ .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
+        .label-container.error ~ .input,
+        .label-container.error ~ .native-input > .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
+        .label-container.error ~ .input::placeholder,
+        .label-container.error ~ .native-input > .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
         .label-container.error ~ .container div label {color:var(--x-datafield-error-color)}
         .label-container.error ~ select.input {color:var(--x-color-text);}
 
@@ -187,6 +190,23 @@ export default {
         .input:focus {border-color:var(--x-datafield-border-focus);}
         .input:focus-within {border-color:var(--x-datafield-border-focus);}
         .input.code {padding:0;}
+
+        /* password visibility */
+        .native-input {display:contents;}
+        :host(.revealable) .native-input:has(.password-toggle) {display:block; position:relative;}
+        :host(.revealable) .native-input:focus-within:has(.password-toggle) > .input {border-color:var(--x-datafield-border-focus);}
+        :host(.revealable) .native-input > .input:has(+ .password-toggle) {padding-right:2.5em;}
+        :host(.revealable) .native-input > .input:has(+ .password-toggle)::-ms-reveal {display:none;}
+        :host(.revealable) .password-toggle {display:grid;}
+        .password-toggle {
+            position:absolute; inset:0 .15em 0 auto; width:2.25em; display:none; place-items:center;
+            border:0; border-radius:var(--x-datafield-border-radius); padding:0; background:none;
+            font-size:var(--x-datafield-font-size); color:var(--x-datafield-color-placeholder); cursor:pointer;
+        }
+        .password-toggle[aria-pressed='true'] {color:var(--x-color-primary);}
+        .password-toggle:focus-visible {outline:2px solid var(--x-color-primary); outline-offset:-2px;}
+        .password-toggle:disabled {opacity:.5; cursor:default;}
+
         select.input {
             padding-top:calc(var(--x-datafield-padding) - .1em);
             padding-bottom:calc(var(--x-datafield-padding) + .1em);
@@ -200,7 +220,7 @@ export default {
 
         .input.object {padding-right:var(--x-datafield-padding-left);}
                 
-        :host > input[type='file'] {
+        :host > input[type='file'], .native-input > input[type='file'] {
             padding:.35em;
         }
         :host .input.file {padding:.22em; padding-left:.35em; min-height:2.1em; box-sizing:border-box;}
@@ -258,7 +278,8 @@ export default {
         select .placeholder {
             color:var(--x-datafield-color-placeholder);
         }
-        :host > input[type='checkbox'], :host > input[type='radio'] {
+        :host > input[type='checkbox'], :host > input[type='radio'],
+        .native-input > input:is([type='checkbox'], [type='radio']) {
             width:unset;
             height:1.8em;            
         }
@@ -280,6 +301,22 @@ export default {
         :host .container div {display:flex; align-items:start; }
         :host .container div input {margin-right:.5em; width:1em;}
         :host .container div label {display:block; flex:1; color:var(--x-datafield-color); font-weight:normal; font-size:var(--x-datafield-font-size); padding-bottom:0;}
+
+        /* checkbox switch */
+        :host(.switch) .checkbox input {
+            appearance:none; position:relative; flex:none; width:2.25em; height:1.25em;
+            border:0; border-radius:1em; background:var(--x-color-text-gray);
+            transition:background-color var(--x-transition-duration); cursor:pointer;
+        }
+        :host(.switch) .checkbox input::before {
+            content:""; position:absolute; top:.125em; left:.125em; width:1em; height:1em;
+            border-radius:50%; background:var(--x-color-text-inverse); transition:transform var(--x-transition-duration);
+        }
+        :host(.switch) .checkbox input:checked {background:var(--x-color-primary);}
+        :host(.switch) .checkbox input:checked::before {transform:translateX(1em);}
+        :host(.switch) .checkbox input:enabled:hover {box-shadow:0 0 0 2px color-mix(in srgb, var(--x-color-primary) 30%, transparent);}
+        :host(.switch) .checkbox input:focus-visible {outline:2px solid var(--x-color-primary); outline-offset:2px;}
+        :host(.switch) .checkbox input:disabled {opacity:.5; cursor:default;}
 
         :host .object > input {width:unset;}
         :host .object ::slotted(x-datafields:last-child) {margin-bottom:.5em; }
@@ -315,7 +352,7 @@ export default {
         :host(.menuitem) > .label-container label {padding:.4em 0 0; margin:0; box-sizing:border-box;}
         :host(.menuitem) > .label-container label span {font-weight:normal;}
         :host(.menuitem) > .label-container label span.label::after {content:":";}
-        :host(.menuitem) > .input {flex:1; min-width:0;}
+        :host(.menuitem) > .input, :host(.menuitem) > .native-input, :host(.menuitem) > .native-input > .input {flex:1; min-width:0;}
         :host(.menuitem) .error:is(.error-label, .error-inline) {flex-wrap:wrap; overflow-wrap:anywhere;}
         :host(.menuitem) .error-label {width:100%;}
         :host(.menuitem) > .error-inline {flex-basis:100%;}
@@ -355,7 +392,8 @@ export default {
 
 
         /* collapsible */
-        .label-container:has(label.collapsed) ~ .input {display:none;}
+        .label-container:has(label.collapsed) ~ .input,
+        :host .label-container:has(label.collapsed) ~ .native-input {display:none;}
         label.collapsible span.caption {cursor:pointer;}
         label.collapsible .icon-collapsible { display:inline-block; transition:transform var(--x-transition-duration) ease; margin-bottom:-.25em;}
         label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg);}
@@ -391,6 +429,8 @@ export default {
         @media (prefers-reduced-motion: reduce) {
             .label-container:has(label.collapsible) ~ .input.slot,
             label.collapsible .icon-collapsible {transition:none;}
+            :host(.switch) .checkbox input,
+            :host(.switch) .checkbox input::before {transition:none;}
         }                
     `,
     template: `
@@ -453,14 +493,15 @@ export default {
                 <label x-attr:for="'radio' + index">
                     <span x-text="option.label" class="label"></span>
                     <span x-if="option.description" x-text="option.description" class="description"></span>
-                </label>
-                
+                </label>                
             </div>
         </div>
 
-        <div x-elseif="state.type=='checkbox'" class="input container">
+        <div x-elseif="state.type=='checkbox'" class="input container checkbox">
             <div>
-                <input type="checkbox" x-attr:value="state.value" name="checkbox" id="checkbox" x-model="state.value" x-attr:disabled="state.readonly || state.disabled" />
+                <input type="checkbox" x-attr:value="state.value" name="checkbox" id="checkbox" x-model="state.value"
+                    x-attr:disabled="state.readonly || state.disabled" x-attr:role="state.isSwitch ? 'switch' : null"
+                    x-attr:aria-label="state.isSwitch && !state.labelSecondary ? (state.label || 'Switch') : null" />
                 <label x-text="state.labelSecondary" for="checkbox"></label>
             </div>
         </div>
@@ -696,28 +737,43 @@ export default {
             x-attr:readonly="state.readonly">
         </x-tags>
 
-        <input 
-            x-else
-            class="input"
+        <x-rating x-elseif="state.type=='rating'" class="input"
             x-model="state.value"
-            x-attr:id="state.inputId"
-            x-attr:type="state.type" 
-            x-attr:lang="state.lang" 
-            x-attr:spellcheck="state.spellcheck" 
-            x-attr:placeholder="state.placeholder" 
-            x-attr:disabled="state.disabled"
-            x-attr:readonly="state.readonly"
-            x-attr:min="state.min"
-            x-attr:max="state.max"
-            x-attr:minlength="state.minlength"
-            x-attr:maxlength="state.maxlength"
-            x-attr:multiple="state.multiple"
-            x-attr:pattern="state.pattern"
-            x-attr:required="state.required"
-            x-attr:step="state.step"
-            x-attr:accept="state.accept"
-            x-attr:autocomplete="state.autocomplete"
-        />
+            x-prop:max="state.max"
+            x-prop:step="state.step"
+            x-prop:label="state.label"
+            x-prop:disabled="state.disabled"
+            x-prop:readonly="state.readonly">
+        </x-rating>
+
+        <div x-else class="native-input" x-on:focusout="maskPassword">
+            <input
+                class="input"
+                x-model="state.value"
+                x-attr:id="state.inputId"
+                x-attr:type="state.type"
+                x-attr:lang="state.lang"
+                x-attr:spellcheck="state.spellcheck"
+                x-attr:placeholder="state.placeholder"
+                x-attr:disabled="state.disabled"
+                x-attr:readonly="state.readonly"
+                x-attr:min="state.min"
+                x-attr:max="state.max"
+                x-attr:minlength="state.minlength"
+                x-attr:maxlength="state.maxlength"
+                x-attr:multiple="state.multiple"
+                x-attr:pattern="state.pattern"
+                x-attr:required="state.required"
+                x-attr:step="state.step"
+                x-attr:accept="state.accept"
+                x-attr:autocomplete="state.autocomplete"
+            />
+            <button x-if="state.type == 'password'" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"
+                x-attr:disabled="state.disabled || state.readonly"
+                x-on:mousedown.left="preservePasswordFocus" x-on:click="togglePassword">
+                <x-icon icon="x-preview" aria-hidden="true"></x-icon>
+            </button>
+        </div>
 
         <p class="message" x-if="state.message" x-text="state.message"></p>
 
@@ -729,6 +785,7 @@ export default {
         </div>
     `,
     state: {
+        isSwitch: false,
         isI18n: false,
         langLabels: {},
         emptyTranslations: {},
@@ -747,6 +804,9 @@ export default {
     controller({ state, events, timer, loader, i18n, host, temp, dialog }) {
         let defaultInitialized = false;
         let applyingDefault = false;
+        let switchClassObserver;
+        let revealedPasswordToggle;
+        let passwordClassObserver;
         const initializeDefault = (finalize = false) => {
             if (defaultInitialized) return;
             if (state.value !== undefined) {
@@ -801,6 +861,14 @@ export default {
                 // load
                 state.inputId = getFreeId();
                 initializeDefault();
+                // Clear any reveal when the password field becomes unavailable or changes type.
+                events.on(state, ["change:disabled", "change:readonly", "change:collapsed", "change:type"], ({prop, newValue}) => {
+                    if (prop == "type" || newValue) this.maskPassword();
+                });
+                // Recheck the rating when its precision changes.
+                events.on(state, ["change:step", "change:readonly"], () => {
+                    if (state.type == "rating") this.validate();
+                });
                 events.on(state, ["change:domain", "change:type", "change:required", "change:min", "change:max", "change:minlength", "change:maxlength", "change:pattern", "change:value", "change:langs", "change:langIndex", "change:multiple"], (event) => {
                     let prop = event.prop;
                     let newValue = event.newValue;
@@ -838,7 +906,10 @@ export default {
 
                     } else if (prop == "type" || prop == "required" || prop == "min" || prop == "max" || prop == "minlength" || prop == "maxlength" || prop == "pattern") {
                         //value changed
-                        if (prop == "type") state.slugDraft = null;
+                        if (prop == "type") {
+                            state.slugDraft = null;
+                            if (host.isConnected) this.updateSwitch();
+                        }
                         this.validate();
 
                     } else if (prop == "value") {
@@ -865,13 +936,14 @@ export default {
             async mount(args) {
                 // mount
                 initializeDefault(true);
+                this.updateSwitch();
                 if (state.autofocus) {
                     timer.setTimeout(() => {
                         let element = host.shadowRoot.querySelector(".input");
                         if (element && element.focus) {
                             element.focus();
                             if (state.autoselect) {
-                                element.select();
+                                element.select?.();
                             }
                         }
                     }, 25);
@@ -880,6 +952,74 @@ export default {
                     this.validate();
                 }
                 state.hasChilds = (host.firstElementChild != null);
+            },
+
+            unmount() {
+                // Release the observer used for checkbox semantics.
+                switchClassObserver?.disconnect();
+                // Never carry visibility over to a new mount.
+                this.maskPassword();
+            },
+
+            updateSwitch() {
+                // Keep the accessible role in sync with the opt-in class, leaving checked state to the native input.
+                const isCheckbox = state.type == "checkbox";
+                if (isCheckbox) {
+                    switchClassObserver ??= new MutationObserver(() => this.updateSwitch());
+                    switchClassObserver.observe(host, {attributeFilter:["class"]});
+                } else {
+                    switchClassObserver?.disconnect();
+                }
+                state.isSwitch = isCheckbox && host.classList.contains("switch");
+            },
+
+            preservePasswordFocus({event}) {
+                // Keep the input and its selection focused during pointer activation.
+                if (host.shadowRoot.activeElement === event.currentTarget.previousElementSibling) event.preventDefault();
+            },
+
+            togglePassword({event}) {
+                // Only reveal an editable, opted-in password field.
+                if (state.type !== "password" || state.disabled || state.readonly || !host.classList.contains("revealable")) return;
+                if (revealedPasswordToggle) {
+                    this.maskPassword();
+                    return;
+                }
+
+                // Change only the native control so a render cannot overwrite an uncommitted password.
+                const button = event.currentTarget;
+                const input = button.previousElementSibling;
+                revealedPasswordToggle = button;
+                input.spellcheck = false;
+                input.setAttribute("autocapitalize", "none");
+                input.setAttribute("autocorrect", "off");
+                input.type = "text";
+                button.setAttribute("aria-pressed", "true");
+
+                // Watch for removal of the opt-in class only while the password is visible.
+                passwordClassObserver ??= new MutationObserver(() => {
+                    if (!host.classList.contains("revealable")) this.maskPassword();
+                });
+                passwordClassObserver.observe(host, {attributeFilter: ["class"]});
+
+                // Keep the field focused in browsers that do not focus buttons on click.
+                if (!host.shadowRoot.activeElement) input.focus();
+            },
+
+            maskPassword({event} = {}) {
+                // Moving between the input and its toggle does not leave the field.
+                if (!revealedPasswordToggle || event?.currentTarget.contains(event.relatedTarget)) return;
+
+                // Restore the native password attributes and clear the toggle state.
+                const input = revealedPasswordToggle.previousElementSibling;
+                input.type = "password";
+                if (state.spellcheck == null) input.removeAttribute("spellcheck");
+                else input.setAttribute("spellcheck", state.spellcheck);
+                input.removeAttribute("autocapitalize");
+                input.removeAttribute("autocorrect");
+                revealedPasswordToggle.setAttribute("aria-pressed", "false");
+                revealedPasswordToggle = null;
+                passwordClassObserver?.disconnect();
             },
 
             toggleCollapse(args) {
@@ -1198,6 +1338,18 @@ export default {
                             }
                         }
                     }
+                } else if (state.type == "rating" && state.value != null && state.value !== "") {
+                    // Validate the assigned value before the child normalizes its display.
+                    const value = toRatingNumber(state.value);
+                    const min = toRatingNumber(state.min);
+                    const step = getRatingStep(state.step, state.readonly);
+                    let message;
+                    if (!Number.isFinite(value)) message = "Invalid number";
+                    else if (state.required && value === 0) message = "Required";
+                    else if (value < 0 || value < min) message = "Value too low";
+                    else if (value > getRatingMax(state.max)) message = "Value too high";
+                    else if (!Number.isInteger(value / step)) message = "Invalid rating increment";
+                    if (message) result.push({type:"error", label:host.label, message});
                 } else if (state.type == "number") {
                     if (state.value && isNaN(state.value)) {
                         result.push({type:"error", label: host.label, message:"Invalid number"});
@@ -1295,7 +1447,8 @@ export default {
             },
 
             focus() {
-                host.shadowRoot.querySelector("input, textarea, select, x-tags")?.focus();
+                // Focus either a native input or a composed input component.
+                host.shadowRoot.querySelector("input, textarea, select, x-tags, x-rating")?.focus();
             }
         };
     }

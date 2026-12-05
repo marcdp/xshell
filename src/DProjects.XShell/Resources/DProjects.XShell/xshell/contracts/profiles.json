@@ -1,0 +1,68 @@
+{
+  "$schema": "../schemas/contract.schema.json",
+  "label": "Profiles",
+  "description": "Browser-local application environments. The active storage context is fixed at startup; selecting another profile reloads XShell.",
+  "tags": ["profiles", "storage"],
+  "types": {
+    "profileId": {
+      "type": "string",
+      "schema": {"type":"string", "minLength":1, "maxLength":48, "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}
+    },
+    "profile": {
+      "type": "object",
+      "schema": {
+        "type":"object", "additionalProperties":false, "required":["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "properties":{
+          "id":{"type":"string", "readOnly":true}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"},
+          "createdAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation timestamp, or null for a legacy profile."},
+          "modifiedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation or last metadata edit timestamp, or null if unrecorded."},
+          "lastUsedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Latest startup using this profile, or null if unrecorded."},
+          "revision":{"type":"integer", "minimum":1, "readOnly":true, "description":"Starts at 1 and increases on each successful metadata edit."}
+        }
+      }
+    }
+  },
+  "properties": {
+    "current": {"ref":"profile", "readonly":true, "description":"Active profile of this application instance, not the next-start preference."},
+    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage selection, or null. Registry membership is resolved at startup."}
+  },
+  "events": {
+    "profiles:changed": {"description":"Bus notification to refresh profile definitions or pending removals. Does not change the active profile ID."}
+  },
+  "methods": {
+    "list": {"description":"List usable profiles, ordered by ID.", "returns":{"type":"array"}},
+    "get": {
+      "description":"Return the profile definition, or null when absent or not usable.",
+      "parameters":[{"name":"id", "ref":"profileId", "required":true}],
+      "returns":{"type":"any", "schema":{"type":["object", "null"]}}
+    },
+    "create": {
+      "description":"Create a new profile with an explicitly supplied immutable ID. Description can be omitted.",
+      "parameters":[{"name":"profile", "type":"object", "required":true, "schema":{
+        "type":"object", "required":["id", "label"], "additionalProperties":false,
+        "properties":{"id":{"type":"string"}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"}}
+      }}],
+      "returns":{"ref":"profile"}
+    },
+    "update": {
+      "description":"Update supplied metadata fields without changing the profile's ID or storage.",
+      "parameters":[{"name":"id", "ref":"profileId", "required":true}, {"name":"metadata", "type":"object", "required":true, "schema":{
+        "type":"object", "additionalProperties":false, "properties":{"label":{"type":"string", "minLength":1}, "description":{"type":"string"}}
+      }}],
+      "returns":{"ref":"profile"}
+    },
+    "select": {
+      "description":"Persist the preference and reload the current URL. Selecting the active profile is a no-op (false).",
+      "parameters":[{"name":"id", "ref":"profileId", "required":true}],
+      "returns":{"type":"boolean"}
+    },
+    "remove": {
+      "description":"Remove an inactive non-default profile and its owned databases, or retry its incomplete cleanup.",
+      "parameters":[{"name":"id", "ref":"profileId", "required":true}],
+      "returns":{"type":"void"}
+    },
+    "listPendingRemovals": {
+      "description":"List IDs of profiles whose storage cleanup has not completed.", "returns":{"type":"array", "schema":{"type":"array", "items":{"type":"string"}}}
+    }
+  }
+}

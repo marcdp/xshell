@@ -187,8 +187,9 @@ Definitions and credential references live in the `x-identity:` Preferences name
 encrypted vault under `x-identity:credentials:httpBasic:` and `x-identity:credentials:httpBearer:`. Their providers use `vault.secrets.has()` to check whether
 an entry exists during restoration while the vault is locked. Credential reads use `vault.secrets.get()` and its unlock flow. Creation and removal
 use `vault.secrets.set()` and `vault.secrets.remove()` after establishing access. The public-key provider
-keeps native CryptoKeys in the `keypairs` store of the application-scoped `x-identity` IndexedDB database. The private key is non-extractable
-and usable only for signing. Web Locks serialize registry operations across tabs. The module requires a secure context and browser storage.
+keeps native CryptoKeys in the `keypairs` store of the `x-identity` IndexedDB database for the active [profile](170-profiles.md). The private key
+is non-extractable and usable only for signing. Web Locks serialize registry operations across tabs in the same profile. The module requires
+a secure context and browser storage.
 
 Adding an Identity commits its credential before publishing its definition. A failed definition write triggers cleanup of newly owned credentials.
 If the write succeeds and the registration cannot be read back, Principal reports that it was saved. Call `ready()` to resolve its handle once

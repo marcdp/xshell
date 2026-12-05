@@ -119,7 +119,11 @@ test("Areas performs semantic option validation during construction", () => {
 test("XShell rejects invalid Area routes before the module controller can start", async t => {
     // Keep real service registration and startup, with resource loads supplied by the fixture.
     const options = { default: "shop", definitions: { shop: { routes: { "/orders/{123id}": "/_assets/demo/pages/order.js" } } } };
-    const implementations = { logger: Logger, areas: Areas, menus: Menus, modules: Modules };
+    class ProfilesFixture {
+        static optionsSchema = {type:"object", additionalProperties:false};
+        init() {}
+    }
+    const implementations = { profiles: ProfilesFixture, logger: Logger, areas: Areas, menus: Menus, modules: Modules };
     const services = Object.fromEntries(Object.keys(implementations).map(id => [id, { contract: id, implementation: `/${id}.js`, lifetime: "singleton" }]));
     services.areas.options = options;
     services.menus.options = { definitions: {} };

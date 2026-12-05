@@ -111,6 +111,17 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
+        [InlineData("x", "components/x-rating.js")]
+        [InlineData("x", "components/x-switch.js")]
+        [InlineData("x", "components/x-datafield.js")]
+        [InlineData("x-demo", "pages/01-components/03-forms.js")]
+        [InlineData("x-demo", "pages/01-components/04-data-display.js")]
+        public Task FormControlTemplatesCompile(string module, string relativePath) {
+            // Compile the form controls and their consumers through the normal module pipeline.
+            return RequireCompiledTemplate(module, relativePath);
+        }
+
+        [Theory]
         [InlineData("pages/preferences/modules.js")]
         [InlineData("pages/preferences/modules-repository.js")]
         [InlineData("pages/preferences/modules-module.js")]

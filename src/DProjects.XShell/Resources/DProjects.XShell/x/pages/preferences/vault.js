@@ -129,9 +129,6 @@ export default {
                 <x-listview x-elseif="state.identities.length > 0" view="details" x-on:activate="editIdentity">
                     <x-listview-head>
                         <x-listview-column label="Identity"></x-listview-column>
-                        <x-listview-column label="Realm"></x-listview-column>
-                        <x-listview-column label="Issuer"></x-listview-column>
-                        <x-listview-column label="Connections"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
@@ -140,10 +137,7 @@ export default {
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="identity in state.identities" x-key="id" x-prop:value="identity.id" x-attr:path="identity.id"
-                            x-attr:label="identity.label || identity.subject" x-attr:description="identity.subject" icon="x-link">
-                            <span x-text="identity.realm"></span>
-                            <span x-text="identity.issuer || 'None'"></span>
-                            <span x-text="identity.connectionCount"></span>
+                            x-attr:label="identity.subject" x-attr:description="identity.realm" icon="x-link">
                             <span x-text="identity.createdDisplay"></span>
                             <span x-text="identity.lastUsedDisplay"></span>
                             <div style="text-align:right">

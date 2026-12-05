@@ -64,6 +64,7 @@
                                 {"id": "i18n", "label": "Internationalization", "href": "/pages/preferences/i18n.js"},
                                 {"id": "keyboard-shortcuts", "label": "Keyboard shortcuts", "href": "/pages/preferences/keyboard-shortcuts.js"},
                                 {"id": "modules", "label": "Modules", "href": "/pages/preferences/modules.js"},
+                                {"id": "profiles", "label": "Profiles", "href": "/pages/preferences/profiles.js"},
                                 {"id": "storage", "label": "Storage", "href": "/pages/preferences/storage.js"},
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
                                 {"label": "-", "order": 50},

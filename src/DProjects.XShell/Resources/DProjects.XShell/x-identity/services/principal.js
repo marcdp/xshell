@@ -41,6 +41,7 @@ export default class Principal {
     #bus;
     #providerContext;
     #lockName;
+    #profileLock;
     #definitions = new Map();
     #implementations = new Map();
     #providers = new Map();
@@ -54,6 +55,8 @@ export default class Principal {
         this.#bus = bus;
         this.#providerContext = Object.freeze({services, allowInsecureLocalhost: options.allowInsecureLocalhost ?? false});
         this.#lockName = "xshell:x-identity:" + (config.app.basePath ?? "").replace(/\/+$/, "");
+        const profileId = services?.has?.("profiles") ? services.resolve("profiles").current.id : "default";
+        if (profileId !== "default") this.#profileLock = {config, profileId};
         for (const [type, definition] of Object.entries(options.providers ?? {})) {
             if (LEGACY_TYPES.has(type)) continue;
             const implementation = new URL(definition.implementation.replace(/^\/+/, ""), config.app.baseUrl).href;
@@ -351,9 +354,17 @@ export default class Principal {
         throw new TypeError(`Invalid Identity provider ${label}.`);
     }
 
-    #lock(operation) {
+    async #lock(operation) {
         // Preferences and provider stores commit separately. Serialize registry operations across tabs.
         if (!globalThis.navigator?.locks) throw new Error("Identity persistence requires Web Locks in a secure context.");
+        if (this.#profileLock) {
+            const {config, profileId} = this.#profileLock;
+            const resolver = this.#providerContext.services.resolve("resolver");
+            const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
+            const {indexedDBName} = await import(resource.url);
+            this.#lockName = "xshell:identity-registry:" + indexedDBName("x-identity", config.app.basePath ?? "", profileId);
+            this.#profileLock = undefined;
+        }
         return navigator.locks.request(this.#lockName, operation);
     }
 

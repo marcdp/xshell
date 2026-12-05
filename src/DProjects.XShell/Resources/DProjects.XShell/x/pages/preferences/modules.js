@@ -78,8 +78,7 @@ export default {
                                 <x-chip x-for="status in module.statuses" x-attr:label="status"></x-chip>
                             </span>
                             <span style="text-align:right; gap:1em;">
-                                <x-button class="round light small" x-if="module.removable" x-attr:tooltip="module.required ? 'Remove explicit selection' : 'Uninstall module'"
-                                    icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
+                                <x-button class="round light small" x-if="module.removable" x-attr:tooltip="module.required ? 'Remove explicit selection' : 'Uninstall module'"                                    icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
                                 <x-anchor class="plain" x-if="module.configUrl" x-attr:href="module.configUrl" target="_blank" tooltip="Open module manifest in a new tab">
                                     <x-icon icon="x-open-in-new"></x-icon>
                                 </x-anchor>

@@ -14,6 +14,7 @@ page:x:/pages/workspace.js?menu-name=preferences&item=i18n
 page:x:/pages/workspace.js?menu-name=preferences&item=filesystems
 page:x:/pages/workspace.js?menu-name=preferences&item=vault
 page:x:/pages/workspace.js?menu-name=preferences&item=modules
+page:x:/pages/workspace.js?menu-name=preferences&item=profiles
 ```
 
 The Filesystems section is available when the application includes the `x-filesystem` module.
@@ -64,12 +65,14 @@ runtime can use the event to refresh their views; it does not synchronize other 
 
 ## Storage model
 
-The Service lazily opens a prefix-specific database at version `1`. It derives the prefix from `config.app.basePath`, normalizes an empty path to `/`
+The Service lazily opens a database at version `1` for the active [profile](170-profiles.md). For Default it keeps the original database name.
+It derives the legacy prefix from `config.app.basePath`, normalizes an empty path to `/`
 and otherwise ensures leading and trailing slashes, and places its encoded path segments before `xshell-preferences`. URL path separators become `-`,
 literal hyphens remain escaped, and empty segments remain encoded so names never start with `-` or contain `--`. For example, `/admin` and `/admin/`
 both use `admin-xshell-preferences`; the root application uses `xshell-preferences`.
 
-IndexedDB remains origin-scoped. The database name prevents accidental collisions between XShell applications at different URL prefixes, but it
+Non-default profiles explicitly use their own database name without changing the schema or the Bus event. IndexedDB remains origin-scoped.
+The database name prevents accidental collisions between XShell applications at different URL prefixes and profiles, but it
 does not establish a security boundary between same-origin code. Changing `config.app.basePath` selects a different database; there is no migration
 from the previous or another prefix's database. The database uses the `preferences` object store with `id` as its primary key and a unique `name`
 index. A record has this shape:

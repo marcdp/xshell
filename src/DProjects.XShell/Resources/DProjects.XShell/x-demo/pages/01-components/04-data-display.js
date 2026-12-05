@@ -21,6 +21,14 @@ export default {
     &lt;x-datafield label="Size"&gt;&lt;x-file-size value="2048"&gt;&lt;/x-file-size&gt;&lt;/x-datafield&gt;
 &lt;/x-datafields&gt;</x-code>
 
+        <h2>Ratings</h2>
+        <x-datafields columns="2">
+            <x-datafield type="rating" label="Service rating" value="3" readonly></x-datafield>
+            <x-datafield label="Average quality"><x-rating label="Average quality" max="10" value="8.5" readonly></x-rating></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="rating" label="Service rating" value="3" readonly&gt;&lt;/x-datafield&gt;
+&lt;x-rating label="Average quality" max="10" value="8.5" readonly&gt;&lt;/x-rating&gt;</x-code>
+
         <h2>File sizes</h2>
         <p>The <code>x-file-size</code> component formats byte counts using appropriate units.</p>
         <p>Bytes: <x-file-size value="512"></x-file-size></p>

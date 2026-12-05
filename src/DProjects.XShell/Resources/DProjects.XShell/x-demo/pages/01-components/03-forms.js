@@ -14,6 +14,7 @@ export default {
             <x-datafield type="text" label="Text" placeholder="Enter text"></x-datafield>
             <x-datafield type="string" label="String" placeholder="Enter a string"></x-datafield>
             <x-datafield type="password" label="Password" placeholder="Password"></x-datafield>
+            <x-datafield type="password" class="revealable" label="Revealable password" x-model="state.password"></x-datafield>
             <x-datafield type="email" label="Email" placeholder="name@example.com"></x-datafield>
             <x-datafield type="url" label="URL" placeholder="https://example.com"></x-datafield>
             <x-datafield type="tel" label="Telephone" placeholder="+34 600 000 000"></x-datafield>
@@ -21,9 +22,21 @@ export default {
             <x-datafield type="number" label="Number" min="0" max="100" step="1"></x-datafield>
             <x-datafield type="tags" label="Tags" placeholder="Add tag..." x-model="state.tags"></x-datafield>
         </x-datafields>
+        <p>Add <code>class="revealable"</code> to let users show a password while the field has focus.</p>
         <x-code language="html" x-pre>&lt;x-datafield type="text" label="Name" placeholder="Enter name"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="password" class="revealable" label="Password" x-model="state.password"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="email" label="Email" required&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="number" label="Age" min="0" max="120"&gt;&lt;/x-datafield&gt;</x-code>
+
+        <h2>Ratings</h2>
+        <x-datafields columns="2">
+            <x-datafield type="rating" label="Rating" x-model="state.rating"></x-datafield>
+            <x-datafield type="rating" label="Quality" max="10" step="0.5" x-model="state.quality"></x-datafield>
+            <x-datafield type="rating" label="Disabled rating" value="3" disabled></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="rating" label="Rating" x-model="state.rating"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="rating" label="Quality" max="10" step="0.5" x-model="state.quality"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="rating" label="Disabled rating" value="3" disabled&gt;&lt;/x-datafield&gt;</x-code>
 
         <h2>Dates and times</h2>
         <p>Date and time fields use the corresponding native input types.</p>
@@ -66,6 +79,17 @@ export default {
 &lt;x-datafield type="radios" label="Priority" x-prop:domain="state.priorities"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkboxes" label="Channels" x-prop:domain="state.channels"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkbox" label="Enabled" label-secondary="Enable feature"&gt;&lt;/x-datafield&gt;</x-code>
+
+        <x-datafields columns="2">
+            <x-datafield type="checkbox" class="switch" label="Enabled" x-model="state.switchEnabled"></x-datafield>
+            <x-datafield type="checkbox" class="switch" label="Notifications" label-secondary="Enable notifications"></x-datafield>
+            <x-datafield type="checkbox" class="switch" label="Disabled" disabled></x-datafield>
+            <x-datafield type="checkbox" class="switch" label="Readonly" readonly></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="checkbox" class="switch" label="Enabled" x-model="state.switchEnabled"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="checkbox" class="switch" label="Notifications" label-secondary="Enable notifications"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="checkbox" class="switch" label="Disabled" disabled&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="checkbox" class="switch" label="Readonly" readonly&gt;&lt;/x-datafield&gt;</x-code>
 
         <h2>Files and pickers</h2>
         <p>Use <code>file</code> to select files and <code>picker</code> for a value selected through XShell's picker dialog.</p>
@@ -182,6 +206,7 @@ export default {
                 <x-datafield type="email" label="Email" required x-model="state.validationEmail"></x-datafield>
                 <x-datafield type="number" label="Age" required min="18" max="100" x-model="state.validationAge"></x-datafield>
                 <x-datafield type="text" label="Code" pattern="^[A-Z]{3}-[0-9]{3}$" placeholder="ABC-123" x-model="state.validationCode"></x-datafield>
+                <x-datafield type="rating" label="Satisfaction" step="0.5" required x-model="state.validationRating"></x-datafield>
                 <x-datafield type="textarea" label="Description" maxlength="100" x-model="state.validationDescription"></x-datafield>
             </x-datafields>
             <x-button slot="footer" class="submit" label="Submit" command="submit"></x-button>
@@ -193,6 +218,7 @@ export default {
     &lt;x-datafield type="email" label="Email" required x-model="state.validationEmail"&gt;&lt;/x-datafield&gt;
     &lt;x-datafield type="number" label="Age" required min="18" max="100" x-model="state.validationAge"&gt;&lt;/x-datafield&gt;
     &lt;x-datafield type="text" label="Code" pattern="^[A-Z]{3}-[0-9]{3}$" x-model="state.validationCode"&gt;&lt;/x-datafield&gt;
+    &lt;x-datafield type="rating" label="Satisfaction" step="0.5" required x-model="state.validationRating"&gt;&lt;/x-datafield&gt;
     &lt;x-datafield type="textarea" label="Description" maxlength="100" x-model="state.validationDescription"&gt;&lt;/x-datafield&gt;
     &lt;x-button slot="footer" class="submit" label="Submit" command="submit"&gt;&lt;/x-button&gt;
 &lt;/x-form&gt;
@@ -203,7 +229,7 @@ controller({state}) {
         clearValidationResult() { state.validationSubmitted = false; },
         submitValidationDemo() {
             state.validationResult = { name: state.validationName, email: state.validationEmail, age: state.validationAge,
-                code: state.validationCode, description: state.validationDescription };
+                code: state.validationCode, rating: state.validationRating, description: state.validationDescription };
             state.validationSubmitted = true;
         }
     };
@@ -241,12 +267,17 @@ controller({state}) {
     state: {
         name: "Ada",
         age: 36,
+        password: "",
+        rating: 3,
+        quality: 6.5,
+        switchEnabled: true,
         dropzoneFile: null,
         dropzoneFiles: [],
         validationName: "",
         validationEmail: "",
         validationAge: "",
         validationCode: "",
+        validationRating: 0,
         validationDescription: "",
         validationSubmitted: false,
         validationResult: null,
@@ -309,6 +340,7 @@ controller({state}) {
                     email: state.validationEmail,
                     age: state.validationAge,
                     code: state.validationCode,
+                    rating: state.validationRating,
                     description: state.validationDescription
                 };
                 state.validationSubmitted = true;

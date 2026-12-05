@@ -156,6 +156,7 @@ export default {
         :host(.light) .button > div span.label {font-weight:500;}
         :host(.light) .button:hover {background:var(--x-button-background-hover-light); border-color:var(--x-color-background-x-gray); }
         :host(.light) .button:active {background:var(--x-button-background-active-light); border-color:var(--x-color-background-xx-gray); }
+        :host(.light[disabled]) .button {opacity:.5;}
         
         :host(.small) .button {font-size:75%}
         

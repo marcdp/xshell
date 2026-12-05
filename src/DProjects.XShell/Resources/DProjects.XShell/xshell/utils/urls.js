@@ -1,3 +1,4 @@
+import {checkProfileId, DEFAULT_PROFILE} from "./profile-id.js";
 
 // consts
 export const HASH_PREFIX = "#!";
@@ -44,11 +45,44 @@ export function moduleOperationId(type, directory, {resourceDefinition, resource
         : locator?.startsWith(qualifiedPrefix) ? locator.slice(qualifiedPrefix.length) : locator;
     return name && !name.startsWith("/") ? qualifiedPrefix + name : undefined;
 }
-export function indexedDBName(service, prefix) {
+export const PROFILE_STORAGE_PREFIX = ":profile:";
+export const profileLogStorage = Symbol("profileLogStorage");
+
+function profileDatabaseName(prefix, id, type, resource) {
+    // A legacy generated name cannot begin with a colon. JSON escapes arbitrary string code units without losing identity.
+    return `${PROFILE_STORAGE_PREFIX}${encodeURIComponent(normalizeUrlPrefix(prefix))}:${id}:${type}:${encodeURIComponent(JSON.stringify(resource))}`;
+}
+
+export function indexedDBName(service, prefix, profileId = DEFAULT_PROFILE) {
+    // New names encode each tuple field independently without changing the legacy two-argument API.
+    checkProfileId(profileId);
+    if (profileId !== DEFAULT_PROFILE) {
+        if (typeof service !== "string" || !service) throw new TypeError("Profile database service must be a non-empty string.");
+        return profileDatabaseName(prefix, profileId, "db", service);
+    }
+
     // Encode path segments before the service name without leading or repeated database-name separators.
     const path = normalizeUrlPrefix(prefix).slice(1, -1);
     const namespace = path ? path.split("/").map(segment => segment ? encodeURIComponent(segment).replaceAll("-", "%2D") : "%2F").join("-") : "";
     return namespace ? `${namespace}-xshell-${service}` : `xshell-${service}`;
+}
+export function preferredProfileKey(basePath) {
+    return indexedDBName("profile", basePath);
+}
+export function profileLifecycleName(basePath, id) {
+    return `xshell:profile-lifecycle:${encodeURIComponent(normalizeUrlPrefix(basePath))}:${checkProfileId(id)}`;
+}
+export function customProfileLogName(basePath, id, name) {
+    checkProfileId(id);
+    if (id === DEFAULT_PROFILE) {
+        if (name.startsWith(PROFILE_STORAGE_PREFIX)) throw new Error("Custom log database names starting with ':profile:' are reserved.");
+        return name;
+    }
+    return profileDatabaseName(basePath, id, "logs", name);
+}
+export function activeProfileId(services) {
+    // Standalone Services and older host fixtures without the core registration use the legacy namespace.
+    return services?.has?.("profiles") ? services.resolve("profiles").current.id : DEFAULT_PROFILE;
 }
 export function combineUrls(a, b) {
     if (a.indexOf("?") != -1) a = a.substring(0, a.indexOf("?"));

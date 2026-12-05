@@ -1,6 +1,6 @@
 // Document-side Service and entity proxies for the application Vault.
 
-import {indexedDBName} from "../utils/urls.js";
+import {activeProfileId, indexedDBName, normalizeUrlPrefix} from "../utils/urls.js";
 import {vaultAuthentication} from "./vault/authentication.js";
 import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
@@ -87,6 +87,8 @@ export default class Vault {
     #logger;
     #options;
     #basePath;
+    #profileId;
+    #databaseName;
     #entities;
     #connection = null;
     #state = null;
@@ -96,13 +98,15 @@ export default class Vault {
     #suspended = false;
 
     // ctor
-    constructor({bus, dialog, config, logger} = {}, options) {
+    constructor({bus, dialog, config, logger, services} = {}, options) {
         // Keep document integrations and the stable Service surface outside the worker.
         this.#bus = bus;
         this.#dialog = dialog;
         this.#logger = logger;
         this.#options = effectiveOptions(options);
-        this.#basePath = config?.app?.basePath ?? "";
+        this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
+        this.#profileId = activeProfileId(services);
+        this.#databaseName = indexedDBName("vault", this.#basePath, this.#profileId);
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
@@ -153,7 +157,7 @@ export default class Vault {
         try {
             if (typeof globalThis.SharedWorker !== "function") throw new Error("Vault requires browser support for module SharedWorker.");
             if (!["http:", "https:"].includes(workerUrl.protocol) || workerUrl.origin !== globalThis.location?.origin) throw new Error(UNAVAILABLE);
-            const worker = new SharedWorker(workerUrl, {type:"module", name:indexedDBName("vault", this.#basePath), extendedLifetime:true});
+            const worker = new SharedWorker(workerUrl, {type:"module", name:this.#databaseName, extendedLifetime:true});
             const connection = {worker, port:worker.port, startup:Promise.withResolvers(), sequence:0, highestInteraction:0,
                 instance:null, requests:new Map(), interactions:new Map()};
             this.#connection = connection;
@@ -165,7 +169,7 @@ export default class Vault {
             connection.port.addEventListener("close", onError);
             connection.port.start();
             try {
-                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath});
+                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath, profileId:this.#profileId});
             } catch { onError(); }
             return connection.startup.promise;
         } catch (error) {

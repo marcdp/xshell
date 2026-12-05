@@ -84,6 +84,8 @@ export default class XShell {
         if (moduleSelection) this._services.register("moduleSelection", moduleSelection);
         this._services.register("runtime", this._runtime, { contractItem: this._contracts.getContractItemById("runtime")});
         await this._services.init();
+        // Establish immutable profile admission before logging or any module controller can use persistent storage.
+        await this._services.initialize("profiles");
         // Initialize logging before module controllers can consume it.
         await this._services.initialize("logger");
         this._servicesInitialized = true;

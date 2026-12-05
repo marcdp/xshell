@@ -46,12 +46,12 @@ Each API object is stable and frozen and shares the Vault Service's authenticati
 
 ### Vault lifecycle
 
-Construction is synchronous. The Service connects to the application's dedicated Vault SharedWorker. The first connection starts IndexedDB
+Construction is synchronous. The Service connects to the Vault SharedWorker for the active [profile](170-profiles.md). The first connection starts IndexedDB
 metadata discovery; concurrent connections share that work. `await vault.ready()` waits for the handshake and returns the authoritative status:
 `uninitialized`, `locked`, or `unlocked`. A new worker starts locked if a Vault already exists, or uninitialized if it does not.
 
-Initializing or unlocking in one tab unlocks the Vault in all connected tabs. A newly opened or reloaded tab joins the existing unlocked session
-while the same worker is alive. The non-extractable active DEK remains only in worker memory. Browser or worker
+Initializing or unlocking in one tab unlocks the Vault in all connected tabs using the same application and profile. A newly opened or reloaded tab
+joins the existing unlocked session while the same worker is alive. The non-extractable active DEK remains only in worker memory. Browser or worker
 termination clears the authenticated session. The encrypted entities and configured duration remain in IndexedDB.
 
 ```js
@@ -66,7 +66,7 @@ const { pageUnlock, pageManager } = vault.options;
 await vault.lock();
 ```
 
-The lifecycle methods are asynchronous. Explicit locking applies to every tab. Inside the worker, lock immediately invalidates the epoch
+The lifecycle methods are asynchronous. Explicit locking applies to every tab using that worker. Inside the worker, lock immediately invalidates the epoch
 and authentication attempts, clears the DEK reference and deadline, and aborts active protected IndexedDB transactions. The document's
 `vault.lock()` Promise resolves after worker acknowledgement. Call `await vault.lock()` before depending on the new state.
 Protected calls carry the session revision observed by their tab when the call began. The worker checks expiration and rejects stale revisions
@@ -716,12 +716,14 @@ Vault requests (`vault/protocol.js`), and owns one instance of `vault/core.js`. 
 entity operations, using `vault/crypto.js` and `vault/storage.js` for confidential Web Crypto and IndexedDB access. No unrelated Services run there.
 
 The worker script URL is resolved relative to the loaded Service in the versioned [asset namespace](../10-architecture/110-service-worker.md),
-whether the controlling Service Worker maps it to development resources or to a production ZIP. Its name is the existing
-`indexedDBName("vault", config.app.basePath)` identity, not an asset generation. An exclusive, non-persistent Web Lock prevents distinct URLs from
-owning the same Vault database in the browser storage partition. Different application base paths get independent workers and databases.
+whether the controlling Service Worker maps it to development resources or to a production ZIP. Its name is
+`indexedDBName("vault", config.app.basePath, profiles.current.id)`, not an asset generation. The handshake checks the mount and profile ID
+against the worker name. An exclusive, non-persistent Web Lock of that same name prevents distinct URLs from owning the same Vault database
+in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Close other application tabs and reload to reconnect.
 
-[Backup restoration](160-backup.md#storage-maintenance) uses the same database ownership lock. The worker stops admitting requests, cancels
+[Default backup restoration](160-backup.md#storage-maintenance) and [profile removal](170-profiles.md#removing-a-profile) use the same
+database ownership lock. The worker stops admitting requests, cancels
 client interactions, drains outstanding work and discards the session before relinquishing the database. A new generation opens the restored
 metadata and does not inherit the previous DEK or session. Reloading a tab alone is not a storage-maintenance mechanism.
 
@@ -769,10 +771,11 @@ credential from an authenticator, alter other registrations, or change master-pa
 
 ## Vault storage
 
-The Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
+For Default, the Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
 separators become `-`, literal hyphens remain escaped to avoid path-boundary collisions, and empty segments remain encoded so names never start with
 `-` or contain `--`. The normalized prefix starts and ends with `/`; an empty base path is `/`. For example, `/admin` and `/admin/` both use
-`admin-xshell-vault`, while the root application uses `xshell-vault`. Fresh databases use schema version 2 and create seven stores.
+`admin-xshell-vault`, while the root application uses `xshell-vault`. Other profiles use the [profile-aware database name](170-profiles.md#storage-scope-and-compatibility)
+with the same storage and encryption schemas. Fresh databases use schema version 2 and create seven stores.
 Secrets, Keys, and Certificates each have a unique `name` index. The Connection store has a nonunique `identityId` index and unique
 `[identityId, name]` and `[identityId, realm]` indexes. The `identities` store is keyed by UUID and has no secondary indexes.
 

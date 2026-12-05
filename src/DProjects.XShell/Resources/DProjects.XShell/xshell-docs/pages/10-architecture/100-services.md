@@ -26,8 +26,9 @@ These are three separate objects:
 
 During startup, XShell discovers and validates contracts, registers its core/runtime service instances, and calls `Services.init()`. That method
 validates every configured contract reference, eagerly loads each configured implementation class, registers the implementation metadata, and then
-finalizes the registry. Configured service instances are not constructed during registration. XShell initializes the [Logger](../30-subsystems/150-logging.md)
-singleton before module controllers run. XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
+finalizes the registry. Configured service instances are not constructed during registration. XShell initializes the [Profiles](../30-subsystems/170-profiles.md)
+singleton to establish the active storage context, then initializes the [Logger](../30-subsystems/150-logging.md) singleton before module controllers
+run. XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
 selections and expose global menus. It then awaits initialization of the `modules` singleton. Module controllers can register named menu
 sources during initialization. XShell initializes Menus to contextualize the selected definitions, then calls `Areas.init()` to derive each Area's
 home from its navigation menu. Navigation initializes next, followed by Shortcuts. Components can register shortcuts before Shortcuts starts
