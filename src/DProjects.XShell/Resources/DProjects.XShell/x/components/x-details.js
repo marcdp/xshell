@@ -59,9 +59,7 @@ export default {
         .chevron {flex: none; transition: transform var(--x-transition-duration); }
         .header > .label + .description { display:block; font-size:var(--x-font-size-small); margin-top:-.15em; margin-bottom:.5em; padding:0; color:var(--x-color-text-x-gray)}
         .header > .label + .description:empty {display:none; margin-bottom:10em;}
-
         .header[open] .chevron {transform: rotate(-90deg);}
-
         .body {display: grid;grid-template-rows: 0fr;transition: grid-template-rows var(--x-transition-duration) ease;}
         .body[open] {grid-template-rows: 1fr;}
         .body > div {overflow: hidden;}
