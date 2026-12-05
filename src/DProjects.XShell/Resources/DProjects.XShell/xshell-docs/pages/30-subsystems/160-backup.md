@@ -38,11 +38,11 @@ The separate backup may not reflect the exact state immediately before replaceme
 
 ### Destination mapping
 
-Preferences always restores to the current application's Preferences, and Vault always restores to its Vault, whether the source mount is the
-same or different. Source identities and ZIP entry paths are preserved. The archive cannot choose a destination. The reader recognizes canonical
-v1 database identities and supported layouts defined by the owning services, even when the local database does not exist. It rejects ambiguous
-archives with multiple sources for the same configuration. Existing destinations must also match the source version and layout. Authentication
-and schema validation do not establish provenance or validate all application-specific record semantics. Only restore archives you trust.
+For recognized sources, Preferences and Vault restore to the current application's corresponding databases. The legacy archive reader recognizes
+root source names `xshell-preferences` and `xshell-vault`. Non-root source database names are unsupported, including at the same mount.
+Source identities and ZIP entry paths are preserved. The archive cannot choose a destination. Existing destinations must match the source schema
+version and layout. Authentication and schema validation do not establish provenance or validate all application-specific record semantics.
+Only restore archives you trust.
 
 ## Service and Commands
 

@@ -57,15 +57,22 @@ test("Raw custom logs cannot open standard or profile-owned custom databases", a
     const resolver = {resolve: () => ({url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url).href})};
     const services = {has: () => true, resolve: () => profiles};
     for (const dependencies of [{}, {config, resolver, services}]) {
-        for (const databaseName of ["xshell-vault", "a%40b-xshell-preferences@work", ":logs:xshell-logs:customer-a@work"]) {
+        for (const databaseName of ["xshell-vault", "/a%40b/nested:xshell-preferences@work", ":logs:/admin:xshell-logs:customer-a@work"]) {
             await assert.rejects(new LogReaderIndexedDB(dependencies, {databaseName}).query(), /reserved XShell namespace/);
         }
     }
     assert.equal(open.mock.callCount(), 0);
 
-    // Non-conflicting Default names, even with an @, remain literal.
-    await assert.rejects(new LogReaderIndexedDB({config, resolver, services}, {databaseName:"logs@internal"}).query(), /Open attempted/);
-    assert.deepEqual(open.mock.calls[0].arguments, ["logs@internal", 1]);
+    // Both paths retain non-conflicting literal names.
+    for (const dependencies of [{}, {config, resolver, services}]) {
+        for (const databaseName of ["logs@internal", "admin-xshell-logs", "/admin:logs"]) {
+            await assert.rejects(new LogReaderIndexedDB(dependencies, {databaseName}).query(), /Open attempted/);
+        }
+    }
+    assert.deepEqual(open.mock.calls.map(call => call.arguments), [
+        ["logs@internal", 1], ["admin-xshell-logs", 1], ["/admin:logs", 1],
+        ["logs@internal", 1], ["admin-xshell-logs", 1], ["/admin:logs", 1]
+    ]);
 });
 
 test("Unavailable IndexedDB warns once through native console and never accesses the XShell logger", async t => {

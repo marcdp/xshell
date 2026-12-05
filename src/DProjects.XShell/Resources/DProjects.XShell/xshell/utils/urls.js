@@ -48,16 +48,15 @@ export function moduleOperationId(type, directory, {resourceDefinition, resource
 export const profileLogStorage = Symbol("profileLogStorage");
 
 export function indexedDBName(service, prefix, profileId = DEFAULT_PROFILE) {
-    // Reserve the profile suffix and prevent services from imitating the mount/service boundary.
+    // Keep service identifiers out of the application path and profile suffix syntax.
     checkProfileId(profileId);
-    if (typeof service !== "string" || !service.trim() || service.includes("@") || /(?:^|-)xshell-/u.test(service)) {
-        throw new TypeError("Database service must be a nonblank string without '@' or an embedded 'xshell-' namespace.");
+    if (typeof service !== "string" || !service.trim() || /[:@/]/u.test(service)) {
+        throw new TypeError("Database service must be a nonblank string without '/', ':', or '@'.");
     }
 
-    // Preserve the application namespace and Default identity; only non-default profiles get a suffix.
-    const path = normalizeUrlPrefix(prefix).slice(1, -1);
-    const namespace = path ? path.split("/").map(segment => segment ? encodeURIComponent(segment).replaceAll("-", "%2D") : "%2F").join("-") : "";
-    const name = namespace ? `${namespace}-xshell-${service}` : `xshell-${service}`;
+    // Escape percent signs first so existing URL escapes stay distinct from literal separators.
+    const path = normalizeUrlPrefix(prefix).slice(0, -1).replaceAll("%", "%25").replaceAll(":", "%3A").replaceAll("@", "%40");
+    const name = `${path ? path + ":" : ""}xshell-${service}`;
     return profileId === DEFAULT_PROFILE ? name : `${name}@${profileId}`;
 }
 export function preferredProfileKey(basePath) {
@@ -70,7 +69,7 @@ export function customProfileLogName(basePath, id, name) {
     checkProfileId(id);
     if (id === DEFAULT_PROFILE) {
         // Raw names cannot alias generated storage at any mount, even in a different profile.
-        if (name.startsWith(":logs:") || /^(?:(?:[\w.!~*'()]|%[0-9A-F]{2})+-)*xshell-/u.test(name)) {
+        if (name.startsWith(":logs:") || /^(?:\/[^:@]+:)?xshell-/u.test(name)) {
             throw new Error("Custom log database name uses a reserved XShell namespace. Omit databaseName for standard logs or choose another name.");
         }
         return name;
@@ -82,7 +81,7 @@ export function customProfileLogName(basePath, id, name) {
     return `:logs:${indexedDBName("logs", basePath)}:${resource}@${id}`;
 }
 export function activeProfileId(services) {
-    // Standalone Services and older host fixtures without the core registration use the legacy namespace.
+    // Services without the Profiles registration use Default storage.
     return services?.has?.("profiles") ? services.resolve("profiles").current.id : DEFAULT_PROFILE;
 }
 export function combineUrls(a, b) {

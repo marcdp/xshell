@@ -103,13 +103,15 @@ async function withFixture(run) {
     }
 }
 
-test("Chromium isolates profile storage and Vault sessions, reloads on selection, and safely removes inactive profiles", chromiumOnly, async () => {
+test("Chromium isolates mounted profile storage and Vault sessions, reloads on selection, and safely removes inactive profiles", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab, close}) => {
         const sibling = await root.createPage();
-        await Promise.all([open(root), open(sibling, "?tab=sibling")]);
+        const mount = "?mount=/apps/demo";
+        await Promise.all([open(root, mount), open(sibling, mount + "&tab=sibling")]);
         assert.equal(await root.evaluate("fixture.activeAtBootstrap"), "default");
-        const other = await tab("?mount=/other");
-        assert.equal(await other.evaluate("fixture.key"), "other-xshell-profile");
+        assert.equal(await root.evaluate("fixture.key"), "/apps/demo:xshell-profile");
+        const other = await tab("?mount=/apps-demo");
+        assert.equal(await other.evaluate("fixture.key"), "/apps-demo:xshell-profile");
         const encodedMount = await tab("?mount=" + encodeURIComponent("/españa local"));
         assert.equal(await encodedMount.evaluate("fixture.vault.ready()"), "uninitialized");
         const {id, label, description, createdAt, modifiedAt, lastUsedAt, revision} = await sibling.evaluate("fixture.profiles.current");
@@ -138,9 +140,10 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         })()`);
         await other.evaluate('fixture.profiles.create({id:"work",label:"Other application"})');
         await other.evaluate('localStorage.setItem(fixture.key, "work")');
-        const otherWork = await tab("?mount=/other");
+        const otherWork = await tab("?mount=/apps-demo");
         await otherWork.evaluate(`(async () => {
             await fixture.preferences.set("theme", "other application");
+            await fixture.vault.initialize({password:"other application test passphrase"});
             fixture.customWriter.log("info", "profiles-test", "other custom log");
         })()`);
         await eventually(otherWork, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "other custom log")');
@@ -174,7 +177,7 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
             fixture.writer.log("info", "profiles-test", "work log");
             fixture.customWriter.log("info", "profiles-test", "work custom log");
         })()`);
-        const workPeer = await tab("?tab=peer");
+        const workPeer = await tab(mount + "&tab=peer");
         assert.equal(await workPeer.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await workPeer.evaluate("fixture.vault.sessionMinutes"), 1);
         assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
@@ -199,37 +202,41 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         }
 
         // Check the physical names before exercising removal, including unrelated storage that shares the suffix.
-        const owned = ["xshell-preferences@work", "xshell-vault@work", "xshell-logs@work", "xshell-x-identity@work", ":logs:xshell-logs:custom logs@work"];
-        const preserved = ["xshell-profiles", "other-xshell-profiles", "xshell-preferences", "xshell-vault", "xshell-logs", "custom logs",
-            "other-xshell-preferences@work", ":logs:other-xshell-logs:custom logs@work", "xshell-vault@development", "unrelated@work"];
+        const workVault = "/apps/demo:xshell-vault@work";
+        const owned = ["/apps/demo:xshell-preferences@work", workVault, "/apps/demo:xshell-logs@work", "/apps/demo:xshell-x-identity@work",
+            ":logs:/apps/demo:xshell-logs:custom logs@work"];
+        const unrelated = ["/apps/demo:xshell-vault@development", "xshell-vault@work", "unrelated@work"];
+        const preserved = ["/apps/demo:xshell-profiles", "/apps-demo:xshell-profiles", "/apps/demo:xshell-preferences", "/apps/demo:xshell-vault",
+            "/apps/demo:xshell-logs", "custom logs", "/apps-demo:xshell-preferences@work", "/apps-demo:xshell-vault@work",
+            ":logs:/apps-demo:xshell-logs:custom logs@work", ...unrelated];
         const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
-        await root.evaluate(`Promise.all(["xshell-vault@development", "unrelated@work"].map(name =>
+        await root.evaluate(`Promise.all(${JSON.stringify(unrelated)}.map(name =>
             fixture.request(indexedDB.open(name)).then(db => db.close())))`);
         const before = await root.evaluate(databaseNames);
         for (const name of [...owned, ...preserved]) assert.ok(before.includes(name), name);
         assert.ok(!before.some(name => name.includes("xshell-profiles@")));
-        assert.ok(await root.evaluate('navigator.locks.query().then(({held}) => held.some(lock => lock.name === "xshell-vault@work"))'));
+        assert.ok(await root.evaluate(`navigator.locks.query().then(({held}) => held.some(lock => lock.name === ${JSON.stringify(workVault)}))`));
 
         // Connect a raw port with no application lease, to keep the worker alive beyond the last work tab.
         assert.deepEqual(await root.evaluate(`(async () => {
             const url = new URL("/resources/xshell/services/vault/worker.js", location.href);
-            const handshake = profileId => new Promise(resolve => {
-                const worker = new SharedWorker(url, {type:"module", name:"xshell-vault@work", extendedLifetime:true});
+            const handshake = (basePath, profileId) => new Promise(resolve => {
+                const worker = new SharedWorker(url, {type:"module", name:${JSON.stringify(workVault)}, extendedLifetime:true});
                 worker.port.onmessage = ({data}) => {
-                    if (profileId === "work") window.retained = worker;
+                    if (data.type === "welcome") window.retained = worker;
                     else worker.port.close();
                     resolve(data.type);
                 };
-                worker.port.postMessage({type:"hello", version:fixture.VERSION, url:url.href, basePath:"", profileId});
+                worker.port.postMessage({type:"hello", version:fixture.VERSION, url:url.href, basePath, profileId});
             });
-            return [await handshake("default"), await handshake("work")];
-        })()`), ["hello-error", "welcome"]);
+            return [await handshake("/apps-demo", "work"), await handshake("/apps/demo", "default"), await handshake("/apps/demo", "work")];
+        })()`), ["hello-error", "hello-error", "welcome"]);
         await close(workPeer);
         await close(sibling);
-        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName("", "work")))');
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName(fixture.config.app.basePath, "work")))');
 
         // Native blocked deletion must reject visibly but retain both the tombstone and the actual barrier until completion.
-        await root.evaluate('fixture.request(indexedDB.open(fixture.urls.indexedDBName("preferences", "", "work"))).then(db => { window.blocker = db; })');
+        await root.evaluate('fixture.request(indexedDB.open("/apps/demo:xshell-preferences@work")).then(db => { window.blocker = db; })');
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /still pending/);
         assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
         assert.equal(await root.evaluate('fixture.profiles.get("work")'), null);
@@ -237,7 +244,7 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.select("work"))'), /removal/);
         assert.equal(await root.evaluate("fixture.profiles.preferred"), null);
         await root.evaluate('localStorage.setItem(fixture.key, "work")');
-        const late = await tab("?tab=late");
+        const late = await tab(mount + "&tab=late");
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
@@ -245,6 +252,7 @@ test("Chromium isolates profile storage and Vault sessions, reloads on selection
         for (const name of owned) assert.ok(!names.includes(name), name);
         for (const name of preserved) assert.ok(names.includes(name), name);
         assert.equal(await otherWork.evaluate('fixture.preferences.get("theme")'), "other application");
+        assert.equal(await otherWork.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await root.evaluate('caches.match("/app.zip").then(response => response.text())'), "package");
         assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
@@ -269,7 +277,7 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         await root.evaluate(`(async () => {
             const key = fixture.urls.preferredProfileKey("/version");
             localStorage.setItem(key, "work");
-            const database = await fixture.request(indexedDB.open("version-xshell-profiles", 3));
+            const database = await fixture.request(indexedDB.open("/version:xshell-profiles", 3));
             database.close();
         })()`);
         const incompatible = await tab("?mount=/version");
@@ -277,7 +285,7 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         assert.equal(await incompatible.evaluate("localStorage.getItem(fixture.key)"), "work");
         const corrupt = await tab("?mount=/corrupt");
         await corrupt.evaluate(`(async () => {
-            const database = await fixture.request(indexedDB.open("corrupt-xshell-profiles"));
+            const database = await fixture.request(indexedDB.open("/corrupt:xshell-profiles"));
             const transaction = database.transaction("profiles", "readwrite");
             transaction.objectStore("profiles").put({id:"work", label:null, description:""});
             await new Promise(resolve => { transaction.oncomplete = resolve; });
@@ -357,7 +365,7 @@ test("Chromium upgrades Profile records and tracks edits separately from success
     await withFixture(async ({root, open, tab}) => {
         await open(root);
         await root.evaluate(`(async () => {
-            const request = indexedDB.open("upgrade-xshell-profiles", 1);
+            const request = indexedDB.open("/upgrade:xshell-profiles", 1);
             request.onupgradeneeded = () => {
                 const store = request.result.createObjectStore("profiles", {keyPath:"id"});
                 store.add({id:"default", label:"My Default", description:"Saved label"});
@@ -380,7 +388,7 @@ test("Chromium upgrades Profile records and tracks edits separately from success
         assert.deepEqual(await upgraded.evaluate("fixture.profiles.listPendingRemovals()"), ["pending"]);
         assert.equal(await upgraded.evaluate('fixture.profiles.get("retired")'), null);
         assert.deepEqual(await upgraded.evaluate(`(async () => {
-            const database = await fixture.request(indexedDB.open("upgrade-xshell-profiles"));
+            const database = await fixture.request(indexedDB.open("/upgrade:xshell-profiles"));
             const record = await fixture.request(database.transaction("profiles").objectStore("profiles").get("pending"));
             database.close();
             return record.logNames;

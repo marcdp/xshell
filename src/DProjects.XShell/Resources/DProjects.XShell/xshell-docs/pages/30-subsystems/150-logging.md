@@ -64,12 +64,12 @@ in the same manifest.
 | `retentionDays` | Positive finite number, including fractions | 7 |
 
 The application version stays out of the database name. The reader and writer resolve the same name from the active [profile](170-profiles.md).
-With no `databaseName` option, Work uses `xshell-logs@work` at the root or `admin-xshell-logs@work` at `/admin/`. Explicit names in a
+With no `databaseName` option, Work uses `xshell-logs@work` at the root or `/admin:xshell-logs@work` at `/admin/`. Explicit names in a
 non-default profile use a distinct namespace and are registered before opening for exact profile cleanup. For example, `my-application-logs`
-at `/admin/` in Work becomes `:logs:admin-xshell-logs:my-application-logs@work`.
+at `/admin/` in Work becomes `:logs:/admin:xshell-logs:my-application-logs@work`.
 
-Default and standalone providers use explicit names literally, except for reserved names: `:logs:`, the standard root `xshell-` prefix,
-and its mount-prefixed forms (for example, `admin-xshell-`). Omit the option for standard logs or choose a non-conflicting custom name.
+Default and standalone providers use explicit names literally and reserve the `:logs:` prefix and the standard database prefixes
+`xshell-` and `/mount:xshell-`. Omit the option for standard logs or choose a non-conflicting custom name.
 Applications that choose the same allowed Default custom name can still share logs in the same origin and storage partition.
 URL-like manifest values follow ordinary manifest normalization.
 

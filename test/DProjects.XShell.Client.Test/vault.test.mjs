@@ -429,10 +429,10 @@ test("Vault namespaces independent databases by normalized application base path
     // The configured hosting prefix selects storage without changing the schema or Service API.
     const cases = [
         ["", "xshell-vault"],
-        ["/admin", "admin-xshell-vault"],
-        ["/admin/", "admin-xshell-vault"],
-        ["/company/admin/", "company-admin-xshell-vault"],
-        ["/encoded%20path/", "encoded%2520path-xshell-vault"]
+        ["/admin", "/admin:xshell-vault"],
+        ["/admin/", "/admin:xshell-vault"],
+        ["/company/admin/", "/company/admin:xshell-vault"],
+        ["/encoded%20path/", "/encoded%2520path:xshell-vault"]
     ];
     for (const [basePath, name] of cases) {
         const database = createIndexedDB();

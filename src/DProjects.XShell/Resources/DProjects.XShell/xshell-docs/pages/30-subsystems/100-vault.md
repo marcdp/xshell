@@ -717,7 +717,8 @@ entity operations, using `vault/crypto.js` and `vault/storage.js` for confidenti
 
 The worker script URL is resolved relative to the loaded Service in the versioned [asset namespace](../10-architecture/110-service-worker.md),
 whether the controlling Service Worker maps it to development resources or to a production ZIP. Its name is
-`indexedDBName("vault", config.app.basePath, profiles.current.id)` (for example, `xshell-vault@work` at the root), not an asset generation.
+`indexedDBName("vault", config.app.basePath, profiles.current.id)`. Work at `/admin/` uses `/admin:xshell-vault@work` for the worker,
+the database, and the generation Web Lock.
 The handshake checks the mount and profile ID against the worker name. An exclusive, non-persistent Web Lock of that same name prevents
 distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
@@ -772,11 +773,10 @@ credential from an authenticator, alter other registrations, or change master-pa
 
 ## Vault storage
 
-For Default, the Service derives a normalized application prefix from `config.app.basePath` and places its encoded path segments before `xshell-vault`. URL path
-separators become `-`, literal hyphens remain escaped to avoid path-boundary collisions, and empty segments remain encoded so names never start with
-`-` or contain `--`. The normalized prefix starts and ends with `/`; an empty base path is `/`. For example, `/admin` and `/admin/` both use
-`admin-xshell-vault`, while the root application uses `xshell-vault`. Other profiles use the [profile-aware database name](170-profiles.md#storage-scope-and-compatibility)
-with the same storage and encryption schemas. Fresh databases use schema version 2 and create seven stores.
+For Default, `/admin` and `/admin/` both use `/admin:xshell-vault`. The root application uses `xshell-vault`.
+Other profiles append their ID, as in `/admin:xshell-vault@work`. All profiles follow the same
+[database naming rules](170-profiles.md#storage-scope-and-compatibility) and storage and encryption schemas.
+Fresh databases use schema version 2 and create seven stores.
 Secrets, Keys, and Certificates each have a unique `name` index. The Connection store has a nonunique `identityId` index and unique
 `[identityId, name]` and `[identityId, realm]` indexes. The `identities` store is keyed by UUID and has no secondary indexes.
 

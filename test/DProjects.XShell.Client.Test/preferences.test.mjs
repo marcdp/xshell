@@ -357,10 +357,10 @@ test("Preferences namespaces independent databases by normalized application bas
     // Different application prefixes produce distinct names while equivalent trailing-slash forms converge.
     const cases = [
         ["", "xshell-preferences"],
-        ["/admin", "admin-xshell-preferences"],
-        ["/admin/", "admin-xshell-preferences"],
-        ["/company/admin/", "company-admin-xshell-preferences"],
-        ["/encoded%20path/", "encoded%2520path-xshell-preferences"]
+        ["/admin", "/admin:xshell-preferences"],
+        ["/admin/", "/admin:xshell-preferences"],
+        ["/company/admin/", "/company/admin:xshell-preferences"],
+        ["/encoded%20path/", "/encoded%2520path:xshell-preferences"]
     ];
     for (const [basePath, name] of cases) {
         const database = createIndexedDB();

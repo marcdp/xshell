@@ -63,7 +63,7 @@ export class LogDatabase {
         const hasProfiles = services?.has?.("profiles");
         if (this.#customName !== undefined && !hasProfiles) {
             const name = this.#customName;
-            if (name.startsWith(":logs:") || /^(?:(?:[\w.!~*'()]|%[0-9A-F]{2})+-)*xshell-/u.test(name)) {
+            if (name.startsWith(":logs:") || /^(?:\/[^:@]+:)?xshell-/u.test(name)) {
                 throw new Error("Custom log database name uses a reserved XShell namespace. Omit databaseName for standard logs or choose another name.");
             }
             return name;

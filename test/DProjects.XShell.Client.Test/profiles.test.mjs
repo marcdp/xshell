@@ -162,32 +162,34 @@ test("profile editing uses the x-listview activation payload or the button's dat
     assert.deepEqual(calls, [["navigate", {"profile-id":"work"}], ["navigate", {"profile-id":"other"}]]);
 });
 
-test("profile storage identities separate legacy names, services, slugs, mounts, and custom log options", () => {
+test("profile storage identities separate services, slugs, mounts, and custom log options", () => {
     assert.equal(indexedDBName("preferences", ""), "xshell-preferences");
     assert.equal(indexedDBName("vault", "/", "default"), "xshell-vault");
-    assert.equal(indexedDBName("logs", "/demo-app/shared/", "default"), "demo%2Dapp-shared-xshell-logs");
-    assert.equal(indexedDBName("profiles", "/demo-app/shared"), "demo%2Dapp-shared-xshell-profiles");
+    assert.equal(indexedDBName("logs", "/demo-app/shared/", "default"), "/demo-app/shared:xshell-logs");
+    assert.equal(indexedDBName("profiles", "/demo-app/shared"), "/demo-app/shared:xshell-profiles");
     assert.equal(preferredProfileKey("/"), "xshell-profile");
-    assert.equal(preferredProfileKey("/demo-app/shared/"), "demo%2Dapp-shared-xshell-profile");
+    assert.equal(preferredProfileKey("/admin/"), "/admin:xshell-profile");
+    assert.equal(preferredProfileKey("/apps/demo"), "/apps/demo:xshell-profile");
+    assert.equal(preferredProfileKey("/demo-app/shared/"), "/demo-app/shared:xshell-profile");
     assert.equal(profileLifecycleName("/app/", "work"), profileLifecycleName("/app", "work"));
     assert.notEqual(profileLifecycleName("/app", "work"), profileLifecycleName("/app", "worker"));
     assert.equal(customProfileLogName("/", "default", "old-log name"), "old-log name");
     assert.throws(() => customProfileLogName("/", "default", indexedDBName("vault", "/", "work")), /reserved/);
     assert.equal(customProfileLogName("/", "work", "custom logs"), ":logs:xshell-logs:custom logs@work");
-    assert.equal(customProfileLogName("/admin/", "work", "customer-a"), ":logs:admin-xshell-logs:customer-a@work");
-    assert.equal(customProfileLogName("/a@b", "work", "team@home% 📝"), ":logs:a%40b-xshell-logs:team%40home%25 📝@work");
+    assert.equal(customProfileLogName("/admin/", "work", "customer-a"), ":logs:/admin:xshell-logs:customer-a@work");
+    assert.equal(customProfileLogName("/a@b", "work", "team@home% 📝"), ":logs:/a%40b:xshell-logs:team%40home%25 📝@work");
     assert.equal(customProfileLogName("/", "work", "\uD800"), ":logs:xshell-logs:%D800@work");
     const names = new Set();
     const add = name => { assert.ok(!names.has(name), name); names.add(name); };
-    for (const path of ["/", "/a-b", "/a/b", "/a//b", "/a/%2Fb", "/a%2Fb", "/xshell/vault", "/a@b", "/a%40b"]) {
-        for (const id of ["work", "work-dev", "dev"]) {
-            for (const service of ["vault", "vault-work", "x-identity", "logs", "logs:custom"]) add(indexedDBName(service, path, id));
-            for (const name of ["logs", "vault@dev", "vault%40dev", "vault:dev", "vault%3Adev", "\uD800", "%D800"]) {
+    for (const path of ["/", "/a-b", "/a/b", "/a//b", "/a/%2Fb", "/a%2Fb", "/xshell/vault", "/a@b", "/a%40b", "/a:xshell-logs", "/a%3Axshell-logs"]) {
+        for (const id of ["default", "work", "work-dev", "dev"]) {
+            for (const service of ["vault", "vault-work", "x-identity", "logs", "logs-custom", "vault-xshell-vault"]) add(indexedDBName(service, path, id));
+            if (id === "default") continue;
+            for (const name of ["logs", "vault@dev", "vault%40dev", "vault:dev", "vault%3Adev", "\uD800", "%D800", "/a:xshell-logs"]) {
                 add(customProfileLogName(path, id, name));
             }
         }
     }
-    for (const legacy of [indexedDBName("vault-work", "/"), indexedDBName("vault", "/profile:work")]) add(legacy);
 });
 
 test("profile editor submits the displayed ID on create and updates only the original profile metadata", async () => {

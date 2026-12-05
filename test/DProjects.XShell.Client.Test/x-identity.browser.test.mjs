@@ -17,7 +17,7 @@ async function verifyIdentityStorage() {
             [`${path}/utils/http-signature.js`]: {src: "/resources/xshell/utils/http-signature.js"}
         }}}
     };
-    const dbName = "app%2Didentity-test-xshell-x-identity";
+    const dbName = "/app-identity/test:xshell-x-identity";
     const logger = {debug() {}, info() {}, warn() {}, error() {}};
     const resolver = new Resolver({config});
     const preferences = new Preferences({config, logger});

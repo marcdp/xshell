@@ -48,7 +48,7 @@ async function verifyIndexedDBLogger() {
 
     if (scenario === "persistence") {
         // Observe one database open and inject a log while the native transaction is active.
-        const name = "demo%2Dapp-shared-xshell-logs";
+        const name = "/demo-app/shared:xshell-logs";
         if (sessionStorage.getItem("logger-reload") === "pending") {
             const reloaded = await records(name);
             check(reloaded.length === 7 && reloaded[0].args[0] === "first" && reloaded.at(-1).args[0] === "reopened", "Committed records did not survive reload");

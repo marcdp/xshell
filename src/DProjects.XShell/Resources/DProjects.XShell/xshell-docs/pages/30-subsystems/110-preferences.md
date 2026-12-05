@@ -65,11 +65,9 @@ runtime can use the event to refresh their views; it does not synchronize other 
 
 ## Storage model
 
-The Service lazily opens a database at version `1` for the active [profile](170-profiles.md). For Default it keeps the original database name.
-It derives the legacy prefix from `config.app.basePath`, normalizes an empty path to `/`
-and otherwise ensures leading and trailing slashes, and places its encoded path segments before `xshell-preferences`. URL path separators become `-`,
-literal hyphens remain escaped, and empty segments remain encoded so names never start with `-` or contain `--`. For example, `/admin` and `/admin/`
-both use `admin-xshell-preferences`; the root application uses `xshell-preferences`.
+The Service lazily opens a database at version `1` for the active [profile](170-profiles.md). Default uses `xshell-preferences` at the root,
+or `/admin:xshell-preferences` at `/admin` and `/admin/`. Work at that mount uses `/admin:xshell-preferences@work`.
+The prefix comes from the normalized pathname of `config.app.basePath`.
 
 Non-default profiles explicitly use their own database name without changing the schema or the Bus event. IndexedDB remains origin-scoped.
 The database name prevents accidental collisions between XShell applications at different URL prefixes and profiles, but it

@@ -27,7 +27,7 @@ async function verifyLogReader() {
 
     if (scenario === "queries") {
         // Seed the former module's version 1 schema independently, without constructing an active writer.
-        const name = "demo%2Dapp-shared-xshell-logs";
+        const name = "/demo-app/shared:xshell-logs";
         const path = "/_assets/xshell/0.9.0.dev";
         const config = {app: {basePath: "/demo-app/shared/", baseUrl: location.origin + "/"}, xshell: {assets: {path}, resolver: {
             esm: {[path + "/utils/urls.js"]: {src: "/resources/xshell/utils/urls.js"}}
