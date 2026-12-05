@@ -127,7 +127,7 @@ export default class VaultStorage {
                 // Completion confirms a commit even if a late abort attempt could no longer stop it.
                 transaction.oncomplete = () => { cleanup(); resolve(result); };
                 transaction.onabort = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction aborted.")); };
-                transaction.onerror = () => { cleanup(); reject(failure || transaction.error || new Error("IndexedDB transaction failed.")); };
+                transaction.onerror = () => {};
                 // A scoped write can serialize with another store while operating on the first store only.
                 const store = transaction.objectStore(Array.isArray(name) ? name[0] : name);
                 const observe = (request, onSuccess) => {

@@ -11,20 +11,24 @@
         "export": {
             "description": "Exports the selected Preferences or Vault databases to an authenticated encrypted .xbackup Blob.",
             "parameters": [{"name": "options", "type": "object", "required": true,
-                "description": "Resource IDs, password, optional signal and onProgress callback."}],
+                "description": "Resource IDs, password, optional compression (auto or store), signal and onProgress callback."}],
             "returns": {"type": "any", "description": "Promise resolving to {file: Blob, filename, resources, warnings}."}
         },
         "inspect": {
             "description": "Authenticates and validates an archive without writing to storage or returning records.",
             "parameters": [{"name": "file", "type": "any", "required": true, "description": "Encrypted File or Blob."},
                 {"name": "options", "type": "object", "required": true, "description": "Password and optional signal and onProgress callback."}],
-            "returns": {"type": "object", "description": "Promise resolving to archive metadata, resource compatibility and warnings."}
+            "returns": {"type": "object", "description": "Promise resolving to archive metadata, proposed destinations, resource compatibility, maintenance capabilities and warnings."}
+        },
+        "lastRestoreReport": {
+            "description": "Retrieves the last modifying restore report retained by this application session.",
+            "returns": {"type": "any", "description": "Promise resolving to a restore report or null."}
         },
         "restore": {
             "description": "Validates the archive and replaces selected Preferences or Vault databases belonging to this application. Requires authorizeReplacement: true.",
             "parameters": [{"name": "file", "type": "any", "required": true, "description": "Encrypted File or Blob."},
                 {"name": "options", "type": "object", "required": true,
-                    "description": "Resource IDs, password, replacement authorization, optional signal and onProgress callback."}],
+                    "description": "Source resource IDs, password, authorization, optional source-to-destination mappings, safety backup callbacks, signal and onProgress. Legacy quiescent is ignored."}],
             "returns": {"type": "object", "description": "Promise resolving to per-resource outcomes, warnings and reload requirements."}
         }
     }

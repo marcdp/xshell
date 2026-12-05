@@ -1,4 +1,4 @@
-import {checkpoint, invalid, limits, requireBackup} from "./limits.js";
+import {checkpoint, invalid, limits, pause, requireBackup} from "./limits.js";
 import {stringBytes} from "./serialization.js";
 
 const encodeText = new TextEncoder(), decodeText = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
@@ -8,10 +8,17 @@ const table = Uint32Array.from({length: 256}, (_, index) => {
     return index;
 });
 
-function crc32(bytes) {
-    // Standard ZIP CRC-32; AES-GCM, not CRC, authenticates the archive.
+const chunkSize = 1024 * 1024;
+
+async function crc32(bytes, signal) {
+    // CRC is only a ZIP consistency check. Yield between large chunks so the Task can cancel.
     let crc = ~0;
-    for (const byte of bytes) crc = table[(crc ^ byte) & 255] ^ (crc >>> 8);
+    for (let at = 0; at < bytes.length;) {
+        if (at) await pause();
+        checkpoint(signal);
+        const end = Math.min(at + chunkSize, bytes.length);
+        for (; at < end; at++) crc = table[(crc ^ bytes[at]) & 255] ^ (crc >>> 8);
+    }
     return ~crc >>> 0;
 }
 
@@ -44,11 +51,20 @@ function header(size, write) {
     return bytes;
 }
 
-async function transform(bytes, stream, max, signal) {
+async function transform(bytes, stream, max, signal, exact = false) {
     // Stop decompression as soon as actual output exceeds the validated declaration.
-    const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
-    const chunks = [];
-    let size = 0;
+    let offset = 0, size = 0;
+    const source = new ReadableStream({
+        pull(controller) {
+            checkpoint(signal);
+            const end = Math.min(offset + (exact ? 16 : 64) * 1024, bytes.length);
+            if (offset < end) controller.enqueue(bytes.subarray(offset, end));
+            offset = end;
+            if (offset === bytes.length) controller.close();
+        }
+    });
+    const output = exact ? new Uint8Array(max) : null, chunks = [];
+    const reader = source.pipeThrough(stream).getReader();
     const stop = () => { void reader.cancel().catch(() => {}); };
     signal?.addEventListener("abort", stop, {once: true});
     try {
@@ -59,12 +75,17 @@ async function transform(bytes, stream, max, signal) {
             if (done) break;
             size += value.byteLength;
             invalid(size <= max, "ZIP expands beyond its allowed size.");
-            chunks.push(value);
+            if (output) output.set(value, size - value.byteLength);
+            else chunks.push(value);
         }
     } finally {
         stop();
         signal?.removeEventListener("abort", stop);
         reader.releaseLock();
+    }
+    if (output) {
+        invalid(size === max, "Corrupt backup archive entry.");
+        return output;
     }
     const result = new Uint8Array(size);
     let at = 0;
@@ -80,12 +101,13 @@ export function compressionAvailable(decoding = false) {
     } catch { return false; }
 }
 
-export async function writeZip(entries, signal) {
+export async function writeZip(entries, signal, compression = "auto") {
     // Create a strict classic ZIP profile with no ZIP64, descriptors or extra fields.
     requireBackup(entries.size > 0 && entries.size <= limits.entries, "limit", "Too many backup archive entries.");
     const parts = [], directory = [];
     let offset = 0, centralSize = 0, total = 0;
-    const compress = compressionAvailable() && compressionAvailable(true);
+    requireBackup(compression === "auto" || compression === "store", "compression", "Choose Auto or ZIP STORE compression.");
+    const compress = compression === "auto" && compressionAvailable() && compressionAvailable(true);
     for (const [path, bytes] of entries) {
         checkpoint(signal);
         invalid(validPath(path), "Invalid backup archive path.");
@@ -94,7 +116,7 @@ export async function writeZip(entries, signal) {
         const packed = compress && bytes.length >= 128
             ? await transform(bytes, new CompressionStream("deflate-raw"), limits.entry + 65536, signal) : bytes;
         const payload = packed.length < bytes.length ? packed : bytes;
-        const method = payload === bytes ? 0 : 8, crc = crc32(bytes), name = encodeText.encode(path);
+        const method = payload === bytes ? 0 : 8, crc = await crc32(bytes, signal), name = encodeText.encode(path);
         parts.push(header(30, (u16, u32) => {
             u32(0, LOCAL); u16(4, 20); u16(6, UTF8); u16(8, method); u16(12, 33);
             u32(14, crc); u32(18, payload.length); u32(22, bytes.length); u16(26, name.length);
@@ -161,14 +183,14 @@ export function openZip(bytes) {
             if (entry.method === 8) {
                 requireBackup(compressionAvailable(true), "compression-unavailable",
                     "This backup uses ZIP DEFLATE, which this browser cannot read.");
-                try { result = await transform(packed, new DecompressionStream("deflate-raw"), entry.size, signal); }
+                try { result = await transform(packed, new DecompressionStream("deflate-raw"), entry.size, signal, true); }
                 catch (error) {
                     checkpoint(signal);
                     if (error.code === "invalid") throw error;
                     check(false, "Malformed compressed backup entry.");
                 }
             }
-            check(result.length === entry.size && crc32(result) === entry.crc, "Corrupt backup archive entry.");
+            check(result.length === entry.size && await crc32(result, signal) === entry.crc, "Corrupt backup archive entry.");
             checkpoint(signal);
             return result;
         }

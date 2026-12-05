@@ -155,7 +155,7 @@ test("pack publishes x-backup as an optional module including its service, comma
     assert.equal(published.xshell.services.backup.lifetime, "singleton");
     const archive = entries(join(dirname(descriptor), "module.zip"));
     for (const resource of ["contracts/backup.json", "services/backup.js", "commands/x-backup.export.js", "commands/x-backup.import.js",
-        "pages/preferences/backup.js", "pages/export.js", "pages/import.js", "providers/indexeddb.js", "utils/cbor.js"]) {
+        "pages/preferences/backup.js", "pages/export.js", "pages/import.js", "providers/indexeddb.js", "services/configuration-resources.js", "utils/cbor.js"]) {
         assert.ok(archive.has(resource), "Missing packaged resource: " + resource);
     }
 });

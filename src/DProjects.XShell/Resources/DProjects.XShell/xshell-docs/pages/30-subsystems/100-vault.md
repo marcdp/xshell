@@ -653,6 +653,10 @@ whether the controlling Service Worker maps it to development resources or to a 
 owning the same Vault database in the browser storage partition. Different application base paths get independent workers and databases.
 Incompatible script or protocol generations fail closed. Close other application tabs and reload to reconnect.
 
+[Backup restoration](160-backup.md#storage-maintenance) uses the same database ownership lock. The worker stops admitting requests, cancels
+client interactions, drains outstanding work and discards the session before relinquishing the database. A new generation opens the restored
+metadata and does not inherit the previous DEK or session. Reloading a tab alone is not a storage-maintenance mechanism.
+
 The worker prepares WebAuthn requests and sends each only to its initiating connection. `vault/authentication.js` invokes the browser credential
 API in that tab and returns only the credential identifier and required PRF fields. The worker checks the credential and PRF, derives the wrapping
 key, and persists enrollment. Lock, connection loss, and timeouts invalidate outstanding interactions. Temporary PRF buffers are cleared after use.

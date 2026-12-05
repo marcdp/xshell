@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFile} from "node:fs/promises";
 
 import Backup from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/services/backup.js";
 import {resourceId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/resources.js";
 import {jsonBytes, nameSegment, openZip, readJson, writeZip} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/archive.js";
 import {decrypt, encrypt, envelopeLimit} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/encryption.js";
+import {encode, measure} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/cbor.js";
 import {limits} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/limits.js";
-import {decodeRecords, encodeRecords, newBudget, prepareRecord} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/serialization.js";
+import {decodeRecords, encodeRecords, newBudget, prepareRecord, stringBytes} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-backup/utils/serialization.js";
 
 const password = "test backup password 🧪 \ud800";
 
@@ -147,8 +149,8 @@ test("backup validates authenticated configuration archives and skips legacy res
     const urls = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url);
     const config = {app: {basePath: ""}, xshell: {assets: {path: "/_assets/xshell/test"}}};
     const resolver = {resolve(resource) {
-        assert.equal(resource, "esm:/_assets/xshell/test/utils/urls.js");
-        return {url: urls.href};
+        assert.match(resource, /^esm:\/_assets\/xshell\/test\/utils\/(urls|storage-maintenance)\.js$/);
+        return {url: new URL(resource.split("/").at(-1), urls).href};
     }};
     const backup = new Backup({config, resolver});
     const name = "xshell-preferences", id = resourceId("indexeddb", null, name), local = resourceId("localstorage", null, "");
@@ -184,4 +186,164 @@ test("backup validates authenticated configuration archives and skips legacy res
     const unsupported = await archive(manifest);
     assert.match((await backup.inspect(unsupported, {password})).resources[0].reason, /unsupported IndexedDB serialization/);
     assert.equal((await backup.restore(unsupported, options)).resources[0].status, "skipped");
+});
+
+
+test("v1 encrypted STORE and DEFLATE fixtures retain their original format and graph values", async () => {
+    // Fixtures were authored independently from the production writer. "v1" intentionally exercises old short passwords.
+    for (const [mode, method] of [["store", 0], ["deflate", 8]]) {
+        const fixture = new Blob([await readFile(new URL(`./fixtures/x-backup/v1-${mode}.xbackup`, import.meta.url))]);
+        const bytes = await decrypt(fixture, "v1");
+        assert.equal(new DataView(bytes.buffer).getUint16(8, true), method);
+        const zip = openZip(bytes), manifest = readJson(await zip.read("manifest.json"));
+        const [resource] = manifest.resources;
+        const [schemaPath, recordsPath] = resource.entries.map(x => x.path);
+        const schema = readJson(await zip.read(schemaPath));
+        assert.equal(schema.name, resource.name);
+        assert.equal(schema.stores[0].indexes[0].unique, true);
+        const [{key, value}] = await decodeRecords(await zip.read(recordsPath), 1, newBudget());
+        assert.equal(key, value.id);
+        const graph = value.value;
+        assert.equal(graph.text, "Café 🌎\ud800");
+        assert.equal(graph.self, graph);
+        assert.equal(graph.sparse, graph.shared);
+        assert.equal(graph.sparse.length, 8);
+        assert.deepEqual(Object.keys(graph.sparse), ["2"]);
+        assert.equal(graph.view.buffer, graph.buffer);
+        assert.deepEqual([...graph.view], [255, 2]);
+        assert.equal(graph.big, -10_000_000_000n);
+        assert.equal(Object.getPrototypeOf(graph), Object.prototype);
+        assert.equal(graph.__proto__, "literal");
+    }
+});
+
+test("STORE remains readable without raw DEFLATE and compressed archives give a capability error", async () => {
+    const bytes = new Uint8Array(1024);
+    const raw = await writeZip(new Map([["sample", bytes]]), undefined, "store");
+    const compressed = await writeZip(new Map([["sample", bytes]]));
+    const native = globalThis.DecompressionStream;
+    try {
+        globalThis.DecompressionStream = undefined;
+        assert.deepEqual(await openZip(raw).read("sample"), bytes);
+        await assert.rejects(openZip(compressed).read("sample"), {code: "compression-unavailable"});
+    } finally { globalThis.DecompressionStream = native; }
+});
+
+test("graph decoding bounds declared capacities and checks every reachable node", async () => {
+    const obj = (entries) => [0, entries.map(([name, value]) => [stringBytes(name), value])];
+    const record = (value, ...nodes) => [[0], [obj([["key", 1], ["value", value]]), ...nodes]];
+    const payload = async wire => {
+        const length = measure(wire, newBudget());
+        return encode(wire, length, new Uint8Array(length));
+    };
+    const sparse = record([1], obj([["left", [2]], ["right", [3]]]),
+        [1, limits.arraySlots / 2 + 1, []], [1, limits.arraySlots / 2, []]);
+    const overflow = await payload(sparse);
+    assert.ok(overflow.length < 100);
+    await assert.rejects(decodeRecords(overflow, 1, newBudget()), {code: "limit"});
+    assert.throws(() => prepareRecord(1, [new Array(limits.arraySlots / 2 + 1), new Array(limits.arraySlots / 2)], newBudget()), {code: "limit"});
+
+    const bigint = await payload(record([null, stringBytes("9".repeat(16_385))]));
+    await assert.rejects(decodeRecords(bigint, 1, newBudget()), {code: "invalid"});
+    const atomBomb = new Uint8Array(limits.recordAtoms + 10);
+    new DataView(atomBomb.buffer).setUint32(1, limits.recordAtoms + 1);
+    atomBomb[0] = 0x9a;
+    await assert.rejects(decodeRecords(atomBomb, 1, newBudget()), {code: "limit"});
+
+    const one = await payload(record([1], [1, 2, []]));
+    const shared = newBudget();
+    shared.arraySlots = limits.arraySlots - 3;
+    await decodeRecords(one, 1, shared);
+    await assert.rejects(decodeRecords(one, 1, shared), {code: "limit"});
+    const nodes = newBudget();
+    nodes.graphNodes = limits.graphNodes - 1;
+    await assert.rejects(decodeRecords(one, 1, nodes), {code: "limit"});
+    for (const wire of [record([9]), record(null, [1, 0, []]), record([1], [1, 1, [[stringBytes("1"), 0]]]),
+        record([1], obj([["__proto__", 0], ["__proto__", 1]])), record([1], [4, 4, [2], 1, 1], [3, Uint8Array.of(0, 0)]),
+        record([1], [4, 2, [2], 0, 3], [3, Uint8Array.of(0, 0)]), record([1], [4, 2, [1], 0, 0])]) {
+        await assert.rejects(decodeRecords(await payload(wire), 1, newBudget()), {code: "invalid"});
+    }
+
+    // One array reused by many references consumes its declared length only once.
+    const reuse = new Array(512_000);
+    const decoded = await encodeRecords([prepareRecord(1, Array(64).fill(reuse), newBudget())]);
+    const [{value}] = await decodeRecords(decoded, 1, newBudget());
+    assert.equal(value.length, 64);
+    assert.ok(value.every(item => item === value[0] && item.length === 512_000));
+});
+
+test("decoding large entries yields to an abort before reconstructing records", async () => {
+    const data = await encodeRecords([prepareRecord(1, "x".repeat(300_000), newBudget())]);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 0);
+    await assert.rejects(decodeRecords(data, 1, newBudget(), controller.signal), {name: "AbortError"});
+});
+
+test("cross-mount restore plans reject forged, unapproved and ambiguous destinations", async () => {
+    const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/", import.meta.url);
+    const config = {app:{basePath:"/destination"}, xshell:{assets:{path:"/xshell"}}};
+    const backup = new Backup({config, resolver:{resolve: resource => ({url:new URL(resource.split("/").at(-1), framework).href})}});
+    const {indexedDBName} = await import(new URL("urls.js", framework));
+    const id = name => resourceId("indexeddb", null, name);
+    const first = indexedDBName("preferences", "/first"), second = indexedDBName("preferences", "/second");
+    const local = indexedDBName("preferences", config.app.basePath);
+    const vault = indexedDBName("vault", config.app.basePath);
+    const old = indexedDBName("preferences", "/old"), forged = "%2f-xshell-preferences";
+    const entries = new Map(), resources = [];
+    for (const [name, version] of [[first, 1], [second, 1], [old, 9], [forged, 1]]) {
+        const prefix = "default/indexeddb/" + nameSegment(name) + "/";
+        const path = prefix + "stores/" + nameSegment("preferences") + ".cbor";
+        const schema = jsonBytes({name, version, stores:[{name:"preferences", records:0, keyPath:"id", autoIncrement:false,
+            indexes:[{name:"name", keyPath:"name", unique:true, multiEntry:false}]}]});
+        entries.set(prefix + "schema.json", schema);
+        entries.set(path, new Uint8Array(0));
+        resources.push({id:id(name), name, technology:"indexeddb", container:null, serialization:1, records:0,
+            entries:[{path:prefix + "schema.json", size:schema.length}, {path, size:0}]});
+    }
+    const manifest = {format:"xshell-backup", version:1, createdAt:"2026-01-02T03:04:05.000Z", resources,
+        compatibility:{scope:"origin-storage-partition", crossResourceAtomic:false, portableCredentials:false}};
+    entries.set("manifest.json", jsonBytes(manifest));
+    const file = await encrypt(await writeZip(entries), password);
+    const inspected = await backup.inspect(file, {password});
+    const [item, , outdated, forgedItem] = inspected.resources;
+    assert.equal(item.name, first);
+    assert.equal(item.destination.id, id(local));
+    assert.equal(item.mappingRequired, true);
+    assert.match(outdated.reason, /not a supported cross-mount/);
+    assert.equal(forgedItem.destination, null);
+    const options = {password, authorizeReplacement:true};
+    const unapproved = await backup.restore(file, {...options, resources:[id(first)]});
+    assert.match(unapproved.resources[0].reason, /explicitly approve/);
+    await assert.rejects(backup.restore(file, {...options, resources:[id(first)], mappings:{[id(first)]:id(vault)}}), {code:"mapping"});
+    await assert.rejects(backup.restore(file, {...options, resources:[id(first), id(second)],
+        mappings:{[id(first)]:id(local), [id(second)]:id(local)}}), {code:"mapping"});
+    await assert.rejects(backup.restore(file, {...options, resources:[id(forged)], mappings:{[id(forged)]:id(local)}}), {code:"mapping"});
+    resources[0].id = id(local);
+    entries.set("manifest.json", jsonBytes(manifest));
+    await assert.rejects(backup.inspect(await encrypt(await writeZip(entries), password), {password}), {code:"invalid"});
+});
+
+test("bounded seeded structured-clone graphs preserve identities and arbitrary property names", async () => {
+    let seed = 0x25101;
+    const random = max => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed % max;
+    };
+    const fixtures = [];
+    for (let n = 0; n < 32; n++) {
+        const length = 4 + random(64), sparse = new Array(length), value = {sparse, again:sparse};
+        const name = String.fromCharCode(random(65536), random(65536));
+        Object.defineProperty(value, name, {value:random(100), enumerable:true});
+        sparse[random(length)] = value;
+        sparse.extra = new Uint8Array([0, random(256), 255]);
+        fixtures.push(value);
+    }
+    const budget = newBudget();
+    const payload = await encodeRecords(fixtures.map((value, index) => prepareRecord(index, value, budget)));
+    const decoded = await decodeRecords(payload, fixtures.length, newBudget());
+    for (const {key, value} of decoded) {
+        assert.deepEqual(value, fixtures[key]);
+        assert.equal(value.sparse, value.again);
+        assert.equal(Object.values(value.sparse)[0], value);
+    }
 });

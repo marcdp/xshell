@@ -29,12 +29,18 @@ function readString(value) {
 }
 
 export function newBudget() {
-    return {atoms: 0, records: 0, bytes: 0};
+    return {atoms: 0, records: 0, bytes: 0, graphNodes: 0, graphEntries: 0, arraySlots: 0, bigintDigits: 0};
+}
+
+function chargeGraph(budget, kind, amount) {
+    // Declared array capacity and graph allocation cost are independent of compressed or serialized size.
+    requireBackup((budget[kind] += amount) <= limits[kind], "limit", "Backup contains too many reconstructed graph items.");
 }
 
 export function prepareRecord(key, value, budget) {
     // Flatten object identity synchronously while the database cursor is active.
     const table = [], seen = new Map();
+    let visits = 0;
     const charge = size => {
         budget.bytes += size;
         requireBackup(budget.bytes <= limits.expanded, "limit", "Backup data exceeds the uncompressed size limit.");
@@ -45,27 +51,35 @@ export function prepareRecord(key, value, budget) {
     }
     function visit(item, depth) {
         charge(1);
+        requireBackup(++visits <= limits.recordAtoms, "limit", "Stored record graph is too complex.");
         requireBackup(depth <= limits.graphDepth && table.length < limits.atoms, "limit", "Stored object graph is too complex.");
         if (item === null || item === undefined || ["number", "boolean"].includes(typeof item)) return item;
         if (typeof item === "string") return text(item);
         if (typeof item === "bigint") {
             const decimal = String(item);
             requireBackup(decimal.length <= 16_384, "limit", "Stored BigInt is too large.");
+            chargeGraph(budget, "bigintDigits", decimal.length);
             return [null, text(decimal)];
         }
         requireBackup(typeof item === "object", "unsupported-value", "A stored value has an unsupported structured-clone type.");
         if (seen.has(item)) return [seen.get(item)];
 
         const id = table.length, prototype = Object.getPrototypeOf(item);
+        chargeGraph(budget, "graphNodes", 1);
         seen.set(item, id);
         table.push(null);
         const child = next => visit(next, depth + 1);
-        const entries = () => Object.keys(item).map(name => [text(name), child(item[name])]);
+        const entries = () => {
+            const keys = Object.keys(item);
+            chargeGraph(budget, "graphEntries", keys.length);
+            return keys.map(name => [text(name), child(item[name])]);
+        };
         let node;
         if (prototype === Object.prototype || prototype === null) node = [OBJECT, entries()];
         else if (prototype === Array.prototype) {
             // IndexedDB preserves sparse arrays, including their declared length.
             requireBackup(item.length <= limits.atoms, "limit", "Stored array length exceeds the backup limit.");
+            chargeGraph(budget, "arraySlots", item.length);
             node = [ARRAY, item.length, entries()];
         } else if (prototype === Date.prototype) node = [DATE, item.getTime()];
         else if (prototype === ArrayBuffer.prototype && !item.resizable) {
@@ -73,8 +87,10 @@ export function prepareRecord(key, value, budget) {
             node = [BUFFER, new Uint8Array(item)];
         } else if (prototypes.has(prototype)) {
             node = [VIEW, prototypes.get(prototype), child(item.buffer), item.byteOffset, item instanceof DataView ? item.byteLength : item.length];
-        } else if (prototype === Map.prototype) node = [MAP, Array.from(item, ([k, v]) => [child(k), child(v)])];
-        else if (prototype === Set.prototype) node = [SET, Array.from(item, child)];
+        } else if (prototype === Map.prototype || prototype === Set.prototype) {
+            chargeGraph(budget, "graphEntries", item.size);
+            node = prototype === Map.prototype ? [MAP, Array.from(item, ([k, v]) => [child(k), child(v)])] : [SET, Array.from(item, child)];
+        }
         else if (prototype === RegExp.prototype) {
             requireBackup(item.source.length <= 65_536, "limit", "Stored regular expression is too large.");
             node = [REGEXP, text(item.source), text(item.flags)];
@@ -96,7 +112,9 @@ export function prepareRecord(key, value, budget) {
     requireBackup(++budget.records <= limits.records, "limit", "Backup contains too many records.");
     const prior = budget.bytes;
     const wire = [visit({key, value}, 0), table];
+    const start = budget.atoms;
     const size = measure(wire, budget);
+    requireBackup(budget.atoms - start <= limits.recordAtoms, "limit", "Stored record contains too many serialized items.");
     budget.bytes = prior + size;
     requireBackup(budget.bytes <= limits.expanded && size <= limits.entry, "limit", "Backup data exceeds the uncompressed size limit.");
     return {wire, size};
@@ -119,12 +137,13 @@ export async function encodeRecords(prepared, signal) {
     return result;
 }
 
-function restoreGraph(wire) {
+function restoreGraph(wire, budget) {
     // Rebuild graph identity before filling mutable containers. Each node is visited at most once.
     const tuple = (item, count) => Array.isArray(item) && item.length === count;
     const integer = (item, max) => Number.isSafeInteger(item) && item >= 0 && item <= max;
     invalid(tuple(wire, 2) && Array.isArray(wire[1]), "Invalid serialized record graph.");
     const [root, table] = wire, nodes = new Map();
+    chargeGraph(budget, "graphNodes", table.length);
 
     function token(item, depth) {
         invalid(depth <= limits.graphDepth, "Serialized object graph is too deep.");
@@ -132,6 +151,7 @@ function restoreGraph(wire) {
         if (!Array.isArray(item)) return item;
         if (tuple(item, 2) && item[0] === null) {
             invalid(bytes(item[1]) && item[1].length <= 32_768);
+            chargeGraph(budget, "bigintDigits", item[1].length / 2);
             const decimal = readString(item[1]);
             invalid(/^(?:0|-?[1-9][0-9]*)$/.test(decimal), "Invalid serialized BigInt.");
             return BigInt(decimal);
@@ -149,9 +169,11 @@ function restoreGraph(wire) {
             case ARRAY: {
                 const array = node[0] === ARRAY;
                 invalid(tuple(node, array ? 3 : 2) && (!array || integer(node[1], limits.atoms)));
-                const value = set(array ? new Array(node[1]) : {});
+                if (array) chargeGraph(budget, "arraySlots", node[1]);
                 const entries = node[array ? 2 : 1];
                 invalid(Array.isArray(entries));
+                chargeGraph(budget, "graphEntries", entries.length);
+                const value = set(array ? new Array(node[1]) : {});
                 for (const entry of entries) {
                     invalid(tuple(entry, 2));
                     const name = readString(entry[0]);
@@ -181,6 +203,7 @@ function restoreGraph(wire) {
             }
             case MAP: {
                 invalid(tuple(node, 2) && Array.isArray(node[1]));
+                chargeGraph(budget, "graphEntries", node[1].length);
                 const map = set(new Map());
                 for (const entry of node[1]) {
                     invalid(tuple(entry, 2));
@@ -192,6 +215,7 @@ function restoreGraph(wire) {
             }
             case SET: {
                 invalid(tuple(node, 2) && Array.isArray(node[1]));
+                chargeGraph(budget, "graphEntries", node[1].length);
                 const setValue = set(new Set());
                 for (const entry of node[1]) {
                     const value = child(entry);
@@ -238,11 +262,19 @@ export async function decodeRecords(payload, count, budget, signal) {
     invalid(Number.isSafeInteger(count) && count >= 0 && count <= limits.records - budget.records && count <= payload.length);
     budget.records += count;
     const stream = reader(payload, budget), records = [];
+    let lastOffset = 0, lastItems = budget.atoms;
+    if (payload.length >= 256 * 1024) await pause();
     for (let i = 0; i < count; i++) {
         checkpoint(signal);
-        if (i && i % 256 === 0) await pause();
-        records.push(restoreGraph(stream.read()));
+        if (i && (i % 256 === 0 || stream.offset - lastOffset >= 256 * 1024 || budget.atoms - lastItems >= 8192)) {
+            await pause();
+            checkpoint(signal);
+            lastOffset = stream.offset;
+            lastItems = budget.atoms;
+        }
+        records.push(restoreGraph(stream.read(), budget));
     }
+    checkpoint(signal);
     invalid(stream.done, "Stored record count does not match the payload.");
     return records;
 }

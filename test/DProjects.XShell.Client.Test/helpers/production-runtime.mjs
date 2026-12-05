@@ -685,6 +685,15 @@ async function runBackupOptIn() {
                 const task = await commands.run({id: "x-backup.export", args: {resources: [id], takePassword: () => "production backup fixture"}});
                 const url = await task.getResult();
                 URL.revokeObjectURL(url);
+                // The default CSP permits download/navigation to the blob URL, but disallows fetch(blob:).
+                const {file} = await backup.export({resources:[id], password:"production backup fixture"});
+                const preferences = services.resolve("preferences");
+                await preferences.set("backup-production-fixture", false);
+                const restore = await backup.restore(file, {resources:[id], password:"production backup fixture",
+                    authorizeReplacement:true, safetyBackup:false});
+                if (restore.resources[0].status !== "completed" || await preferences.get("backup-production-fixture") !== true) {
+                    throw new Error("The production package did not restore Preferences.");
+                }
                 await services.resolve("navigation").navigate({href: entry.href, open: "stack"});
                 return [entry.label, url.startsWith("blob:"), task.status, commands.list({moduleId: "x-backup"}).length,
                     services.resolve("backup") === backup];
@@ -693,7 +702,7 @@ async function runBackupOptIn() {
         assert.deepEqual(result.result.value, ["Backup & Restore", true, "finished", 2, true]);
         await waitFor(page, `(${domMatches})("x-anchor", "Create backup")`, "The compiled Backup & Restore Page did not render");
         const backupAssets = app + config.modules["x-backup"].assets.path;
-        for (const resource of ["/services/backup.js", "/commands/x-backup.export.js", "/pages/preferences/backup.js"]) {
+        for (const resource of ["/services/backup.js", "/commands/x-backup.export.js", "/pages/preferences/backup.js", "/services/configuration-resources.js"]) {
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url === backupAssets + resource && params.response.fromServiceWorker), resource);
         }

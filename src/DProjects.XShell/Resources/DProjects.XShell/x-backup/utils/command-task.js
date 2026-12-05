@@ -7,6 +7,9 @@ const descriptions = {
     encrypting: "Encrypting backup…",
     authenticating: "Authenticating backup…",
     validating: "Validating archive…",
+    preparing: "Waiting for storage consumers…",
+    "safety-backup": "Creating an encrypted safety backup…",
+    "saving-safety-backup": "Waiting for confirmation that you saved the safety backup…",
     restoring: "Restoring selected resources…",
     complete: "Backup operation complete"
 };

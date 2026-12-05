@@ -7,6 +7,7 @@ import {join} from "node:path";
 import test from "node:test";
 
 import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.mjs";
+import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
 
 async function verifyXShellWorkflow() {
     const load = path => import("/resources/" + path);
@@ -93,9 +94,14 @@ async function verifyXShellWorkflow() {
         await createComponentClassFromJsDefinition(end("x") + path, context("x", name, end("x") + path),
             {...definition, meta: {...definition.meta, id: name, renderEngine: "x-client"}});
     }
+    const pageClasses = new Map();
     const mount = async name => {
-        const path = assets + "/pages/" + name + ".js", definition = (await import(path)).default;
-        const Page = await createPageClassFromJsDefinition(path, context("x-backup", name, path), definition);
+        const path = assets + "/pages/" + name + ".js";
+        if (!pageClasses.has(name)) {
+            const definition = (await import(path)).default;
+            pageClasses.set(name, await createPageClassFromJsDefinition(path, context("x-backup", name, path), definition));
+        }
+        const Page = pageClasses.get(name);
         const page = new Page({src: path, bus, navigation}), host = document.createElement("x-page");
         host.page = page;
         host.setAttribute("src", path);
@@ -147,36 +153,77 @@ async function verifyXShellWorkflow() {
     const download = await until(() => exporting.host.querySelector("a[download][href^=blob]"), "Download did not render");
     const url = download.href;
     const archive = await (await fetch(url)).blob();
-    check(download.download.endsWith(".xbackup") && archive.size > 60 && tasks.list()[0].status === "finished", "Missing downloadable Task result");
+    check(/^xshell-\d{4}-.*\.xbackup$/.test(download.download) && archive.size > 60 && tasks.list()[0].status === "finished", "Missing downloadable Task result");
     await exporting.page.unmount();
     await exporting.page.unload();
     let revoked = false;
     try { await fetch(url); } catch { revoked = true; }
     check(revoked, "Export Page did not release its Blob URL");
 
-    const importing = await mount("import");
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([archive], "backup.xbackup"));
-    const picker = await until(() => importing.host.querySelector("input[type=file]"), "Import file input did not render");
-    picker.files = transfer.files;
-    picker.dispatchEvent(new Event("change", {bubbles: true}));
+    const transfer = new DataTransfer(), mapped = location.search.includes("mapping");
+    let incoming = archive;
+    if (mapped) {
+        const {default: Backup} = await load("x-backup/services/backup.js");
+        const oldConfig = {...config, app:{basePath:"/archive-source"}};
+        const source = new Preferences({config:oldConfig, bus, logger}), oldBackup = new Backup({config:oldConfig, resolver});
+        await source.set("backup-test-record", privateRecord);
+        const [resource] = (await oldBackup.list()).resources;
+        incoming = (await oldBackup.export({resources:[resource.id], password})).file;
+    }
+    transfer.items.add(new File([incoming], "backup.xbackup"));
     await preferences.set("backup-test-record", "dirty");
-    await until(() => !command(importing.host, "Inspect backup").disabled, "Inspect action stayed disabled");
-    importing.host.querySelector("#inspect-backup-password").value = password;
-    await click(importing.host, "Inspect backup");
-    const resource = await until(() => {
-        const notice = importing.host.querySelector('x-notice[type="error"]');
-        check(!notice, "Archive inspection errored: " + notice?.message);
-        return checkbox(importing.host, "Preferences");
-    }, "Archive metadata did not render");
-    check(!resource.checked && await preferences.get("backup-test-record") === "dirty", "Inspection selected or wrote storage");
-    resource.click();
-    check(command(importing.host, "Replace selected storage").disabled, "Restore allowed without confirmation");
-    (await until(() => checkbox(importing.host, "I authorize replacement of the selected storage"), "Restore authorization missing")).click();
-    (await until(() => checkbox(importing.host, "I have stopped storage consumers and closed other tabs"), "Quiescence confirmation missing")).click();
-    importing.host.querySelector("#restore-backup-password").value = password;
-    await until(() => !command(importing.host, "Replace selected storage").disabled, "Authorized restore stayed disabled");
-    await click(importing.host, "Replace selected storage");
+    const preparePage = async () => {
+        const importing = await mount("import");
+        const picker = await until(() => importing.host.querySelector("input[type=file]"), "Import file input did not render");
+        picker.files = transfer.files;
+        picker.dispatchEvent(new Event("change", {bubbles:true}));
+        await until(() => !command(importing.host, "Inspect backup").disabled, "Inspect action stayed disabled");
+        importing.host.querySelector("#inspect-backup-password").value = password;
+        await click(importing.host, "Inspect backup");
+        const resource = await until(() => {
+            const notice = importing.host.querySelector('x-notice[type="error"]');
+            check(!notice, "Archive inspection errored: " + notice?.message);
+            return checkbox(importing.host, "Preferences");
+        }, "Archive metadata did not render");
+        check(!resource.checked && await preferences.get("backup-test-record") === "dirty", "Inspection selected or wrote storage");
+        resource.click();
+        check(command(importing.host, "Replace selected storage").disabled, "Restore allowed without confirmation");
+        (await until(() => checkbox(importing.host, "I authorize replacement of the selected storage"), "Restore authorization missing")).click();
+        if (mapped) {
+            const approval = await until(() => checkbox(importing.host, "Use the proposed destination mappings"), "Mapping approval missing");
+            check(!approval.checked && command(importing.host, "Replace selected storage").disabled, "Cross-mount writes were not explicitly gated");
+            const details = importing.host.querySelector('x-datafield[label="Preferences"]').description;
+            check(details.includes("archive%2Dsource-xshell-preferences → xshell-preferences"), "Mapping omitted source or destination identity");
+            approval.click();
+        }
+        return importing;
+    };
+    let importing = await preparePage();
+    const safety = await until(() => checkbox(importing.host, "Create a safety backup before restoring"), "Safety backup option missing");
+    check(safety.checked, "Replacement did not default to making a safety backup");
+    const safetyPassword = "separate safety archive fixture";
+    const awaitSafetyFile = async () => {
+        (await until(() => importing.host.querySelector("#safety-backup-password"), "Safety password field missing")).value = safetyPassword;
+        importing.host.querySelector("#confirm-safety-backup-password").value = safetyPassword;
+        importing.host.querySelector("#restore-backup-password").value = password;
+        await click(importing.host, "Replace selected storage");
+        return until(() => importing.host.querySelector('a[download][href^=blob]'), "Safety download was not offered");
+    };
+    if (!mapped) {
+        const abandoned = (await awaitSafetyFile()).href;
+        const abandonedTask = tasks.list().find(item => item.status === "running");
+        await importing.page.unmount();
+        await importing.page.unload();
+        check(await abandonedTask.getResult().catch(error => error.name) === "AbortError", "Leaving the Page did not cancel before writes");
+        check(await preferences.get("backup-test-record") === "dirty", "Leaving the Page changed destination storage");
+        check(await fetch(abandoned).then(() => false, () => true), "Leaving the Page retained the encrypted Blob URL");
+        importing = await preparePage();
+    }
+    const safetyLink = await awaitSafetyFile();
+    const safetyFile = await (await fetch(safetyLink.href)).blob();
+    const safetyMeta = await backup.inspect(safetyFile, {password:safetyPassword});
+    check(safetyMeta.resources.length === 1 && safetyMeta.resources[0].label === "Preferences", "Safety archive had incorrect scope");
+    await click(importing.host, "I saved the safety backup — continue restoring");
     await until(() => command(importing.host, "Reload application"), "Restore report or reload action missing");
     check(await preferences.get("backup-test-record") === privateRecord && !importing.host.textContent.includes(privateRecord), "Restore failed or UI disclosed data");
     check(localStorage.getItem("backup-scope-fixture") === "unrelated", "Restore changed unrelated Local Storage");
@@ -198,13 +245,18 @@ async function verifyXShellWorkflow() {
     let canceled = false;
     try { await task.getResult(); } catch (error) { canceled = error.name === "AbortError"; }
     check(canceled && report.reloadRequired && report.resources.map(row => row.status).join() === "completed,canceled", "Task lost partial restoration report");
+    await importing.page.unmount();
+    await importing.page.unload();
+    const reopened = await mount("import");
+    await until(() => command(reopened.host, "Reload application"), "Partial report was lost when the page closed");
+    check(reopened.host.textContent.includes("Canceled."), "Canceled partial report was not retained");
     const output = await Promise.all(tasks.list().map(item => item.getOutput()));
     const observable = JSON.stringify([diagnostics, eventData, output]);
-    check(!observable.includes(password) && !observable.includes(privateRecord), "Passwords or decrypted records escaped into diagnostics or events");
+    check(!observable.includes(password) && !observable.includes(safetyPassword) && !observable.includes(privateRecord), "Passwords or decrypted records escaped into diagnostics or events");
 }
 
 test("Chromium runs the Preferences workflows with real Page, Command, Task, and Service contracts", chromiumOnly, async () => {
-    await runInChromium(verifyXShellWorkflow, ["xshell-workflow"], {realTime: true});
+    await runInChromium(verifyXShellWorkflow, ["xshell-workflow", "xshell-mapping-workflow"], {realTime: true});
 });
 
 async function storageRoundTrip() {
@@ -390,6 +442,10 @@ async function storageRoundTrip() {
     db.close();
 
     db = await open(names.complex);
+    const excessiveKey = Array.from({length:4097}, (_, i) => i);
+    await run(db, "", "readwrite", store => store.put("oversized compound key", excessiveKey));
+    await rejects(backup.export({password, resources:[id(names.complex)]}), "limit");
+    await run(db, "", "readwrite", store => store.delete(excessiveKey));
     const key = await crypto.subtle.generateKey({name: "AES-GCM", length: 256}, false, ["encrypt"]);
     await run(db, "", "readwrite", store => store.add(key, 2));
     db.close();
@@ -407,7 +463,7 @@ test("Chromium backs up and restores only this application's configuration datab
     await runInChromium(storageRoundTrip, ["storage"], {realTime: true});
 });
 
-test("Vault master-password recovery works after generic backup into a clean Chromium profile", chromiumOnly, async () => {
+async function withBackupOrigin(run) {
     // Serve only the native modules; transfer ciphertext between profiles over the test debugger, not HTTP.
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const server = createServer(async (request, response) => {
@@ -417,9 +473,7 @@ test("Vault master-password recovery works after generic backup into a clean Chr
         try { response.writeHead(200, {"Content-Type": "text/javascript"}).end(await readFile(new URL(path, root))); }
         catch { response.end(); }
     });
-    const temp = await mkdtemp(join(tmpdir(), "xshell-backup-vault-"));
-    const vaultPassword = "source vault password, never the backup password";
-    const backupPassword = "separate test backup password 💾";
+    const temp = await mkdtemp(join(tmpdir(), "xshell-backup-browser-"));
     try {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
@@ -433,6 +487,17 @@ test("Vault master-password recovery works after generic backup into a clean Chr
             }
             assert.fail("Backup test page did not load");
         };
+        await run(temp, navigate, origin);
+    } finally {
+        server.close();
+        await rm(temp, {recursive: true, force: true, maxRetries: 3});
+    }
+}
+
+test("Vault master-password recovery works in a clean Chromium profile and in a live mapped replacement", chromiumOnly, async () => {
+    const vaultPassword = "source vault password, never the backup password";
+    const backupPassword = "separate test backup password 💾";
+    await withBackupOrigin(async (temp, navigate) => {
         let transfer;
         await withChromiumPage(join(temp, "source"), async page => {
             await navigate(page);
@@ -472,8 +537,260 @@ test("Vault master-password recovery works after generic backup into a clean Chr
             })()`);
             assert.deepEqual(result, ["portable encrypted token", {nested: [1, true, "🔒"]}]);
         });
-    } finally {
-        server.close();
-        await rm(temp, {recursive: true, force: true, maxRetries: 3});
-    }
+        await withChromiumPage(join(temp, "replacement"), async page => {
+            await navigate(page);
+            // Keep a second tab connected to the same worker across the first tab's reload and replacement.
+            const peer = await page.createPage();
+            await navigate(peer);
+            await peer.evaluate(`(async () => {
+                const {default: Vault} = await import("/resources/xshell/services/vault.js");
+                const vault = globalThis.peerVault = new Vault({config:{app:{basePath:"/destination"}}});
+                await vault.ready();
+                await vault.initialize({password:"destination master password"});
+                await vault.secrets.set("token", "destination encrypted token");
+                // Delay only the native authenticator response; the actual worker has admitted the protected mutation.
+                const admitted = Promise.withResolvers(), late = Promise.withResolvers();
+                globalThis.replyFromAuthenticator = late.resolve;
+                navigator.credentials.create = options => {
+                    globalThis.authenticatorSignal = options.signal;
+                    admitted.resolve();
+                    return late.promise;
+                };
+                globalThis.enrollment = vault.passkeys.add({id:"stale-passkey", label:"Pending credential",
+                    password:"destination master password"}).then(() => "committed", () => "rejected");
+                await admitted.promise;
+            })()`);
+            await page.send("Page.reload");
+            await navigate(page);
+            const replaced = await page.evaluate(`(async () => {
+                const {default: Vault} = await import("/resources/xshell/services/vault.js");
+                const {default: Backup} = await import("/resources/x-backup/services/backup.js");
+                const basePath = "/destination", vault = new Vault({config:{app:{basePath}}});
+                if (await vault.ready() !== "unlocked") throw new Error("Vault worker did not survive reload");
+                const source = ${JSON.stringify(transfer)};
+                const backup = new Backup({config:{app:{basePath}, xshell:{assets:{path:"/resources/xshell"}}},
+                    resolver:{resolve: resource => ({url:resource.slice(4)})}});
+                const file = new Blob([Uint8Array.from(source.bytes)]);
+                const item = (await backup.inspect(file, {password:${JSON.stringify(backupPassword)}})).resources[0];
+                if (!item.mappingRequired || item.mode !== "replace" || item.name === item.destination.name) throw new Error(JSON.stringify(item));
+                const report = await backup.restore(file, {resources:[source.id], mappings:{[source.id]:item.destination.id},
+                    password:${JSON.stringify(backupPassword)}, authorizeReplacement:true});
+                if (report.resources[0].status !== "completed") throw new Error(JSON.stringify(report));
+                let rejected = false;
+                try { await vault.secrets.set("stale", "must not survive"); } catch { rejected = true; }
+                if (!rejected || await vault.ready() !== "locked") throw new Error("Vault retained the old session");
+                await vault.unlock({password:${JSON.stringify(vaultPassword)}});
+                const token = await vault.secrets.get("token", {interactive:false});
+                await vault.secrets.set("new", "encrypted with restored DEK");
+                return token;
+            })()`);
+            assert.equal(replaced, "portable encrypted token");
+            assert.deepEqual(await peer.evaluate(`(async () => {
+                replyFromAuthenticator({rawId:Uint8Array.of(1), getClientExtensionResults:() =>
+                    ({prf:{enabled:true, results:{first:new Uint8Array(32).fill(11)}}})});
+                return [await enrollment, authenticatorSignal.aborted];
+            })()`), ["rejected", true]);
+        });
+        // A fresh browser and worker must decrypt the record written after replacement.
+        await withChromiumPage(join(temp, "replacement"), async page => {
+            await navigate(page);
+            assert.deepEqual(await page.evaluate(`(async () => {
+                const {default: Vault} = await import("/resources/xshell/services/vault.js");
+                const vault = new Vault({config:{app:{basePath:"/destination"}}});
+                if (await vault.ready() !== "locked") throw new Error("Restored Vault did not stay locked");
+                await vault.unlock({password:${JSON.stringify(vaultPassword)}});
+                return [await vault.secrets.get("new", {interactive:false}), await vault.secrets.has("stale"), (await vault.passkeys.list()).length];
+            })()`), ["encrypted with restored DEK", false, 0]);
+        });
+    });
+});
+
+test("Chromium drains a cross-tab transaction, excludes new consumers, and protects the safety snapshot", chromiumOnly, async () => {
+    await withBackupOrigin(async (temp, navigate) => withChromiumPage(join(temp, "maintenance"), async page => {
+        const peer = await page.createPage(), newcomer = await page.createPage();
+        for (const tab of [page, peer, newcomer]) {
+            await navigate(tab);
+            await tab.evaluate(`(async () => {
+                const {default: Preferences} = await import("/resources/xshell/services/preferences.js");
+                const {default: Backup} = await import("/resources/x-backup/services/backup.js");
+                const config = {app:{basePath:""}, xshell:{assets:{path:"/resources/xshell"}}};
+                const backup = new Backup({config, resolver:{resolve:resource => ({url:resource.slice(4)})}});
+                const preferences = new Preferences({config});
+                Object.assign(globalThis, {backup, preferences, password:"incoming archive password", safetyPassword:"different safety password"});
+            })()`);
+        }
+        const eventually = async (target, expression) => {
+            for (let i = 0; i < 160; i++) {
+                if (await target.evaluate(expression)) return;
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            assert.fail("Timed out waiting for " + expression);
+        };
+        const archive = await page.evaluate(`(async () => {
+            await preferences.set("stable", "from source");
+            const [resource] = (await backup.list()).resources;
+            const result = await backup.export({resources:[resource.id], password, compression:"store"});
+            Object.assign(globalThis, {file:result.file, resources:[resource.id]});
+            return {bytes:[...new Uint8Array(await file.arrayBuffer())], resources};
+        })()`);
+        await peer.evaluate(`(async () => {
+            const source = ${JSON.stringify(archive)};
+            Object.assign(globalThis, {file:new Blob([Uint8Array.from(source.bytes)]), resources:source.resources});
+            await preferences.set("stable", "before restore");
+            globalThis.keepWriting = true;
+            void (async () => {
+                for (let count = 0; keepWriting; count++) await preferences.set("continuous", count);
+            })();
+            // Hold a real admitted read-write transaction open using requests, not a timer or mocked IndexedDB.
+            const active = Promise.withResolvers();
+            void navigator.locks.request("xshell-preferences", {mode:"shared"}, async () => {
+                const db = await new Promise((resolve, reject) => {
+                    const open = indexedDB.open("xshell-preferences");
+                    open.onsuccess = () => resolve(open.result);
+                    open.onerror = () => reject(open.error);
+                });
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction("preferences","readwrite"), store = tx.objectStore("preferences");
+                    tx.oncomplete = resolve;
+                    tx.onabort = () => reject(tx.error);
+                    globalThis.releaseWriter = false;
+                    const keepAlive = () => {
+                        if (releaseWriter) return;
+                        store.get("writer").onsuccess = keepAlive;
+                    };
+                    store.put({id:"writer", name:"writer", value:"written before backup"}).onsuccess = () => {
+                        active.resolve();
+                        keepAlive();
+                    };
+                });
+                db.close();
+            });
+            await active.promise;
+        })()`);
+        await page.evaluate(`(() => {
+            globalThis.stage = "";
+            globalThis.restore = backup.restore(file, {resources, password, authorizeReplacement:true,
+                onProgress: detail => { globalThis.stage = detail.stage; },
+                safetyBackup:{
+                    takePassword: () => { globalThis.passwordReads = (globalThis.passwordReads ?? 0) + 1; return safetyPassword; },
+                    save: async (archive, signal) => {
+                        globalThis.safetyFile = archive.file;
+                        const confirmation = Promise.withResolvers();
+                        globalThis.confirmSave = confirmation.resolve;
+                        return confirmation.promise;
+                    }
+                }
+            });
+            void restore.catch(() => {});
+        })()`);
+        await eventually(page, 'stage === "preparing"');
+        assert.equal(await page.evaluate("!!globalThis.safetyFile"), false);
+        await peer.evaluate("globalThis.keepWriting = false; globalThis.releaseWriter = true");
+        await eventually(page, "!!globalThis.confirmSave");
+        // New callers in another tab cannot read the old storage while the safety backup is awaiting confirmation.
+        await newcomer.evaluate('globalThis.readDone = false; globalThis.pendingRead = preferences.get("stable").then(value => { readDone = true; return value; }); true');
+        await eventually(page, 'navigator.locks.query().then(state => state.pending.some(lock => lock.name === "xshell-preferences"))');
+        assert.equal(await newcomer.evaluate("readDone"), false);
+        assert.equal(await peer.evaluate("backup.restore(file, {resources, password, authorizeReplacement:true}).catch(error => error.code)"), "busy");
+        assert.equal(await page.evaluate("safetyFile.text().then(text => text.includes('written before backup') || text.includes(safetyPassword))"), false);
+        assert.equal(await page.evaluate("backup.inspect(safetyFile,{password:safetyPassword}).then(meta => meta.resources[0].records >= 2)"), true);
+        assert.equal(await page.evaluate("passwordReads"), 1);
+        assert.equal(await page.evaluate("confirmSave(true); restore.then(report => report.resources[0].status)"), "completed");
+        assert.equal(await newcomer.evaluate("pendingRead"), "from source");
+
+        // Recover the exact pre-restore records from the encrypted safety snapshot, explicitly opting out this time.
+        const recovered = await page.evaluate(`(async () => {
+            await backup.restore(safetyFile, {resources, password:safetyPassword, authorizeReplacement:true, safetyBackup:false});
+            return [await preferences.get("stable"), await preferences.get("writer")];
+        })()`);
+        assert.deepEqual(recovered, ["before restore", "written before backup"]);
+        const unchanged = async () => assert.equal(await peer.evaluate('preferences.get("stable")'), "before restore");
+        assert.equal(await page.evaluate(`backup.restore(file, {resources,password,authorizeReplacement:true,safetyBackup:{
+            takePassword:() => safetyPassword, save:() => false
+        }}).catch(error => error.code)`), "safety-backup");
+        await unchanged();
+        assert.equal(await page.evaluate(`backup.restore(file, {resources,password,authorizeReplacement:true,safetyBackup:{
+            takePassword:() => "", save:() => { throw new Error("never reached"); }
+        }}).catch(error => error.code)`), "password");
+        await unchanged();
+        assert.equal(await page.evaluate(`(async () => {
+            const abort = new AbortController();
+            return backup.restore(file, {resources,password,authorizeReplacement:true,signal:abort.signal,
+                onProgress:({stage}) => { if (stage === "safety-backup") abort.abort(); },
+                safetyBackup:{takePassword:() => safetyPassword,save:() => true}
+            }).catch(error => error.name);
+        })()`), "AbortError");
+        await unchanged();
+
+        // A held lock with no cooperating worker acknowledgement times out, even with the legacy boolean.
+        await peer.evaluate(`(async () => {
+            const hold = Promise.withResolvers(), acquired = Promise.withResolvers();
+            globalThis.releaseUnresponsive = hold.resolve;
+            void navigator.locks.request("xshell-preferences", () => { acquired.resolve(); return hold.promise; });
+            await acquired.promise;
+        })()`);
+        assert.equal(await page.evaluate(`(async () => {
+            const abort = new AbortController();
+            return backup.restore(file, {resources,password,authorizeReplacement:true,signal:abort.signal,
+                onProgress:({stage}) => { if (stage === "preparing") setTimeout(() => abort.abort(),20); }
+            }).catch(error => error.name);
+        })()`), "AbortError");
+        assert.equal(await page.evaluate("backup.restore(file,{resources,password,authorizeReplacement:true,quiescent:true}).catch(error => error.code)"),
+            "maintenance-blocked");
+        await peer.evaluate("releaseUnresponsive()");
+        await unchanged();
+        assert.equal(await page.evaluate(`(async () => {
+            const native = BroadcastChannel;
+            try {
+                globalThis.BroadcastChannel = undefined;
+                return await backup.restore(file,{resources,password,authorizeReplacement:true,quiescent:true}).catch(error => error.code);
+            } finally { globalThis.BroadcastChannel = native; }
+        })()`), "maintenance-unavailable");
+        await unchanged();
+        assert.equal(await page.evaluate("backup.restore(file,{resources,password,authorizeReplacement:true}).then(report => report.resources[0].status)"),
+            "completed");
+        assert.equal(await peer.evaluate('preferences.get("stable")'), "from source");
+    }));
+});
+
+test("Chromium and Firefox exchange native ZIP STORE and DEFLATE backups", {skip:chromiumOnly.skip || firefoxOnly.skip}, async () => {
+    await withBackupOrigin(async (temp, navigate, origin) => {
+        const setup = async () => {
+            const {default: Preferences} = await import("/resources/xshell/services/preferences.js");
+            const {default: Backup} = await import("/resources/x-backup/services/backup.js");
+            const config = {app:{basePath:""}, xshell:{assets:{path:"/resources/xshell"}}};
+            const backup = new Backup({config, resolver:{resolve:resource => ({url:resource.slice(4)})}});
+            const preferences = new Preferences({config});
+            const password = "portable synthetic fixture";
+            globalThis.create = async (engine, compression) => {
+                await preferences.set("portability", {engine, buffer:Uint16Array.of(1, 200, 3000), unicode:"🌍 ".repeat(120)});
+                const resources = (await backup.list()).resources.map(item => item.id);
+                const {file} = await backup.export({resources, password, compression});
+                const {decrypt} = await import("/resources/x-backup/utils/encryption.js");
+                const zip = await decrypt(file, password);
+                return {resources, method:new DataView(zip.buffer).getUint16(8,true), bytes:[...new Uint8Array(await file.arrayBuffer())]};
+            };
+            globalThis.read = async ({bytes, resources}) => {
+                const file = new Blob([Uint8Array.from(bytes)]);
+                const report = await backup.restore(file, {resources, password, authorizeReplacement:true});
+                if (report.resources[0].status !== "completed") throw new Error(JSON.stringify(report));
+                const {engine, buffer, unicode} = await preferences.get("portability");
+                return [engine, [...buffer], unicode.length];
+            };
+        };
+        await withChromiumPage(join(temp, "chrome"), async chrome => {
+            await navigate(chrome);
+            await chrome.evaluate("(" + setup + ")()");
+            const stored = await chrome.evaluate('create("Chromium", "store")');
+            assert.equal(stored.method, 0);
+            let deflated;
+            await withFirefoxPage(join(temp, "firefox"), origin, async firefox => {
+                await firefox.evaluate("(" + setup + ")()");
+                assert.deepEqual(await firefox.evaluate("read(" + JSON.stringify(stored) + ")"), ["Chromium", [1,200,3000], 360]);
+                deflated = await firefox.evaluate('create("Firefox", "auto")');
+                assert.equal(deflated.method, 8);
+            });
+            assert.deepEqual(await chrome.evaluate("read(" + JSON.stringify(deflated) + ")"), ["Firefox", [1,200,3000], 360]);
+        });
+    });
 });

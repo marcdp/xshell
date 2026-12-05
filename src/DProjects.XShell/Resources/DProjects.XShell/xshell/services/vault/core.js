@@ -368,6 +368,12 @@ export default class VaultCore {
 
     lock() { this.#lock(); }
 
+    dispose() {
+        // Maintenance has drained request handlers; discard all authentication state before releasing storage.
+        this.#lock();
+        this.#storage.close();
+    }
+
     async changePassword(options = {}, request) {
         // Reauthenticate the current wrapper even in a passkey-authenticated session.
         checkCredentials("changePassword", options);

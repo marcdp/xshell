@@ -58,7 +58,7 @@ export async function encode(item, size, target, signal) {
 export function reader(bytes, budget) {
     // Bound nesting, allocations and input consumption before reading each item.
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let at = 0;
+    let at = 0, start = budget.atoms;
     const check = condition => invalid(condition, "Invalid CBOR backup payload.");
     function take(size) {
         check(size <= bytes.length - at);
@@ -66,7 +66,9 @@ export function reader(bytes, budget) {
         return at - size;
     }
     function read(depth = 0) {
-        check(depth <= 12 && ++budget.atoms <= limits.atoms);
+        check(depth <= 12);
+        requireBackup(++budget.atoms <= limits.atoms && budget.atoms - start <= limits.recordAtoms,
+            "limit", "Backup contains too many serialized items.");
         const type = bytes[take(1)];
         if (type === 0xf4) return false;
         if (type === 0xf5) return true;
@@ -82,11 +84,13 @@ export function reader(bytes, budget) {
             const start = take(length);
             return bytes.subarray(start, at);
         }
-        check(length <= bytes.length - at && length <= limits.atoms - budget.atoms);
+        check(length <= bytes.length - at);
+        requireBackup(length <= Math.min(limits.atoms - budget.atoms, limits.recordAtoms - (budget.atoms - start)),
+            "limit", "Backup contains too many serialized items.");
         const result = [];
         for (let i = 0; i < length; i++) result.push(read(depth + 1));
         return result;
     }
 
-    return {read, get done() { return at === bytes.length; }};
+    return {read() { start = budget.atoms; return read(); }, get offset() { return at; }, get done() { return at === bytes.length; }};
 }

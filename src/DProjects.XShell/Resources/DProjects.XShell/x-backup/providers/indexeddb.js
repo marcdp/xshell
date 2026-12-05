@@ -118,7 +118,7 @@ function readSchema(db, tx) {
 function shape(schema) {
     // Normalize property order, store order and index order for an exact comparison.
     const sort = (a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;
-    return JSON.stringify([schema.name, schema.version, [...schema.stores].sort(sort).map(store => [
+    return JSON.stringify([schema.version, [...schema.stores].sort(sort).map(store => [
         store.name, store.keyPath, store.autoIncrement, [...store.indexes].sort(sort).map(index =>
             [index.name, index.keyPath, index.unique, index.multiEntry])
     ])]);
@@ -144,9 +144,11 @@ function validateSchema(schema, name) {
     }
 }
 
-function extractKey(value, path) {
+function extractKey(value, path, budget) {
     // Follow IndexedDB's key-path rules, including special structured-clone properties.
-    if (Array.isArray(path)) return path.map(part => extractKey(value, part));
+    if (Array.isArray(path)) return path.map(part => extractKey(value, part, budget));
+    requireBackup((budget.keyPathWork = (budget.keyPathWork ?? 0) + path.length + 1) <= limits.expanded,
+        "limit", "IndexedDB key paths require too much processing.");
     if (path === "") return value;
     for (const name of path.split(".")) {
         if (name === "length" && (typeof value === "string" || Array.isArray(value))) value = value.length;
@@ -185,9 +187,11 @@ function keyValidator(factory, budget) {
     };
 }
 
-function visitIndexKeys(index, value, validKey, add) {
-    const candidate = extractKey(value, index.keyPath);
+function visitIndexKeys(index, value, validKey, budget, add) {
+    const candidate = extractKey(value, index.keyPath, budget);
     if (index.multiEntry && Array.isArray(candidate)) {
+        requireBackup((budget.indexSlots = (budget.indexSlots ?? 0) + candidate.length) <= limits.arraySlots,
+            "limit", "IndexedDB multi-entry indexes are too large.");
         for (const item of candidate) if (validKey(item)) add?.(item);
     } else if (validKey(candidate)) add?.(candidate);
 }
@@ -197,19 +201,20 @@ async function validateKeys(factory, store, records, budget, signal) {
     if (!factory) return;
     const cmp = (a, b) => factory.cmp(a, b), validKey = keyValidator(factory, budget);
     // Cursor order provides a cheap check for duplicate primary keys.
-    const unique = store.indexes.filter(index => index.unique).map(index => ({index, keys: []}));
+    const indexes = store.indexes.map(index => ({index, keys: index.unique ? [] : null}));
     for (let i = 0; i < records.length; i++) {
         checkpoint(signal);
         if (i && i % 256 === 0) await pause();
         const {key, value} = records[i];
         invalid(validKey(key) && (!i || cmp(records[i - 1].key, key) < 0), "Invalid, duplicate or unordered IndexedDB primary key.");
         if (store.keyPath !== null) {
-            const inline = extractKey(value, store.keyPath);
+            const inline = extractKey(value, store.keyPath, budget);
             invalid(validKey(inline) && cmp(inline, key) === 0, "Inline IndexedDB key does not match the record key.");
         }
-        for (const {index, keys} of unique) visitIndexKeys(index, value, validKey, key => keys.push([key, i]));
+        for (const {index, keys} of indexes) visitIndexKeys(index, value, validKey, budget, keys ? key => keys.push([key, i]) : undefined);
     }
-    for (const {keys} of unique) {
+    for (const {keys} of indexes) {
+        if (!keys) continue;
         keys.sort((a, b) => cmp(a[0], b[0]));
         for (let i = 1; i < keys.length; i++) invalid(keys[i - 1][1] === keys[i][1] || cmp(keys[i - 1][0], keys[i][0]) !== 0,
             "Records violate an IndexedDB unique index.");
@@ -265,7 +270,7 @@ export default {
                 schema = readSchema(db, tx);
                 validateSchema(schema, selected.name);
                 for (const definition of schema.stores) {
-                    const records = [], unique = definition.indexes.filter(index => index.unique);
+                    const records = [];
                     prepared.set(definition.name, records);
                     const request = tx.objectStore(definition.name).openCursor();
                     request.onsuccess = () => {
@@ -276,8 +281,8 @@ export default {
                             const key = cursor.primaryKey, value = cursor.value;
                             // Enforce the import bounds before emitting a backup of this database.
                             invalid(validKey(key));
-                            if (definition.keyPath !== null) invalid(validKey(extractKey(value, definition.keyPath)));
-                            for (const index of unique) visitIndexKeys(index, value, validKey);
+                            if (definition.keyPath !== null) invalid(validKey(extractKey(value, definition.keyPath, budget)));
+                            for (const index of definition.indexes) visitIndexKeys(index, value, validKey, budget);
                             records.push(prepareRecord(key, value, budget));
                             cursor.continue();
                         } catch (error) { fail(error); }

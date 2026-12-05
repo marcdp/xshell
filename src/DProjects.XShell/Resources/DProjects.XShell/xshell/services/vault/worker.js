@@ -1,5 +1,6 @@
 // Exclusive SharedWorker host for the application Vault.
 
+import {watchStorageMaintenance} from "../../utils/storage-maintenance.js";
 import {indexedDBName} from "../../utils/urls.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
@@ -56,17 +57,26 @@ const operations = Object.freeze({
     "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
 });
 
-function ownDatabase(name, start) {
-    // Named SharedWorkers may be distinguished by URL. Hold a non-persistent, storage-partitioned lock before opening IndexedDB.
+function ownDatabase(name, start, stop) {
+    // Hold admission for the entire worker generation, not merely its IndexedDB transactions.
     if (!globalThis.navigator?.locks) throw new Error("Vault requires Web Locks to coordinate worker generations.");
-    return new Promise((resolve, reject) => {
-        navigator.locks.request(name, {ifAvailable:true}, async lock => {
-            if (!lock) return reject(new Error(INCOMPATIBLE));
-            // The browser releases this lock when the worker dies; no watch or keepalive is installed.
-            resolve(await start());
-            await new Promise(() => {});
-        }).catch(reject);
-    });
+    const ready = Promise.withResolvers(), stopped = Promise.withResolvers();
+    navigator.locks.request(name, {ifAvailable:true}, async lock => {
+        if (!lock) return ready.reject(new Error(INCOMPATIBLE));
+        let stopping = false;
+        const unwatch = watchStorageMaintenance(name, () => {
+            if (stopping) return;
+            stopping = true;
+            // Do not release admission unless all work drained and the old core was disposed.
+            void stop().then(stopped.resolve).catch(() => {});
+        });
+        try {
+            ready.resolve(await start());
+            await stopped.promise;
+            globalThis.close();
+        } finally { unwatch(); }
+    }).catch(ready.reject);
+    return ready.promise;
 }
 
 function clearInteraction(message) {
@@ -94,6 +104,8 @@ export class VaultWorkerHost {
     #revision = 0;
     #barrier = 0;
     #interactionId = 0;
+    #active = new Set();
+    #stopping = false;
 
     // ctor
     constructor(url, name, claimDatabase = ownDatabase) {
@@ -105,6 +117,7 @@ export class VaultWorkerHost {
     // methods
     connect(port) {
         // Require a handshake before admitting requests or broadcasting application data.
+        if (this.#stopping) return port.close();
         const client = {port, connected:false, opening:false, highest:0, requests:new Map(), interactions:new Map()};
         this.#clients.add(client);
         client.timer = timeout(() => this.#close(client), STARTUP_TIMEOUT);
@@ -116,7 +129,22 @@ export class VaultWorkerHost {
     }
 
     // methods private
+    async #stop() {
+        // Close admission, cancel interactions and wait for startup and admitted work before closing storage.
+        this.#stopping = true;
+        for (const client of this.#clients) this.#close(client, true);
+        await Promise.allSettled(this.#active);
+        this.#core?.dispose();
+        this.#core = undefined;
+    }
+
+    #track(work) {
+        this.#active.add(work);
+        void work.then(() => this.#active.delete(work), () => this.#active.delete(work));
+    }
+
     #receive(client, message) {
+        if (this.#stopping) return;
         // Receipt order is per port; do not make lock or interaction results wait behind asynchronous operations.
         if (message?.type === "disconnect" && record(message, ["type"])) return this.#close(client);
         if (!client.connected) {
@@ -124,7 +152,7 @@ export class VaultWorkerHost {
                 clearInteraction(message);
                 return this.#close(client, true);
             }
-            void this.#hello(client, message);
+            this.#track(this.#hello(client, message));
             return;
         }
         if (message?.instance !== this.#instance) {
@@ -133,7 +161,7 @@ export class VaultWorkerHost {
             return;
         }
         switch (message.type) {
-            case "request": void this.#request(client, message); break;
+            case "request": this.#track(this.#request(client, message)); break;
             case "interaction-result": this.#interactionResult(client, message); break;
             case "fetch-body": this.#fetchBody(client, message); break;
             case "fetch-cancel":
@@ -165,7 +193,7 @@ export class VaultWorkerHost {
                         invalidate:(reason, changed) => this.#invalidate(reason, changed), allowHttpLocalhost
                     });
                     await this.#core.ready();
-                });
+                }, () => this.#stop());
             }
             // Share only the current startup attempt. A later handshake can reopen storage after a failed attempt.
             const startup = this.#startup;

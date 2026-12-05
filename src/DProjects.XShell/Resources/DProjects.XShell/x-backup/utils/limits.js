@@ -7,6 +7,11 @@ export const limits = Object.freeze({
     resources: 256,
     records: 100_000,
     atoms: 2_000_000,
+    graphNodes: 200_000,
+    graphEntries: 500_000,
+    arraySlots: 2_000_000,
+    bigintDigits: 1_000_000,
+    recordAtoms: 200_000,
     graphDepth: 128,
     name: 255,
     keyPath: 1024

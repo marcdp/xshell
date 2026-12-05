@@ -11,26 +11,43 @@ dependencies.
 }
 ```
 
-Discovery and restoration use the database names for the application's mount path in the current origin and browser storage partition.
-An archive from a different mount path can be inspected, with its resources marked outside the scope of restoration. The backup and
-password stay in the browser. The UI reports when `indexedDB.databases()` is unavailable. The module uses the usual XShell lifecycle.
+Discovery lists only configuration databases for the current application's mount. The current origin and browser storage partition are
+the destination. Each source and proposed destination is shown independently. The backup and passwords stay in the browser.
 [Modules](../10-architecture/30-modules.md) · [Packaging](../10-architecture/50-packaging.md)
 
 ## Preferences workflow
 
-Open **Preferences → Backup & Restore**. In **Create backup**, select Preferences, Vault, or both, then enter and confirm an independent
-backup password. Download the encrypted file when the Task finishes. Keep the password somewhere safe. The module cannot recover it.
-If a selected database contains an unsupported record, the export fails.
+Open **Preferences → Backup & Restore**. In **Create backup**, select Preferences, Vault, or both. Enter and confirm a long, unique
+backup passphrase (for example, several randomly chosen words). The short-passphrase hint does not enforce a new password rule;
+existing archives with short passwords remain readable. By default, export uses native DEFLATE where available and beneficial.
+Select **Use ZIP STORE for maximum compatibility** if the destination browser may lack raw DEFLATE. Download the timestamped encrypted
+file when the Task finishes. Keep the password somewhere safe: the module cannot recover it.
 
-In **Restore backup**, choose the file and enter its password to inspect it. The Page shows the creation time, included resources, record
-counts, payload sizes and destination compatibility. It does not preview records or change storage during inspection. Select resources
-explicitly, confirm replacement and that storage consumers are stopped, and re-enter the password. Read the report before reloading.
-Create a separate safety backup first if you need to preserve current data.
+In **Restore backup**, choose the file and enter its password for inspection. The Page shows counts, sizes, source identities and
+proposed destination identities. It distinguishes creating a database, replacing an existing one and resources that cannot be restored.
+Inspection does not return records or reserve the destination. Select resources explicitly, approve any cross-mount mappings,
+authorize replacement and re-enter the archive password. Reload after reviewing the report to refresh views that may still display old data.
+Vault session invalidation is handled before restore and does not depend on reloading.
 
-Close other tabs and stop application code, workers and other writers that can access the destination. If you cannot do this in the current
-app, use a clean browser profile and restore before starting the consumers. The browser has no API to list clients holding a database.
-An active consumer can rewrite restored records or continue
-using stale in-memory state. Do not resume using restored storage until the application is reloaded.
+### Safety backup
+
+**Create a safety backup before restoring** is enabled by default on the Page. You can explicitly turn it off. If a selected, compatible
+destination already exists, enter and confirm a separate safety archive password. Restore acquires maintenance protection and then reads
+only the existing destinations it is about to replace. New databases are not included. The encrypted ZIP STORE safety file uses the same
+v1 format and ordinary storage provider as export.
+
+Download the safety file and verify that it was actually saved, then confirm in the Page. The browser does not report successful
+downloads to the Page. Selected consumers remain paused between snapshot and replacement. If saving is declined, times out after two
+minutes, or the backup fails, nothing is replaced. Cancel or retry with a valid password or an explicit opt-out. A saved safety file can
+be restored manually; there is no automatic rollback. Its exact recovery-point guarantee applies to participating consumers only.
+
+### Destination mapping
+
+Same-mount resources retain their original target. On a different mount, only a canonical Preferences name can map to local Preferences,
+and only a canonical Vault name can map to local Vault. The source schema must match a supported core storage layout. Existing
+destinations must also match the source version and schema. Explicit approval names the already-proposed local destination ID;
+the archive cannot grant authority to write to another name. Duplicate targets and attempts to retarget an entry are rejected.
+Source manifest identities and entry paths are never rewritten. Authentication does not establish archive provenance: use archives you trust.
 
 ## Service and Commands
 
@@ -39,27 +56,56 @@ Resolve the singleton with `services.resolve("backup")`. All operations are asyn
 | Method | Result |
 | --- | --- |
 | `list({signal}?)` | `{resources, capabilities, warnings}`. Does not open IndexedDB databases. |
-| `export({resources, password, signal?, onProgress?})` | `{file: Blob, filename, resources, warnings}`; the Blob is encrypted. |
-| `inspect(file, {password, signal?, onProgress?})` | `{version, createdAt, resources, warnings}`. Each resource contains identity, serialization version, bytes, count and destination compatibility. |
-| `restore(file, {resources, password, authorizeReplacement: true, quiescent?, signal?, onProgress?})` | `{resources, warnings, canceled, reloadRequired}`. `quiescent: true` is additionally required for an existing destination. |
+| `export({resources, password, compression?, signal?, onProgress?})` | `{file: Blob, filename, resources, warnings}`; the Blob is encrypted. Compression is `"auto"` (default) or `"store"`. |
+| `inspect(file, {password, signal?, onProgress?})` | `{version, createdAt, resources, maintenanceAvailable, warnings}`. A resource includes its own identity, counts, proposed `destination`, `mappingRequired`, and the tentative compatibility result. |
+| `restore(file, {resources, password, authorizeReplacement: true, mappings?, safetyBackup?, signal?, onProgress?})` | `{resources, warnings, canceled, reloadRequired}`. Each resource identifies the source, destination and write outcome. |
+| `lastRestoreReport()` | A copy of the last report in this application session that modified storage, or `null`. It survives Page closure, not application reload. |
 
-`file` is a local `File` or `Blob`. `resources` is a nonempty array of distinct IDs from discovery or inspection. Backed-up resources use
-`indexeddb/default/<encoded-name>` and `container: null`. Operation progress is `{stage, value, max}` with `value: null` for indeterminate
-work. Use an `AbortSignal` for cooperative cancellation, including from a progress callback.
+`file` is a local `File` or `Blob`. `resources` is a nonempty array of distinct IDs from discovery or inspection. IDs use
+`indexeddb/default/<encoded-name>` and `container: null`. For cross-mount restore pass `mappings: {[sourceId]: destinationId}`
+for selected resources. `authorizeReplacement: true` only authorizes the operation; it does not establish readiness. Legacy
+`quiescent` is ignored. For a safety backup pass `{takePassword, save}` as `safetyBackup`; the Service calls `save({file, filename}, signal)`
+with an encrypted Blob and requires `true` after saving or explicit user confirmation. `false` or omission opts out for programmatic
+callers (including older callers). Password callbacks must be one-shot; no callback runs when no compatible existing target needs a backup.
+
+Progress is `{stage, value, max}` with `value: null` for indeterminate work. Stages include preparation, safety backup, waiting for save,
+and restoring. Use an `AbortSignal` for cooperative cancellation, including from progress callbacks. A local `backup:restored` Bus event
+with `{reloadRequired: true}` is emitted after maintenance releases if any resource changed; retrieve the report from the Service.
 
 Use [Commands](90-commands.md) for Task-backed execution:
 
-- `x-backup.export`: arguments `resources` and `takePassword`. Result: a `blob-url` for an encrypted file. The caller should revoke it when
-  done; the Command also revokes it on cancellation or after five minutes. The Preferences Page assigns the `.xbackup` filename and revokes
-  the URL when leaving the Page or starting another export.
-- `x-backup.import`: arguments `file`, `resources`, `takePassword`, `authorizeReplacement`, optional `quiescent`, and required `onReport`.
-  The callback receives the report even if the Task is canceled after a resource commits and [`getResult()`](80-tasks.md) rejects. A
-  cancellation or failure before any destination work can reject without a report. Otherwise the Command returns the report as its result.
+- `x-backup.export`: arguments `resources`, `takePassword`, optional `compression` and `onDownload({filename, expiresAt})`. The result
+  stays a `blob-url`. The caller should revoke it when done; the Command also revokes it on cancellation or after five minutes. The
+  Page revokes it when leaving or starting another export and hides the link at expiry.
+- `x-backup.import`: arguments `file`, `resources`, `takePassword`, `authorizeReplacement`, required `onReport`, optional `mappings` and
+  `safetyBackup`. The deprecated `quiescent` argument is accepted and ignored. The callback receives the report even when a
+  partial restore cancels and [`getResult()`](80-tasks.md) rejects. Failure or cancellation before destination work can reject without a report.
 
 `takePassword` is a one-shot function, not a string argument. Clear its captured secret on consumption and if execution never starts.
-The Pages use native password controls so the password does not enter XShell reactive state, navigation parameters or datafield event
-details. They clear temporary fields and references. Neither the module nor JavaScript can guarantee zeroization of strings or browser
-memory. Task descriptions and output use fixed messages and counts, not data, passwords or filenames.
+The Pages use native password controls and keep secrets out of reactive state, navigation, Task output and datafield event details.
+Neither the module nor JavaScript guarantees zeroization of strings or browser memory.
+
+## Storage maintenance
+
+A restore that could write requires Web Locks, BroadcastChannel, AbortSignal timeouts and IndexedDB enumeration in a supported
+browser context. The Service serializes restores in the browser storage partition and takes exclusive locks on the affected database
+names. Preferences holds a shared lock from before opening IndexedDB until transaction completion or abort. An idle Preferences connection
+can remain open: it has no cached records and cannot issue a transaction during maintenance. Running and newly opened tabs use the same lock.
+
+Vault holds its database lock for the entire SharedWorker generation. BroadcastChannel requests shutdown; only the exclusive lock grant
+confirms the barrier. The worker stops admitting requests, disconnects clients, cancels interactions and drains startup and admitted work.
+It then discards its session and closes storage before relinquishing ownership. New requests during maintenance may fail to connect;
+afterward the next generation starts from the restored metadata without inheriting the old authentication state. It requires fresh
+authentication for protected operations. This is safe even if a different tab had kept the old worker alive.
+
+Preparation can be canceled and times out after five seconds if participating owners do not release their locks. The Service refuses
+writes if coordination is unavailable. A failed or canceled preparation can still end a Vault session if shutdown was requested;
+the next operation can reconnect once the worker stops. An older Vault worker holds the same lock but cannot acknowledge maintenance.
+Close older tabs, wait for their workers to stop or restart the browser, then retry. Older Preferences code and arbitrary same-origin
+scripts are **not** fenced by these locks: close older XShell tabs and stop nonparticipating writers before trying a restore. If they
+cannot be stopped, use another browser profile. There is no origin-wide guarantee or browser API to identify every IndexedDB consumer.
+
+See [ADR-0009: Cooperative IndexedDB Maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md).
 
 ## Replacement and partial completion
 
@@ -68,12 +114,12 @@ memory. Task descriptions and output use fixed messages and counts, not data, pa
   version-change transaction at the original version. Success means the transaction committed. An incompatible database is skipped
   with no changes. The module never issues `deleteDatabase()`: a blocked deletion cannot be withdrawn. A blocked or expired open is
   guarded so a late upgrade is aborted and a late connection is closed. Work can also abort on concurrent version changes.
-- The module validates supported Preferences and Vault payloads and checks selected destinations before the first write. It skips resources
-  outside the application's scope and resources with incompatible schemas or unsupported serialization versions. Origin-wide quota
-  estimates are advisory.
-- Web Locks, when available, coordinate restores from this module across tabs. Each selected resource reports its status and whether it
-  changed the destination. Cancellation stops new work and aborts a live transaction where possible. Any completed transactions stay
-  committed. Preferences and Vault are backed up and restored independently. `reloadRequired` means the restore modified a destination.
+- Supported payloads are validated before maintenance; selected destinations are checked again under the barrier before the first write.
+  Unsupported and incompatible resources are skipped; origin-wide quota estimates are advisory.
+- Cancellation stops new work and requests abort for an active transaction. Maintenance does not release until it actually commits or
+  aborts. Completed commits stay committed, including when cancellation arrives too late. Results are reported per database;
+  multiple databases are not one atomic restore. `reloadRequired` means at least one destination changed. Leaving the Restore Page requests
+  cancellation. The report remains accessible from Backup & Restore if any write committed. There is no automatic reload.
 
 IndexedDB exposes auto-increment configuration, not the current internal key-generator state. A recreated store derives its counter
 from restored keys. A transactional replacement keeps the destination counter, which may have advanced further. Neither path promises
@@ -83,10 +129,10 @@ the same next generated key as on the source.
 
 The core [Vault](100-vault.md) stores encrypted records and key material in IndexedDB and uses a SharedWorker that can keep the database
 open while an application is active. The backup module does not interpret or re-encrypt its records. Chromium integration verifies
-that an ordinary database backup restored **before** starting Vault in a separate clean profile can be unlocked with the original
-master password and yields usable encrypted records. This is separate from the optional `x-vault` Filesystems filter module.
-WebAuthn private credentials are not exportable. Restored passkey metadata, remembered sessions or browser-bound keys do not guarantee
-authentication in another browser. A database containing unsupported values (including `CryptoKey`) fails export rather than omitting them.
+that an ordinary database backup can be restored in a separate clean profile or into an already-unlocked Vault with different key material.
+After replacement, the old session is unusable; the source master password unlocks the restored records. This is separate from the optional
+`x-vault` Filesystems filter module. WebAuthn private credentials are not exportable. Restored passkey metadata and other browser-bound
+references do not guarantee authentication in another browser. A live worker session is never part of a backup. A database containing unsupported values (including `CryptoKey`) fails export rather than omitting them.
 
 ## File format, version 1
 
@@ -124,8 +170,9 @@ The reader checks ZIP header consistency, lengths, CRCs and compression output. 
 Local Storage. Inspection marks those resources outside the restore scope and checks record counts for the supported payloads.
 
 The classic ZIP profile uses STORE or standard raw DEFLATE, with local sizes and checksums already present. DEFLATE is used when both
-native compression and decompression are available and compression saves space. A browser without raw DEFLATE support can write
-STORE backups but cannot open compressed backups. The format does not support ZIP64, ZIP comments, extra fields or data descriptors.
+native compression and decompression are available and compression saves space. ZIP STORE removes only the raw-DEFLATE dependency;
+it does not replace Web Crypto, IndexedDB, or the restore coordination capabilities. A compressed archive in a browser without
+raw DEFLATE reports a capability error rather than a password error. The format does not support ZIP64, ZIP comments, extra fields or data descriptors.
 This archive is unrelated to XShell module package ZIPs.
 
 ### IndexedDB serialization profile
@@ -160,10 +207,13 @@ The profile preserves NaN, infinities and negative zero as values. It does not p
 
 ### Bounds and compatibility
 
-Limits in v1 are 64 MiB compressed ZIP (plus envelope/tag), 64 MiB total expanded data, 32 MiB per binary entry, 2 MiB per JSON entry,
+Limits are 64 MiB compressed ZIP (plus envelope/tag), 64 MiB total expanded data, 32 MiB per binary entry, 2 MiB per JSON entry,
 1,024 archive entries, 256 manifest resources and 100,000 records. New exports can select up to two databases. Database, store and index names
-are bounded to 255 UTF-16 code units. Schema key
-paths, compound keys, graph depth and total serialized items also have bounds. The process is in-memory and can use multiple times
-the archive size. IndexedDB snapshots use one read-only transaction per database and read Blob bytes after that transaction finishes.
-Do not assume the same support for structured-clone types, quotas or storage APIs across browsers; native storage and Vault round trips
-are tested in Chromium. Some browsers or partitioned contexts may deny storage access.
+are bounded to 255 UTF-16 code units. In addition to byte limits, export and decoding bound graph depth (128), total CBOR atoms (2 million),
+atoms per record (200,000), allocated graph nodes (200,000), object/collection entries (500,000), aggregate declared array slots (2 million)
+and aggregate BigInt digits (1 million). Compound keys, repeated index/key-path work and binary/view ranges are validated and bounded.
+These bounds protect against authenticated but hostile data, including tiny payloads that declare many large sparse arrays.
+
+The v1 envelope and schema/graph encoding are unchanged; older archives that exceed the new resource budgets can be refused. The
+process remains in-memory and can use multiple times the archive size. Snapshots use one read-only transaction per database and read Blob
+bytes after that transaction finishes. Do not assume identical support for native types, storage APIs or quotas across browsers or contexts.

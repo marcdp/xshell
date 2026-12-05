@@ -1,0 +1,71 @@
+// Cooperative IndexedDB admission within a browser storage partition.
+// Keep the lock name equal to the database name so earlier Vault worker generations also block replacement.
+
+const channelName = name => "xshell:storage-maintenance:" + name;
+const preparationTimeout = 5000;
+
+export function storageMaintenanceAvailable() {
+    const locks = globalThis.navigator?.locks;
+    return typeof locks?.request === "function" && typeof locks?.query === "function" && typeof globalThis.BroadcastChannel === "function" &&
+        typeof globalThis.AbortSignal?.any === "function" && typeof globalThis.AbortSignal?.timeout === "function";
+}
+
+export function useStorage(name, operation) {
+    // Stateless consumers hold shared admission until their transaction settles.
+    const locks = globalThis.navigator?.locks;
+    return typeof locks?.request === "function" ? locks.request(name, {mode: "shared"}, operation) : operation();
+}
+
+export function watchStorageMaintenance(name, stop) {
+    // A broadcast is a hint. Check that maintenance is actually queued before closing a live owner.
+    if (typeof globalThis.BroadcastChannel !== "function" || typeof globalThis.navigator?.locks?.query !== "function") return () => {};
+    const channel = new BroadcastChannel(channelName(name));
+    let checking = false, watching = true;
+    channel.onmessage = async event => {
+        if (event.data !== "prepare" || checking) return;
+        checking = true;
+        try {
+            const {pending} = await navigator.locks.query();
+            if (watching && pending.some(lock => lock.name === name && lock.mode === "exclusive")) stop();
+        } catch { /* Without verification the owner keeps its lock and maintenance times out. */ }
+        finally { checking = false; }
+    };
+    return () => { watching = false; channel.close(); };
+}
+
+export async function maintainStorage(names, signal, operation, prepareFailed) {
+    // Acquire in a fixed order. Cancellation and the deadline apply to preparation, never to the work holding the locks.
+    const failure = new AbortController();
+    const preparation = AbortSignal.any([AbortSignal.timeout(preparationTimeout), failure.signal, ...(signal ? [signal] : [])]);
+    let ready = false;
+    const queue = [...new Set(names)].sort();
+    async function acquire(index) {
+        preparation.throwIfAborted();
+        if (index === queue.length) { ready = true; return operation(); }
+        const name = queue[index];
+        const channel = new BroadcastChannel(channelName(name));
+        let retry;
+        try {
+            const pending = navigator.locks.request(name, {mode: "exclusive", signal: preparation}, async () => {
+                clearInterval(retry);
+                channel.close();
+                return acquire(index + 1);
+            });
+            // An owner may be starting up as the first notification is sent.
+            const notify = () => {
+                try { channel.postMessage("prepare"); } catch { failure.abort(); }
+            };
+            retry = setInterval(notify, 200);
+            notify();
+            return await pending;
+        } finally {
+            clearInterval(retry);
+            channel.close();
+        }
+    }
+    try { return await acquire(0); }
+    catch (error) {
+        if (ready || signal?.aborted) throw error;
+        throw prepareFailed();
+    } finally { failure.abort(); }
+}

@@ -1,5 +1,6 @@
 // Browser-local preferences persisted as native structured-clone values.
 
+import {useStorage} from "../utils/storage-maintenance.js";
 import {indexedDBName} from "../utils/urls.js";
 
 const DB_VERSION = 1;
@@ -94,7 +95,13 @@ export default class Preferences {
     }
 
     // methods
-    async set(key, value, options) {
+    async set(key, value, options) { return useStorage(this.#databaseName, () => this.#set(key, value, options)); }
+    async get(key, defaultValue) { return useStorage(this.#databaseName, () => this.#get(key, defaultValue)); }
+    async delete(key) { return useStorage(this.#databaseName, () => this.#delete(key)); }
+    async list(keyPrefix) { return useStorage(this.#databaseName, () => this.#list(keyPrefix)); }
+
+    // methods private
+    async #set(key, value, options) {
         // Validate inputs before opening a transaction so invalid metadata cannot affect storage.
         const name = checkName(key);
         const metadata = preferenceMetadata(options);
@@ -149,7 +156,7 @@ export default class Preferences {
         this.#notify(name, action);
     }
 
-    async get(key, defaultValue) {
+    async #get(key, defaultValue) {
         // Look up the complete record so a stored undefined remains distinct from absence.
         const name = checkName(key);
         const database = await this.#open();
@@ -165,7 +172,7 @@ export default class Preferences {
         });
     }
 
-    async delete(key) {
+    async #delete(key) {
         // Resolve the indexed name and delete its immutable primary key in one transaction.
         const name = checkName(key);
         const database = await this.#open();
@@ -197,7 +204,7 @@ export default class Preferences {
         if (removed) this.#notify(name, "removed");
     }
 
-    async list(keyPrefix) {
+    async #list(keyPrefix) {
         // Enumerate through the name index and constrain non-empty prefixes with an IndexedDB key range.
         const prefix = checkPrefix(keyPrefix);
         const database = await this.#open();
@@ -215,7 +222,6 @@ export default class Preferences {
         });
     }
 
-    // methods (private)
     #notify(name, action) {
         // A committed write remains successful even if Bus notification fails.
         try { this.#bus?.emit("preferences:changed", {name, action}); }
@@ -245,6 +251,7 @@ export default class Preferences {
 
             request.onupgradeneeded = () => {
                 // Create only missing schema objects and never modify stored records during initialization.
+                if (settled) return request.transaction.abort();
                 const database = request.result;
                 const store = database.objectStoreNames.contains(STORE_NAME)
                     ? request.transaction.objectStore(STORE_NAME)

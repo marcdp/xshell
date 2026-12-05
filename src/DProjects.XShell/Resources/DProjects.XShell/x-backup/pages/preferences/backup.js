@@ -8,6 +8,8 @@ export default {
             <x-button label="Refresh" icon="x-refresh" command="refresh" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
+        <x-notice x-if="state.reloadRequired" type="warning" label="Restored storage has changed"
+            message="Reload this application to refresh views. Open Restore backup to review the last report."></x-notice>
         <x-notice x-if="state.busy" type="working" label="Checking Preferences and Vault"></x-notice>
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
         <x-card>
@@ -33,13 +35,27 @@ export default {
         </x-card>
     `,
 
-    state: {busy: false, error: "", resources: [], capabilities: [], warnings: []},
+    state: {busy: false, error: "", resources: [], capabilities: [], warnings: [], reloadRequired: false},
 
-    controller({state, backup}) {
+    controller({state, backup, bus}) {
         let discovery;
+        let alive = true;
+        const restored = () => { if (alive) state.reloadRequired = true; };
         return {
-            load() { return this.refresh(); },
-            unload() { discovery?.abort(); },
+            async load() {
+                // Preserve restart guidance when the Restore Page is no longer open.
+                bus?.addEventListener("backup:restored", restored);
+                const report = await backup.lastRestoreReport();
+                if (!alive) return;
+                if (report?.reloadRequired) restored();
+                return this.refresh();
+            },
+
+            unload() {
+                alive = false;
+                bus?.removeEventListener("backup:restored", restored);
+                discovery?.abort();
+            },
             async refresh() {
                 // A stale discovery result must not overwrite the current inventory.
                 discovery?.abort();
