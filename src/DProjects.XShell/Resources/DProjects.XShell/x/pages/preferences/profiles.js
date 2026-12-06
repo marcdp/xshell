@@ -6,16 +6,8 @@ export default {
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
     style: `
         x-listview-item.profile-icon::part(icon) {
-            _display:inline-grid; 
-            _place-items:center; 
-            _flex:none; 
-            _width:1.5em; 
-            _height:1.5em; 
-            _border-radius:50%;
-            _line-height:1em;
             background:var(--x-profile-background); 
             color:var(--x-profile-foreground);
-            __border-radius:50%;
         }
     `,
     template: `
