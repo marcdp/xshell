@@ -29,6 +29,7 @@ const fixture = `<!doctype html><script type="module">
     const config = {app:{basePath:params.get("mount") ?? ""}, xshell:{assets:{path:"/resources/xshell"}},
         modules:params.has("backup") ? {"x-backup":{}} : {}};
     const key = urls.preferredProfileKey(config.app.basePath);
+    const lastKey = urls.lastActiveProfileKey(config.app.basePath);
     const signals = [];
     const bus = Object.assign(new EventTarget(), {
         emit(event, detail) { signals.push(event); this.dispatchEvent(new CustomEvent(event, {detail})); }
@@ -45,7 +46,7 @@ const fixture = `<!doctype html><script type="module">
     const capture = promise => promise.then(() => "unexpected success", error => error.message);
     const nativeRead = Storage.prototype.getItem;
     let vault;
-    window.fixture = {profiles, key, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
+    window.fixture = {profiles, key, lastKey, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
     fixture.openOpfs = async (options = {}) => {
         const {default:Implementation} = await import("/resources/x-filesystem/providers/filesystem-opfs.js");
         return new Implementation({config, profiles, resolver}, options);
@@ -62,8 +63,9 @@ const fixture = `<!doctype html><script type="module">
             await vault.lock();
             new Writer(legacy).log("info", "legacy", "original log");
         } else {
-            if (params.has("local-storage-error") || params.has("session-storage-error")) Storage.prototype.getItem = function(key) {
-                if (this === (params.has("local-storage-error") ? localStorage : sessionStorage)) throw new Error("storage disabled");
+            if (["local-storage-error", "session-storage-error", "last-active-error"].some(name => params.has(name))) Storage.prototype.getItem = function(key) {
+                if ((this === localStorage && (params.has("local-storage-error") || (params.has("last-active-error") && key === lastKey))) ||
+                    (this === sessionStorage && params.has("session-storage-error"))) throw new Error("storage disabled");
                 return nativeRead.call(this, key);
             };
             await profiles.init();
@@ -194,7 +196,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await (await caches.open("shared-packages")).put("/app.zip", new Response("package"));
         })()`);
         await other.evaluate('fixture.profiles.create({id:"work",label:"Other application"})');
-        await other.evaluate('localStorage.setItem(fixture.key, "work")');
+        await other.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
         const otherWork = await tab("?mount=/apps-demo");
         await otherWork.evaluate(`(async () => {
             await fixture.preferences.set("theme", "other application");
@@ -240,7 +242,10 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             fixture.writer.log("info", "profiles-test", "work log");
             fixture.customWriter.log("info", "profiles-test", "work custom log");
         })()`);
+        await sibling.send("Page.bringToFront");
+        await eventually(sibling, 'localStorage.getItem(fixture.lastKey) === "work"');
         const workPeer = await tab(mount + "&tab=peer");
+        assert.equal(await workPeer.evaluate("fixture.activeAtBootstrap"), "work");
         assert.equal(await workPeer.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await workPeer.evaluate("fixture.vault.sessionMinutes"), 1);
         assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
@@ -304,8 +309,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.select("work"))'), /removal/);
         assert.equal(await root.evaluate("fixture.profiles.preferred"), null);
-        await root.evaluate('localStorage.setItem(fixture.key, "work")');
-        const late = await tab(mount + "&tab=late");
+        await root.evaluate('localStorage.setItem(fixture.lastKey, "work"); localStorage.setItem(fixture.key, "work")');
+        const late = await tab(mount + "&tab=deleting");
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
@@ -323,11 +328,11 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
 test("Chromium distinguishes bad selection, registry failure, and interrupted cleanup; legacy backup fails closed", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab}) => {
         await open(root);
-        await root.evaluate('localStorage.setItem(fixture.key, "Missing Profile")');
+        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "Missing Profile")');
         const malformed = await tab("?case=malformed");
         assert.equal(await malformed.evaluate("fixture.activeAtBootstrap"), "default");
         assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
-        await root.evaluate('localStorage.setItem(fixture.key, "missing")');
+        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "missing")');
         const missing = await tab("?case=missing");
         assert.equal(await missing.evaluate("fixture.activeAtBootstrap"), "default");
         assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
@@ -351,11 +356,11 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
             transaction.objectStore("profiles").put({id:"work", label:null, description:""});
             await new Promise(resolve => { transaction.oncomplete = resolve; });
             database.close();
-            localStorage.setItem(fixture.key, "work");
+            localStorage.setItem(fixture.lastKey, "work");
         })()`);
         const invalid = await tab("?mount=/corrupt&case=invalid");
         assert.match(await invalid.evaluate("fixture.startupError"), /invalid record/);
-        assert.equal(await invalid.evaluate("localStorage.getItem(fixture.key)"), "work");
+        assert.equal(await invalid.evaluate("localStorage.getItem(fixture.lastKey)"), "work");
 
         const aborted = await root.evaluate(`(async () => {
             const native = IDBObjectStore.prototype.add;
@@ -373,7 +378,7 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         const backup = await tab("?backup=1");
         assert.equal(await backup.evaluate("fixture.activeAtBootstrap"), "default");
         assert.match(await backup.evaluate('fixture.capture(fixture.profiles.select("work"))'), /legacy x-backup.*default profile/);
-        await root.evaluate('localStorage.setItem(fixture.key, "work")');
+        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
         const unsafe = await tab("?backup=1&case=preferred");
         assert.match(await unsafe.evaluate("fixture.startupError"), /legacy x-backup.*default profile/);
         assert.equal(await unsafe.evaluate("fixture.activeAtBootstrap === undefined"), true);
@@ -817,6 +822,8 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         await reload(copied, "development");
         await reload(production, "production");
         await reload(independent, "production");
+        await root.send("Page.bringToFront");
+        await eventually(root, 'localStorage.getItem(fixture.lastKey) === "default"');
         assert.equal(await (await tab(mount + "&tab=new")).evaluate("fixture.activeAtBootstrap"), "default");
 
         // Native session storage keeps each mount's selection when navigating back to it.
@@ -832,20 +839,169 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
             "xshell:installed-modules:%2Fprofiles:shop", "xshell:installed-modules:%2Fprofiles:not:a:root@development", "unowned@development"];
         await root.evaluate(`for (const key of ${JSON.stringify([...owned, ...other])}) {
             localStorage.setItem(key, JSON.stringify({modules:["module:x-logs:0.9.0"], pending:["module:xshell-diagnostics:0.9.0"]}));
-        }`);
+        }; localStorage.setItem(fixture.lastKey, "development")`);
         await root.evaluate('fixture.profiles.remove("development")');
+        assert.equal(await root.evaluate("localStorage.getItem(fixture.lastKey)"), null);
         assert.equal(await root.evaluate(`${JSON.stringify(owned)}.every(key => localStorage.getItem(key) === null)`), true);
         assert.equal(await root.evaluate(`${JSON.stringify(other)}.every(key => localStorage.getItem(key) !== null)`), true);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"development",label:"Replacement"}))'), /cannot be reused/);
 
         for (const value of ["development", "missing", "Invalid ID"]) {
-            await production.evaluate(`sessionStorage.setItem(fixture.key, "${value}"); localStorage.setItem(fixture.key, "production")`);
+            await production.evaluate(`sessionStorage.setItem(fixture.key, "${value}"); localStorage.setItem(fixture.lastKey, "production")`);
             await reload(production, "production");
             assert.equal(await production.evaluate("sessionStorage.getItem(fixture.key)"), "production");
         }
         const blocked = await tab(mount + "&session-storage-error");
         assert.match(await blocked.evaluate("fixture.startupError"), /Session Storage/);
         assert.equal(await blocked.evaluate("fixture.activeAtBootstrap === undefined"), true);
+    });
+});
+
+test("Chromium inherits foreground activity on native no-opener navigation without changing the preference or URL", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        const mount = "?mount=/inherit";
+        const last = "localStorage.getItem(fixture.lastKey)";
+        const seedLast = (value, page = root) => page.evaluate(value === null ? "localStorage.removeItem(fixture.lastKey)" :
+            `localStorage.setItem(fixture.lastKey, ${JSON.stringify(value)})`);
+        const focus = async page => {
+            await page.send("Page.bringToFront");
+            await eventually(page, 'document.hasFocus() && document.visibilityState === "visible"');
+        };
+        const press = async page => {
+            for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key:"Shift", code:"ShiftLeft"});
+        };
+        await open(root, mount);
+        const defaultTab = await tab(mount + "&tab=default");
+        await focus(root);
+        assert.equal(await root.evaluate(last), "default");
+        const production = await tab(mount + "&tab=production");
+        await root.evaluate(`Promise.all(["development", "production", "retired"].map(id => fixture.profiles.create({id, label:id})))`);
+        await root.evaluate('fixture.profiles.remove("retired")');
+        await focus(root);
+        await root.evaluate('void fixture.profiles.select("development")');
+        await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "development"');
+        assert.equal(await root.evaluate(last), "development");
+        await root.evaluate('fixture.preferences.set("inheritance-test", "development")');
+        await focus(production);
+        await production.evaluate('void fixture.profiles.select("production")');
+        await eventually(production, 'window.fixture?.ready && fixture.activeAtBootstrap === "production"');
+        assert.equal(await root.evaluate(last), "production");
+
+        await focus(root);
+        assert.equal(await root.evaluate(last), "development");
+        await production.evaluate('fixture.profiles.update("production", {label:"Production updated"})');
+        await press(production);
+        assert.equal(await root.evaluate(last), "development");
+        await seedLast("production");
+        await root.evaluate(`dispatchEvent(new PointerEvent("pointerdown")); dispatchEvent(new KeyboardEvent("keydown"));`);
+        assert.equal(await root.evaluate(last), "production");
+
+        // Count actual writes, then prove a trusted key can replace another tab's value just once.
+        await root.evaluate(`window.activityWrites = 0;
+            const write = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(key, value) {
+                if (this === localStorage && key === fixture.lastKey) activityWrites++;
+                return write.call(this, key, value);
+            };`);
+        await press(root);
+        await press(root);
+        assert.deepEqual(await root.evaluate(`[${last}, activityWrites]`), ["development", 1]);
+
+        // Reset from another tab after focus and let a real pointer interaction open a native link.
+        await seedLast("production", production);
+        const href = "/" + mount + "&tab=native";
+        const click = await root.evaluate(`(() => {
+            const link = Object.assign(document.createElement("a"), {href:${JSON.stringify(href)}, target:"_blank", rel:"noopener", textContent:"Open"});
+            document.body.append(link);
+            const {x, y, width, height} = link.getBoundingClientRect();
+            return {x:x + width / 2, y:y + height / 2};
+        })()`);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+            await root.send("Input.dispatchMouseEvent", {type, ...click, button:"left", clickCount:1, modifiers:10});
+        }
+        let native;
+        for (let attempt = 0; attempt < 160 && !native; attempt++) {
+            const {targetInfos} = await root.browserCommand("Target.getTargets");
+            native = targetInfos.find(item => item.type === "page" && item.url.endsWith(href));
+            if (!native) await delay(50);
+        }
+        assert.ok(native, "Chromium did not open the native link");
+        const inherited = await root.attach(native.targetId);
+        await eventually(inherited, "window.fixture?.ready");
+        assert.deepEqual(await inherited.evaluate(`(async () => [window.opener === null, location.pathname + location.search + location.hash,
+            fixture.activeAtBootstrap, sessionStorage.getItem(fixture.key), fixture.profiles.preferred,
+            await fixture.preferences.get("inheritance-test")])()`), [true, href, "development", "development", "production", "development"]);
+        assert.equal(await root.evaluate("activityWrites"), 2);
+
+        // An older tab still reloads with its own selection, and another mount has a separate record.
+        await seedLast("production", production);
+        const previous = await root.evaluate("performance.timeOrigin");
+        await root.send("Page.reload");
+        await eventually(root, `performance.timeOrigin !== ${previous} && window.fixture?.ready && fixture.activeAtBootstrap === "development"`);
+        await seedLast("production", production);
+        const other = await tab("?mount=/another");
+        await focus(other);
+        assert.equal(await other.evaluate(last), "default");
+        assert.equal(await root.evaluate(last), "production");
+        await close(inherited);
+
+        // A bare ID needs no freshness metadata. Unusable candidates and optional read errors fall back to preference.
+        for (const candidate of [null, "Missing Profile", "missing", "retired"]) {
+            await seedLast(candidate);
+            const fresh = await tab(mount + "&case=" + encodeURIComponent(candidate));
+            assert.equal(await fresh.evaluate("fixture.activeAtBootstrap"), "production");
+            await close(fresh);
+        }
+        await seedLast("development");
+        const later = await root.createPage();
+        await later.send("Page.addScriptToEvaluateOnNewDocument", {source:`
+            const NativeDate = Date, week = 7 * 86400000;
+            globalThis.Date = class extends NativeDate {
+                constructor(...args) { super(...(args.length ? args : [NativeDate.now() + week])); }
+                static now() { return NativeDate.now() + week; }
+            };`});
+        await open(later, mount + "&tab=a-week-later");
+        assert.equal(await later.evaluate("fixture.activeAtBootstrap"), "development");
+        await close(later);
+
+        await seedLast("development");
+        const unavailable = await tab(mount + "&last-active-error");
+        assert.equal(await unavailable.evaluate("fixture.activeAtBootstrap"), "production");
+
+        // A usable inherited ID whose admission lock is unavailable must fail closed, not silently use the preference.
+        await root.evaluate(`(async () => {
+            await fixture.profiles.create({id:"reserved", label:"Reserved"});
+            const ready = Promise.withResolvers(), release = Promise.withResolvers();
+            fixture.releaseAdmission = release.resolve;
+            void navigator.locks.request(fixture.urls.profileLifecycleName(fixture.config.app.basePath, "reserved"), async () => {
+                ready.resolve();
+                await release.promise;
+            });
+            await ready.promise;
+        })()`);
+        await seedLast("reserved");
+        const locked = await tab(mount + "&tab=locked");
+        assert.match(await locked.evaluate("fixture.startupError"), /in use by another XShell tab or removal is in progress/);
+        assert.equal(await root.evaluate(last), "reserved");
+        await root.evaluate("fixture.releaseAdmission()");
+
+        // Default is a real last-active choice even when the shared preference is Production.
+        await focus(defaultTab);
+        assert.equal(await defaultTab.evaluate(last), "default");
+        const inheritsDefault = await tab(mount + "&tab=inherits-default");
+        assert.deepEqual(await inheritsDefault.evaluate("[fixture.activeAtBootstrap, fixture.profiles.preferred]"), ["default", "production"]);
+        await focus(inheritsDefault);
+        await inheritsDefault.evaluate(`Storage.prototype.setItem = function() { throw new Error("storage disabled"); };`);
+        await seedLast("production", production);
+        await press(inheritsDefault);
+        assert.equal(await inheritsDefault.evaluate(last), "production");
+        assert.equal(await inheritsDefault.evaluate('fixture.preferences.get("inheritance-test", null)'), null);
+
+        await focus(root);
+        await root.evaluate("fixture.profiles.dispose()");
+        await seedLast("production", production);
+        await press(root);
+        assert.equal(await root.evaluate(last), "production");
     });
 });
 
@@ -940,6 +1096,8 @@ test("Chromium scopes logical OPFS paths to the admitted mount and profile acros
         await switching.evaluate("fixture.openOpfs().then(fs => {fixture.fs = fs;})");
         assert.equal(await switching.evaluate('fixture.fs.getEntry("/documents/report.txt")'), null);
         await store(switching, "work");
+        await switching.send("Page.bringToFront");
+        await eventually(switching, 'localStorage.getItem(fixture.lastKey) === "work"');
         const peer = await tab("?tab=peer");
         await peer.evaluate("fixture.openOpfs({isReadonly:true}).then(fs => {fixture.fs = fs;})");
         assert.equal(await peer.evaluate(`(async () => ${read})()`), "work");
@@ -1073,7 +1231,7 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         await eventually(root, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "shared Default log")');
         assert.deepEqual(await estimate(root, "default"), withLogs);
 
-        await root.evaluate('localStorage.setItem(fixture.key, "work")');
+        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
         const work = await tab("?mount=/sizes&tab=work");
         assert.deepEqual(await estimate(work, "work"), {bytes:0, complete:true});
         await work.evaluate('fixture.customWriter.log("info", "estimate", "owned Work log")');

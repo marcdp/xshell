@@ -29,7 +29,7 @@
   },
   "properties": {
     "current": {"ref":"profile", "readonly":true, "description":"Active profile of this application instance, not the next-start preference."},
-    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage preference for new tabs, or null. It need not match the active tab profile."}
+    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage fallback preference, or null. It need not match the active tab or last active profile."}
   },
   "events": {
     "profiles:changed": {"description":"Bus notification to refresh profile definitions or pending removals. Does not change the active profile ID."}

@@ -13,9 +13,10 @@ Removing a profile also differs from switching: a Vault worker can outlive its f
 
 ## Decision
 
-Use an application-mount-scoped IndexedDB registry and store only immutable slugs in the selection keys. Local Storage remembers the
-preference for new tabs. Session Storage remembers each tab's selection. Before composing modules, the host admits a usable tab choice,
-then evaluates the preference if needed, then uses Default. A registry failure is not an unavailable profile and does not trigger fallback.
+Use an application-mount-scoped IndexedDB registry and store only immutable slugs in the selection keys. Session Storage remembers each tab's
+selection. Local Storage keeps two separate mount-scoped IDs: the last active profile and the preferred profile. Before composing modules, the
+host tries the tab choice, last active profile, preference, then Default. See [Profiles](../30-subsystems/170-profiles.md) for foreground activity
+and best-effort inheritance. A registry failure is not an unavailable profile and does not trigger fallback.
 The version-selected runtime consumes the admitted identity through the startup handoff and ordinary dependency injection, before persistent
 logging, Preferences, Vault, or module controllers use it. Switching saves the tab selection and preference, then reloads only that tab.
 

@@ -70,6 +70,9 @@ function storageName(service, prefix, profileId, reserved) {
 export function preferredProfileKey(basePath) {
     return indexedDBName("profile", basePath);
 }
+export function lastActiveProfileKey(basePath) {
+    return indexedDBName("profile-last-active", basePath);
+}
 export function profileLifecycleName(basePath, id) {
     return `xshell:profile-lifecycle:${encodeURIComponent(normalizeUrlPrefix(basePath))}:${checkProfileId(id)}`;
 }

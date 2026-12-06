@@ -70,7 +70,7 @@ export default {
         .primary .label {cursor:pointer; white-space: nowrap;}
         .primary .description {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap; color: var(--x-color-text-x-gray);}
         .primary .description:empty {display:none;}
-        :host(.icon-round) .primary x-icon {
+        :host(.profile-icon) .primary x-icon {
             display:flex;
             width:1.6em;
             

@@ -90,6 +90,7 @@ export default class XShell {
         await this._services.init();
         // Establish immutable profile admission before logging or any module controller can use persistent storage.
         const profiles = await this._services.initialize("profiles");
+        this._services.addDisposable(profiles);
         if (profileStartup && profiles.current.id !== profileStartup.profile.id) {
             throw new Error("The runtime Profiles Service did not use the profile admitted by bootstrap.");
         }

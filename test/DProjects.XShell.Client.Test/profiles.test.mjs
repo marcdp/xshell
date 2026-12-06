@@ -4,7 +4,7 @@ import test from "node:test";
 
 import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-id.js";
 import {
-    customProfileLogName, indexedDBName, preferredProfileKey, profileLifecycleName
+    customProfileLogName, indexedDBName, lastActiveProfileKey, preferredProfileKey, profileLifecycleName
 } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
@@ -258,6 +258,11 @@ test("profile storage identities separate services, slugs, mounts, and custom lo
     assert.equal(preferredProfileKey("/admin/"), "/admin:xshell-profile");
     assert.equal(preferredProfileKey("/apps/demo"), "/apps/demo:xshell-profile");
     assert.equal(preferredProfileKey("/demo-app/shared/"), "/demo-app/shared:xshell-profile");
+    assert.equal(lastActiveProfileKey("/"), "xshell-profile-last-active");
+    assert.equal(lastActiveProfileKey("/admin/"), "/admin:xshell-profile-last-active");
+    assert.equal(lastActiveProfileKey("/apps/demo/"), "/apps/demo:xshell-profile-last-active");
+    assert.equal(lastActiveProfileKey("https://example.test/a@b/?ignored#ignored"), "/a%40b:xshell-profile-last-active");
+    assert.equal(lastActiveProfileKey("/a%40b/"), "/a%2540b:xshell-profile-last-active");
     assert.equal(profileLifecycleName("/app/", "work"), profileLifecycleName("/app", "work"));
     assert.notEqual(profileLifecycleName("/app", "work"), profileLifecycleName("/app", "worker"));
     assert.equal(customProfileLogName("/", "default", "old-log name"), "old-log name");

@@ -1268,6 +1268,20 @@ async function verifyConcurrentProfiles(packages) {
             [production, "production", "Production", "x-check", "#2563eb", older, false]];
         const first = [await read(...specs[0], true), await read(...specs[1], true)];
         assert.notEqual(first[0].path, first[1].path);
+
+        // A fresh tab uses last active for real bootstrap composition and the same persistent runtime context.
+        const inherited = await development.createPage();
+        await observeWorkers(inherited);
+        await development.send("Page.bringToFront");
+        await waitFor(development, 'localStorage.getItem("xshell-profile-last-active") === "development"', "Development did not record focus");
+        assert.equal(await development.evaluate('localStorage.getItem("xshell-profile")'), "production");
+        await start(inherited);
+        const inheritedState = await read(inherited, ...specs[0].slice(1), false);
+        assert.equal(inheritedState.path, first[0].path);
+        assert.deepEqual(await inherited.evaluate('[sessionStorage.getItem("xshell-profile"), localStorage.getItem("xshell-profile")]'),
+            ["development", "production"]);
+        await development.browserCommand("Target.closeTarget", {targetId:inherited.targetId});
+
         await reload(development);
         await reload(production);
         const restored = [await read(...specs[0], false), await read(...specs[1], false)];

@@ -103,14 +103,29 @@ export default {
 
         /* optional icon badge on ordinary rows */
         :host(.profile-icon) x-anchor .icon {
-            display:inline-grid; 
-            place-items:center; flex:none; 
-            height:1.5em; 
-            width:1.5em; 
-            margin-left:-.1em;
-            margin-right:.4em;
-            border-radius:50%;
-            border:.1em var(--x-profile-background) solid;
+            
+            _display:inline-grid; 
+            _place-items:center; flex:none; 
+            _height:1.5em; 
+            _width:1.5em; 
+            __margin-left:-.1em;
+            __margin-right:.4em;
+            _border-radius:50%;
+            _border:.1em var(--x-profile-background) solid;
+
+            display:flex;
+            margin-left:.15em;
+            margin-right:.25em;
+            width:1.6em;            
+            font-size:1em;
+            height:1.6em;
+            border-radius: 50%;
+            transform: translateY(0em);
+            justify-content: center;
+            padding-bottom:.15em;
+            box-sizing: border-box;
+            align-items: center;
+
             background:var(--x-profile-background); 
             color:var(--x-profile-foreground, var(--x-color-text))!important;
         }
@@ -119,6 +134,7 @@ export default {
         :host(.top.right) x-contextmenu {bottom:0!important;}
         :host(.top.right) x-contextmenu::part(container) {transform:translateY(-100%); margin-left:.05em;}
 
+        /* under */
         :host(.under) x-contextmenu {left:0; top:100%; }
         
     `,

@@ -1,5 +1,5 @@
 import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
-import {preferredProfileKey, profileLifecycleName} from "../utils/urls.js";
+import {lastActiveProfileKey, preferredProfileKey, profileLifecycleName} from "../utils/urls.js";
 import ProfilesRegistry, {profileDefinition} from "./profiles-registry.js";
 
 const tabError = "Unable to remember the profile for this tab. Allow this site to use Session Storage and try again.";
@@ -46,6 +46,12 @@ export function withProfileLock(basePath, id, mode, operation) {
 function readTabProfile(key) {
     try { return globalThis.sessionStorage.getItem(key); }
     catch (cause) { throw new Error(tabError, {cause}); }
+}
+
+function readLastActiveProfile(basePath) {
+    // Inheritance is optional; do not hide failures from profile validation or admission.
+    try { return globalThis.localStorage.getItem(lastActiveProfileKey(basePath)); }
+    catch { return null; }
 }
 
 function writeTabProfile(key, id) {
@@ -129,16 +135,19 @@ export async function initializeProfile(basePath, checkCompatibility = () => {})
         return admitProfile(registry, basePath, id);
     };
 
-    // An admitted tab selection takes precedence without reading or changing the shared preference.
+    // A usable tab selection wins over both application-wide choices without reading them.
     const tab = readTabProfile(key);
     let profile = await tryAdmit(tab);
     if (!profile) {
         if (tab !== null) writeTabProfile(key, null);
-        const preferred = readPreferredProfile(key);
-        profile = await tryAdmit(preferred);
+        profile = await tryAdmit(readLastActiveProfile(basePath));
         if (!profile) {
-            if (preferred !== null) await repairPreferredProfile(key, preferred);
-            profile = await admitProfile(registry, basePath, DEFAULT_PROFILE);
+            const preferred = readPreferredProfile(key);
+            profile = await tryAdmit(preferred);
+            if (!profile) {
+                if (preferred !== null) await repairPreferredProfile(key, preferred);
+                profile = await admitProfile(registry, basePath, DEFAULT_PROFILE);
+            }
         }
         writeTabProfile(key, profile.id);
     }

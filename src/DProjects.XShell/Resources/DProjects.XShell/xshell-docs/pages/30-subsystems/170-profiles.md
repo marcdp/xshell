@@ -38,7 +38,7 @@ and the framework's `contracts/profiles.json` for the public contract.
 | API | Behavior |
 | --- | --- |
 | `current` | Read-only profile snapshot for this runtime. Its ID is fixed; metadata can refresh. |
-| `preferred` | Syntactically valid Local Storage preference for new tabs, or `null`. It need not match the active or remembered tab profile. |
+| `preferred` | Syntactically valid Local Storage fallback preference, or `null`. It need not match the active, remembered tab, or last active profile. |
 | `list()`, `get(id)` | Return usable definitions, ordered by ID for `list()`; `get()` returns `null` for a missing or unavailable profile. |
 | `estimateStorage(id, {signal}?)` | Estimate logical bytes on demand. Returns `{bytes, complete}`, with `bytes: null` when unavailable. |
 | `create({id, label, description?, icon?, color?})` | Add a new profile and return its definition. |
@@ -67,16 +67,32 @@ New profiles start at revision 1 with UTC `createdAt` and `modifiedAt` timestamp
 `revision`. Admitting a profile at startup records `lastUsedAt` independently. Version 1 upgrades start at revision 1 and keep
 unrecorded dates as `null`.
 
-Host bootstrap opens the registry and admits one profile before reading installed modules or composing the application. It tries a usable
-tab selection in `sessionStorage`, then a usable preference in `localStorage`, then Default. Both stores use the key returned by
-`preferredProfileKey(basePath)`: `xshell-profile` at the root, `/admin:xshell-profile` at `/admin/`, and `/apps/demo:xshell-profile` at
-`/apps/demo/`. Invalid, missing, deleting or retired tab choices are cleared before considering the preference. Registry access failures,
-corrupt records, and inaccessible selection storage needed for startup stop initialization instead of opening a different environment.
+Host bootstrap opens the registry and admits one profile before reading installed modules or composing the application. It tries these choices in order:
+
+1. The remembered tab profile in Session Storage.
+2. The last active profile in Local Storage.
+3. The preferred profile in Local Storage.
+4. Default.
+
+The tab selection and preference use `preferredProfileKey(basePath)` in their respective stores: `xshell-profile` at the root,
+`/admin:xshell-profile` at `/admin/`, and `/apps/demo:xshell-profile` at `/apps/demo/`. The last active profile uses
+`lastActiveProfileKey(basePath)`: `xshell-profile-last-active`, `/admin:xshell-profile-last-active`, or `/apps/demo:xshell-profile-last-active`.
+This key is scoped to the application mount, not to any profile, and stores only the immutable profile ID string.
+
+Profiles records the runtime's active ID when initialization finishes in a visible, focused document, when its window receives focus,
+and on trusted `pointerdown` and `keydown` events captured before native link activation. Hidden or unfocused documents cannot record activity.
+This does not change the preference or the navigation URL.
+
+Missing, malformed, deleting, or retired choices are skipped. Invalid or unavailable remembered tab choices are cleared. Access to the
+last active entry is best effort, but registry failures, corrupt records, admission failures, and inaccessible required selection storage
+still stop initialization instead of opening a different environment.
 
 Bootstrap remembers the admitted ID in Session Storage and passes the admitted context to the runtime outside effective configuration.
-Runtime Profiles adopts that identity before Logger, module controllers, Navigation and other profile-aware consumers. Other tabs keep
-their existing profile on reload; an independently opened tab without a remembered selection uses the preference. Browser duplication
-may copy a tab's initial Session Storage; later changes are independent. Closed-tab and session restoration follow browser behavior.
+Runtime Profiles adopts that identity before Logger, module controllers, Navigation and other profile-aware consumers. Existing tabs retain
+their remembered profile on reload. New tabs, including independently opened tabs, can inherit the last active profile regardless of how
+much time has elapsed. This is best-effort inheritance from a shared value, not guaranteed identification of the tab that opened a link.
+Browser duplication or an opener may copy initial Session Storage, which takes precedence; later changes are independent.
+Closed-tab and session restoration follow browser behavior.
 
 A switch saves the tab selection first, then the shared preference. If saving fails, XShell does not reload and attempts to restore any
 changed selection. A preference change does not cause existing tabs to switch or reload. Metadata changes still refresh their UI.
@@ -120,7 +136,7 @@ only databases owned under the current naming convention.
 
 | Resource | Scope |
 | --- | --- |
-| Profiles registry and preferred ID | Application mount, shared by its profiles |
+| Profiles registry, preferred ID, and last active ID | Application mount, shared by its profiles |
 | Remembered tab profile ID | Browser tab and application mount |
 | User-installed module selection | Application mount, root module ID, and profile ID; Default keeps the old application key |
 | Preferences, appearance, layout state | Active profile |
@@ -191,9 +207,9 @@ stores), and the historical `x-identity` key database if present. Startup, profi
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
 storage, unrelated origin files, browser credentials, and the registry itself are not deleted.
-The preferred ID is cleared if it still points at the profile. Cleanup also removes all committed and pending module selections
+The preferred and last active IDs are cleared on a best-effort basis if they still point at the profile. Cleanup also removes all committed and pending module selections
 owned by the profile at this mount, across all root module IDs. It does not evict shared ZIPs or mappings. A stale copy of the retired ID
-in another tab's Session Storage cannot be admitted.
+in another tab's Session Storage or the last active entry cannot be admitted.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
 the native requests are unresolved. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
@@ -205,5 +221,5 @@ directories directly. Other software that opens a profile-owned database can sti
 
 The unchanged `x-backup` module only supports Default. A composition containing it cannot select or start a non-default profile:
 the Core rejects the combination before Logger and module controllers initialize, not just in the UI. To recover if startup is
-already blocked, remove the module from the application's composition or clear the application-specific profile key in both
-Session Storage and Local Storage and reload to use Default. See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.
+already blocked, remove the module from the application's composition or clear the tab selection, preferred ID, and last active ID at
+that mount and reload to use Default. See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.

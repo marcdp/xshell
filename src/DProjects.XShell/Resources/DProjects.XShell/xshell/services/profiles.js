@@ -1,6 +1,6 @@
 import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {customProfileLogName, indexedDBName, opfsDirectoryName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
+import {customProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
@@ -78,6 +78,8 @@ export default class Profiles {
     #basePath;
     #registry;
     #selectionKey;
+    #lastActiveKey;
+    #activity = new AbortController();
     #legacyBackup;
     #bus;
     #channel;
@@ -93,6 +95,7 @@ export default class Profiles {
         this.#basePath = config.app.basePath ?? "";
         this.#registry = new ProfilesRegistry(this.#basePath);
         this.#selectionKey = preferredProfileKey(this.#basePath);
+        this.#lastActiveKey = lastActiveProfileKey(this.#basePath);
         this.#legacyBackup = Object.hasOwn(config.modules ?? {}, "x-backup") || config.xshell?.services?.backup?.contract === "backup";
         this.#bus = bus;
     }
@@ -109,6 +112,13 @@ export default class Profiles {
 
     // methods
     init() { return this.#startup ??= this.#initialize(); }
+
+    dispose() {
+        // Release activity listeners and registry notifications with the runtime.
+        this.#activity.abort();
+        this.#channel?.close();
+        this.#channel = undefined;
+    }
 
     async list() { return (await this.#registry.list()).filter(value => !value.status).map(profileDefinition); }
     async get(id) {
@@ -192,6 +202,10 @@ export default class Profiles {
             });
             this.#notify();
             await repairPreferredProfile(this.#selectionKey, id);
+            // Check the shared value immediately before removing it to preserve a newer choice where possible.
+            try {
+                if (globalThis.localStorage.getItem(this.#lastActiveKey) === id) globalThis.localStorage.removeItem(this.#lastActiveKey);
+            } catch { /* Startup will reject the unavailable profile even if cleanup failed. */ }
             try { removeProfileModuleSelections(this.#basePath, id); }
             catch (cause) {
                 throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
@@ -250,19 +264,36 @@ export default class Profiles {
         this.#checkCompatibility(startup.profile.id);
         // Refresh metadata that may have changed during module composition, without changing profile identity.
         this.#current = profileDefinition(requireUsableProfile(await this.#registry.get(startup.profile.id)));
+        const {signal} = this.#activity;
+        if (signal.aborted) return;
         if (typeof globalThis.BroadcastChannel === "function") try {
             this.#channel = new BroadcastChannel(`xshell:profiles:${this.#selectionKey}`);
             this.#channel.onmessage = event => {
                 if (event.data === changed) void this.#refresh();
             };
         } catch { /* IndexedDB is authoritative; broadcasts only refresh UI snapshots. */ }
+        // Record foreground activity before native link activation, without changing navigation.
+        const window = globalThis.window;
+        window?.addEventListener("focus", this.#recordActivity, {signal});
+        for (const type of ["pointerdown", "keydown"]) window?.addEventListener(type, this.#recordActivity, {capture:true, signal});
+        this.#recordActivity();
         this.#notify();
     }
+
+    #recordActivity = event => {
+        // Check the live document and shared value on every interaction; another tab may have written since the last one.
+        const document = globalThis.window?.document;
+        if ((event && !event.isTrusted) || document?.visibilityState !== "visible" || !document.hasFocus()) return;
+        try {
+            const {id} = this.current;
+            if (globalThis.localStorage.getItem(this.#lastActiveKey) !== id) globalThis.localStorage.setItem(this.#lastActiveKey, id);
+        } catch { /* Optional Local Storage must not interrupt profile use. */ }
+    };
 
     #checkCompatibility(id) {
         if (id === DEFAULT_PROFILE) return;
         if (this.#legacyBackup) {
-            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#selectionKey}' in this site's Session Storage and Local Storage and reload to use Default.`);
+            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#selectionKey}' in this site's Session Storage and Local Storage and '${this.#lastActiveKey}' in Local Storage and reload to use Default.`);
         }
         checkProfileCoordination(id);
     }
