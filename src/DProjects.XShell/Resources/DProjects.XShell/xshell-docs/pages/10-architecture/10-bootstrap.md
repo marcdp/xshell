@@ -27,7 +27,9 @@ dotted path relative to `config.xshell`; the Temp element above therefore target
 
 ```mermaid
 flowchart TD
-    H[Host index.html and meta values] --> R[Ordered repository indexes]
+    H[Host index.html and meta values] --> P[Resolve and admit profile]
+    P --> S[Read that profile's explicit module selection]
+    S --> R[Ordered repository indexes]
     R --> V[Module indexes]
     V --> G[Root and recursive dependency generations]
     G --> M[Selected manifests]
@@ -42,8 +44,9 @@ flowchart TD
 ```text
 host index.html
     -> read host metadata and ordered repository URLs
-    -> load available repository indexes
-    -> read the application-scoped browser selection and resolve the root and explicit references
+    -> validate and admit the tab's profile using the application registry
+    -> remember the admitted ID in sessionStorage and read its explicit module selection
+    -> load available repository indexes and resolve the root and explicit references
     -> load module indexes and schedule recursive dependencies
     -> register one generation per module ID during resolution
     -> validate and order the dependency graph and identify the root's required modules
@@ -54,7 +57,7 @@ host index.html
     -> apply host configuration overrides
     -> register generated Service Worker mappings
     -> import the selected XShell runtime entry
-    -> deep-freeze config and await xshell.init(config, timings, { moduleSelection })
+    -> deep-freeze config and await xshell.init(config, timings, { profileStartup, moduleSelection })
 ```
 
 The implementation records a performance checkpoint after each major phase. It shows a delayed spinner while
@@ -184,28 +187,31 @@ Finally, bootstrap resolves the runtime URL from the selected framework's `resol
 effective configuration, and calls:
 
 ```js
-await xshell.init(config, timings, { moduleSelection });
+await xshell.init(config, timings, { profileStartup, moduleSelection });
 ```
 
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
 
+Before consulting repositories, the host uses a small allowlisted bootstrap copy of the shared profile registry and persistence code.
+It is served under the mount's `/_bootstrap/xshell/` namespace and does not resolve a framework package or create any Services.
+Bootstrap checks the selected framework supports the profile handoff before starting it; older framework packages must be republished or replaced.
 After registering Services, the runtime initializes [Profiles](../30-subsystems/170-profiles.md) before Logger, module controllers and Navigation.
-The active profile is runtime context, not part of the authored or effective configuration. The profile preference does not participate in
-repository resolution or Service Worker package mapping.
+Profiles adopts the host's admitted ID instead of selecting again. The profile context is not authored configuration and is not placed inside
+the frozen effective configuration. Repository configuration and package mappings are not scoped to a profile.
 
 ## User selection and recovery
 
-The host reads the browser-local module selection before dependency discovery. Bootstrap uses the pending selection when present and commits it
+The host reads the admitted profile's module selection before dependency discovery. Bootstrap uses the pending selection when present and commits it
 only after `xshell.init(config)` resolves. A reload to obtain a controlling Service Worker keeps the pending selection. A failed candidate is
-discarded before one reload of the last successful selection. A startup notice reports the rollback, and a failure of the restored startup
+discarded before one reload of that tab's profile and its last successful selection. A startup notice reports the rollback, and a failure of the restored startup
 uses the bootstrap error page.
 
 The runtime registers the host's optional `moduleSelection` capability as a named constructor dependency of the Modules Service.
-Preferences and startup share the host's storage and repository rules.
+Preferences and startup share the host's storage and repository rules. The capability is bound to the admitted profile, not to the preference.
 
 The bootstrap error page offers safe mode on the current route and at the application base URL with navigation state cleared. Safe mode composes
-the framework, root and root dependencies using normal host overrides and preserves browser selections during startup. Navigation checks the
+the framework, root and root dependencies using normal host overrides and preserves the selected profile and its saved module selections during startup. Navigation checks the
 resolved Page path against its owning file inventory when available, including HTML routes backed by JavaScript files. It trims invalid stack
 entries and falls back to the effective default Area home when the root destination is unavailable. The
 status notice provides an exit link. Preferences can stage the removal of saved selections, including a version that conflicts with an active

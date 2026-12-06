@@ -44,7 +44,9 @@ test("the public Profile and metadata inputs validate optional icons and colors"
         for (const color of ["#AB12CD", "", " \t\n"]) {
             assert.equal(validator.validate({...value, color}, schema).valid, schema !== contract.types.profile.schema);
         }
-        for (const color of [null, 42, {}, [], "red", "#fff", "#000000ff", " #2563eb", "#2563eb\n", "var(--x-color-primary)", "url(x)", "#2563eb;color:red"]) {
+        const themeColor = {...value, color:"var(--x-color-primary)", ...(schema === contract.types.profile.schema ? {id:"default"} : {})};
+        assert.equal(validator.validate(themeColor, schema).valid, schema === contract.types.profile.schema);
+        for (const color of [null, 42, {}, [], "red", "#fff", "#000000ff", " #2563eb", "#2563eb\n", "var(--other)", "url(x)", "#2563eb;color:red"]) {
             assert.equal(validator.validate({...value, color}, schema).valid, false);
         }
         for (const icon of [null, 42, {}, []]) assert.equal(validator.validate({...value, icon}, schema).valid, false);
@@ -54,6 +56,8 @@ test("the public Profile and metadata inputs validate optional icons and colors"
 
 test("profile color presentation has neutral fallback and chooses a contrasting foreground", () => {
     assert.deepEqual(profileColorStyle(undefined), {});
+    assert.deepEqual(profileColorStyle("var(--x-color-primary)"),
+        {"--x-profile-background":"var(--x-color-primary)", "--x-profile-foreground":"light-dark(#fff, #000)"});
     assert.deepEqual(profileColorStyle("#abcdef;color:red"), {});
     assert.deepEqual(profileColorStyle("#ffffff"), {"--x-profile-background":"#ffffff", "--x-profile-foreground":"#000"});
     assert.deepEqual(profileColorStyle("#003366"), {"--x-profile-background":"#003366", "--x-profile-foreground":"#fff"});

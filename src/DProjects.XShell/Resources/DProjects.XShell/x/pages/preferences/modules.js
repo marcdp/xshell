@@ -16,6 +16,7 @@ export default {
         .message {color: var(--x-color-text-gray); }
     `,
     template: `
+        <p x-if="state.profileLabel">Managing modules for <strong x-text="state.profileLabel"></strong></p>
         <p x-if="state.safeMode" role="status">Safe mode loads only the application and its required modules. You can remove saved selections here.</p>
         <p x-if="state.operationMessage" role="status" x-text="state.operationMessage"></p>
         <p x-if="state.operationError" role="alert" x-text="state.operationError"></p>
@@ -113,6 +114,7 @@ export default {
     `,
 
     state: {
+        profileLabel: "",
         repositories: [],
         modules: [],
         availableModules: [],
@@ -123,12 +125,18 @@ export default {
         availableModulesMessage: "Loading available modules…"
     },
 
-    controller({ state, config, modules, dialog, navigation, page }) {
+    controller({ state, config, modules, dialog, navigation, page, profiles, bus, events }) {
         const discovery = new AbortController();
         let catalog;
 
         return {
+            refreshProfile() {
+                state.profileLabel = profiles?.current.label ?? "";
+            },
             load() {
+                // Keep the active profile label current without changing the selection target.
+                this.refreshProfile();
+                if (events && bus) events.on(bus, "profiles:changed", "refreshProfile");
                 // Load configured repositories in their precedence order.
                 const repositories = config.app.repositories || [];
                 state.repositories = repositories.map(({ id, url, label, description, tags }, position) => ({

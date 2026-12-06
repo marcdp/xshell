@@ -277,7 +277,7 @@ export default class Modules {
 
 
     async getInstalledModules() {
-        // Read the explicit browser selection through the host startup context.
+        // Read the active profile's explicit selection through the profile-bound host capability.
         return this.#getModuleSelection().getInstalledModules();
     }
 
@@ -302,12 +302,12 @@ export default class Modules {
     }
 
     async install(reference, candidate) {
-        // Stage an addition for the next bootstrap.
+        // Stage an addition for the active profile's next bootstrap.
         return this.#getModuleSelection().install(reference, candidate);
     }
 
     async uninstall(id) {
-        // Stage removal of an explicit entry for the next bootstrap.
+        // Stage removal of an explicit entry for the active profile's next bootstrap.
         return this.#getModuleSelection().uninstall(id);
     }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/contract.schema.json",
   "label": "Profiles",
-  "description": "Browser-local application environments. The active storage context is fixed at startup; selecting another profile reloads XShell.",
+  "description": "Browser-local application environments. The active storage and module context is fixed at startup; selecting another profile reloads this tab.",
   "tags": ["profiles", "storage"],
   "types": {
     "profileId": {
@@ -15,7 +15,10 @@
         "properties":{
           "id":{"type":"string", "readOnly":true}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"},
           "icon":{"type":"string", "description":"Optional icon identifying the profile."},
-          "color":{"type":"string", "minLength":7, "maxLength":7, "pattern":"^#[0-9a-f]{6}$", "description":"Optional hexadecimal background color identifying the profile."},
+          "color":{
+            "type":"string", "description":"Optional hexadecimal background color or the initial theme color of the Default profile.",
+            "anyOf":[{"minLength":7, "maxLength":7, "pattern":"^#[0-9a-f]{6}$"}, {"const":"var(--x-color-primary)"}]
+          },
           "createdAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation timestamp, or null for a legacy profile."},
           "modifiedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation or last metadata edit timestamp, or null if unrecorded."},
           "lastUsedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Latest startup using this profile, or null if unrecorded."},
@@ -26,7 +29,7 @@
   },
   "properties": {
     "current": {"ref":"profile", "readonly":true, "description":"Active profile of this application instance, not the next-start preference."},
-    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage selection, or null. Registry membership is resolved at startup."}
+    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage preference for new tabs, or null. It need not match the active tab profile."}
   },
   "events": {
     "profiles:changed": {"description":"Bus notification to refresh profile definitions or pending removals. Does not change the active profile ID."}
@@ -61,12 +64,12 @@
       "returns":{"ref":"profile"}
     },
     "select": {
-      "description":"Persist the preference and reload the current URL. Selecting the active profile is a no-op (false).",
+      "description":"Remember the tab selection, update the shared preference, and reload only this tab at the current URL. Selecting the active profile is a no-op (false).",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"boolean"}
     },
     "remove": {
-      "description":"Remove an inactive non-default profile and its owned databases, or retry its incomplete cleanup.",
+      "description":"Remove an inactive non-default profile and its owned module selections and databases, or retry its incomplete cleanup.",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"void"}
     },

@@ -1,3 +1,5 @@
+import {moduleSelectionKey, withModuleSelectionLock} from "./_bootstrap/xshell/utils/module-selection-storage.js";
+
 // App entry point
 const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
 const configuredRepositoryUrls = [...document.querySelectorAll('meta[name="xshell:app.repository"]')].map(element => element.content);
@@ -317,14 +319,9 @@ function validateSelection(references, rootId) {
     });
 }
 
-function moduleSelectionKey(basePath, rootId) {
-    // Encode both parts independently and normalize the host's mount path.
-    return `xshell:installed-modules:${encodeURIComponent(basePath.replace(/\/+$/, ""))}:${encodeURIComponent(rootId)}`;
-}
-
-function readModuleSelection(basePath, rootId) {
+function readModuleSelection(basePath, rootId, profileId) {
     // Read through the global accessor, which can itself throw when storage is disabled.
-    const key = moduleSelectionKey(basePath, rootId);
+    const key = moduleSelectionKey(basePath, rootId, profileId);
     const snapshot = { key, rootId, raw: null, modules: [] };
     try {
         snapshot.raw = globalThis.localStorage.getItem(key);
@@ -337,6 +334,7 @@ function readModuleSelection(basePath, rootId) {
         const stored = JSON.parse(snapshot.raw);
         if (!stored) return snapshot;
         snapshot.modules = validateSelection(stored.modules, rootId);
+        if (Number.isSafeInteger(stored.revision) && stored.revision > 0) snapshot.revision = stored.revision;
         if (stored.rolledBack === true) snapshot.rolledBack = true;
         if (Object.hasOwn(stored, "pending")) snapshot.pending = validateSelection(stored.pending, rootId);
     } catch {
@@ -345,20 +343,24 @@ function readModuleSelection(basePath, rootId) {
     return snapshot;
 }
 
-function writeModuleSelection(snapshot, { modules = snapshot.modules, pending, rolledBack } = {}) {
+async function writeModuleSelection(snapshot, { modules = snapshot.modules, pending, rolledBack } = {}) {
     // Reject stale writes from another document before changing the single stored record.
     if (snapshot.unavailable) throw new Error("Installed module storage is unavailable.", { cause: snapshot.unavailable });
-    const value = { modules: validateSelection(modules, snapshot.rootId) };
+    const revision = (snapshot.revision ?? 0) + 1;
+    if (!Number.isSafeInteger(revision)) throw new Error("The installed module selection revision cannot be incremented.");
+    const value = { modules: validateSelection(modules, snapshot.rootId), revision };
     if (pending !== undefined) value.pending = validateSelection(pending, snapshot.rootId);
     if (rolledBack) value.rolledBack = true;
-    try {
-        const storage = globalThis.localStorage;
-        if (storage.getItem(snapshot.key) !== snapshot.raw) return false;
-        storage.setItem(snapshot.key, JSON.stringify(value));
-        return true;
-    } catch (error) {
-        throw new Error("Could not save the installed module selection.", { cause: error });
-    }
+    return withModuleSelectionLock(snapshot.key, () => {
+        try {
+            const storage = globalThis.localStorage;
+            if (storage.getItem(snapshot.key) !== snapshot.raw) return false;
+            storage.setItem(snapshot.key, JSON.stringify(value));
+            return true;
+        } catch (error) {
+            throw new Error("Could not save the installed module selection.", { cause: error });
+        }
+    });
 }
 
 function safeModeUrl(href, enabled) {
@@ -369,19 +371,19 @@ function safeModeUrl(href, enabled) {
     return url.href;
 }
 
-function createModuleSelection({ app, modules }) {
+function createModuleSelection({ app, modules }, profileId) {
     // Supply the Modules Service with the host's storage and version selection operations.
     const { id: rootId, basePath, baseUrl, safeMode, requiredModules, repositories } = app;
     const repositoryUrls = repositories?.map(repository => repository.url) ?? [];
 
     function readSelection() {
-        const snapshot = readModuleSelection(basePath, rootId);
+        const snapshot = readModuleSelection(basePath, rootId, profileId);
         if (snapshot.unavailable) throw new Error("Installed module storage is unavailable.", { cause: snapshot.unavailable });
         return snapshot;
     }
 
-    function stageSelection(snapshot, pending) {
-        if (!writeModuleSelection(snapshot, { pending })) throw new Error("The installed module selection changed. Try again.");
+    async function stageSelection(snapshot, pending) {
+        if (!await writeModuleSelection(snapshot, { pending })) throw new Error("The installed module selection changed. Try again.");
     }
 
     async function resolveRepositoryVersion(reference, signal) {
@@ -483,7 +485,7 @@ function createModuleSelection({ app, modules }) {
             // Read the latest selection after the asynchronous lookup.
             const snapshot = readSelection();
             if (snapshot.pending) throw new Error("A module change is awaiting initialization. Reload the application to apply it.");
-            stageSelection(snapshot, [...snapshot.modules, reference]);
+            await stageSelection(snapshot, [...snapshot.modules, reference]);
         },
 
         async uninstall(id) {
@@ -494,7 +496,7 @@ function createModuleSelection({ app, modules }) {
             const selected = snapshot.pending ?? snapshot.modules;
             const pending = selected.filter(reference => parseInstalledModule(reference, rootId).id !== id);
             if (pending.length === selected.length) throw new Error(`Module '${id}' is not explicitly selected for installation.`);
-            stageSelection(snapshot, pending);
+            await stageSelection(snapshot, pending);
         }
     });
 }
@@ -695,10 +697,14 @@ async function main() {
         timings.record("spinner shown");
 
 
-        // Read application-scoped selections before scheduling dependency discovery.
+        // Establish profile admission before reading optional selections or discovering dependencies.
         const rootReference = meta("xshell:app.module");
         const { id: rootId } = parseModuleReference(rootReference);
-        const installedModules = safeMode ? [] : (selection = readModuleSelection(appBasePath, rootId)).pending ?? selection.modules;
+        const { initializeProfile } = await import("./_bootstrap/xshell/services/profile-startup.js");
+        const profileStartup = await initializeProfile(appBasePath);
+        const profileId = profileStartup.profile.id;
+        timings.record("profile admitted");
+        const installedModules = safeMode ? [] : (selection = readModuleSelection(appBasePath, rootId, profileId)).pending ?? selection.modules;
 
         // Resolve every entry point with the same repositories and discovery cache.
         console.log("bootstrap: loading repository indexes ...");
@@ -1274,16 +1280,19 @@ async function main() {
         timings.record("xshell instance imported");
         
         // instantiate XShell class
+        if (xshellModule.profileStartupVersion !== 1) {
+            throw new Error("The selected XShell framework does not support this host's profile startup. Publish or select a compatible XShell framework.");
+        }
         const XShell = xshellModule.default;
         const xshell = new XShell();
         console.log("bootstrap: xshell: init", config);
-        await xshell.init(deepFreeze(config), timings, { moduleSelection: createModuleSelection(config) });
+        await xshell.init(deepFreeze(config), timings, { profileStartup, moduleSelection: createModuleSelection(config, profileId) });
         timings.record("xshell initialized");
 
         // Commit only after initialization, leaving a newer selection from another document alone.
         if (selection?.pending || selection?.rolledBack) {
             try {
-                writeModuleSelection(selection, { modules: installedModules });
+                await writeModuleSelection(selection, { modules: installedModules });
             } catch (error) {
                 console.warn("Could not finalize the installed module selection.", error);
             }
@@ -1296,7 +1305,7 @@ async function main() {
         console.error("bootstrap: error", error);
         if (selection?.pending) {
             try {
-                if (writeModuleSelection(selection, { rolledBack: true })) {
+                if (await writeModuleSelection(selection, { rolledBack: true })) {
                     location.reload();
                     return;
                 }

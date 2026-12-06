@@ -9,7 +9,12 @@ namespace DProjects.XShell.Test {
     public sealed class ProductionRuntimeTests {
 
         [Fact]
-        public async Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() {
+        public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() => RunProductionRuntimeAsync("cookbook");
+
+        [Fact]
+        public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() => RunProductionRuntimeAsync("profiles");
+
+        private static async Task RunProductionRuntimeAsync(string scenario) {
             Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XSHELL_TEST_BROWSER")),
                 "Set XSHELL_TEST_BROWSER to a Chromium executable.");
             var token = TestContext.Current.CancellationToken;
@@ -39,7 +44,7 @@ namespace DProjects.XShell.Test {
                 await File.WriteAllTextAsync(expected, JsonSerializer.Serialize(new { manifests, catalog = developmentCatalog.RootElement, developmentPage }), token);
 
                 // Let the harness bind ephemeral ports before generating the real host files.
-                using var process = NodeTestRuntime.Start(harness, [workspace.FullName, resources, assembly.Location, expected], redirectInput: true);
+                using var process = NodeTestRuntime.Start(harness, [workspace.FullName, resources, assembly.Location, expected, scenario], redirectInput: true);
                 var stderr = process.StandardError.ReadToEndAsync(token);
                 try {
                     var origin = await process.StandardOutput.ReadLineAsync(token);
@@ -62,7 +67,9 @@ namespace DProjects.XShell.Test {
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
                         files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath, "Production", options.Client);
                         foreach (var (path, content) in files) {
-                            await File.WriteAllTextAsync(Path.Combine(folder, path.TrimStart('/')), content, token);
+                            var target = Path.Combine(folder, path.TrimStart('/'));
+                            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                            await File.WriteAllTextAsync(target, content, token);
                         }
                     }
                     await process.StandardInput.WriteLineAsync("ready");
@@ -71,7 +78,7 @@ namespace DProjects.XShell.Test {
                     var errors = await stderr;
                     await process.WaitForExitAsync(token);
                     Assert.True(process.ExitCode == 0, output + errors);
-                    Assert.Contains("Verified production browser scenarios", output);
+                    Assert.Contains(scenario == "profiles" ? "Verified concurrent packed profile compositions" : "Verified production browser scenarios", output);
                     Console.Write(output);
                 } finally {
                     if (!process.HasExited) {

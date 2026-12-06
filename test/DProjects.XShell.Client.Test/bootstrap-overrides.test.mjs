@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { hostScript, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 
 const bootstrapPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url);
-const bootstrapSource = readFileSync(bootstrapPath, "utf8");
+const bootstrapSource = hostScript(readFileSync(bootstrapPath, "utf8"));
 const metadata = [];
 const source = bootstrapSource.replace(
     /\/\/ main\s+main\(\);\s*$/,

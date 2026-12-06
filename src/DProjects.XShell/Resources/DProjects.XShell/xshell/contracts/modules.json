@@ -61,7 +61,7 @@
   "events": {},
   "methods": {
     "getInstalledModules": {
-      "description": "Reads the frozen explicit module selection from browser storage, including a pending selection when present.",
+      "description": "Reads the active profile's frozen explicit module selection, including a pending selection when present.",
       "returns": {"type": "any", "description": "Promise resolving to an array of exact module references."}
     },
     "getAvailableModules": {
@@ -102,7 +102,7 @@
       "returns": {"type": "any", "description": "Promise completing when the pending selection is persisted."}
     },
     "uninstall": {
-      "description": "Stages removal of an explicit selection by module ID, including during safe mode.",
+      "description": "Stages removal of an explicit selection by module ID in the active profile, including during safe mode.",
       "parameters": [{"name": "id", "type": "string", "required": true, "description": "Explicitly selected module ID."}],
       "returns": {"type": "any", "description": "Promise completing when the pending selection is persisted."}
     },

@@ -1,4 +1,5 @@
 import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu-presenter.js";
+import { profileColorStyle, resolveProfileIcon } from "../utils/profiles.js";
 // component
 export default {
     contract: {
@@ -52,17 +53,18 @@ export default {
             <x-menuitem x-recursive="(menuitem,index,indexAbsolute,indent) in state.menu"
                 x-key="id,href,path,order,command"
                 x-attr:data-menu-index="menuitem.shortcut ? indexAbsolute : null"
-                x-attr:label="menuitem.label"
+                x-attr:label="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileLabel : menuitem.label"
                 x-attr:href="menuitem.open == 'embed' && menuitem.outlet == 'self' ? menuitem.href : menuitem.path || menuitem.href"
                 x-attr:target="menuitem.target"
                 x-attr:command="menuitem.command"
                 x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                 x-attr:disabled="menuitem.disabled"
-                x-attr:icon="menuitem.icon"
+                x-attr:icon="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileIcon : menuitem.icon"
                 x-attr:expand-on="indent == 0 ? 'click' : 'hover'"
                 x-attr:selected="(indent==0 && menuitem.href == state.selected)"
-                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class"
-                x-attr:tooltip="menuitem.tooltip"
+                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class + (indent == 0 && menuitem.id == 'profile' && state.profileColor ? ' profile-icon' : '')"
+                x-style="indent == 0 && menuitem.id == 'profile' ? state.profileStyle : state.emptyStyle"
+                x-attr:tooltip="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? 'Active profile: ' + state.profileLabel : menuitem.tooltip"
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
                 x-attr:badge="(menuitem.icon == 'x-tasks' ? ((state.tasksRunning + state.tasksFinished) || '') : menuitem.badge)"
@@ -77,18 +79,28 @@ export default {
         expanded: false,
         selected: "",
         menu: null,
+        profileLabel: "",
+        profileIcon: "x-profile",
+        profileColor: false,
+        profileStyle: {},
+        emptyStyle: {},
         shortcutHints: [],
         tasksRunning:    0,
         tasksFinished:   0,
         tasksButtonVisible: false
     },
-    controller({ events, bus, state, tasks, areas, menus, host, preferences, services, postRender }) {
+    controller({ events, bus, state, tasks, areas, menus, host, preferences, services, loader, postRender }) {
+        let profileRefresh = 0;
         return {
             async load() {
                 // load
                 events.on(bus, "xshell:menus:change", "refresh");
                 events.on(bus, "xshell:navigation:end", "refreshSelected");
                 events.on(bus, ["xshell:tasks:added", "xshell:tasks:updated", "xshell:tasks:removed"], "refreshTasks");
+                if (services.has?.("profiles")) {
+                    events.on(bus, "profiles:changed", "refreshProfile");
+                    void this.refreshProfile();
+                }
                 state.expanded = await preferences.get("x-app-menu:expanded", false);
                 this.refresh();
                 this.refreshSelected();
@@ -105,6 +117,7 @@ export default {
                 this._releaseMenu?.();
                 this._releaseMenu = null;
             },
+            unload() { profileRefresh++; },
             bindMenu() {
                 // Associate controls with the rendered menu after the DOM has caught up.
                 this._releaseMenu?.();
@@ -115,6 +128,16 @@ export default {
                 // Refresh the effective menu and its visible shortcut hints together.
                 state.menu = menus.getMenu("global")?.items || [];
                 state.shortcutHints = getMenuShortcutHints(state.menu);
+            },
+            async refreshProfile() {
+                // Decorate only the profile trigger with runtime metadata; leave the effective menu unchanged.
+                const generation = ++profileRefresh;
+                const profile = services.resolve("profiles").current;
+                state.profileLabel = profile.label;
+                state.profileStyle = profileColorStyle(profile.color);
+                state.profileColor = Object.hasOwn(state.profileStyle, "--x-profile-background");
+                const icon = await resolveProfileIcon(loader, profile.icon);
+                if (generation === profileRefresh) state.profileIcon = icon;
             },
             refreshSelected() {
                 // Resolve the Area home to its canonical href.

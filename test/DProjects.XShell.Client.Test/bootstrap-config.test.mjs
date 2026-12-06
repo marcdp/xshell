@@ -5,12 +5,14 @@ import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { fillResolverRules, moduleSelectionKey, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
+import { hostScript, fillResolverRules, moduleSelectionKey, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Substitute the selected runtime's network import with the browser fixture.
-const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
+const bootstrapSource = hostScript(readFileSync(bootstrapPath, "utf8"))
+    .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport")
+    .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -53,7 +55,7 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered" }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", initialize = async () => {} } = {}) {
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {} } = {}) {
     const calls = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
@@ -67,7 +69,12 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             setAttribute() {}, addEventListener() {}, remove() {} };
     }
     const context = vm.createContext({
-        URL, URLSearchParams, performance, structuredClone,
+        URL, URLSearchParams, performance, structuredClone, moduleSelectionKey,
+        withModuleSelectionLock: async (_, operation) => operation(),
+        profileSupport: { async initializeProfile() {
+            if (profileError) throw profileError;
+            return Object.freeze({ profile: Object.freeze({ id: profileId }) });
+        } },
         console: { log() {}, warn(label) { warnings.push(label); }, error(label, error) { if (label === "bootstrap: error") errors.push(error); } },
         document: {
             baseURI: origin + basePath + "/", location: { origin }, readyState: "loading",
@@ -118,7 +125,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         clearTimeout: clearImmediate,
         async importXShell(url) {
             imported = url;
-            return { default: class { async init(value, timings, startupContext) { await initialize(value, startupContext); config = value; } } };
+            return { profileStartupVersion: runtimeVersion, default: class { async init(value, timings, startupContext) { await initialize(value, startupContext); config = value; } } };
         }
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
@@ -235,7 +242,7 @@ test("malformed repository tags fall back to an empty array while modules still 
 });
 
 const selectionKey = moduleSelectionKey("/app", "app");
-const selectionAt = storage => JSON.parse(storage.get(selectionKey));
+const selectionAt = storage => JSON.parse(storage.get(selectionKey), (key, value) => key === "revision" ? undefined : value);
 const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]]);
 
 test("malformed catalog entries do not hide valid modules in the same repository", async () => {
@@ -741,4 +748,78 @@ test("fillResolverRules rejects duplicate global contract IDs with both declarat
             error.message.includes("/_assets/x/contracts/identity.json") && error.message.includes("module 'auth'") &&
             error.message.includes("/_assets/auth/contracts/identity.json")
     );
+});
+
+test("bootstrap hands off the admitted profile and isolates exact ordered module selections by profile", async () => {
+    const docs = application({dependencies:{common:"module:common:1.0.0"}}, {
+        optional: {"1.0.0":entry("optional"), "2.0.0":entry("optional","2.0.0")},
+        common: {"1.0.0":entry("common")}, extra: {"1.0.0":entry("extra")}
+    });
+    const devKey = moduleSelectionKey("/app", "app", "development");
+    const prodKey = moduleSelectionKey("/app", "app", "production");
+    const production = ["module:optional:1.0.0"];
+    const development = ["module:extra:1.0.0", "module:optional:2.0.0", "module:common:1.0.0"];
+    const storage = new Map([[devKey, JSON.stringify({modules:development})], [prodKey, JSON.stringify({modules:production})]]);
+    const [dev, prod, fallback] = await Promise.all(["development", "production", "default"].map(profileId =>
+        start(docs, {profileId, storage, environment:"Production", async initialize(config, {profileStartup, moduleSelection}) {
+            assert.equal(profileStartup.profile.id, profileId);
+            assert.equal(Object.hasOwn(config.app, "profile"), false);
+            if (profileId === "development") await moduleSelection.uninstall("common");
+            else if (profileId === "production") await moduleSelection.install("module:extra:1.0.0");
+        }})));
+    assert.deepEqual(dev.errors, []);
+    assert.deepEqual(prod.errors, []);
+    assert.deepEqual(fallback.errors, []);
+    assert.deepEqual(plain(dev.config.app.installedModules), development);
+    assert.deepEqual(plain(prod.config.app.installedModules), production);
+    assert.deepEqual(plain(fallback.config.app.installedModules), []);
+    assert.equal(dev.config.modules.optional.version, "2.0.0");
+    assert.equal(prod.config.modules.optional.version, "1.0.0");
+    assert.notEqual(dev.config.modules.optional.assets.path, prod.config.modules.optional.assets.path);
+    assert.deepEqual(JSON.parse(storage.get(prodKey)).pending, [...production, "module:extra:1.0.0"]);
+    const restarted = await start(docs, {profileId:"development", storage});
+    assert.deepEqual(restarted.errors, []);
+    assert.deepEqual(plain(restarted.config.app.installedModules), development.slice(0, -1));
+    assert.equal(restarted.config.modules.common.version, "1.0.0");
+    assert.equal(storage.has(selectionKey), false);
+    assert.deepEqual(plain((await start(docs, {profileId:"development", storage, basePath:"/other"})).config.app.installedModules), []);
+});
+
+test("profile rollback and safe mode leave other profiles and newer identical candidates intact", async () => {
+    const docs = application({}, {optional:{"1.0.0":entry("optional")}});
+    const profileId = "development", key = moduleSelectionKey("/app", "app", profileId);
+    const pending = ["module:optional:1.0.0"];
+    const candidate = {modules:[], pending, revision:4};
+    const storage = storeSelection({modules:pending});
+    storage.set(key, JSON.stringify(candidate));
+    const safe = await start(docs, {profileId, storage, href:origin + "/app/?xshell.safe=true", async initialize(config, {profileStartup}) {
+        assert.equal(profileStartup.profile.id, profileId);
+        assert.deepEqual(plain(config.app.installedModules), []);
+    }});
+    assert.deepEqual(safe.errors, []);
+    assert.deepEqual(JSON.parse(storage.get(key)), candidate);
+
+    for (const fail of [true, false]) {
+        storage.set(key, JSON.stringify(candidate));
+        const concurrent = await start(docs, {profileId, storage, async initialize() {
+            storage.set(key, JSON.stringify({...candidate, revision:5}));
+            if (fail) throw new Error("Candidate failed");
+        }});
+        assert.equal(concurrent.worker.reloads, 0);
+        assert.equal(JSON.parse(storage.get(key)).revision, 5);
+    }
+    const failed = await start(docs, {profileId, storage, async initialize() { throw new Error("Candidate failed"); }});
+    assert.equal(failed.worker.reloads, 1);
+    assert.deepEqual(JSON.parse(storage.get(key)), {modules:[], revision:6, rolledBack:true});
+    assert.deepEqual(selectionAt(storage), {modules:pending});
+});
+
+test("bootstrap fails closed before repository discovery on profile errors and rejects incompatible runtimes", async () => {
+    const failed = await start(application(), {profileError:new Error("Profiles registry is unavailable")});
+    assert.match(failed.errors[0].message, /Profiles registry/);
+    assert.deepEqual(failed.calls, []);
+    assert.equal(failed.config, undefined);
+    const incompatible = await start(application(), {runtimeVersion:0});
+    assert.match(incompatible.errors[0].message, /does not support/);
+    assert.equal(incompatible.config, undefined);
 });

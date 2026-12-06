@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { withChromiumPage } from "./chromium.mjs";
 import { createZipWorker } from "./service-worker-zip.mjs";
 
-const [workspace, resources, assembly, expectedPath] = process.argv.slice(2);
+const [workspace, resources, assembly, expectedPath, scenario] = process.argv.slice(2);
 const repository = join(workspace, "www", "repository");
 const home = "Choose one focused, executable example.";
 const changedHome = "Production generation updated.";
@@ -48,7 +48,7 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative) || /^\/_bootstrap\/xshell\/(services|utils)\/[a-z-]+\.js$/.test(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
@@ -302,7 +302,7 @@ async function verifyDomainPicker(page, base) {
         const field = document.createElement("x-datafield");
         field.type = "picker"; field.required = true; field.label = "Modal choice"; field.autofocus = true;
         field.domain = {tables:[{name:"choices", rows:[
-            {label:"Café",value:0}, {label:"Disabled",value:1,disabled:true}, {label:"Off",value:false}
+            {label:"CafÃ©",value:0}, {label:"Disabled",value:1,disabled:true}, {label:"Off",value:false}
         ]}]};
         field.value = 0;
         const next = document.createElement("button"); next.textContent = "Next";
@@ -310,7 +310,7 @@ async function verifyDomainPicker(page, base) {
         pickerSpec.field = field; pickerSpec.dialog = dialog; pickerSpec.next = next;
     })()`);
     try {
-        await waitFor(page, `pickerSpec.input()?.value === "Café" && pickerSpec.field.shadowRoot.activeElement === pickerSpec.input()`,
+        await waitFor(page, `pickerSpec.input()?.value === "CafÃ©" && pickerSpec.field.shadowRoot.activeElement === pickerSpec.input()`,
             "The modal picker did not autofocus with its typed initial value");
     } catch (error) {
         const detail = await page.evaluate(`({value:pickerSpec.field.value, input:pickerSpec.input()?.value,
@@ -348,7 +348,7 @@ async function verifyDomainPicker(page, base) {
     for (const type of ["mousePressed", "mouseReleased"]) {
         await page.send("Input.dispatchMouseEvent", {type, ...mouse, button:"left", clickCount:1});
     }
-    await waitFor(page, `pickerSpec.field.value === 0 && pickerSpec.input().value === "Café"`, "Mouse selection did not reach the modal popup");
+    await waitFor(page, `pickerSpec.field.value === 0 && pickerSpec.input().value === "CafÃ©"`, "Mouse selection did not reach the modal popup");
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
     await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The modal dropdown did not reopen for touch");
     await page.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[await optionCenter(2)]});
@@ -365,7 +365,7 @@ async function verifyDomainPicker(page, base) {
         input.dispatchEvent(new CompositionEvent("compositionend", {bubbles:true, data:"cafe"}));
         return true;
     })()`), true);
-    await waitFor(page, `pickerSpec.options().length === 1 && pickerSpec.options()[0].label === "Café"`, "Composition did not search the completed text");
+    await waitFor(page, `pickerSpec.options().length === 1 && pickerSpec.options()[0].label === "CafÃ©"`, "Composition did not search the completed text");
     await page.evaluate(`pickerSpec.key("Escape"); true`);
     await waitFor(page, `!pickerSpec.isOpen()`, "Escape did not close the modal picker");
 
@@ -527,6 +527,11 @@ async function verifyProfilesPreferences(page, firstZip) {
     // Exercise the selector and normal Preferences workspace against the packaged Core UI and renderer.
     const control = (selector, label) => `(${vaultControl})(${JSON.stringify(selector)}, ${JSON.stringify(label)})`;
     const button = label => control("x-button", label);
+    const menu = label => `(${vaultControl})("x-menuitem", ${JSON.stringify(label)}, true)?.shadowRoot?.querySelector("x-anchor")?.shadowRoot?.querySelector("a")`;
+    const clickMenu = async label => {
+        await waitFor(page, menu(label), "Missing Profiles menu entry " + label);
+        await page.evaluate(`${menu(label)}.click()`);
+    };
     const matches = selector => `(${domMatches})(${JSON.stringify(selector)})`;
     const clickControl = async (control, name) => {
         await waitFor(page, `${control}?.disabled === false`, "Missing or disabled Profiles button " + name);
@@ -545,8 +550,8 @@ async function verifyProfilesPreferences(page, firstZip) {
         field.dispatchEvent(new Event("change", {bubbles:true}));
     })()`);
     const manage = async label => {
-        await click(label);
-        await click("Manage profiles");
+        await clickMenu(label);
+        await clickMenu("Manage profiles");
         await waitFor(page, add, "The Profiles Preferences section did not open");
     };
 
@@ -583,14 +588,14 @@ async function verifyProfilesPreferences(page, firstZip) {
     const beforeWork = await page.evaluate("performance.timeOrigin");
     await clickControl(workSwitch, "Switch to profile");
     await click("Yes");
-    await waitFor(page, `performance.timeOrigin !== ${beforeWork} && ${button("Updated browser")}`, "Preferences did not reload into Work");
+    await waitFor(page, `performance.timeOrigin !== ${beforeWork} && ${menu("Updated browser")}`, "Preferences did not reload into Work");
     await page.send("Page.navigate", {url:await page.evaluate("location.origin + '/'")});
     await waitForPage(page, home);
     const beforeDefault = await page.evaluate("performance.timeOrigin");
-    await click("Updated browser");
-    await click("Default (default)");
+    await clickMenu("Updated browser");
+    await clickMenu("Default");
     await click("Yes");
-    await waitFor(page, `performance.timeOrigin !== ${beforeDefault} && ${button("Default")}`, "The selector did not reload into Default");
+    await waitFor(page, `performance.timeOrigin !== ${beforeDefault} && ${menu("Default")}`, "The selector did not reload into Default");
     await waitForPage(page, home);
     assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
 
@@ -990,7 +995,7 @@ async function runSite(packages, name, prefix) {
             await cp(join(resources, "x-demo"), copy, {recursive: true});
             const file = join(copy, "pages", "index.js");
             await writeFile(file, (await readFile(file, "utf8")).replaceAll(home, changedHome));
-            await writeFile(join(copy, "mañana.txt"), "UTF-8 package resource");
+            await writeFile(join(copy, "maÃ±ana.txt"), "UTF-8 package resource");
             await writeFile(join(copy, "empty.txt"), "");
             await pack(copy);
             const updated = (await readJson(join(repository, "x-demo", "index.json"))).versions[first.version];
@@ -1116,16 +1121,152 @@ try {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
-    // Exercise packaged startup and Profiles before the separate development hosting checks.
-    await runSite(packages, "root", "");
-    await runSite(packages, "prefix", "/apps/demo");
-    await runSite(packages, "cross", "");
-    await runBackupOptIn();
-    await runDevelopment();
-    console.log("Verified production browser scenarios");
+    if (scenario === "profiles") {
+        await verifyConcurrentProfiles(packages);
+    } else {
+        // Exercise packaged startup and Profiles before the separate development hosting checks.
+        await runSite(packages, "root", "");
+        await runSite(packages, "prefix", "/apps/demo");
+        await runSite(packages, "cross", "");
+        await runBackupOptIn();
+        await runDevelopment();
+        console.log("Verified production browser scenarios");
+    }
 } finally {
     for (const server of [appServer, repoServer]) {
         server.close();
         server.closeAllConnections();
     }
+}
+
+async function verifyConcurrentProfiles(packages) {
+    // Use real optional modules: make Cookbook's log and documentation contributions opt-in for this fixture.
+    site = {name:"root", prefix:""};
+    const base = localhostOrigin(appServer);
+    const root = join(workspace, "profile-composition", "x-demo");
+    await cp(join(resources, "x-demo"), root, {recursive:true});
+    const manifest = join(root, "manifest.jsonc");
+    await writeFile(manifest, (await readFile(manifest, "utf8")).replace(/^\s*"(?:x-logs|xshell-docs)":\s*"module:[^"]+",/gm, ""));
+    await pack(root);
+
+    // Publish a second compatible x-logs version so both generations are live under one Service Worker.
+    const logs = join(workspace, "profile-composition", "x-logs");
+    await cp(join(resources, "x-logs"), logs, {recursive:true});
+    const logManifest = join(logs, "manifest.jsonc"), older = packages.get("x-logs").version;
+    const newer = older.replace(/\d+$/, value => String(Number(value) + 1));
+    await writeFile(logManifest, (await readFile(logManifest, "utf8")).replace(`"version": "${older}"`, `"version": "${newer}"`));
+    await pack(logs);
+    const framework = packages.get("xshell");
+    const frameworkUrl = `${base}/_assets/xshell/${framework.version}.${framework.entry.hash}/xshell.js`;
+
+    const bindServices = async page => {
+        const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(frameworkUrl)}).then(module => module.default.prototype)`,
+            awaitPromise:true});
+        assert.equal(prototype.exceptionDetails, undefined);
+        const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
+        const result = await page.send("Runtime.callFunctionOn", {objectId:objects.objectId, returnByValue:true,
+            functionDeclaration:`function () {
+                globalThis.testServices = this.find(instance => instance._servicesInitialized)?._services;
+                return !!globalThis.testServices;
+            }`});
+        assert.equal(result.result.value, true);
+    };
+    const observeWorkers = page => page.send("Page.addScriptToEvaluateOnNewDocument", {source:`
+        globalThis.testVaultWorkers = [];
+        const NativeWorker = globalThis.SharedWorker;
+        globalThis.SharedWorker = class extends NativeWorker {
+            constructor(url, options) {
+                super(url, options);
+                if (String(url).endsWith("/services/vault/worker.js")) testVaultWorkers.push(options.name);
+            }
+        };
+    `});
+    const navigate = async (page, action) => {
+        const previous = await page.evaluate("performance.timeOrigin");
+        await action();
+        await waitFor(page, `performance.timeOrigin !== ${previous} && navigator.serviceWorker.controller &&
+            document.querySelector("x-page")?.layout === "main"`, "Profile composition did not reload");
+        await waitForPage(page, home);
+        await bindServices(page);
+    };
+
+    await withChromiumPage(join(workspace, "browser-profile-composition"), async development => {
+        const production = await development.createPage();
+        await Promise.all([observeWorkers(development), observeWorkers(production)]);
+        const start = page => navigate(page, () => page.send("Page.navigate", {url:base + "/"}));
+        const reload = page => navigate(page, () => page.send("Page.reload"));
+        const resolve = name => `testServices.resolve(${JSON.stringify(name)})`;
+        const select = (page, id) => navigate(page, () => page.evaluate(`void ${resolve("profiles")}.select("${id}")`));
+        await Promise.all([start(development), start(production)]);
+        assert.equal(await development.evaluate('testServices.has("logReader")'), false);
+        assert.equal(await development.evaluate('Boolean(document.querySelector("x-profile-selector"))'), false);
+        await development.evaluate(`Promise.all([
+            ${resolve("profiles")}.create({id:"development", label:"Development", icon:"x-settings", color:"#003366"}),
+            ${resolve("profiles")}.create({id:"production", label:"Production", icon:"x-check", color:"#2563eb"})
+        ])`);
+        await Promise.all([select(development, "development"), select(production, "production")]);
+        await Promise.all([
+            development.evaluate(`${resolve("modules")}.install("module:x-logs:${newer}")`),
+            production.evaluate(`${resolve("modules")}.install("module:x-logs:${older}")`)
+        ]);
+        await Promise.all([reload(development), reload(production)]);
+        await development.evaluate(`${resolve("modules")}.install("module:xshell-docs:${packages.get("xshell-docs").version}")`);
+        await reload(development);
+
+        const read = async (page, id, label, icon, color, version, withDocs, seed) => {
+            const button = `(${vaultControl})("x-menuitem", "${label}", true)`;
+            await waitFor(page, `${button}?.icon === "${icon}" && ${button}.tooltip === "Active profile: ${label}" &&
+                ${button}.style.getPropertyValue("--x-profile-background") === "${color}"`, "The active profile button was not decorated");
+            const state = await page.evaluate(`(async () => {
+                const {app, modules} = ${resolve("config")};
+                const resolver = ${resolve("resolver")};
+                const canResolve = resource => { try { return Boolean(resolver.resolve(resource)); } catch { return false; } };
+                const prefs = ${resolve("preferences")}, vault = ${resolve("vault")};
+                const password = "profile composition browser passphrase";
+                if (${seed}) {
+                    await prefs.set("profile-test", "${id}");
+                    await vault.initialize({password});
+                    await vault.secrets.set("profile-test", "${id}");
+                }
+                if (await vault.ready() === "locked") await vault.unlock({password});
+                return {id:${resolve("profiles")}.current.id, modules:app.installedModules, version:modules["x-logs"].version,
+                    path:modules["x-logs"].assets.path, zip:modules["x-logs"].assets.url,
+                    logs:canResolve("page:x-logs:/pages/logs.js"), docs:canResolve("page:xshell-docs:/pages/index.md"),
+                    logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"),
+                    secret:await vault.secrets.get("profile-test", {interactive:false}), workers:testVaultWorkers,
+                    databases:(await indexedDB.databases()).map(db => db.name)};
+            })()`);
+            assert.equal(state.id, id);
+            assert.equal(state.version, version);
+            assert.deepEqual(state.modules, [
+                `module:x-logs:${version}`, ...(withDocs ? [`module:xshell-docs:${packages.get("xshell-docs").version}`] : [])
+            ]);
+            assert.equal(state.logs, true);
+            assert.equal(state.docs, withDocs);
+            assert.equal(state.logService, true);
+            assert.equal(state.preference, id);
+            assert.equal(state.secret, id);
+            assert.ok(state.databases.includes(`xshell-preferences@${id}`));
+            assert.ok(state.databases.includes(`xshell-vault@${id}`));
+            assert.deepEqual([...new Set(state.workers)], [`xshell-vault@${id}`]);
+            assert.ok(await page.evaluate(`fetch("${state.path}/pages/logs.js").then(response => response.ok)`));
+            assert.ok(await page.evaluate(`caches.match("${state.zip}").then(response => response?.ok)`));
+            return state;
+        };
+        const specs = [[development, "development", "Development", "x-settings", "#003366", newer, true],
+            [production, "production", "Production", "x-check", "#2563eb", older, false]];
+        const first = await Promise.all(specs.map(args => read(...args, true)));
+        assert.notEqual(first[0].path, first[1].path);
+        await Promise.all([reload(development), reload(production)]);
+        const restored = await Promise.all(specs.map(args => read(...args, false)));
+        assert.deepEqual(restored.map(state => state.path), first.map(state => state.path));
+
+        // Uninstall in one profile; the other profile and both shared generation mappings remain usable.
+        await development.evaluate(`${resolve("modules")}.uninstall("x-logs")`);
+        await reload(development);
+        assert.equal(await development.evaluate('testServices.has("logReader")'), false);
+        assert.ok(await development.evaluate(`fetch("${first[0].path}/pages/logs.js").then(response => response.ok)`));
+        await read(...specs[1], false);
+    });
+    console.log("Verified concurrent packed profile compositions, shared generations, tab reload, and isolated Preferences and Vault");
 }

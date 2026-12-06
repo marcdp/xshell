@@ -12,6 +12,9 @@ const baseUrl = "https://example.test/app/";
 
 function useSelection(t, value) {
     // Expose the browser storage contract without a real application host.
+    const descriptorLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+    Object.defineProperty(navigator, "locks", {configurable:true, value:{async request(_, operation) { return operation(); }}});
+    t.after(() => descriptorLocks ? Object.defineProperty(navigator, "locks", descriptorLocks) : delete navigator.locks);
     const key = moduleSelectionKey("/app", "orders");
     const entries = new Map(value ? [[key, JSON.stringify(value)]] : []);
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -23,7 +26,7 @@ function useSelection(t, value) {
         if (descriptor) Object.defineProperty(globalThis, "localStorage", descriptor);
         else delete globalThis.localStorage;
     });
-    return () => JSON.parse(entries.get(key));
+    return () => JSON.parse(entries.get(key), (name, value) => name === "revision" ? undefined : value);
 }
 
 test("Modules prepares and persists the highest stable version in configured precedence without changing runtime", async t => {

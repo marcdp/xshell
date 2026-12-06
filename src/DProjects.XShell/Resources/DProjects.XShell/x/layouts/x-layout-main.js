@@ -313,7 +313,6 @@ export default {
                                 </div>
                                 <div class="header-actions">
                                     <slot name="header-actions"></slot>
-                                    <x-profile-selector></x-profile-selector>
                                     <x-page-info></x-page-info>
                                 </div>
                             </div>              

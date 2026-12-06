@@ -7,22 +7,25 @@ Vault contents. Profiles do not supply user accounts, browser permission boundar
 
 ## Using Profiles
 
-Open **Preferences → Profiles**, or select **Manage profiles** under **Profile** in the bottom-left global menu. The list identifies the
+Open **Preferences → Profiles**, or use the active profile button in the bottom-left global menu and choose **Manage profiles**. The list identifies the
 active profile, shows when each profile was last used, and offers **Add profile**, **Edit**, **Switch**, and **Remove** where applicable.
 The detail page shows the ID, creation time, last edit, last use, and revision as read-only fields. Switching asks for confirmation because
 it reloads the whole tab at its current URL. Save pending work before switching. Other tabs do not reload or change profiles.
 
-The initial profile is `{id: "default", label: "Default", description: ""}`. Its label, description, icon, and color can be edited, but it cannot
-be removed. Every profile ID is immutable. It is an exact slug of 1–48 lowercase ASCII letters or digits, optionally separated by
-single hyphens. XShell rejects invalid, duplicate, reserved, and retired IDs rather than rewriting the supplied identity.
+XShell creates the `default` profile with the label **Default**, an empty description, the `x-profile` icon, and the theme's primary color
+(`var(--x-color-primary)`). Its display metadata can be edited, but the Default profile cannot be removed.
+Every profile ID is an immutable slug of 1–48 lowercase ASCII letters or digits, optionally separated by single hyphens.
+XShell rejects invalid, duplicate, reserved, and retired IDs rather than rewriting the supplied identity.
 Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty.
 Use the optional **Icon** field in the profile editor to enter an [icon resource identifier](../10-architecture/80-resolvers.md), such as
 `x-settings`. Clear the field to remove the custom icon. To choose a background, select a swatch under **Color**.
-If the saved color is outside the preset palette, it appears as an additional swatch. Choose **Clear custom color** and save to return to the neutral theme color.
+If the saved color is outside the preset palette, it appears as an additional swatch.
 
 The Profiles list and selector display each profile's icon and custom background color. The icon falls back to `x-profile` if no custom
 icon is configured or its resource is unavailable. Icons and colors are display metadata. Profile IDs determine storage names.
-New profiles start with their own empty user storage; data is not copied from Default.
+New profiles start with empty user storage and no explicitly installed modules; nothing is copied from Default. To manage modules,
+switch to the target profile and use **Preferences → Modules**. Required modules still come from the application. Catalogs and packages
+are shared, but each profile has its own optional selection, rollback, and safe-mode recovery.
 
 ## Service, registry, and startup
 
@@ -32,18 +35,19 @@ and the framework's `contracts/profiles.json` for the public contract.
 | API | Behavior |
 | --- | --- |
 | `current` | Read-only profile snapshot for this runtime. Its ID is fixed; metadata can refresh. |
-| `preferred` | Syntactically valid Local Storage selection or `null`. It is not necessarily the active ID or a usable profile. |
+| `preferred` | Syntactically valid Local Storage preference for new tabs, or `null`. It need not match the active or remembered tab profile. |
 | `list()`, `get(id)` | Return usable definitions, ordered by ID for `list()`; `get()` returns `null` for a missing or unavailable profile. |
 | `create({id, label, description?, icon?, color?})` | Add a new profile and return its definition. |
 | `update(id, {label?, description?, icon?, color?})` | Edit only the supplied display metadata and return the updated definition. |
-| `select(id)` | Validate the target, save and verify the preference, then reload this tab. The already-active profile is a no-op (`false`). |
+| `select(id)` | Validate the target, save the tab selection and preference, then reload this tab. The already-active profile is a no-op (`false`). |
 | `remove(id)`, `listPendingRemovals()` | Remove an inactive profile or retry cleanup; list IDs whose cleanup has not finished. |
 
 `profiles:changed` on the XShell Bus prompts UI consumers to refresh. A mount-specific BroadcastChannel propagates registry change hints
 to participating tabs without transmitting profile records. IndexedDB, not notifications, determines the outcome of writes.
 
-The public profile definition includes `icon` and `color` only when their respective custom values are stored. A color must be a six-digit
-hexadecimal RGB string such as `#2563eb`. Hex digits can be uppercase or lowercase on input and are stored in lowercase.
+The public profile definition includes `icon` and `color` when their values are stored. Colors supplied to `create()` or `update()` must be
+six-digit hexadecimal RGB strings such as `#2563eb` or blank. Hex digits can be uppercase or lowercase on input and are stored in lowercase.
+The automatically created Default profile can also return `var(--x-color-primary)` as its initial color.
 Omit either field during an update to keep its current value, or pass an empty or whitespace-only string to clear it.
 
 ```js
@@ -59,14 +63,19 @@ New profiles start at revision 1 with UTC `createdAt` and `modifiedAt` timestamp
 `revision`. Admitting a profile at startup records `lastUsedAt` independently. Version 1 upgrades start at revision 1 and keep
 unrecorded dates as `null`.
 
-After configuration, contracts, and Service registration, XShell initializes Profiles before Logger, module controllers, Navigation,
-and other profile-aware consumers. Profiles initializes the registry, reads the preferred ID, validates it and checks membership,
-then admits the active profile before exposing it to Services. The preference is a single string at
-`indexedDBName("profile", basePath)`. The key is `xshell-profile` at the root, `/admin:xshell-profile` at `/admin/`, and
-`/apps/demo:xshell-profile` at `/apps/demo/`. It is shared by all profiles at the mount.
-An absent, malformed, missing, or deleting choice falls back to Default; an obsolete entry is cleared if storage permits.
-An inaccessible registry, invalid registry record, or unreadable Local Storage produces a startup error instead of silently
-opening Default. A profile that disappears during admission is not opened. Local Storage changes affect subsequent startups only.
+Host bootstrap opens the registry and admits one profile before reading installed modules or composing the application. It tries a usable
+tab selection in `sessionStorage`, then a usable preference in `localStorage`, then Default. Both stores use the key returned by
+`preferredProfileKey(basePath)`: `xshell-profile` at the root, `/admin:xshell-profile` at `/admin/`, and `/apps/demo:xshell-profile` at
+`/apps/demo/`. Invalid, missing, deleting or retired tab choices are cleared before considering the preference. Registry access failures,
+corrupt records, and inaccessible selection storage needed for startup stop initialization instead of opening a different environment.
+
+Bootstrap remembers the admitted ID in Session Storage and passes the admitted context to the runtime outside effective configuration.
+Runtime Profiles adopts that identity before Logger, module controllers, Navigation and other profile-aware consumers. Other tabs keep
+their existing profile on reload; an independently opened tab without a remembered selection uses the preference. Browser duplication
+may copy a tab's initial Session Storage; later changes are independent. Closed-tab and session restoration follow browser behavior.
+
+A switch saves the tab selection first, then the shared preference. If saving fails, XShell does not reload and attempts to restore any
+changed selection. A preference change does not cause existing tabs to switch or reload. Metadata changes still refresh their UI.
 
 ## Storage scope and compatibility
 
@@ -99,7 +108,8 @@ only databases owned under the current naming convention.
 | Resource | Scope |
 | --- | --- |
 | Profiles registry and preferred ID | Application mount, shared by its profiles |
-| User-installed module selection | Host/application startup state, shared across profiles |
+| Remembered tab profile ID | Browser tab and application mount |
+| User-installed module selection | Application mount, root module ID, and profile ID; Default keeps the old application key |
 | Preferences, appearance, layout state | Active profile |
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
 | Vault data, authentication, session, worker, and generation lock | Active profile |
@@ -134,7 +144,9 @@ maintenance. It obtains exclusive database locks and stops a retained Vault work
 Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously configured custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Shared data, other profiles' databases, browser credentials, and the registry itself are not deleted.
-The preferred ID is cleared if it still points at the profile.
+The preferred ID is cleared if it still points at the profile. Cleanup also removes all committed and pending module selections
+owned by the profile at this mount, across all root module IDs. It does not evict shared ZIPs or mappings. A stale copy of the retired ID
+in another tab's Session Storage cannot be admitted.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
 the native requests are unresolved. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
@@ -145,5 +157,5 @@ a profile-owned database can still block removal.
 
 The unchanged `x-backup` module only supports Default. A composition containing it cannot select or start a non-default profile:
 the Core rejects the combination before Logger and module controllers initialize, not just in the UI. To recover if startup is
-already blocked, remove the module from the application's composition or clear only the application-specific preferred-profile
-Local Storage key and reload to use Default. See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.
+already blocked, remove the module from the application's composition or clear the application-specific profile key in both
+Session Storage and Local Storage and reload to use Default. See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.

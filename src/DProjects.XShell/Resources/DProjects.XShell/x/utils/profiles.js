@@ -15,6 +15,9 @@ export async function resolveProfileIcon(loader, icon) {
 }
 
 export function profileColorStyle(color) {
+    // Keep Default's initial color responsive to the active theme.
+    if (color === "var(--x-color-primary)") return {"--x-profile-background":color, "--x-profile-foreground":"light-dark(#fff, #000)"};
+
     // Choose the higher-contrast foreground using relative luminance in linear sRGB.
     if (typeof color !== "string" || color.length !== 7 || !/^#[0-9a-f]{6}$/i.test(color)) return {};
     const [r, g, b] = [1, 3, 5].map(offset => {

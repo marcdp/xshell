@@ -1,11 +1,15 @@
 import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {customProfileLogName, indexedDBName, preferredProfileKey, profileLifecycleName, profileLogStorage} from "../utils/urls.js";
+import {customProfileLogName, indexedDBName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
+import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
+import {
+    checkProfileCoordination, initializeProfile, persistProfileSelection, readPreferredProfile, repairPreferredProfile,
+    requireUsableProfile, withProfileLock, withProfileSelection
+} from "./profile-startup.js";
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./profiles-registry.js";
 
 const changed = "profiles:changed";
-const selectionError = "Unable to access the preferred profile. Allow this site to use Local Storage and try again.";
 const coordinationError = "Profile removal requires Web Locks and BroadcastChannel in a supported browser and secure context.";
 
 function metadata(value, creating) {
@@ -40,11 +44,6 @@ function metadata(value, creating) {
     return result;
 }
 
-function requireUsable(value) {
-    if (!value || value.status) throw new Error("Profile does not exist or is being removed.");
-    return value;
-}
-
 function deleteDatabase(name, onBlocked) {
     // A blocked request cannot be canceled. Keep awaiting its real outcome under the maintenance locks.
     return new Promise((resolve, reject) => {
@@ -68,11 +67,14 @@ export default class Profiles {
     #bus;
     #channel;
     #startup;
+    #profileStartup;
     #current;
     #refreshGeneration = 0;
 
     // ctor
-    constructor({config, bus}) {
+    constructor(dependencies) {
+        const {config, bus, services} = dependencies;
+        if (services?.has?.("profileStartup") !== false) this.#profileStartup = dependencies.profileStartup;
         this.#basePath = config.app.basePath ?? "";
         this.#registry = new ProfilesRegistry(this.#basePath);
         this.#selectionKey = preferredProfileKey(this.#basePath);
@@ -86,7 +88,7 @@ export default class Profiles {
         return this.#current;
     }
     get preferred() {
-        const id = this.#readPreferred();
+        const id = readPreferredProfile(this.#selectionKey);
         return validProfileId(id) ? id : null;
     }
 
@@ -119,7 +121,7 @@ export default class Profiles {
         const fields = metadata(value, false);
         const profile = await this.#registry.edit(checkProfileId(id), (existing, store) => {
             // Advance the edit revision in the same transaction that applies the metadata.
-            const current = requireUsable(existing);
+            const current = requireUsableProfile(existing);
             if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error("Profile revision cannot be incremented.");
             const record = {...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1};
             if (Object.hasOwn(fields, "icon") && fields.icon === undefined) delete record.icon;
@@ -139,15 +141,12 @@ export default class Profiles {
         checkProfileId(id);
         if (id === this.current.id) return false;
         this.#checkCompatibility(id);
-        const persist = () => this.#withSelection(async () => {
-            requireUsable(await this.#registry.get(id));
-            try {
-                globalThis.localStorage.setItem(this.#selectionKey, id);
-                if (this.#readPreferred() !== id) throw new Error(selectionError);
-            } catch (cause) { throw new Error(selectionError, {cause}); }
+        const persist = () => withProfileSelection(this.#selectionKey, async () => {
+            requireUsableProfile(await this.#registry.get(id));
+            persistProfileSelection(this.#selectionKey, id);
         });
         if (id === DEFAULT_PROFILE && typeof globalThis.navigator?.locks?.request !== "function") await persist();
-        else await this.#withProfileLock(id, "shared", persist);
+        else await withProfileLock(this.#basePath, id, "shared", persist);
         globalThis.location.reload();
         return true;
     }
@@ -158,14 +157,18 @@ export default class Profiles {
         if (id === this.current.id) throw new Error("Switch profiles before removing the active profile.");
         if (!storageMaintenanceAvailable() || typeof globalThis.indexedDB?.deleteDatabase !== "function") throw new Error(coordinationError);
         const outcome = Promise.withResolvers();
-        void this.#withProfileLock(id, "exclusive", async () => {
+        void withProfileLock(this.#basePath, id, "exclusive", async () => {
             const record = await this.#registry.edit(id, (value, store) => {
                 if (!value || value.status === "retired") throw new Error("Profile does not exist.");
                 if (!value.status) store.put({...value, status:"deleting"});
                 return value;
             });
             this.#notify();
-            await this.#repairPreferred(id);
+            await repairPreferredProfile(this.#selectionKey, id);
+            try { removeProfileModuleSelections(this.#basePath, id); }
+            catch (cause) {
+                throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
+            }
 
             // Reconstruct exact owned names, including custom log stores used under a previous configuration.
             const names = ["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id));
@@ -194,7 +197,7 @@ export default class Profiles {
         const {id} = this.current;
         const database = customProfileLogName(this.#basePath, id, name);
         if (id !== DEFAULT_PROFILE) await this.#registry.edit(id, (value, store) => {
-            requireUsable(value);
+            requireUsableProfile(value);
             if (!value.logNames?.includes(name)) store.put({...value, logNames:[...(value.logNames ?? []), name]});
         });
         return database;
@@ -202,37 +205,12 @@ export default class Profiles {
 
     // methods private
     async #initialize() {
-        // Registry access failures are fatal, not a reason to silently open the default environment.
-        await this.#registry.ensureDefault();
-        const preferred = this.#readPreferred();
-        let id = validProfileId(preferred) ? preferred : DEFAULT_PROFILE;
-        if (id !== DEFAULT_PROFILE) {
-            const value = await this.#registry.get(id);
-            if (!value || value.status) id = DEFAULT_PROFILE;
-        }
-        if (id !== preferred && preferred !== null) await this.#repairPreferred(preferred);
-        this.#checkCompatibility(id);
-
-        if (id === DEFAULT_PROFILE) {
-            // Default storage preserves its legacy behavior and is never eligible for profile removal.
-            this.#current = requireUsable(await this.#recordUse(id));
-        } else {
-            // Keep admission until the browser discards this document, including while it rests in the back-forward cache.
-            const ready = Promise.withResolvers();
-            void this.#withProfileLock(id, "shared", async () => {
-                const active = await this.#recordUse(id);
-                if (!active) {
-                    await this.#repairPreferred(id);
-                    this.#current = requireUsable(await this.#recordUse(DEFAULT_PROFILE));
-                    ready.resolve();
-                    return;
-                }
-                this.#current = active;
-                ready.resolve();
-                await new Promise(() => {});
-            }).catch(ready.reject);
-            await ready.promise;
-        }
+        // A host startup context already holds admission. Never select again from browser preferences.
+        const startup = this.#profileStartup ?? await initializeProfile(this.#basePath, id => this.#checkCompatibility(id));
+        if (startup.key !== this.#selectionKey) throw new Error("The XShell profile startup context does not match the application mount.");
+        this.#checkCompatibility(startup.profile.id);
+        // Refresh metadata that may have changed during module composition, without changing profile identity.
+        this.#current = profileDefinition(requireUsableProfile(await this.#registry.get(startup.profile.id)));
         if (typeof globalThis.BroadcastChannel === "function") try {
             this.#channel = new BroadcastChannel(`xshell:profiles:${this.#selectionKey}`);
             this.#channel.onmessage = event => {
@@ -242,53 +220,12 @@ export default class Profiles {
         this.#notify();
     }
 
-    #recordUse(id) {
-        // Record successful admission separately from an edit and preserve a newer timestamp if the clock moved back.
-        return this.#registry.edit(id, (value, store) => {
-            if (!value || value.status) return null;
-            const now = new Date().toISOString();
-            if (value.lastUsedAt !== null && Date.parse(value.lastUsedAt) >= Date.parse(now)) return profileDefinition(value);
-            const record = {...value, lastUsedAt:now};
-            store.put(record);
-            return profileDefinition(record);
-        });
-    }
-
     #checkCompatibility(id) {
         if (id === DEFAULT_PROFILE) return;
         if (this.#legacyBackup) {
-            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#selectionKey}' in this site's Local Storage and reload to use Default.`);
+            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#selectionKey}' in this site's Session Storage and Local Storage and reload to use Default.`);
         }
-        if (typeof globalThis.navigator?.locks?.request !== "function") {
-            throw new Error("Non-default profiles require Web Locks. Use a supported browser in a secure context.");
-        }
-    }
-
-    #withProfileLock(id, mode, operation) {
-        // Never queue a user action indefinitely behind storage cleanup or an active document.
-        return navigator.locks.request(profileLifecycleName(this.#basePath, id), {mode, ifAvailable:true}, lock => {
-            if (!lock) throw new Error("Profile is in use by another XShell tab or removal is in progress. Close other tabs using it or wait for cleanup.");
-            return operation();
-        });
-    }
-
-    #withSelection(operation) {
-        const locks = globalThis.navigator?.locks;
-        return typeof locks?.request === "function" ? locks.request(`xshell:profile-selection:${this.#selectionKey}`, operation) : operation();
-    }
-
-    #readPreferred() {
-        try { return globalThis.localStorage.getItem(this.#selectionKey); }
-        catch (cause) { throw new Error(selectionError, {cause}); }
-    }
-
-    async #repairPreferred(previous) {
-        // Do not erase a newer selection made by another participating tab.
-        try {
-            await this.#withSelection(() => {
-                if (this.#readPreferred() === previous) globalThis.localStorage.removeItem(this.#selectionKey);
-            });
-        } catch { /* A missing or deleting profile cannot be admitted even if repair is unavailable. */ }
+        checkProfileCoordination(id);
     }
 
     async #refresh() {

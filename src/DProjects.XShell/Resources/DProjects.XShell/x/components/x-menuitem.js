@@ -103,8 +103,16 @@ export default {
 
         /* optional icon badge on ordinary rows */
         :host(.profile-icon) x-anchor .icon {
-            display:inline-grid; place-items:center; flex:none; height:2em; border-radius:50%;
-            background:var(--x-profile-background); color:var(--x-profile-foreground, var(--x-color-text))!important;
+            display:inline-grid; 
+            place-items:center; flex:none; 
+            height:1.5em; 
+            width:1.5em; 
+            margin-left:-.1em;
+            margin-right:.4em;
+            border-radius:50%;
+            border:.1em var(--x-profile-background) solid;
+            background:var(--x-profile-background); 
+            color:var(--x-profile-foreground, var(--x-color-text))!important;
         }
 
         /* top right */

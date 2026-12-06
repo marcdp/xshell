@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const bootstrap = readFileSync(new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url), "utf8");
+import { moduleSelectionKey, withModuleSelectionLock } from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/module-selection-storage.js";
+
+export const hostScript = source => source.replace(/^import .+;\r?\n/m, "");
+const bootstrap = hostScript( readFileSync(new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url), "utf8"));
 // Evaluate the host's internal functions without starting the browser application.
 const host = vm.compileFunction(
     bootstrap.replace(/\/\/ main\s+main\(\);\s*$/, "return { createModuleSelection, loadRepositories, moduleSelectionKey, resolveModuleGraph, orderModuleGraph, mergeManifests };"),
-    ["document"]
-)({ querySelectorAll: () => [] });
-export const { createModuleSelection, loadRepositories, moduleSelectionKey, resolveModuleGraph, orderModuleGraph } = host;
+    ["document", "moduleSelectionKey", "withModuleSelectionLock"]
+)({ querySelectorAll: () => [] }, moduleSelectionKey, withModuleSelectionLock);
+export const { createModuleSelection, loadRepositories, resolveModuleGraph, orderModuleGraph } = host;
+export { moduleSelectionKey };
 
 const normalize = bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];
 const resolverRules = bootstrap.slice(

@@ -8,6 +8,9 @@ import Services from "./services.js";
 import { createXPageClass } from "./x-page.js";
 import JsonValidator from "./services/json-validator.js";
 
+// Host/runtime startup compatibility, independent of the application configuration.
+export const profileStartupVersion = 1;
+
 // class
 export default class XShell {
 
@@ -79,13 +82,17 @@ export default class XShell {
         this._services.register("resolver", this._resolver, { contractItem: this._contracts.getContractItemById("resolver")});
         this._services.register("contracts", this._contracts, { contractItem: this._contracts.getContractItemById("contracts")});
         this._services.register("services", this._services, { contractItem: this._contracts.getContractItemById("services")});
-        // Inject the optional host capability for Modules through the root registry.
-        const moduleSelection = startupOptions?.moduleSelection;
+        // Inject host runtime context and capabilities through the root registry, not the frozen configuration.
+        const { moduleSelection, profileStartup } = startupOptions ?? {};
+        if (profileStartup) this._services.register("profileStartup", profileStartup);
         if (moduleSelection) this._services.register("moduleSelection", moduleSelection);
         this._services.register("runtime", this._runtime, { contractItem: this._contracts.getContractItemById("runtime")});
         await this._services.init();
         // Establish immutable profile admission before logging or any module controller can use persistent storage.
-        await this._services.initialize("profiles");
+        const profiles = await this._services.initialize("profiles");
+        if (profileStartup && profiles.current.id !== profileStartup.profile.id) {
+            throw new Error("The runtime Profiles Service did not use the profile admitted by bootstrap.");
+        }
         // Initialize logging before module controllers can consume it.
         await this._services.initialize("logger");
         this._servicesInitialized = true;

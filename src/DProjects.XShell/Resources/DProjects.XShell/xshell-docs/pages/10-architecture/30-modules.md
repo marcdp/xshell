@@ -79,6 +79,12 @@ generation-qualified application namespace. They are not interchangeable.
 Optional module `tags` are authored classification identifiers retained through normalization and merging at `config.modules[id].tags`. They are
 not dependencies or public contracts, and they are not inherited by the module's resources.
 
+The **required modules** are the framework, host-selected root, and their required dependencies. **Available modules** come from the configured
+repositories; catalogs and downloaded packages are shared. **User-installed modules** are ordered, exact optional references saved per profile,
+mount, and root. **Effective modules** are the resolved composition of one runtime. Removing an explicit reference does not remove a module
+still required by the root or another selection. Switch profiles to manage each environment in **Preferences → Modules**; composition changes
+take effect only on reload. See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0008](../60-adr/0008-user-installed-modules.md).
+
 Merge order is framework, root dependencies, user-selected modules and their dependencies, then the root. Host overrides apply afterward.
 Objects merge recursively and later scalar values replace earlier values. Array entries with the same non-empty string ID merge at the
 original position. Other entries are appended.

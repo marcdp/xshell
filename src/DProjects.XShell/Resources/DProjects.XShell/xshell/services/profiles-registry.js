@@ -5,7 +5,7 @@ import {indexedDBName} from "../utils/urls.js";
 const STORE = "profiles";
 const VERSION = 2;
 const OPEN_TIMEOUT = 8000;
-const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:""});
+const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:"", icon:"x-profile", color:"var(--x-color-primary)"});
 const registryError = "Unable to access the Profiles registry. Check that this site can use IndexedDB, close older XShell tabs, and reload.";
 
 export function newProfileRecord({icon, color, ...fields}) {
@@ -29,10 +29,11 @@ function validate(value) {
     // A damaged record is not equivalent to a missing profile. Never open a different environment on that assumption.
     if (value === undefined) return value;
     const retired = value?.status === "retired";
+    const usesDefaultColor = value?.id === DEFAULT_PROFILE && value.color === DEFAULT.color;
     if (!validProfileId(value?.id) || (value.status !== undefined && (value.id === DEFAULT_PROFILE || !["deleting", "retired"].includes(value.status))) ||
         (!retired && (typeof value.label !== "string" || !value.label.trim() || typeof value.description !== "string" ||
             (Object.hasOwn(value, "icon") && (typeof value.icon !== "string" || !value.icon.trim())) ||
-            (Object.hasOwn(value, "color") && (!validProfileColor(value.color) || value.color !== value.color.toLowerCase())) ||
+            (Object.hasOwn(value, "color") && !usesDefaultColor && (!validProfileColor(value.color) || value.color !== value.color.toLowerCase())) ||
             !validTimestamp(value.createdAt) || !validTimestamp(value.modifiedAt) || !validTimestamp(value.lastUsedAt) ||
             !Number.isSafeInteger(value.revision) || value.revision < 1)) ||
         (value.logNames !== undefined && (value.id === DEFAULT_PROFILE || !Array.isArray(value.logNames) ||

@@ -126,7 +126,7 @@ namespace DProjects.XShell.Test {
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const metadata = JSON.parse(load("metadata.json"));
-                    const source = load("bootstrap.js").replace(/\/\/ main\s+main\(\);\s*$/,
+                    const source = load("bootstrap.js").replace(/^import .+;\r?\n/m, "").replace(/\/\/ main\s+main\(\);\s*$/,
                         'fillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }).xshell.services;');
                     const services = runInNewContext(source, {
                         URL, performance,
@@ -291,11 +291,14 @@ namespace DProjects.XShell.Test {
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const routes = JSON.parse(load("routes.json"));
-                    const bootstrap = load("bootstrap.js");
+                    const bootstrap = load("bootstrap.js").replace(/^import .+;\r?\n/m, "")
+                        .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport");
                     const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
                     if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
                     const source = bootstrap.slice(0, end) + "return order; } catch (error) { throw error; } } main();";
                     const modules = await runInNewContext(source, {
+                        moduleSelectionKey: () => "unused",
+                        profileSupport: { async initializeProfile() { return {profile:{id:"default"}}; } },
                         URL, performance, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
                             baseURI: "https://example.test/",
@@ -378,14 +381,17 @@ namespace DProjects.XShell.Test {
                         }
                     }
 
-                    const bootstrap = load('bootstrap.js');
+                    const bootstrap = load('bootstrap.js').replace(/^import .+;\r?\n/m, "")
+                        .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport");
                     const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
                     if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
                     const source = bootstrap.slice(0, end) +
                         'return order; } catch (error) { throw error; } } main();';
                     try {
                         const modules = await runInNewContext(source, {
-                            URL, performance, location: { href: origin }, console: { log() {}, warn() {} },
+                            moduleSelectionKey: () => "unused",
+                        profileSupport: { async initializeProfile() { return {profile:{id:"default"}}; } },
+                        URL, performance, location: { href: origin }, console: { log() {}, warn() {} },
                             document: {
                                 baseURI: origin,
                                 querySelector: selector => selector.includes("app.module") ? { content: "module:app:1.0.0" } : null,
