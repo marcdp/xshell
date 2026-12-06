@@ -1,28 +1,8 @@
-import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
-import {lastActiveProfileKey, preferredProfileKey, profileLifecycleName} from "../utils/urls.js";
+import {DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
+import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../utils/urls.js";
 import ProfilesRegistry, {profileDefinition} from "./profiles-registry.js";
 
 const tabError = "Unable to remember the profile for this tab. Allow this site to use Session Storage and try again.";
-const selectionError = "Unable to access the preferred profile. Allow this site to use Local Storage and try again.";
-
-export function readPreferredProfile(key) {
-    try { return globalThis.localStorage.getItem(key); }
-    catch (cause) { throw new Error(selectionError, {cause}); }
-}
-
-export function withProfileSelection(key, operation) {
-    const locks = globalThis.navigator?.locks;
-    return typeof locks?.request === "function" ? locks.request(`xshell:profile-selection:${key}`, operation) : operation();
-}
-
-export async function repairPreferredProfile(key, previous) {
-    // Do not erase a newer preference made by another participating tab.
-    try {
-        await withProfileSelection(key, () => {
-            if (readPreferredProfile(key) === previous) globalThis.localStorage.removeItem(key);
-        });
-    } catch { /* An unavailable profile cannot be admitted even if repair is unavailable. */ }
-}
 
 export function requireUsableProfile(value) {
     if (!value || value.status) throw new Error("Profile does not exist or is being removed.");
@@ -54,45 +34,12 @@ function readLastActiveProfile(basePath) {
     catch { return null; }
 }
 
-function writeTabProfile(key, id) {
-    // Restore absence as absence, and verify that the browser remembered the requested value.
+export function writeTabProfile(key, id) {
+    // Refuse to continue if Session Storage cannot retain the requested selection.
     try {
-        if (id === null) globalThis.sessionStorage.removeItem(key);
-        else globalThis.sessionStorage.setItem(key, id);
-        if (readTabProfile(key) !== id) throw new Error(tabError);
+        globalThis.sessionStorage.setItem(key, id);
+        if (globalThis.sessionStorage.getItem(key) !== id) throw new Error("Session Storage did not retain the selection.");
     } catch (cause) { throw new Error(tabError, {cause}); }
-}
-
-export function persistProfileSelection(key, id) {
-    // The caller holds the preference lock. Save the tab first and undo it if the preference cannot be saved.
-    const previousTab = readTabProfile(key);
-    const previousPreferred = readPreferredProfile(key);
-    let preferredWritten = false;
-    try {
-        writeTabProfile(key, id);
-        try {
-            globalThis.localStorage.setItem(key, id);
-            preferredWritten = true;
-            if (readPreferredProfile(key) !== id) throw new Error(selectionError);
-        } catch (cause) { throw new Error(selectionError, {cause}); }
-    } catch (error) {
-        const failed = [];
-        try {
-            if (readTabProfile(key) !== previousTab) writeTabProfile(key, previousTab);
-        } catch { failed.push("Session Storage"); }
-        if (preferredWritten) try {
-            // Do not write back if persistence was a no-op or a nonparticipating client replaced it.
-            if (readPreferredProfile(key) === id && previousPreferred !== id) {
-                if (previousPreferred === null) globalThis.localStorage.removeItem(key);
-                else globalThis.localStorage.setItem(key, previousPreferred);
-                if (readPreferredProfile(key) !== previousPreferred) throw new Error(selectionError);
-            }
-        } catch { failed.push("Local Storage"); }
-        if (failed.length) {
-            throw new Error(`The profile was not switched. Restore '${key}' in this site's ${failed.join(" and ")} before reloading this tab.`, {cause:error});
-        }
-        throw error;
-    }
 }
 
 function recordUse(registry, id) {
@@ -126,30 +73,22 @@ export async function initializeProfile(basePath, checkCompatibility = () => {})
     // Registry errors are fatal; only missing, deleting or retired profiles allow fallback.
     const registry = new ProfilesRegistry(basePath);
     await registry.ensureDefault();
-    const key = preferredProfileKey(basePath);
+    const key = tabProfileKey(basePath);
     const tryAdmit = async id => {
         if (!validProfileId(id)) return null;
-        const value = await registry.get(checkProfileId(id));
-        if (!value || value.status) return null;
-        checkCompatibility(id);
+        if (id !== DEFAULT_PROFILE) {
+            // Reject unavailable records before requesting a lock, including ones being cleaned up under an exclusive lock.
+            const value = await registry.get(id);
+            if (!value || value.status) return null;
+            checkCompatibility(id);
+        }
         return admitProfile(registry, basePath, id);
     };
 
-    // A usable tab selection wins over both application-wide choices without reading them.
+    // A usable tab selection wins without reading the application-wide hint.
     const tab = readTabProfile(key);
-    let profile = await tryAdmit(tab);
-    if (!profile) {
-        if (tab !== null) writeTabProfile(key, null);
-        profile = await tryAdmit(readLastActiveProfile(basePath));
-        if (!profile) {
-            const preferred = readPreferredProfile(key);
-            profile = await tryAdmit(preferred);
-            if (!profile) {
-                if (preferred !== null) await repairPreferredProfile(key, preferred);
-                profile = await admitProfile(registry, basePath, DEFAULT_PROFILE);
-            }
-        }
-        writeTabProfile(key, profile.id);
-    }
+    const profile = await tryAdmit(tab) ?? await tryAdmit(readLastActiveProfile(basePath)) ??
+        await admitProfile(registry, basePath, DEFAULT_PROFILE);
+    if (profile.id !== tab) writeTabProfile(key, profile.id);
     return Object.freeze({key, profile});
 }

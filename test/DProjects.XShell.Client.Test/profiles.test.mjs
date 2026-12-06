@@ -4,10 +4,11 @@ import test from "node:test";
 
 import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-id.js";
 import {
-    customProfileLogName, indexedDBName, lastActiveProfileKey, preferredProfileKey, profileLifecycleName
+    customProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName
 } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
+import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/profile-selector.js";
 import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
 import {profileColorStyle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
 
@@ -17,6 +18,7 @@ test("profile slugs and the Service contract accept the same exact identities", 
     const schema = JSON.parse(await readFile(new URL("schemas/contract.schema.json", root), "utf8"));
     const validator = new JsonValidator();
     assert.ok(validator.validate(contract, schema).valid);
+    assert.deepEqual(Object.keys(contract.properties), ["current"]);
     for (const id of ["default", "x", "0", "client-42", "a".repeat(48)]) {
         assert.equal(checkProfileId(id), id);
         assert.ok(validator.validate(id, contract.types.profileId.schema).valid);
@@ -33,7 +35,7 @@ test("the public Profile and metadata inputs validate optional icons and colors"
     const contract = JSON.parse(await readFile(url, "utf8"));
     const validator = new JsonValidator();
     const fields = {id:"work", label:"Work"};
-    const profile = {...fields, description:"", createdAt:null, modifiedAt:null, lastUsedAt:null, revision:1};
+    const profile = {...fields, description:"", createdAt:null, modifiedAt:null, lastUsedAt:null};
     for (const [schema, value] of [
         [contract.types.profile.schema, profile],
         [contract.methods.create.parameters[0].schema, fields],
@@ -45,7 +47,7 @@ test("the public Profile and metadata inputs validate optional icons and colors"
             assert.equal(validator.validate({...value, color}, schema).valid, schema !== contract.types.profile.schema);
         }
         const themeColor = {...value, color:"var(--x-color-primary)", ...(schema === contract.types.profile.schema ? {id:"default"} : {})};
-        assert.equal(validator.validate(themeColor, schema).valid, schema === contract.types.profile.schema);
+        assert.equal(validator.validate(themeColor, schema).valid, false);
         for (const color of [null, 42, {}, [], "red", "#fff", "#000000ff", " #2563eb", "#2563eb\n", "var(--other)", "url(x)", "#2563eb;color:red"]) {
             assert.equal(validator.validate({...value, color}, schema).valid, false);
         }
@@ -54,11 +56,9 @@ test("the public Profile and metadata inputs validate optional icons and colors"
     }
 });
 
-test("profile color presentation has neutral fallback and chooses a contrasting foreground", () => {
-    assert.deepEqual(profileColorStyle(undefined), {});
-    assert.deepEqual(profileColorStyle("var(--x-color-primary)"),
-        {"--x-profile-background":"var(--x-color-primary)", "--x-profile-foreground":"light-dark(#fff, #000)"});
-    assert.deepEqual(profileColorStyle("#abcdef;color:red"), {});
+test("profile color presentation uses a theme fallback and chooses a contrasting foreground", () => {
+    const fallback = {"--x-profile-background":"var(--x-color-primary)", "--x-profile-foreground":"light-dark(#fff, #000)"};
+    for (const color of [undefined, "var(--x-color-primary)", "#abcdef;color:red"]) assert.deepEqual(profileColorStyle(color), fallback);
     assert.deepEqual(profileColorStyle("#ffffff"), {"--x-profile-background":"#ffffff", "--x-profile-foreground":"#000"});
     assert.deepEqual(profileColorStyle("#003366"), {"--x-profile-background":"#003366", "--x-profile-foreground":"#fff"});
     assert.equal(profileColorStyle("#777777")["--x-profile-foreground"], "#000");
@@ -89,56 +89,58 @@ function profilesPage() {
     return {controller, calls, state, profiles, dialog, click, notify:() => notify(), setPending:ids => { pending = ids; }};
 }
 
-test("the Profiles Page serializes switching, handles cancellation and errors, and uses the button ID", async () => {
-    const {controller, calls, state, profiles, dialog, click} = profilesPage();
-    const confirmation = Promise.withResolvers();
-    dialog.confirm = () => confirmation.promise;
-    const switching = controller.switchProfile(click("work"));
-    assert.equal(state.busy, true);
-    await controller.switchProfile(click("other"));
-    await controller.remove(click("other"));
-    assert.deepEqual(calls, []);
-    confirmation.resolve("yes");
-    await switching;
-    assert.deepEqual(calls, [["select", "work"]]);
-    assert.equal(profiles.current.id, "default");
-    assert.equal(state.busy, false);
-
+test("the profile selector handles cancellation, persistence errors and unload during confirmation", async () => {
+    const {calls, profiles, dialog, click} = profilesPage();
+    const state = structuredClone(selector.state);
+    // The real selector reads the ID from the menu item's host, not the nested click target.
+    const selecting = selector.controller({state, profiles, dialog, events:{on() {}}, bus:{}, loader:{}});
+    await selecting.load();
+    await selecting.switchProfile(click("default"));
     dialog.confirm = async () => "no";
-    await controller.switchProfile(click("other"));
-    assert.deepEqual(calls, [["select", "work"]]);
-    assert.equal(state.busy, false);
+    await selecting.switchProfile(click("work"));
+    assert.deepEqual(calls, []);
 
     dialog.confirm = async () => "yes";
+    await selecting.switchProfile(click("work"));
+    assert.deepEqual(calls, [["select", "work"]]);
+    assert.equal(profiles.current.id, "default");
+
     profiles.select = async () => { throw new Error("Could not save the selected profile."); };
-    profiles.list = async () => { throw new Error("Could not refresh the profiles."); };
-    await controller.switchProfile(click("work"));
+    await selecting.switchProfile(click("work"));
     assert.equal(state.error, "Could not save the selected profile.");
-    assert.equal(state.busy, false);
+
+    const confirmation = Promise.withResolvers();
+    dialog.confirm = () => confirmation.promise;
+    const pending = selecting.switchProfile(click("work"));
+    selecting.unload();
+    confirmation.resolve("yes");
+    await pending;
+    assert.equal(state.error, "");
 });
 
 test("the Profiles Page ignores confirmation and refresh completions after unload", async () => {
-    for (const action of ["switchProfile", "remove"]) {
-        const {controller, calls, state, profiles, dialog} = profilesPage();
-        const confirmation = Promise.withResolvers(), inventory = Promise.withResolvers();
-        dialog.confirm = () => confirmation.promise;
-        profiles.list = () => inventory.promise;
-        const actionResult = controller[action]({event:{currentTarget:{dataset:{id:"work"}}}});
-        const refresh = controller.refresh();
-        controller.unload();
-        const snapshot = structuredClone(state);
-        confirmation.resolve("yes");
-        inventory.resolve([{id:"other"}]);
-        await Promise.all([actionResult, refresh]);
-        assert.deepEqual(state, snapshot);
-        assert.deepEqual(calls, []);
-    }
+    const {controller, calls, state, profiles, dialog, click} = profilesPage();
+    const confirmation = Promise.withResolvers(), inventory = Promise.withResolvers();
+    dialog.confirm = () => confirmation.promise;
+    profiles.list = () => inventory.promise;
+    const action = controller.remove(click("work"));
+    const refresh = controller.refresh();
+    controller.unload();
+    const snapshot = structuredClone(state);
+    confirmation.resolve("yes");
+    inventory.resolve([{id:"other"}]);
+    await Promise.all([action, refresh]);
+    assert.deepEqual(state, snapshot);
+    assert.deepEqual(calls, []);
 });
 
 test("the Profiles Page serializes removal, handles errors, and refreshes the inventory", async () => {
     const {controller, calls, state, profiles, dialog, click} = profilesPage();
     await controller.load();
-    dialog.confirm = async () => "no";
+    dialog.confirm = async ({message}) => {
+        assert.match(message, /Permanently delete.*local data.*settings.*OPFS files.*cannot be undone/);
+        return "no";
+    };
     await controller.remove(click("work"));
     assert.deepEqual(calls, []);
     assert.equal(state.busy, false);
@@ -150,7 +152,6 @@ test("the Profiles Page serializes removal, handles errors, and refreshes the in
     const removing = controller.remove(click("work"));
     assert.equal(state.busy, true);
     await controller.remove(click("other"));
-    await controller.switchProfile(click("other"));
     removal.reject(new Error("Profile is in use by another XShell tab."));
     await removing;
     assert.deepEqual(calls, []);
@@ -200,37 +201,37 @@ test("profile editing uses the x-listview activation payload or the button's dat
     assert.deepEqual(calls, [["navigate", {"profile-id":"work"}], ["navigate", {"profile-id":"other"}]]);
 });
 
-test("the Profiles Page estimates in parallel and keeps results across metadata refreshes", async () => {
+test("the Profiles Page bounds parallel scans and keeps results across metadata refreshes", async () => {
     const {controller, profiles, state, notify} = profilesPage();
-    const pending = Promise.withResolvers();
+    const pending = Promise.withResolvers(), work = Promise.withResolvers();
     const calls = [];
+    profiles.list = async () => [{id:"default"}, {id:"work"}, {id:"new"}];
     profiles.estimateStorage = async (id, {signal}) => {
         calls.push(id);
         assert.ok(signal instanceof AbortSignal);
-        return id === "default" ? pending.promise : {bytes:null, complete:false};
+        if (id === "default") return pending.promise;
+        if (id === "work") return work.promise;
+        return {bytes:0, complete:true};
     };
     await controller.load();
-    assert.deepEqual(state.sizes, {"profile-work":"Unavailable"});
-    assert.equal(state.estimating, true);
+    assert.deepEqual(state.sizes, {});
     assert.equal(state.busy, false);
     assert.deepEqual(calls, ["default", "work"]);
     await notify();
     assert.deepEqual(calls, ["default", "work"]);
 
-    // A new profile can finish while the first estimate is still waiting.
-    profiles.list = async () => [{id:"default"}, {id:"work"}, {id:"new"}];
-    profiles.estimateStorage = async id => { calls.push(id); return {bytes:0, complete:true}; };
-    await notify();
+    // A queued profile starts only after a slot frees, without waiting for the first scan.
+    work.resolve({bytes:null, complete:false});
+    await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(calls, ["default", "work", "new"]);
     assert.equal(state.sizes["profile-new"], "0 B");
     pending.resolve({bytes:2048, complete:false});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(state.sizes, {"profile-default":"2.00 KiB (partial)", "profile-work":"Unavailable", "profile-new":"0 B"});
-    assert.equal(state.estimating, false);
 });
 
 test("the Profiles Page aborts estimates on unload and before conflicting profile actions", async () => {
-    for (const action of ["unload", "remove", "switchProfile"]) {
+    for (const action of ["unload", "remove"]) {
         const {controller, profiles, state, click} = profilesPage();
         const pending = Promise.withResolvers();
         let signal;
@@ -244,8 +245,7 @@ test("the Profiles Page aborts estimates on unload and before conflicting profil
         assert.ok(signal.aborted, action);
         pending.resolve({bytes:400, complete:true});
         await new Promise(resolve => setImmediate(resolve));
-        assert.deepEqual(state.sizes, action === "unload" ? {}
-            : action === "remove" ? {"profile-default":"0 B"} : {"profile-default":"0 B", "profile-work":"0 B"});
+        assert.deepEqual(state.sizes, action === "unload" ? {} : {"profile-default":"0 B"});
     }
 });
 
@@ -254,10 +254,10 @@ test("profile storage identities separate services, slugs, mounts, and custom lo
     assert.equal(indexedDBName("vault", "/", "default"), "xshell-vault");
     assert.equal(indexedDBName("logs", "/demo-app/shared/", "default"), "/demo-app/shared:xshell-logs");
     assert.equal(indexedDBName("profiles", "/demo-app/shared"), "/demo-app/shared:xshell-profiles");
-    assert.equal(preferredProfileKey("/"), "xshell-profile");
-    assert.equal(preferredProfileKey("/admin/"), "/admin:xshell-profile");
-    assert.equal(preferredProfileKey("/apps/demo"), "/apps/demo:xshell-profile");
-    assert.equal(preferredProfileKey("/demo-app/shared/"), "/demo-app/shared:xshell-profile");
+    assert.equal(tabProfileKey("/"), "xshell-profile");
+    assert.equal(tabProfileKey("/admin/"), "/admin:xshell-profile");
+    assert.equal(tabProfileKey("/apps/demo"), "/apps/demo:xshell-profile");
+    assert.equal(tabProfileKey("/demo-app/shared/"), "/demo-app/shared:xshell-profile");
     assert.equal(lastActiveProfileKey("/"), "xshell-profile-last-active");
     assert.equal(lastActiveProfileKey("/admin/"), "/admin:xshell-profile-last-active");
     assert.equal(lastActiveProfileKey("/apps/demo/"), "/apps/demo:xshell-profile-last-active");
@@ -299,7 +299,7 @@ test("profile editor loads and submits icons while preserving the original profi
     assert.equal(editState.editing, true);
     assert.equal(editState.id, "work");
     assert.equal(editState.icon, "x-settings");
-    Object.assign(editState, {profileId:"different", id:"forged", description:"Updated", icon:""});
+    Object.assign(editState, {profileId:"different", id:"forged", description:"Updated", icon:null});
     await editing.save();
     const newState = {...detail.state, profileId:""};
     const creating = detail.controller({state:newState, page, profiles, events});

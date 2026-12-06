@@ -194,11 +194,11 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.equal(resolver.resolve("page:" + vaultHref).definition.moduleId, "x");
     const workspaceSrc = "/_assets/x/0.9.0.dev/pages/workspace.js?menu-name=preferences";
     assert.equal(config.xshell.services.preferences.options.page, workspaceSrc);
-    const settings = menus.getMenu("global").items.filter(item => item.id === "root");
-    assert.equal(settings.length, 1);
-    assert.deepEqual([settings[0].label, settings[0].icon, settings[0].class], ["Settings", "x-admin", "top right"]);
-    const shortcuts = settings[0].children;
-    assert.equal(shortcuts.find(item => item.label === "Preferences").href, workspaceSrc);
+    const profile = menus.getMenu("global").items.filter(item => item.id === "profile");
+    assert.equal(profile.length, 1);
+    assert.deepEqual([profile[0].label, profile[0].icon, profile[0].class], ["Profile", "x-profile", "top right"]);
+    const shortcuts = profile[0].children;
+    assert.equal(shortcuts.find(item => item.label === "Manage preferences").href, workspaceSrc);
     assert.ok(shortcuts.some(item => item.label === "About"));
     const dock = shortcuts.find(item => item.label === "Diagnostics console");
     assert.deepEqual([dock.module, dock.open, dock.href],

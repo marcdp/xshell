@@ -28,7 +28,7 @@ const fixture = `<!doctype html><script type="module">
     const params = new URLSearchParams(location.search);
     const config = {app:{basePath:params.get("mount") ?? ""}, xshell:{assets:{path:"/resources/xshell"}},
         modules:params.has("backup") ? {"x-backup":{}} : {}};
-    const key = urls.preferredProfileKey(config.app.basePath);
+    const key = urls.tabProfileKey(config.app.basePath);
     const lastKey = urls.lastActiveProfileKey(config.app.basePath);
     const signals = [];
     const bus = Object.assign(new EventTarget(), {
@@ -45,8 +45,9 @@ const fixture = `<!doctype html><script type="module">
     });
     const capture = promise => promise.then(() => "unexpected success", error => error.message);
     const nativeRead = Storage.prototype.getItem;
+    const obsoleteReads = [];
     let vault;
-    window.fixture = {profiles, key, lastKey, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
+    window.fixture = {profiles, key, lastKey, obsoleteReads, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
     fixture.openOpfs = async (options = {}) => {
         const {default:Implementation} = await import("/resources/x-filesystem/providers/filesystem-opfs.js");
         return new Implementation({config, profiles, resolver}, options);
@@ -63,10 +64,12 @@ const fixture = `<!doctype html><script type="module">
             await vault.lock();
             new Writer(legacy).log("info", "legacy", "original log");
         } else {
-            if (["local-storage-error", "session-storage-error", "last-active-error"].some(name => params.has(name))) Storage.prototype.getItem = function(key) {
-                if ((this === localStorage && (params.has("local-storage-error") || (params.has("last-active-error") && key === lastKey))) ||
+            if (params.has("session-selection")) sessionStorage.setItem(key, params.get("session-selection"));
+            Storage.prototype.getItem = function(storageKey) {
+                if (this === localStorage && storageKey === key) obsoleteReads.push(storageKey);
+                if ((this === localStorage && (params.has("local-storage-error") || (params.has("last-active-error") && storageKey === lastKey))) ||
                     (this === sessionStorage && params.has("session-storage-error"))) throw new Error("storage disabled");
-                return nativeRead.call(this, key);
+                return nativeRead.call(this, storageKey);
             };
             await profiles.init();
             Object.assign(fixture, {activeAtBootstrap:profiles.current.id, preferences:new Preferences(dependencies),
@@ -171,9 +174,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await other.evaluate("fixture.key"), "/apps-demo:xshell-profile");
         const encodedMount = await tab("?mount=" + encodeURIComponent("/españa local"));
         assert.equal(await encodedMount.evaluate("fixture.vault.ready()"), "uninitialized");
-        const {id, label, description, createdAt, modifiedAt, lastUsedAt, revision} = await sibling.evaluate("fixture.profiles.current");
+        const {id, label, description, createdAt, modifiedAt, lastUsedAt} = await sibling.evaluate("fixture.profiles.current");
         assert.deepEqual({id, label, description}, {id:"default", label:"Default", description:""});
-        assert.equal(revision, 1);
         assert.equal(modifiedAt, createdAt);
         assert.ok(Date.parse(lastUsedAt) >= Date.parse(createdAt));
         const created = await Promise.all([root, sibling].map(tab => tab.evaluate('fixture.capture(fixture.profiles.create({id:"work", label:"Work"}))')));
@@ -196,7 +198,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await (await caches.open("shared-packages")).put("/app.zip", new Response("package"));
         })()`);
         await other.evaluate('fixture.profiles.create({id:"work",label:"Other application"})');
-        await other.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
+        await other.evaluate('localStorage.setItem(fixture.lastKey, "work")');
         const otherWork = await tab("?mount=/apps-demo");
         await otherWork.evaluate(`(async () => {
             await fixture.preferences.set("theme", "other application");
@@ -226,7 +228,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await sibling.evaluate('void fixture.profiles.select("work")');
         await eventually(sibling, `window.fixture?.ready && performance.timeOrigin !== ${preSwitch} && fixture.activeAtBootstrap === "work"`);
         assert.equal(await root.evaluate("fixture.profiles.current.id"), "default");
-        assert.equal(await root.evaluate("fixture.profiles.preferred"), "work");
+        assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
         assert.equal(await sibling.evaluate('fixture.preferences.get("theme", null)'), null);
         assert.equal(await sibling.evaluate("fixture.vault.ready()"), "uninitialized");
         assert.deepEqual(await sibling.evaluate("fixture.openedLegacy"), []);
@@ -308,9 +310,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate('fixture.profiles.get("work")'), null);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.select("work"))'), /removal/);
-        assert.equal(await root.evaluate("fixture.profiles.preferred"), null);
-        await root.evaluate('localStorage.setItem(fixture.lastKey, "work"); localStorage.setItem(fixture.key, "work")');
-        const late = await tab(mount + "&tab=deleting");
+        await root.evaluate('localStorage.setItem(fixture.lastKey, "work")');
+        const late = await tab(mount + "&tab=deleting&session-selection=work");
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
@@ -328,27 +329,28 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
 test("Chromium distinguishes bad selection, registry failure, and interrupted cleanup; legacy backup fails closed", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab}) => {
         await open(root);
-        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "Missing Profile")');
-        const malformed = await tab("?case=malformed");
-        assert.equal(await malformed.evaluate("fixture.activeAtBootstrap"), "default");
-        assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
-        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "missing")');
-        const missing = await tab("?case=missing");
-        assert.equal(await missing.evaluate("fixture.activeAtBootstrap"), "default");
-        assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
-        const noLocalStorage = await tab("?local-storage-error");
-        assert.match(await noLocalStorage.evaluate("fixture.startupError"), /preferred profile.*Local Storage/);
+        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
+        for (const candidate of ["Missing Profile", "missing"]) {
+            const fresh = await tab("?session-selection=" + encodeURIComponent(candidate));
+            assert.equal(await fresh.evaluate("fixture.activeAtBootstrap"), "default");
+            assert.equal(await fresh.evaluate("sessionStorage.getItem(fixture.key)"), "default");
+            assert.deepEqual(await fresh.evaluate("fixture.obsoleteReads"), []);
+        }
+        // Ignore the obsolete selection even when it points at a usable profile.
+        await root.evaluate('fixture.profiles.create({id:"work",label:"Work"})');
+        const obsolete = await tab("?local-storage-error");
+        assert.equal(await obsolete.evaluate("fixture.activeAtBootstrap"), "default");
+        assert.deepEqual(await obsolete.evaluate("fixture.obsoleteReads"), []);
+        assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), "work");
 
-        // Leave the selection untouched when a newer registry version prevents opening it.
+        // Leave the tab selection untouched when a newer registry version prevents opening it.
         await root.evaluate(`(async () => {
-            const key = fixture.urls.preferredProfileKey("/version");
-            localStorage.setItem(key, "work");
             const database = await fixture.request(indexedDB.open("/version:xshell-profiles", 3));
             database.close();
         })()`);
-        const incompatible = await tab("?mount=/version");
+        const incompatible = await tab("?mount=/version&session-selection=work");
         assert.match(await incompatible.evaluate("fixture.startupError"), /Profiles registry.*IndexedDB/);
-        assert.equal(await incompatible.evaluate("localStorage.getItem(fixture.key)"), "work");
+        assert.equal(await incompatible.evaluate("sessionStorage.getItem(fixture.key)"), "work");
         const corrupt = await tab("?mount=/corrupt");
         await corrupt.evaluate(`(async () => {
             const database = await fixture.request(indexedDB.open("/corrupt:xshell-profiles"));
@@ -374,12 +376,10 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         })()`);
         assert.match(aborted, /Profiles registry/);
         assert.equal(await root.evaluate('fixture.profiles.get("aborted")'), null);
-        await root.evaluate('fixture.profiles.create({id:"work",label:"Work"})');
         const backup = await tab("?backup=1");
         assert.equal(await backup.evaluate("fixture.activeAtBootstrap"), "default");
         assert.match(await backup.evaluate('fixture.capture(fixture.profiles.select("work"))'), /legacy x-backup.*default profile/);
-        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
-        const unsafe = await tab("?backup=1&case=preferred");
+        const unsafe = await tab("?backup=1&session-selection=work");
         assert.match(await unsafe.evaluate("fixture.startupError"), /legacy x-backup.*default profile/);
         assert.equal(await unsafe.evaluate("fixture.activeAtBootstrap === undefined"), true);
 
@@ -402,7 +402,6 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         })()`), /incomplete/);
         assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["retry"]);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"retry",label:"Unsafe"}))'), /cannot be reused/);
-        await root.evaluate("localStorage.removeItem(fixture.key)");
         const recovery = await tab("?case=recovery");
         assert.deepEqual(await recovery.evaluate("fixture.profiles.listPendingRemovals()"), ["retry"]);
         await recovery.evaluate('fixture.profiles.remove("retry")');
@@ -452,7 +451,7 @@ test("Chromium upgrades Profile records and tracks edits separately from success
         assert.equal(defaultProfile.modifiedAt, null);
         assert.ok(Date.parse(defaultProfile.lastUsedAt));
         assert.deepEqual(await upgraded.evaluate('fixture.profiles.get("old")'),
-            {id:"old", label:"Old", description:"Saved profile", createdAt:null, modifiedAt:null, lastUsedAt:null, revision:1});
+            {id:"old", label:"Old", description:"Saved profile", createdAt:null, modifiedAt:null, lastUsedAt:null});
         assert.deepEqual(await upgraded.evaluate("fixture.profiles.listPendingRemovals()"), ["pending"]);
         assert.equal(await upgraded.evaluate('fixture.profiles.get("retired")'), null);
         assert.deepEqual(await upgraded.evaluate(`(async () => {
@@ -464,12 +463,10 @@ test("Chromium upgrades Profile records and tracks edits separately from success
 
         const created = await upgraded.evaluate('fixture.profiles.create({id:"work",label:"Work"})');
         assert.equal(created.createdAt, created.modifiedAt);
-        assert.equal(created.revision, 1);
         assert.equal(created.lastUsedAt, null);
         const edited = await upgraded.evaluate('fixture.profiles.update("work", {description:"Edited"})');
         assert.equal(edited.createdAt, created.createdAt);
         assert.equal(edited.lastUsedAt, null);
-        assert.equal(edited.revision, 2);
         assert.ok(Date.parse(edited.modifiedAt) >= Date.parse(edited.createdAt));
         assert.match(await upgraded.evaluate('fixture.capture(fixture.profiles.update("work", {revision:42}))'), /Invalid profile fields/);
 
@@ -487,12 +484,28 @@ test("Chromium persists optional profile icons and colors without changing regis
         await open(root);
         const sibling = await tab("?tab=sibling");
         const readDefault = 'fixture.profiles.current';
-        // Auto-created metadata is available on startup and survives a metadata edit that omits it.
-        assert.deepEqual(await sibling.evaluate('[fixture.profiles.current.icon, fixture.profiles.current.color]'),
-            ["x-profile", "var(--x-color-primary)"]);
+        assert.deepEqual(await sibling.evaluate('[fixture.profiles.current.icon, fixture.profiles.current.color]'), [null, null]);
+
+        // An older version-2 record remains usable. A normal edit drops its historical CSS color.
+        await root.evaluate(`(async () => {
+            const database = await fixture.request(indexedDB.open("xshell-profiles"));
+            const transaction = database.transaction("profiles", "readwrite");
+            transaction.objectStore("profiles").put({...fixture.profiles.current, icon:"x-profile", color:"var(--x-color-primary)", revision:7});
+            await new Promise(resolve => { transaction.oncomplete = resolve; });
+            database.close();
+        })()`);
+        const legacy = await root.evaluate('fixture.profiles.get("default")');
+        assert.equal(legacy.icon, "x-profile");
+        assert.equal(Object.hasOwn(legacy, "color"), false);
+        assert.equal(Object.hasOwn(legacy, "revision"), false);
         const original = await root.evaluate('fixture.profiles.update("default", {description:"Initial profile"})');
-        assert.equal(original.icon, "x-profile");
-        assert.equal(original.color, "var(--x-color-primary)");
+        assert.equal(Object.hasOwn(original, "color"), false);
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const database = await fixture.request(indexedDB.open("xshell-profiles"));
+            const record = await fixture.request(database.transaction("profiles").objectStore("profiles").get("default"));
+            database.close();
+            return [Object.hasOwn(record, "color"), record.revision];
+        })()`), [false, 7]);
         await root.evaluate('fixture.preferences.set("theme", "dark")');
         const saved = await root.evaluate('fixture.profiles.update("default", {icon:" x-settings ", color:"#AB12CD"})');
         assert.equal(saved.icon, "x-settings");
@@ -500,7 +513,6 @@ test("Chromium persists optional profile icons and colors without changing regis
         assert.equal(saved.id, original.id);
         assert.equal(saved.createdAt, original.createdAt);
         assert.equal(saved.lastUsedAt, original.lastUsedAt);
-        assert.equal(saved.revision, original.revision + 1);
         assert.ok(Date.parse(saved.modifiedAt) >= Date.parse(original.modifiedAt));
         assert.deepEqual(await root.evaluate(readDefault), saved);
         await eventually(sibling, 'fixture.profiles.current.icon === "x-settings" && fixture.profiles.current.color === "#ab12cd"');
@@ -544,7 +556,6 @@ test("Chromium persists optional profile icons and colors without changing regis
         assert.deepEqual(await root.evaluate('fixture.profiles.list().then(records => records.find(record => record.id === "work"))'), active);
 
         const cleared = await root.evaluate('fixture.profiles.update("work", {icon:" \t ", color:" \t "})');
-        assert.equal(cleared.revision, active.revision + 1);
         assert.equal(Object.hasOwn(cleared, "icon"), false);
         assert.equal(Object.hasOwn(cleared, "color"), false);
         assert.deepEqual(await root.evaluate(readDefault), cleared);
@@ -552,8 +563,8 @@ test("Chromium persists optional profile icons and colors without changing regis
             const database = await fixture.request(indexedDB.open("xshell-profiles"));
             const records = await fixture.request(database.transaction("profiles").objectStore("profiles").getAll());
             database.close();
-            return [database.version, records.map(record => [record.id, Object.hasOwn(record, "icon"), Object.hasOwn(record, "color")])];
-        })()`), [2, [["blank", false, false], ["default", true, true], ["plain", false, false], ["work", false, false]]]);
+            return [database.version, records.map(record => [record.id, ...["icon", "color", "revision"].map(key => Object.hasOwn(record, key))])];
+        })()`), [2, [["blank", false, false, false], ["default", true, true, true], ["plain", false, false, false], ["work", false, false, false]]]);
     });
 });
 
@@ -637,13 +648,11 @@ async function mountProfilePages() {
     // Keep the effective menu immutable and use the same IDs and embedded Page as the core contribution.
     const items = Object.freeze([
         Object.freeze({id:"home", label:"Home", href:"page:x:/pages/global.js", icon:"x-settings", children:[]}),
-        Object.freeze({id:"root", label:"Settings", icon:"x-admin", class:"top right", children:Object.freeze([
-            {label:"Preferences", href:"page:x:/pages/workspace.js?menu-name=preferences", open:"stack"},
+        Object.freeze({id:"profile", label:"Profile", icon:"x-profile", class:"top right", children:Object.freeze([
+            {label:"Profile selector", href:"/pages/profile-selector.js", open:"embed", outlet:"self"},
+            {label:"Manage preferences", href:"page:x:/pages/workspace.js?menu-name=preferences", icon:"x-settings", open:"stack"},
             {label:"Diagnostics console", href:"page:x:/pages/logs.js"},
             {label:"About", href:"page:x:/pages/about.js"}
-        ])}),
-        Object.freeze({id:"profile", label:"Profile", icon:"x-profile", class:"top right", children:Object.freeze([
-            {label:"Profile selector", href:"/pages/profile-selector.js", open:"embed", outlet:"self"}
         ])})
     ]);
     services.menus = {getMenu:() => ({items})};
@@ -696,8 +705,10 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
         await root.evaluate('fixture.mountPage("profiles-detail", "work")');
         await eventually(root, 'fixture.field("Icon")?.value === "x-nonexistent-profile-icon" && fixture.colorRadio()?.value === "#003366"');
         assert.equal(await root.evaluate('fixture.colorRadio().labels[0].textContent.trim()'), "Saved color (#003366)");
-        await root.evaluate('fixture.setField("Icon", ""); fixture.setField("Color", "");');
-        await eventually(root, "!fixture.colorRadio()");
+        const clearIcon = 'fixture.field("Icon").getRootNode().querySelector("[data-clear]")';
+        await eventually(root, clearIcon);
+        await root.evaluate(`${clearIcon}.click(); document.querySelector('#profiles-detail x-button[command="clearColor"]').shadowRoot.querySelector("button").click();`);
+        await eventually(root, 'fixture.field("Icon").value === "" && !fixture.colorRadio()');
         await root.evaluate('fixture.save();');
         await eventually(root, '!document.querySelector("#profiles-detail")');
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "icon"))'), false);
@@ -706,27 +717,22 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
     });
 });
 
-test("Chromium switches profiles through the bottom-left menu and preserves Settings navigation and dismissal", chromiumOnly, async () => {
+test("Chromium switches profiles through the bottom-left menu and preserves Preferences navigation and dismissal", chromiumOnly, async () => {
     await withFixture(async ({root, open}) => {
         const mount = async () => {
             await root.evaluate(`(${mountProfilePages})()`);
             await root.evaluate("fixture.mountMenu()");
-            await eventually(root, 'Boolean(fixture.trigger("Settings"))');
+            await eventually(root, 'fixture.trigger("Default") || fixture.trigger("Work")');
         };
         await open(root);
         await mount();
-        const trigger = 'fixture.trigger("Settings")';
-        const expanded = 'fixture.item("Settings").shadowRoot.querySelector("x-anchor").hasAttribute("expanded")';
-        assert.equal(await root.evaluate('fixture.item("Settings").icon'), "x-admin");
-
-        // Test the independent Settings menu, then mount the embedded Profile selector.
+        const trigger = 'fixture.trigger("Default")';
+        const expanded = 'fixture.item("Default").shadowRoot.querySelector("x-anchor").hasAttribute("expanded")';
+        await eventually(root, 'fixture.trigger("Default")?.title === "Active profile: Default"');
+        assert.equal(await root.evaluate('fixture.item("Default").icon'), "x-profile");
         await root.evaluate(`${trigger}.click();`);
         await eventually(root, expanded);
-        assert.ok(await root.evaluate('fixture.item("Preferences") && fixture.item("Diagnostics console") && fixture.item("About")'));
-        await root.evaluate('fixture.trigger("Preferences").click()');
-        await eventually(root, `!${expanded} && fixture.navigated.includes("menu-name=preferences")`);
-        await eventually(root, 'fixture.trigger("Default")?.title === "Active profile: Default"');
-        await root.evaluate('fixture.trigger("Default").click()');
+        assert.ok(await root.evaluate('fixture.item("Manage preferences") && fixture.item("Diagnostics console") && fixture.item("About")'));
         const embedded = 'fixture.item("Profile selector")?.shadowRoot?.querySelector("x-page[layout=embed]")';
         await eventually(root, embedded);
         await root.evaluate(`fixture.mountPage("profile-selector", "", ${embedded})`);
@@ -737,9 +743,9 @@ test("Chromium switches profiles through the bottom-left menu and preserves Sett
         await eventually(root, `${defaultIcon}?.icon === "x-profile" && getComputedStyle(${defaultIcon}).backgroundColor === "rgb(0, 108, 224)"`);
         await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#4a9eff")');
         assert.equal(await root.evaluate(`getComputedStyle(${defaultIcon}).backgroundColor`), "rgb(74, 158, 255)");
-        assert.ok(await root.evaluate(`${embedded}.querySelector('x-menuitem[label="Manage profiles"]') && !${embedded}.querySelector('x-menuitem[label="Add profile"]')`));
+        assert.ok(await root.evaluate(`!${embedded}.querySelector('x-menuitem[label="Add profile"]')`));
 
-        await root.evaluate('fixture.trigger("Preferences").click()');
+        await root.evaluate('fixture.trigger("Manage preferences").click()');
         await eventually(root, `!${expanded} && fixture.navigated.includes("menu-name=preferences")`);
         await root.evaluate(`fixture.menu.expanded = true; ${trigger}.focus();`);
         await root.send("Input.dispatchKeyEvent", {type:"keyDown", key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
@@ -759,7 +765,6 @@ test("Chromium switches profiles through the bottom-left menu and preserves Sett
         await root.evaluate(`fixture.trigger("Default").click(); ${workRow}.click();`);
         await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
         await mount();
-        assert.equal(await root.evaluate('fixture.item("Settings").icon'), "x-admin");
         await eventually(root, 'fixture.trigger("Work")?.title === "Active profile: Work"');
         assert.equal(await root.evaluate('fixture.item("Work").icon'), "x-profile");
         assert.equal(await root.evaluate('fixture.item("Work").style.getPropertyValue("--x-profile-background")'), "#003366");
@@ -781,24 +786,39 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
             await eventually(target, `performance.timeOrigin !== ${previous} && window.fixture?.ready && fixture.activeAtBootstrap === "${id}"`);
         };
 
-        // A failed preference write restores the tab's old value and does not reload.
+        // A failed tab write leaves the runtime and persisted selection unchanged.
         const initial = await root.evaluate("performance.timeOrigin");
         assert.match(await root.evaluate(`(async () => {
             const native = Storage.prototype.setItem;
             Storage.prototype.setItem = function (key, value) {
-                if (this === localStorage) throw new DOMException("Test write failure", "QuotaExceededError");
+                if (this === sessionStorage) throw new DOMException("Test write failure", "QuotaExceededError");
                 native.call(this, key, value);
             };
             try { return await fixture.capture(fixture.profiles.select("development")); }
             finally { Storage.prototype.setItem = native; }
-        })()`), /preferred profile.*Local Storage/);
+        })()`), /Session Storage/);
         assert.equal(await root.evaluate("performance.timeOrigin"), initial);
         assert.equal(await root.evaluate("sessionStorage.getItem(fixture.key)"), "default");
 
+        // Observe the switch before reload: it changes only this tab's persisted selection.
+        const initialHint = await root.evaluate("localStorage.getItem(fixture.lastKey)");
+        await root.evaluate(`(() => {
+            const write = Storage.prototype.setItem;
+            Storage.prototype.setItem = function(key, value) {
+                if (this === localStorage) throw new Error("Switch must not write Local Storage");
+                if (key === fixture.key && (fixture.profiles.current.id !== "default" ||
+                    localStorage.getItem(fixture.lastKey) !== ${JSON.stringify(initialHint)})) throw new Error("Switch changed the active context");
+                return write.call(this, key, value);
+            };
+        })()`);
         await reload(root, "development", 'void fixture.profiles.select("development")');
+        await root.send("Page.bringToFront");
+        await eventually(root, 'localStorage.getItem(fixture.lastKey) === "development"');
         const production = await tab(mount + "&tab=production");
         assert.equal(await production.evaluate("fixture.activeAtBootstrap"), "development");
+        await production.send("Page.bringToFront");
         await reload(production, "production", 'void fixture.profiles.select("production")');
+        await eventually(production, 'localStorage.getItem(fixture.lastKey) === "production"');
         const independent = await tab(mount + "&tab=independent");
         assert.equal(await independent.evaluate("fixture.activeAtBootstrap"), "production");
 
@@ -841,7 +861,7 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
             localStorage.setItem(key, JSON.stringify({modules:["module:x-logs:0.9.0"], pending:["module:xshell-diagnostics:0.9.0"]}));
         }; localStorage.setItem(fixture.lastKey, "development")`);
         await root.evaluate('fixture.profiles.remove("development")');
-        assert.equal(await root.evaluate("localStorage.getItem(fixture.lastKey)"), null);
+        assert.equal(await root.evaluate("localStorage.getItem(fixture.lastKey)"), "development");
         assert.equal(await root.evaluate(`${JSON.stringify(owned)}.every(key => localStorage.getItem(key) === null)`), true);
         assert.equal(await root.evaluate(`${JSON.stringify(other)}.every(key => localStorage.getItem(key) !== null)`), true);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"development",label:"Replacement"}))'), /cannot be reused/);
@@ -857,7 +877,7 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
     });
 });
 
-test("Chromium inherits foreground activity on native no-opener navigation without changing the preference or URL", chromiumOnly, async () => {
+test("Chromium inherits foreground activity on native no-opener navigation without changing the URL", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab, close}) => {
         const mount = "?mount=/inherit";
         const last = "localStorage.getItem(fixture.lastKey)";
@@ -929,8 +949,8 @@ test("Chromium inherits foreground activity on native no-opener navigation witho
         const inherited = await root.attach(native.targetId);
         await eventually(inherited, "window.fixture?.ready");
         assert.deepEqual(await inherited.evaluate(`(async () => [window.opener === null, location.pathname + location.search + location.hash,
-            fixture.activeAtBootstrap, sessionStorage.getItem(fixture.key), fixture.profiles.preferred,
-            await fixture.preferences.get("inheritance-test")])()`), [true, href, "development", "development", "production", "development"]);
+            fixture.activeAtBootstrap, sessionStorage.getItem(fixture.key), localStorage.getItem(fixture.key),
+            await fixture.preferences.get("inheritance-test")])()`), [true, href, "development", "development", null, "development"]);
         assert.equal(await root.evaluate("activityWrites"), 2);
 
         // An older tab still reloads with its own selection, and another mount has a separate record.
@@ -945,11 +965,11 @@ test("Chromium inherits foreground activity on native no-opener navigation witho
         assert.equal(await root.evaluate(last), "production");
         await close(inherited);
 
-        // A bare ID needs no freshness metadata. Unusable candidates and optional read errors fall back to preference.
+        // A bare ID needs no freshness metadata. Unusable candidates and optional read errors fall back to Default.
         for (const candidate of [null, "Missing Profile", "missing", "retired"]) {
             await seedLast(candidate);
             const fresh = await tab(mount + "&case=" + encodeURIComponent(candidate));
-            assert.equal(await fresh.evaluate("fixture.activeAtBootstrap"), "production");
+            assert.equal(await fresh.evaluate("fixture.activeAtBootstrap"), "default");
             await close(fresh);
         }
         await seedLast("development");
@@ -966,9 +986,9 @@ test("Chromium inherits foreground activity on native no-opener navigation witho
 
         await seedLast("development");
         const unavailable = await tab(mount + "&last-active-error");
-        assert.equal(await unavailable.evaluate("fixture.activeAtBootstrap"), "production");
+        assert.equal(await unavailable.evaluate("fixture.activeAtBootstrap"), "default");
 
-        // A usable inherited ID whose admission lock is unavailable must fail closed, not silently use the preference.
+        // A usable inherited ID whose admission lock is unavailable must fail closed, not silently use Default.
         await root.evaluate(`(async () => {
             await fixture.profiles.create({id:"reserved", label:"Reserved"});
             const ready = Promise.withResolvers(), release = Promise.withResolvers();
@@ -985,11 +1005,11 @@ test("Chromium inherits foreground activity on native no-opener navigation witho
         assert.equal(await root.evaluate(last), "reserved");
         await root.evaluate("fixture.releaseAdmission()");
 
-        // Default is a real last-active choice even when the shared preference is Production.
+        // Default is a real last-active choice, not an absence of activity.
         await focus(defaultTab);
         assert.equal(await defaultTab.evaluate(last), "default");
         const inheritsDefault = await tab(mount + "&tab=inherits-default");
-        assert.deepEqual(await inheritsDefault.evaluate("[fixture.activeAtBootstrap, fixture.profiles.preferred]"), ["default", "production"]);
+        assert.equal(await inheritsDefault.evaluate("fixture.activeAtBootstrap"), "default");
         await focus(inheritsDefault);
         await inheritsDefault.evaluate(`Storage.prototype.setItem = function() { throw new Error("storage disabled"); };`);
         await seedLast("production", production);
@@ -1027,37 +1047,37 @@ test("Chromium keeps browser titles in sync with Navigation and each tab's activ
         const work = await tab("?titles&tab=work");
         const production = await tab("?titles&tab=production&host-title");
         await work.evaluate('void fixture.profiles.select("work")');
-        await title(work, "Work — XShell Test");
+        await title(work, "Work - XShell Test");
         await production.evaluate('void fixture.profiles.select("production")');
-        await title(production, "Production — Host title");
+        await title(production, "Production - Host title");
 
         await navigate(work, "/preferences");
-        await title(work, "Work — Preferences / XShell Test");
+        await title(work, "Work - Preferences / XShell Test");
         await navigate(work, "/dashboard", {title:"Overview"});
-        await title(work, "Work — Overview / XShell Test");
+        await title(work, "Work - Overview / XShell Test");
         await work.evaluate('fixture.navigation.getXPage().page.label = "Live dashboard"');
-        await title(work, "Work — Live dashboard / XShell Test");
+        await title(work, "Work - Live dashboard / XShell Test");
         await work.evaluate('fixture.navigation.getXPage().label = "Live overview"');
-        await title(work, "Work — Live overview / XShell Test");
+        await title(work, "Work - Live overview / XShell Test");
         assert.deepEqual(await work.evaluate(`(() => {
             const page = fixture.navigation.getXPage().page;
             return [page.label, page.meta.label, page.breadcrumb.at(-1).label];
         })()`), ["Live overview", "Dashboard", "Live overview"]);
 
         await work.evaluate('fixture.profiles.update("work", {label:"Development"})');
-        await title(work, "Development — Live overview / XShell Test");
-        await title(production, "Production — Host title");
+        await title(work, "Development - Live overview / XShell Test");
+        await title(production, "Production - Host title");
         await root.evaluate('fixture.profiles.update("work", {label:"Engineering"})');
-        await title(work, "Engineering — Live overview / XShell Test");
+        await title(work, "Engineering - Live overview / XShell Test");
         await work.evaluate('fixture.profiles.update("production", {label:"Live"})');
-        await title(production, "Live — Host title");
+        await title(production, "Live - Host title");
         await root.evaluate('fixture.profiles.update("work", {description:"Repeated refresh"})');
-        await title(work, "Engineering — Live overview / XShell Test");
+        await title(work, "Engineering - Live overview / XShell Test");
         await title(root, "Preferences / XShell Test");
 
         await work.send("Page.reload");
         await eventually(work, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
-        await title(work, "Engineering — Overview / XShell Test");
+        await title(work, "Engineering - Overview / XShell Test");
         await work.evaluate('void fixture.profiles.select("default")');
         await title(work, "Overview / XShell Test");
         assert.equal(await work.evaluate("fixture.activeAtBootstrap"), "default");
@@ -1109,7 +1129,7 @@ test("Chromium scopes logical OPFS paths to the admitted mount and profile acros
         assert.equal(await root.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("fixture.openOpfs().then(fs => {fixture.fs = fs;})");
         assert.equal(await root.evaluate(`(async () => ${read})()`), "default");
-        assert.equal(await root.evaluate("fixture.profiles.preferred"), "work");
+        assert.equal(await root.evaluate("localStorage.getItem(fixture.key)"), null);
 
         const mounted = await tab("?mount=/apps/demo");
         await store(mounted, "mounted");
@@ -1231,8 +1251,7 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         await eventually(root, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "shared Default log")');
         assert.deepEqual(await estimate(root, "default"), withLogs);
 
-        await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
-        const work = await tab("?mount=/sizes&tab=work");
+        const work = await tab("?mount=/sizes&tab=work&session-selection=work");
         assert.deepEqual(await estimate(work, "work"), {bytes:0, complete:true});
         await work.evaluate('fixture.customWriter.log("info", "estimate", "owned Work log")');
         await eventually(work, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "owned Work log")');
@@ -1420,18 +1439,17 @@ test("Chromium estimates profile storage in parallel and cancels when the Page c
         })()`);
         await root.evaluate(`(${mountProfilePages})()`);
         await root.evaluate('fixture.mountPage("profiles")');
-        await eventually(root, 'fixture.row("work")?.children[3].textContent === "Unavailable"');
+        await eventually(root, 'fixture.row("work")?.children[1].textContent === "Unavailable"');
         assert.equal(await root.evaluate('document.querySelector(\'#profiles x-button[label="Calculate storage sizes"]\') === null'), true);
-        assert.equal(await root.evaluate('document.querySelector(\'#profiles x-listview-column[label="Estimated size"]\').getAttribute("label")'), "Estimated size");
-        assert.equal(await root.evaluate('fixture.row("default").children[3].textContent'), "—");
+        assert.equal(await root.evaluate('document.querySelector(\'#profiles x-listview-column[label="Size"]\').getAttribute("label")'), "Size");
+        assert.equal(await root.evaluate('fixture.row("default").children[1].textContent'), "");
         assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), ["default", "work"]);
-        await eventually(root, 'document.querySelector(\'#profiles x-notice[label="Calculating storage sizes"]\')');
         await root.evaluate('fixture.estimates.resolve({bytes:2048, complete:true})');
-        await eventually(root, 'fixture.row("default").children[3].textContent === "2.00 KiB" && fixture.row("work").children[3].textContent === "Unavailable"');
+        await eventually(root, 'fixture.row("default").children[1].textContent === "2.00 KiB" && fixture.row("work").children[1].textContent === "Unavailable"');
         await root.evaluate('fixture.profiles.update("work", {label:"New label"})');
         await eventually(root, 'fixture.row("work").description === "New label"');
         assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), ["default", "work"]);
-        assert.equal(await root.evaluate('fixture.row("work").children[3].textContent'), "Unavailable");
+        assert.equal(await root.evaluate('fixture.row("work").children[1].textContent'), "Unavailable");
 
         await root.evaluate('fixture.estimates = Promise.withResolvers(); fixture.profiles.create({id:"new", label:"New"})');
         await eventually(root, 'fixture.estimateCalls[2]?.id === "new"');

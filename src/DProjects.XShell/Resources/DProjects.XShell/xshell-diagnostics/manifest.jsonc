@@ -78,7 +78,7 @@
                         },
                         "global": {
                             "items": [
-                                {"id": "root", "children": [
+                                {"id": "profile", "children": [
                                     {"label": "-", "order": 99},
                                     {"label": "Diagnostics console", "order": 99, "href": "/pages/index.js", "open": "dock" }
                                 ]}

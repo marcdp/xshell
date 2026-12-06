@@ -247,10 +247,10 @@ async function verifyFilesystems() {
         const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, ""));
         const items = manifest.xshell.services.menus.options.definitions.global.items;
         const search = items.find(item => item.id === "search");
-        const settings = items.find(item => item.label === "Settings");
+        const profile = items.find(item => item.id === "profile");
         definitions.global.items.push(
             {...search, shortcut: [search.shortcut, "Meta+K"], children: search.children.map(item => ({...item, href: "/_assets/x" + item.href}))},
-            {...settings, children: settings.children.filter(item => item.label === "Preferences").map(item => ({...item, href: "/_assets/x" + item.href}))},
+            {...profile, children: profile.children.filter(item => item.label === "Manage preferences").map(item => ({...item, href: "/_assets/x" + item.href}))},
             {label: "Expand sidebar", command: "expand", shortcut: "Ctrl+Shift+E"},
             {label: "Open separately", href: "/help", target: "_blank", shortcut: "Ctrl+Shift+L"}
         );
@@ -291,7 +291,8 @@ async function verifyFilesystems() {
             return register(binding);
         };
         root.register("shortcuts", shortcuts);
-        root.register("search", {listProviders: () => []});
+        root.register("search", {listProviders: () => [], query: async () => ({results:[], errors:[]})});
+        root.register("queries", {});
         root.register("temp", {});
         // Disable datafield autofocus in this test so only the submenu's focus request can succeed.
         root.register("timer", {setTimeout() {}});
@@ -413,23 +414,23 @@ async function verifyFilesystems() {
         check(!press(host, "k"), "A disposed shortcut listener accepted the event");
 
         // Activate the slotted Preferences label while Stack navigation keeps the existing sidebar mounted.
-        const settings = appMenu.querySelector('x-menuitem[label="Settings"]');
+        const profile = appMenu.querySelector('x-menuitem[label="Profile"]');
         const link = item => item?.shadowRoot?.querySelector("x-anchor")?.shadowRoot?.querySelector("a");
-        const trigger = await waitFor(() => link(settings), "Settings trigger did not render");
-        const submenu = () => settings.shadowRoot.querySelector("x-contextmenu");
+        const trigger = await waitFor(() => link(profile), "Profile trigger did not render");
+        const submenu = () => profile.shadowRoot.querySelector("x-contextmenu");
         trigger.click();
-        await waitFor(() => submenu()?.checkVisibility(), "Settings dropdown did not open");
-        const preferencesItem = settings.querySelector('x-menuitem[label="Preferences"]');
+        await waitFor(() => submenu()?.checkVisibility(), "Profile dropdown did not open");
+        const preferencesItem = profile.querySelector('x-menuitem[label="Manage preferences"]');
         await waitFor(() => link(preferencesItem)?.hasAttribute("href"), "Preferences link did not render");
         const requests = [];
         const navigate = navigation.navigate.bind(navigation);
         navigation.navigate = options => { requests.push(options.href); return navigate(options); };
         preferencesItem.shadowRoot.querySelector(".text").click();
         await waitFor(() => navigation.getXPages()[1]?.page?.src?.endsWith(preferencesSrc + "?menu-name=preferences"), "Preferences did not open in Stack");
-        check(settings.isConnected && requests.length === 1, "Expected one navigation request and the same Settings item");
-        await waitFor(() => submenu()?.checkVisibility() === false, "Settings dropdown stayed open after activating Preferences");
+        check(profile.isConnected && requests.length === 1, "Expected one navigation request and the same Profile item");
+        await waitFor(() => submenu()?.checkVisibility() === false, "Profile dropdown stayed open after activating Preferences");
         trigger.click();
-        await waitFor(() => submenu()?.checkVisibility(), "Settings dropdown did not reopen after activating Preferences");
+        await waitFor(() => submenu()?.checkVisibility(), "Profile dropdown did not reopen after activating Preferences");
         return;
     }
 
@@ -516,5 +517,5 @@ test("Workspace reflects IDs and reuses its outlet across selection and embedded
 test("Global Filesystem links work on direct access and history and preserve Area layout preferences", chromiumOnly,
     () => runInChromium(verifyFilesystems, ["mode=path", "mode=hash", "mode=path&direct", "mode=hash&direct"]));
 
-test("App menu activates shortcuts, preserves Search focus, and dismisses Settings after Preferences navigation", chromiumOnly,
+test("App menu activates shortcuts, preserves Search focus, and dismisses the Profile menu after Preferences navigation", chromiumOnly,
     () => runInChromium(verifyFilesystems, ["mode=path&shortcuts"]));

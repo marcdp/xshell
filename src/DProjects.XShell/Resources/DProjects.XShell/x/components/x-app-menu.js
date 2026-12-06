@@ -62,7 +62,7 @@ export default {
                 x-attr:icon="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileIcon : menuitem.icon"
                 x-attr:expand-on="indent == 0 ? 'click' : 'hover'"
                 x-attr:selected="(indent==0 && menuitem.href == state.selected)"
-                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class + (indent == 0 && menuitem.id == 'profile' && state.profileColor ? ' profile-icon' : '')"
+                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class + (indent == 0 && menuitem.id == 'profile' && state.profileLabel ? ' profile-icon' : '')"
                 x-style="indent == 0 && menuitem.id == 'profile' ? state.profileStyle : state.emptyStyle"
                 x-attr:tooltip="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? 'Active profile: ' + state.profileLabel : menuitem.tooltip"
                 x-attr:open="menuitem.open"
@@ -81,7 +81,6 @@ export default {
         menu: null,
         profileLabel: "",
         profileIcon: "x-profile",
-        profileColor: false,
         profileStyle: {},
         emptyStyle: {},
         shortcutHints: [],
@@ -135,7 +134,6 @@ export default {
                 const profile = services.resolve("profiles").current;
                 state.profileLabel = profile.label;
                 state.profileStyle = profileColorStyle(profile.color);
-                state.profileColor = Object.hasOwn(state.profileStyle, "--x-profile-background");
                 const icon = await resolveProfileIcon(loader, profile.icon);
                 if (generation === profileRefresh) state.profileIcon = icon;
             },

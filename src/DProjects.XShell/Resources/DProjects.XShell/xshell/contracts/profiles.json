@@ -11,25 +11,20 @@
     "profile": {
       "type": "object",
       "schema": {
-        "type":"object", "additionalProperties":false, "required":["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "type":"object", "additionalProperties":false, "required":["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt"],
         "properties":{
           "id":{"type":"string", "readOnly":true}, "label":{"type":"string", "minLength":1}, "description":{"type":"string"},
           "icon":{"type":"string", "description":"Optional icon identifying the profile."},
-          "color":{
-            "type":"string", "description":"Optional hexadecimal background color or the initial theme color of the Default profile.",
-            "anyOf":[{"minLength":7, "maxLength":7, "pattern":"^#[0-9a-f]{6}$"}, {"const":"var(--x-color-primary)"}]
-          },
+          "color":{"type":"string", "minLength":7, "maxLength":7, "pattern":"^#[0-9a-f]{6}$", "description":"Optional normalized six-digit hexadecimal RGB color."},
           "createdAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation timestamp, or null for a legacy profile."},
           "modifiedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Creation or last metadata edit timestamp, or null if unrecorded."},
-          "lastUsedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Latest startup using this profile, or null if unrecorded."},
-          "revision":{"type":"integer", "minimum":1, "readOnly":true, "description":"Starts at 1 and increases on each successful metadata edit."}
+          "lastUsedAt":{"type":["string", "null"], "format":"date-time", "readOnly":true, "description":"Latest startup using this profile, or null if unrecorded."}
         }
       }
     }
   },
   "properties": {
-    "current": {"ref":"profile", "readonly":true, "description":"Active profile of this application instance, not the next-start preference."},
-    "preferred": {"type":"any", "readonly":true, "schema":{"type":["string", "null"]}, "description":"Syntactically valid Local Storage fallback preference, or null. It need not match the active tab or last active profile."}
+    "current": {"ref":"profile", "readonly":true, "description":"Active profile of this application instance, not the next tab selection."}
   },
   "events": {
     "profiles:changed": {"description":"Bus notification to refresh profile definitions or pending removals. Does not change the active profile ID."}
@@ -78,12 +73,12 @@
       "returns":{"ref":"profile"}
     },
     "select": {
-      "description":"Remember the tab selection, update the shared preference, and reload only this tab at the current URL. Selecting the active profile is a no-op (false).",
+      "description":"Remember the tab selection in Session Storage and reload only this tab at the current URL. Selecting the active profile is a no-op (false).",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"boolean"}
     },
     "remove": {
-      "description":"Remove an inactive non-default profile and its owned module selections and databases, or retry its incomplete cleanup.",
+      "description":"Remove an inactive non-default profile and its owned module selections, databases, and OPFS files, or retry incomplete cleanup.",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"void"}
     },

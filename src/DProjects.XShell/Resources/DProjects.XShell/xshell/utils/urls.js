@@ -67,7 +67,7 @@ function storageName(service, prefix, profileId, reserved) {
     const name = `${path ? path + ":" : ""}xshell-${service}`;
     return profileId === DEFAULT_PROFILE ? name : `${name}@${profileId}`;
 }
-export function preferredProfileKey(basePath) {
+export function tabProfileKey(basePath) {
     return indexedDBName("profile", basePath);
 }
 export function lastActiveProfileKey(basePath) {

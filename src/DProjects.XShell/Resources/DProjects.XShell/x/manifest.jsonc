@@ -46,13 +46,12 @@
                                 {"label": "Tasks", "order": 903, "icon":"x-tasks", "class": "tasks top right", "children": [
                                     {"label": "Background Tasks", "href": "/pages/tasks.js", "open": "embed", "outlet": "self"}
                                 ]},
-                                {"id": "root", "order": 950, "label": "Settings", "icon": "x-admin", "class": "top right", "children": [
-                                    {"label": "Preferences", "href": "/pages/workspace.js?menu-name=preferences", "open":"stack"},
+                                {"id": "profile", "order": 950, "label": "Profile", "icon": "x-profile", "class": "top right", "children": [
+                                    {"label": "Profile selector", "href": "/pages/profile-selector.js", "open":"embed", "outlet": "self", "order":-10},
+                                    {"label": "-", "order": 0},
+                                    {"label": "Manage preferences", "href": "/pages/workspace.js?menu-name=preferences", "icon":"x-settings", "open":"stack"},
                                     {"label": "-", "order": 100},
                                     {"label": "About", "order": 101, "href": "/pages/about.js"}
-                                ]},
-                                {"id": "profile", "order": 951, "label": "Profile", "icon": "x-profile", "class": "top right", "children": [
-                                    {"label": "Profile selector", "href": "/pages/profile-selector.js", "open":"embed", "outlet": "self"}
                                 ]}
                             ]
                         },

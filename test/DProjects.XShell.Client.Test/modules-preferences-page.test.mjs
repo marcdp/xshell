@@ -344,7 +344,7 @@ test("Modules Preferences confirms installation once, stages the selected versio
 
 test("Modules Preferences follows active profile metadata without changing the module capability", () => {
     const state = structuredClone(ModulesPage.state);
-    const profiles = {current:{id:"development", label:"Development"}, preferred:"production"};
+    const profiles = {current:{id:"development", label:"Development"}};
     const modules = {registry:[], async getAvailableModules() { return {modules:[], loadedRepositories:0, failedRepositories:0}; }};
     const bus = {};
     let change;

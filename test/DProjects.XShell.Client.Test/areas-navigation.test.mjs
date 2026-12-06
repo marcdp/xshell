@@ -738,20 +738,20 @@ test("Navigation formats the original main Page title using active profile metad
     const navigation = createNavigation({bus, container, appLabel: "XShell", services: {has: () => true, resolve: () => profiles}});
     active = {id: "work", label: "Work"};
     await navigation.init();
-    assert.equal(doc.title, "Work — XShell");
+    assert.equal(doc.title, "Work - XShell");
 
     // Only the main Page's notifications update the original title.
     const main = mounted[0];
     pageEvents.load({target: main});
-    assert.equal(doc.title, "Work — Navigation / XShell");
+    assert.equal(doc.title, "Work - Navigation / XShell");
     main.label = "Live";
     busEvents["xshell:page:change"]({detail: {id: "not-main"}});
-    assert.equal(doc.title, "Work — Navigation / XShell");
+    assert.equal(doc.title, "Work - Navigation / XShell");
     busEvents["xshell:page:change"]({detail: {id: main.page.id}});
-    assert.equal(doc.title, "Work — Live / XShell");
+    assert.equal(doc.title, "Work - Live / XShell");
     active = {...active, label: "Development"};
     for (let i = 0; i < 2; i++) busEvents["profiles:changed"]();
-    assert.equal(doc.title, "Development — Live / XShell");
+    assert.equal(doc.title, "Development - Live / XShell");
     assert.deepEqual(main.page.meta, {label: "Navigation"});
 });
 

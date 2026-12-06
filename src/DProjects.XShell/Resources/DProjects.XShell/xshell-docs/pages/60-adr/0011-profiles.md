@@ -14,16 +14,19 @@ Removing a profile also differs from switching: a Vault worker can outlive its f
 ## Decision
 
 Use an application-mount-scoped IndexedDB registry and store only immutable slugs in the selection keys. Session Storage remembers each tab's
-selection. Local Storage keeps two separate mount-scoped IDs: the last active profile and the preferred profile. Before composing modules, the
-host tries the tab choice, last active profile, preference, then Default. See [Profiles](../30-subsystems/170-profiles.md) for foreground activity
-and best-effort inheritance. A registry failure is not an unavailable profile and does not trigger fallback.
+selection. Local Storage keeps one mount-scoped last active ID, recorded from foreground activity. Before composing modules, the host
+tries the tab choice, last active profile, then Default. See [Profiles](../30-subsystems/170-profiles.md) for foreground activity and
+best-effort inheritance. A registry failure is not an unavailable profile and does not trigger fallback.
 The version-selected runtime consumes the admitted identity through the startup handoff and ordinary dependency injection, before persistent
-logging, Preferences, Vault, or module controllers use it. Switching saves the tab selection and preference, then reloads only that tab.
+logging, Preferences, Vault, or module controllers use it. Switching saves the Session Storage selection and reloads only that tab.
+
+Keep profile timestamps and optional icon and normalized RGB color metadata, but not theme defaults or edit revisions. Apply the theme
+and fallback icon in presentation. Normalize the old Default CSS color at the registry boundary without a version upgrade.
 
 Use `[application-path:]xshell-{service}[@{profile-id}]` for database identities. Preserve the normalized pathname's slashes and hyphens,
 remove its trailing slash, and escape percent signs, colons, and at signs. Omit the application prefix at the root and the profile suffix
-for Default. Service identifiers exclude `/`, `:`, and `@`. The registry and preferred-profile key are shared at each mount, such as
-`/admin:xshell-profiles` and `/admin:xshell-profile`.
+for Default. Service identifiers exclude `/`, `:`, and `@`. At `/admin/`, the mount-scoped registry is `/admin:xshell-profiles`.
+Selection keys have no profile suffix: `/admin:xshell-profile` is per tab and `/admin:xshell-profile-last-active` is shared at the mount.
 
 Non-default custom logs use a distinct `:logs:` namespace containing the scoped log name, escaped custom name, and profile suffix.
 Raw custom names cannot alias either generated namespace. Vault uses its profile-aware database name as the SharedWorker and generation
@@ -42,8 +45,9 @@ stale clients without adding per-incarnation database generations.
 
 ## Consequences
 
-Root databases with the current names remain accessible in place. XShell does not migrate databases or preferred-profile keys from earlier
-naming conventions, or migrate legacy files from the OPFS origin root. Same-profile tabs at the same mount share OPFS files and a Vault session.
+Root databases with the current names remain accessible in place. XShell does not migrate databases from earlier naming conventions or
+legacy files from the OPFS origin root. Older V0 runtimes may reject records without the formerly required `revision`; close older tabs
+before updating rather than mixing runtime generations. Same-profile tabs at the same mount share OPFS files and a Vault session.
 Other profiles need their own authentication.
 Duplicated tabs may start with a browser-provided copy of Session Storage; subsequent selections are independent. Session restoration
 follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed. Core admits the legacy `x-backup` module only in Default.

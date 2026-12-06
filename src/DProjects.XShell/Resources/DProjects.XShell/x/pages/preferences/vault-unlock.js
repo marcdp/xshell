@@ -9,7 +9,7 @@ export default {
 
     template: `
         <x-notice x-if="!state.ready || state.busy" type="working" x-attr:label="state.message"></x-notice>
-        <p x-if="state.ready && !state.busy && state.sessionDescription" x-text="state.sessionDescription"></p>
+        
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
             <p x-text="state.passwordPolicy"></p>
@@ -21,6 +21,7 @@ export default {
                 <x-datafields>
                     <x-datafield type="checkbox" label="Set up a default passkey" x-model="state.createPasskey"></x-datafield>
                 </x-datafields>
+                <p x-if="state.ready && !state.busy && state.sessionDescription" x-text="state.sessionDescription"></p>
             </x-details>
             <x-notice x-if="state.error && !state.busy" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup error' : 'Authentication error'" x-attr:message="state.error"></x-notice>
             <x-button slot="footer" class="submit" label="Create vault" command="submit" x-attr:disabled="state.busy"></x-button>

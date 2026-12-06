@@ -1,4 +1,4 @@
-import {confirmProfileSwitch, profileColorStyle, resolveProfileIcon} from "../utils/profiles.js";
+import {profileColorStyle, resolveProfileIcon} from "../utils/profiles.js";
 
 // page
 export default {
@@ -25,30 +25,19 @@ export default {
             x-attr:label="profile.label"
             x-attr:description="profile.id == state.currentId ? 'Active profile' : ''"
             x-attr:icon="profile.displayIcon"
-            x-class:profile-icon="profile.color"
+            class="profile-icon"
             x-style="profile.colorStyle"
             x-attr:selected="profile.id == state.currentId"
             x-attr:suffix="profile.id == state.currentId ? '✓' : ''"
-            x-attr:disabled="state.busy"
             x-attr:data-id="profile.id"
             x-on:click="switchProfile">
         </x-menuitem>
 
-        <x-menuitem label="-"></x-menuitem>
-
-        <x-menuitem
-            label="Manage profiles"
-            icon="x-settings"
-            href="page:x:/pages/workspace.js?menu-name=preferences&item=profiles"
-            open="stack"
-            x-attr:disabled="state.busy">
-        </x-menuitem>
     `,
 
     state: {
         currentId: "",
         profiles: [],
-        busy: false,
         error: ""
     },
 
@@ -103,17 +92,17 @@ export default {
             async switchProfile({event}) {
                 // Confirm the profile switch and delegate the reload to the Service.
                 const id = event.currentTarget.dataset.id;
-                if (!alive || state.busy || !id || id === state.currentId) return;
-
-                state.busy = true;
+                if (!alive || !id || id === state.currentId) return;
                 state.error = "";
-
                 try {
-                    await confirmProfileSwitch(profiles, dialog, id, () => alive);
+                    const choice = await dialog.confirm({
+                        title:"Switch profile?",
+                        message:`Switch to profile '${id}'? XShell will reload this tab. Save any pending changes before switching.`,
+                        variant:"yesno"
+                    });
+                    if (choice === "yes" && alive) await profiles.select(id);
                 } catch (error) {
                     if (alive) state.error = error.message;
-                } finally {
-                    if (alive) state.busy = false;
                 }
             }
         };

@@ -101,18 +101,8 @@ export default {
         :host(.collapsible) x-icon.has-childs {display:none;}
         :host(.collapsible) x-button::part(button) {overflow:hidden;}
 
-        /* optional icon badge on ordinary rows */
+        /* profile-icon */
         :host(.profile-icon) x-anchor .icon {
-            
-            _display:inline-grid; 
-            _place-items:center; flex:none; 
-            _height:1.5em; 
-            _width:1.5em; 
-            __margin-left:-.1em;
-            __margin-right:.4em;
-            _border-radius:50%;
-            _border:.1em var(--x-profile-background) solid;
-
             display:flex;
             margin-left:.15em;
             margin-right:.25em;
@@ -125,7 +115,6 @@ export default {
             padding-bottom:.15em;
             box-sizing: border-box;
             align-items: center;
-
             background:var(--x-profile-background); 
             color:var(--x-profile-foreground, var(--x-color-text))!important;
         }

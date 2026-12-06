@@ -1,4 +1,4 @@
-import {confirmProfileSwitch, formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
+import {formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
 import {formatBytes} from "../../utils/format-bytes.js";
 
 export default {
@@ -19,7 +19,7 @@ export default {
         }
     `,
     template: `
-        <p>Each profile has its own Preferences, Vault, identities, and persistent logs. Switching profiles reloads this tab.</p>
+        <p>Each profile has its own Preferences, Vault, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
@@ -36,7 +36,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-class:profile-icon="profile.color" x-style="profile.colorStyle">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" class="profile-icon" x-style="profile.colorStyle">
                         <span>        
                             <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
@@ -120,9 +120,11 @@ export default {
                 if (alive && generation === refreshGeneration) state.profiles = resolved;
             },
             calculateStorageSizes() {
-                // Start unmeasured profiles independently and reuse the pending set across list refreshes.
+                // Keep up to two scans active; reuse results and in-flight work across metadata refreshes.
                 if (!alive || state.busy) return;
-                const rows = state.profiles.filter(({id, estimateKey}) => !estimation?.pending.has(id) && !Object.hasOwn(state.sizes, estimateKey));
+                const available = 2 - (estimation?.pending.size ?? 0);
+                if (!available) return;
+                const rows = state.profiles.filter(({id, estimateKey}) => !estimation?.pending.has(id) && !Object.hasOwn(state.sizes, estimateKey)).slice(0, available);
                 if (!rows.length) return;
                 const batch = estimation ??= {controller:new AbortController(), pending:new Set()};
                 for (const {id} of rows) batch.pending.add(id);
@@ -143,8 +145,9 @@ export default {
                     }
                 } finally {
                     batch.pending.delete(id);
-                    if (estimation === batch && !batch.pending.size) {
-                        estimation = undefined;
+                    if (estimation === batch) {
+                        if (!batch.pending.size) estimation = undefined;
+                        this.calculateStorageSizes();
                     }
                 }
             },
@@ -153,7 +156,7 @@ export default {
                 estimation?.controller.abort();
                 estimation = undefined;
             },
-            async add({event}) {
+            async add() {
                 // add
                 if (!alive || state.busy) return;
                 await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page});
@@ -167,18 +170,13 @@ export default {
                     await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page, params:{"profile-id":profileId}});
                 } catch (error) { if (alive) state.error = error.message; }
             },
-            switchProfile({event}) {
-                // Read the button ID before awaiting the shared confirmation workflow.
-                const profileId = event.currentTarget.dataset.id;
-                return this.run(() => confirmProfileSwitch(profiles, dialog, profileId, () => alive));
-            },
             remove({event}) {
                 // Ordinary removal and retry share the same confirmation and cleanup path.
                 const profileId = event.currentTarget.dataset.id;
                 return this.run(async () => {
                     const choice = await dialog.confirm({
                         title:"Permanently remove profile?",
-                        message:`Remove '${profileId}', including its Preferences, Vault, identity keys, and persistent logs?`,
+                        message:`Permanently delete '${profileId}' and its local data, including settings, Vault data, persistent logs, optional module selections, and OPFS files? This cannot be undone.`,
                         variant:"yesno"
                     });
                     if (choice === "yes" && alive) await profiles.remove(profileId);

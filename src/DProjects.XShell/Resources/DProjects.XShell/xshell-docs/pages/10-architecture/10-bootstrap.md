@@ -194,7 +194,9 @@ There is no separate `xshell.validateConfig(config)` call in the host bootstrap.
 `validateConfig()` before constructing the remaining runtime subsystems.
 
 Before consulting repositories, the host uses a small allowlisted bootstrap copy of the shared profile registry and persistence code.
-It is served under the mount's `/_bootstrap/xshell/` namespace and does not resolve a framework package or create any Services.
+It admits the remembered tab profile (`xshell-profile` in Session Storage), the last active profile (`xshell-profile-last-active` in Local
+Storage), or Default, in that order. Both keys are scoped to the normalized mount. Unavailable profiles are skipped; a registry or
+required Session Storage failure does not trigger fallback. Bootstrap remembers the admitted ID in Session Storage before composing modules.
 Bootstrap checks the selected framework supports the profile handoff before starting it; older framework packages must be republished or replaced.
 After registering Services, the runtime initializes [Profiles](../30-subsystems/170-profiles.md) before Logger, module controllers and Navigation.
 Profiles adopts the host's admitted ID instead of selecting again. The profile context is not authored configuration and is not placed inside

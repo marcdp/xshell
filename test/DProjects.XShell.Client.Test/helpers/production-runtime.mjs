@@ -541,7 +541,6 @@ async function verifyProfilesPreferences(page, firstZip) {
     const add = control('x-button[command="add"]', null);
     const edit = control('x-button[icon="x-edit"][data-id="browser-work"]', null);
     const remove = control('x-button[icon="x-close"][data-id="browser-work"]', null);
-    const workSwitch = control('x-button[icon="x-toggle-off"][data-id="browser-work"]', null);
     const workRow = `(${vaultControl})("x-listview-item", "browser-work", true)`;
     const type = (label, value) => page.evaluate(`(() => {
         const field = ${control("x-datafield", label)};
@@ -551,14 +550,15 @@ async function verifyProfilesPreferences(page, firstZip) {
     })()`);
     const manage = async label => {
         await clickMenu(label);
-        await clickMenu("Manage profiles");
+        await clickMenu("Manage preferences");
+        await clickMenu("Profiles");
         await waitFor(page, add, "The Profiles Preferences section did not open");
     };
 
     await manage("Default");
-    const activeToggle = control('x-button[icon="x-toggle-on"][data-id="default"]', null);
+    const defaultRow = `(${vaultControl})("x-listview-item", "default", true)`;
     const defaultRemove = control('x-button[icon="x-close"][data-id="default"]', null);
-    await waitFor(page, `${activeToggle}?.disabled && ${defaultRemove}?.disabled`, "Default did not show its active and non-removable state");
+    await waitFor(page, `${defaultRow}?.querySelector('x-chip[label="Active"]') && ${defaultRemove}?.disabled`, "Default did not show its active and non-removable state");
     await clickControl(add, "Add Profile");
     await waitFor(page, control("x-datafield", "ID"), "The Profile editor did not open");
     await type("Label", "Work browser");
@@ -572,11 +572,10 @@ async function verifyProfilesPreferences(page, firstZip) {
     await page.evaluate(`${workRow}.children[1].dispatchEvent(new MouseEvent("dblclick", {bubbles:true, composed:true}))`);
     await waitFor(page, `${control("x-datafield", "ID")}?.readOnly && ${control("x-datafield", "ID")}.value === "browser-work"`,
         "The profile ID was not read-only during editing");
-    const revision = control("x-datafield", "Revision");
     const lastUsed = control("x-datafield", "Last used at");
     const created = control("x-datafield", "Created at");
     const modified = control("x-datafield", "Modified at");
-    await waitFor(page, `${revision}?.readOnly && ${revision}.valueAsNumber === 1 && ${lastUsed}?.readOnly &&
+    await waitFor(page, `${lastUsed}?.readOnly &&
         ${lastUsed}.value === "Not recorded" && ${created}?.readOnly && ${modified}?.readOnly &&
         ${created}.value && ${created}.value === ${modified}.value`,
         "Profile history was not displayed in the editor");
@@ -584,11 +583,13 @@ async function verifyProfilesPreferences(page, firstZip) {
     await click("Save");
     await waitFor(page, matches('x-listview-item[label="browser-work"][description="Updated browser"]'), "The edited profile did not refresh");
 
-    // Switch directly from Preferences, then return to Default using the global selector.
+    // Close Preferences and switch both ways using the global selector.
+    await page.evaluate(`document.querySelector('x-page[layout="stack"][src*="/pages/workspace.js"]').close()`);
     const beforeWork = await page.evaluate("performance.timeOrigin");
-    await clickControl(workSwitch, "Switch to profile");
+    await clickMenu("Default");
+    await clickMenu("Updated browser");
     await click("Yes");
-    await waitFor(page, `performance.timeOrigin !== ${beforeWork} && ${menu("Updated browser")}`, "Preferences did not reload into Work");
+    await waitFor(page, `performance.timeOrigin !== ${beforeWork} && ${menu("Updated browser")}`, "The selector did not reload into Work");
     await page.send("Page.navigate", {url:await page.evaluate("location.origin + '/'")});
     await waitForPage(page, home);
     const beforeDefault = await page.evaluate("performance.timeOrigin");
@@ -600,11 +601,11 @@ async function verifyProfilesPreferences(page, firstZip) {
     assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
 
     await manage("Default");
-    await waitFor(page, `${workRow}?.children[2]?.textContent?.match(/\\d/)`,
+    await waitFor(page, `${workRow}?.children[3]?.textContent?.match(/\\d/)`,
         "The Profiles list did not display the last-used timestamp");
     await clickControl(edit, "Edit");
-    await waitFor(page, `${revision}?.valueAsNumber === 2 && ${lastUsed}?.value && ${lastUsed}.value !== "Not recorded"`,
-        "The editor did not show the updated revision and recorded last use");
+    await waitFor(page, `${lastUsed}?.value && ${lastUsed}.value !== "Not recorded"`,
+        "The editor did not show the recorded last use");
     await click("Cancel");
     await clickControl(remove, "Remove");
     await click("No");
@@ -1024,7 +1025,6 @@ async function runSite(packages, name, prefix) {
             assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", first));
             assert.equal(countDownloads(firstZip), 1);
             assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
-            await verifyProfilesPreferences(page, firstZip);
             assertBrowserHealthy(page);
         }
         assert.ok(countDownloads(packageOrigin + "/repository/index.json"));
@@ -1124,7 +1124,7 @@ try {
     if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
     } else {
-        // Exercise packaged startup and Profiles before the separate development hosting checks.
+        // Exercise packaged startup before the separate development hosting checks.
         await runSite(packages, "root", "");
         await runSite(packages, "prefix", "/apps/demo");
         await runSite(packages, "cross", "");
@@ -1205,6 +1205,12 @@ async function verifyConcurrentProfiles(packages) {
         const resolve = name => `testServices.resolve(${JSON.stringify(name)})`;
         const select = (page, id) => navigate(page, () => page.evaluate(`void ${resolve("profiles")}.select("${id}")`));
         await start(development);
+        // Exercise the packed Preferences UI against Default before composing the other profiles.
+        const version = packages.get("x-demo").version;
+        const {versions} = await readJson(join(repository, "x-demo", "index.json"));
+        await verifyProfilesPreferences(development, `${base}/repository/x-demo/${version}.${versions[version].hash}/module.zip`);
+        assertBrowserHealthy(development);
+        await bindServices(development);
         await start(production);
         assert.equal(await development.evaluate('testServices.has("logReader")'), false);
         assert.equal(await development.evaluate('Boolean(document.querySelector("x-profile-selector"))'), false);
@@ -1274,12 +1280,12 @@ async function verifyConcurrentProfiles(packages) {
         await observeWorkers(inherited);
         await development.send("Page.bringToFront");
         await waitFor(development, 'localStorage.getItem("xshell-profile-last-active") === "development"', "Development did not record focus");
-        assert.equal(await development.evaluate('localStorage.getItem("xshell-profile")'), "production");
+        assert.equal(await development.evaluate('localStorage.getItem("xshell-profile")'), null);
         await start(inherited);
         const inheritedState = await read(inherited, ...specs[0].slice(1), false);
         assert.equal(inheritedState.path, first[0].path);
         assert.deepEqual(await inherited.evaluate('[sessionStorage.getItem("xshell-profile"), localStorage.getItem("xshell-profile")]'),
-            ["development", "production"]);
+            ["development", null]);
         await development.browserCommand("Target.closeTarget", {targetId:inherited.targetId});
 
         await reload(development);

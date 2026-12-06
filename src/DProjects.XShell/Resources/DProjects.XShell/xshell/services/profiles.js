@@ -1,13 +1,10 @@
-import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
+import {checkProfileId, DEFAULT_PROFILE} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {customProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
+import {customProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, profileLogStorage, tabProfileKey} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
-import {
-    checkProfileCoordination, initializeProfile, persistProfileSelection, readPreferredProfile, repairPreferredProfile,
-    requireUsableProfile, withProfileLock, withProfileSelection
-} from "./profile-startup.js";
+import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./profile-startup.js";
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./profiles-registry.js";
 
 const changed = "profiles:changed";
@@ -77,7 +74,7 @@ export default class Profiles {
     // fields
     #basePath;
     #registry;
-    #selectionKey;
+    #tabKey;
     #lastActiveKey;
     #activity = new AbortController();
     #legacyBackup;
@@ -94,7 +91,7 @@ export default class Profiles {
         if (services?.has?.("profileStartup") !== false) this.#profileStartup = dependencies.profileStartup;
         this.#basePath = config.app.basePath ?? "";
         this.#registry = new ProfilesRegistry(this.#basePath);
-        this.#selectionKey = preferredProfileKey(this.#basePath);
+        this.#tabKey = tabProfileKey(this.#basePath);
         this.#lastActiveKey = lastActiveProfileKey(this.#basePath);
         this.#legacyBackup = Object.hasOwn(config.modules ?? {}, "x-backup") || config.xshell?.services?.backup?.contract === "backup";
         this.#bus = bus;
@@ -104,10 +101,6 @@ export default class Profiles {
     get current() {
         if (!this.#current) throw new Error("The active XShell profile has not been established.");
         return this.#current;
-    }
-    get preferred() {
-        const id = readPreferredProfile(this.#selectionKey);
-        return validProfileId(id) ? id : null;
     }
 
     // methods
@@ -157,10 +150,9 @@ export default class Profiles {
     async update(id, value) {
         const fields = metadata(value, false);
         const profile = await this.#registry.edit(checkProfileId(id), (existing, store) => {
-            // Advance the edit revision in the same transaction that applies the metadata.
+            // Apply only the supplied fields and refresh the metadata timestamp.
             const current = requireUsableProfile(existing);
-            if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error("Profile revision cannot be incremented.");
-            const record = {...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1};
+            const record = {...current, ...fields, modifiedAt:new Date().toISOString()};
             if (Object.hasOwn(fields, "icon") && fields.icon === undefined) delete record.icon;
             if (Object.hasOwn(fields, "color") && fields.color === undefined) delete record.color;
             store.put(record);
@@ -178,12 +170,15 @@ export default class Profiles {
         checkProfileId(id);
         if (id === this.current.id) return false;
         this.#checkCompatibility(id);
-        const persist = () => withProfileSelection(this.#selectionKey, async () => {
+        const persist = async () => {
             requireUsableProfile(await this.#registry.get(id));
-            persistProfileSelection(this.#selectionKey, id);
-        });
-        if (id === DEFAULT_PROFILE && typeof globalThis.navigator?.locks?.request !== "function") await persist();
-        else await withProfileLock(this.#basePath, id, "shared", persist);
+            writeTabProfile(this.#tabKey, id);
+        };
+        if (id === DEFAULT_PROFILE) await persist();
+        else {
+            checkProfileCoordination(id);
+            await withProfileLock(this.#basePath, id, "shared", persist);
+        }
         globalThis.location.reload();
         return true;
     }
@@ -201,11 +196,6 @@ export default class Profiles {
                 return value;
             });
             this.#notify();
-            await repairPreferredProfile(this.#selectionKey, id);
-            // Check the shared value immediately before removing it to preserve a newer choice where possible.
-            try {
-                if (globalThis.localStorage.getItem(this.#lastActiveKey) === id) globalThis.localStorage.removeItem(this.#lastActiveKey);
-            } catch { /* Startup will reject the unavailable profile even if cleanup failed. */ }
             try { removeProfileModuleSelections(this.#basePath, id); }
             catch (cause) {
                 throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
@@ -258,16 +248,16 @@ export default class Profiles {
     }
 
     async #initialize() {
-        // A host startup context already holds admission. Never select again from browser preferences.
+        // A host startup context already holds admission. Never select again from persisted hints.
         const startup = this.#profileStartup ?? await initializeProfile(this.#basePath, id => this.#checkCompatibility(id));
-        if (startup.key !== this.#selectionKey) throw new Error("The XShell profile startup context does not match the application mount.");
+        if (startup.key !== this.#tabKey) throw new Error("The XShell profile startup context does not match the application mount.");
         this.#checkCompatibility(startup.profile.id);
         // Refresh metadata that may have changed during module composition, without changing profile identity.
         this.#current = profileDefinition(requireUsableProfile(await this.#registry.get(startup.profile.id)));
         const {signal} = this.#activity;
         if (signal.aborted) return;
         if (typeof globalThis.BroadcastChannel === "function") try {
-            this.#channel = new BroadcastChannel(`xshell:profiles:${this.#selectionKey}`);
+            this.#channel = new BroadcastChannel(`xshell:profiles:${this.#tabKey}`);
             this.#channel.onmessage = event => {
                 if (event.data === changed) void this.#refresh();
             };
@@ -293,9 +283,8 @@ export default class Profiles {
     #checkCompatibility(id) {
         if (id === DEFAULT_PROFILE) return;
         if (this.#legacyBackup) {
-            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#selectionKey}' in this site's Session Storage and Local Storage and '${this.#lastActiveKey}' in Local Storage and reload to use Default.`);
+            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#tabKey}' in this site's Session Storage and '${this.#lastActiveKey}' in Local Storage and reload to use Default.`);
         }
-        checkProfileCoordination(id);
     }
 
     async #refresh() {
