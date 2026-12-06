@@ -71,8 +71,6 @@ export default {
                 </x-datafield>
             </x-datafields>
         </x-form>
-        <p>Profile subtotals estimate logical payloads. Browser-reported usage and quota cover the entire origin, including browser overhead.
-            Session Storage covers this tab only.</p>
     `,
 
     state: {
