@@ -230,9 +230,13 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.ok((await search.query("modules", {})).some(item => item.type === "page" && item.href === "/xshell-diagnostics/modules"));
     assert.ok((await search.query("service inspector", {})).some(item => item.type === "page" && item.href === "/xshell-diagnostics/detail/service-inspector"));
     assert.equal(menus.getMenu("global", "cookbook").scope, "global");
-    const embeddedItems = config.xshell.services.menus.options.definitions.global.items.flatMap(item => item.children || []).filter(item => item.open === "embed");
-    assert.equal(embeddedItems.length, 3);
+    const globalItems = config.xshell.services.menus.options.definitions.global.items;
+    const embeddedItems = globalItems.flatMap(item => item.children || []).filter(item => item.open === "embed");
+    assert.equal(embeddedItems.length, 4);
     assert.ok(embeddedItems.every(item => item.outlet === "self" && !Object.hasOwn(item, "embedded")));
+    const [profileSelector] = globalItems.find(item => item.id === "profile").children;
+    assert.deepEqual([profileSelector.href, profileSelector.open, profileSelector.outlet],
+        ["/_assets/x/0.9.0.dev/pages/profile-selector.js", "embed", "self"]);
     const [filesystemShortcut] = config.xshell.services.menus.options.definitions.global.items.find(item => item.label === "Filesystems").children;
     assert.deepEqual([filesystemShortcut.href, filesystemShortcut.open, filesystemShortcut.outlet], ["/_assets/x-filesystem/0.9.0.dev/pages/global/filesystems.js", "embed", "self"]);
     assert.ok(!Object.hasOwn(filesystemShortcut, "embedded"));

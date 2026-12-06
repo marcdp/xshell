@@ -756,11 +756,22 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         const independent = await tab(mount + "&tab=independent");
         assert.equal(await independent.evaluate("fixture.activeAtBootstrap"), "production");
 
-        // Model a duplicated tab's initial session copy without creating shared selection state.
-        const copied = await tab(mount + "&tab=copied");
-        const transferred = await root.evaluate("sessionStorage.getItem(fixture.key)");
-        await copied.evaluate(`sessionStorage.setItem(fixture.key, "${transferred}")`);
-        await reload(copied, "development");
+        // A tab opened with an opener inherits an initial copy of Session Storage in Chromium.
+        await root.send("Page.bringToFront");
+        const opened = await root.send("Runtime.evaluate", {
+            expression:`Boolean(window.open("/${mount}&tab=copied", "_blank"))`, userGesture:true, returnByValue:true
+        });
+        assert.equal(opened.result.value, true);
+        let copiedTarget;
+        for (let attempt = 0; attempt < 160 && !copiedTarget; attempt++) {
+            const {targetInfos} = await root.browserCommand("Target.getTargets");
+            copiedTarget = targetInfos.find(item => item.openerId === root.targetId && item.url.endsWith("&tab=copied"));
+            if (!copiedTarget) await delay(50);
+        }
+        assert.ok(copiedTarget, "Chromium did not create an opener-linked tab");
+        const copied = await root.attach(copiedTarget.targetId);
+        await copied.send("Page.enable");
+        await eventually(copied, 'window.fixture?.ready && fixture.activeAtBootstrap === "development"');
         await reload(root, "default", 'void fixture.profiles.select("default")');
         await reload(copied, "development");
         await reload(production, "production");
@@ -794,5 +805,228 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         const blocked = await tab(mount + "&session-storage-error");
         assert.match(await blocked.evaluate("fixture.startupError"), /Session Storage/);
         assert.equal(await blocked.evaluate("fixture.activeAtBootstrap === undefined"), true);
+    });
+});
+
+test("Chromium estimates exact profile-owned Preferences, locked Vault and log databases", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        await open(root, "?mount=/sizes");
+        const estimate = (page, id) => page.evaluate(`fixture.profiles.estimateStorage("${id}")`);
+        assert.deepEqual(await estimate(root, "default"), {bytes:0, complete:true});
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
+        await root.evaluate('fixture.preferences.set("theme", "default storage record")');
+        const preferencesOnly = await estimate(root, "default");
+        assert.ok(preferencesOnly.complete && preferencesOnly.bytes > 0);
+        await root.evaluate(`(async () => {
+            await fixture.vault.initialize({password:"storage estimate passphrase"});
+            await fixture.vault.secrets.set("token", "stored encrypted value");
+            await fixture.vault.lock();
+        })()`);
+        const withVault = await estimate(root, "default");
+        assert.ok(withVault.complete && withVault.bytes > preferencesOnly.bytes);
+        assert.equal(await root.evaluate("fixture.vault.ready()"), "locked");
+
+        await root.evaluate('fixture.writer.log("info", "estimate", "standard log")');
+        await eventually(root, 'fixture.reader.query().then(result => result.items[0]?.args[0] === "standard log")');
+        const withLogs = await estimate(root, "default");
+        assert.ok(withLogs.complete && withLogs.bytes > withVault.bytes);
+        await root.evaluate('fixture.customWriter.log("info", "estimate", "shared Default log")');
+        await eventually(root, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "shared Default log")');
+        assert.deepEqual(await estimate(root, "default"), withLogs);
+
+        await root.evaluate('localStorage.setItem(fixture.key, "work")');
+        const work = await tab("?mount=/sizes&tab=work");
+        assert.deepEqual(await estimate(work, "work"), {bytes:0, complete:true});
+        await work.evaluate('fixture.customWriter.log("info", "estimate", "owned Work log")');
+        await eventually(work, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "owned Work log")');
+        const workLogs = await estimate(work, "work");
+        assert.ok(workLogs.complete && workLogs.bytes > 0);
+        await work.evaluate('fixture.preferences.set("large", "a".repeat(8192))');
+        const workTotal = await estimate(root, "work");
+        assert.ok(workTotal.complete && workTotal.bytes >= workLogs.bytes + 8192);
+        assert.deepEqual(await estimate(root, "default"), withLogs);
+        const other = await tab("?mount=/other");
+        await other.evaluate('fixture.preferences.set("large", "b".repeat(12000))');
+        assert.deepEqual(await estimate(root, "work"), workTotal);
+        assert.ok((await estimate(other, "default")).bytes >= 12000);
+
+        // Only the registered exact names are opened and Vault stays locked.
+        const observed = await root.evaluate(`(async () => {
+            const native = indexedDB.open, opened = [];
+            indexedDB.open = function(name, ...args) { opened.push(name); return native.call(this, name, ...args); };
+            try { await fixture.profiles.estimateStorage("work"); return [...new Set(opened)].sort(); }
+            finally { indexedDB.open = native; }
+        })()`);
+        assert.deepEqual(observed, ["/sizes:xshell-preferences@work", "/sizes:xshell-profiles", ":logs:/sizes:xshell-logs:custom logs@work"]);
+        assert.equal(await root.evaluate("fixture.vault.ready()"), "locked");
+        assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
+
+        await close(work);
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName("/sizes", "work")))');
+        await root.evaluate('fixture.profiles.remove("work")');
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.estimateStorage("work"))'), /does not exist|being removed/);
+        assert.equal(await root.evaluate('indexedDB.databases().then(list => list.some(db => db.name === "/sizes:xshell-preferences@work"))'), false);
+    });
+});
+
+test("Chromium handles missing, unavailable and canceled scans and releases connections for writes and removal", chromiumOnly, async () => {
+    await withFixture(async ({root, open}) => {
+        await open(root);
+        await root.evaluate(`(async () => {
+            const storage = await import("/resources/xshell/utils/storage-estimation.js");
+            Object.assign(fixture, {storage, async seed(name, count) {
+                const request = indexedDB.open(name);
+                request.onupgradeneeded = () => request.result.createObjectStore("records");
+                const db = await fixture.request(request);
+                try {
+                    const tx = db.transaction("records", "readwrite");
+                    const done = new Promise((resolve, reject) => {
+                        tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+                    });
+                    for (let i = 0; i < count; i++) tx.objectStore("records").put("a", i);
+                    await done;
+                } finally { db.close(); }
+            }});
+        })()`);
+        assert.deepEqual(await root.evaluate(`(async () => {
+            await fixture.seed("empty", 0);
+            return fixture.storage.estimateIndexedDBSize(["missing", "empty"]);
+        })()`), {bytes:0, complete:true});
+
+        assert.deepEqual(await root.evaluate(`(async () => {
+            await fixture.seed("vanishes", 1);
+            const native = indexedDB.databases;
+            indexedDB.databases = async () => {
+                const inventory = await native.call(indexedDB);
+                await fixture.request(indexedDB.deleteDatabase("vanishes"));
+                return inventory;
+            };
+            try {
+                const estimate = await fixture.storage.estimateIndexedDBSize(["vanishes"]);
+                return [estimate, (await native.call(indexedDB)).some(db => db.name === "vanishes")];
+            } finally { indexedDB.databases = native; }
+        })()`), [{bytes:0, complete:true}, false]);
+        assert.equal(await root.evaluate('indexedDB.databases().then(list => list.some(db => db.name === "missing"))'), false);
+
+        assert.deepEqual(await root.evaluate(`(async () => {
+            await fixture.seed("readable", 1);
+            await fixture.seed("unreadable", 1);
+            const open = indexedDB.open, databases = indexedDB.databases;
+            indexedDB.open = function(name, ...args) {
+                if (name === "unreadable") throw new DOMException("Test failure", "SecurityError");
+                return open.call(this, name, ...args);
+            };
+            try {
+                const both = await fixture.storage.estimateIndexedDBSize(["readable", "unreadable"]);
+                const failed = await fixture.storage.estimateIndexedDBSize(["unreadable", "missing"]);
+                const failedWithEmpty = await fixture.storage.estimateIndexedDBSize(["unreadable", "empty"]);
+                indexedDB.databases = undefined;
+                const unsupported = await fixture.storage.estimateIndexedDBSize(["readable"]);
+                return [both, failed, failedWithEmpty, unsupported];
+            } finally { indexedDB.open = open; indexedDB.databases = databases; }
+        })()`), [{bytes:9, complete:false}, ...Array(3).fill({bytes:null, complete:false})]);
+
+        // Queue one write while cursor inspection is active, then cancel a fresh scan during its first transaction.
+        const results = await root.evaluate(`(async () => {
+            await fixture.seed("concurrent", 3000);
+            const writer = await fixture.request(indexedDB.open("concurrent"));
+            const native = IDBObjectStore.prototype.openCursor;
+            let write;
+            IDBObjectStore.prototype.openCursor = function(...args) {
+                if (this.transaction.db.name === "concurrent" && !write) {
+                    const tx = writer.transaction("records", "readwrite");
+                    write = fixture.request(tx.objectStore("records").put("b", 50));
+                }
+                return native.apply(this, args);
+            };
+            let full;
+            try {
+                full = await fixture.storage.estimateIndexedDBSize(["concurrent"]);
+                await write;
+            } finally { IDBObjectStore.prototype.openCursor = native; writer.close(); }
+            await fixture.seed("concurrent", 3001);
+            const capped = await fixture.storage.estimateIndexedDBSize(["concurrent"]);
+
+            const controller = new AbortController();
+            IDBObjectStore.prototype.openCursor = function(...args) {
+                if (this.transaction.db.name === "concurrent") queueMicrotask(() => controller.abort(new Error("test cancellation")));
+                return native.apply(this, args);
+            };
+            let canceled;
+            try {
+                canceled = await fixture.capture(fixture.storage.estimateIndexedDBSize(["concurrent"], {signal:controller.signal}));
+            } finally { IDBObjectStore.prototype.openCursor = native; }
+            await fixture.request(indexedDB.deleteDatabase("concurrent"));
+            return [full, capped, canceled];
+        })()`);
+        assert.deepEqual(results, [{bytes:27000, complete:true}, {bytes:27000, complete:false}, "test cancellation"]);
+
+        const diagnostics = await root.evaluate(`(async () => {
+            const {default:page} = await import("/resources/x/pages/preferences/storage.js");
+            const controller = page.controller({state:{}, config:fixture.config, resolver:{resolve(resource) {
+                if (resource !== "esm:/resources/xshell/utils/storage-estimation.js") throw new Error("Unexpected resource");
+                return {url:"/resources/xshell/utils/storage-estimation.js"};
+            }}});
+            const rows = await controller.indexedDBs(new AbortController().signal);
+            return rows.filter(row => ["readable", "empty"].includes(row.name)).map(row => [row.name, row.sizeLabel]).sort();
+        })()`);
+        assert.deepEqual(diagnostics, [["empty", "0 B"], ["readable", "9 B"]]);
+
+        assert.deepEqual(await root.evaluate(`(async () => {
+            await fixture.profiles.create({id:"retire", label:"Retire"});
+            const name = "xshell-preferences@retire";
+            await fixture.seed(name, 1000);
+            const firstCursor = Promise.withResolvers(), native = IDBObjectStore.prototype.openCursor;
+            IDBObjectStore.prototype.openCursor = function(...args) {
+                if (this.transaction.db.name === name) firstCursor.resolve();
+                return native.apply(this, args);
+            };
+            try {
+                const scan = fixture.capture(fixture.profiles.estimateStorage("retire"));
+                await firstCursor.promise;
+                await fixture.profiles.remove("retire");
+                return [/does not exist|being removed/.test(await scan), (await indexedDB.databases()).some(db => db.name === name)];
+            } finally { IDBObjectStore.prototype.openCursor = native; }
+        })()`), [true, false]);
+
+        // Even inspecting ownership must not create a registry that was removed externally.
+        await root.evaluate('fixture.request(indexedDB.deleteDatabase("xshell-profiles"))');
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.estimateStorage("default"))'), /Profiles registry/);
+        assert.equal(await root.evaluate('indexedDB.databases().then(list => list.some(db => db.name === "xshell-profiles"))'), false);
+    });
+});
+
+test("Chromium renders on-demand estimates in the Profiles list and cancels them when the Page closes", chromiumOnly, async () => {
+    await withFixture(async ({root, open}) => {
+        await open(root);
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
+        await root.evaluate(`(() => {
+            fixture.estimateCalls = [];
+            fixture.estimates = Promise.withResolvers();
+            fixture.profiles.estimateStorage = (id, {signal}) => {
+                fixture.estimateCalls.push({id, signal});
+                return id === "default" ? fixture.estimates.promise : {bytes:null, complete:false};
+            };
+        })()`);
+        await root.evaluate(`(${mountProfilePages})()`);
+        await root.evaluate('fixture.mountPage("profiles")');
+        const calculate = 'document.querySelector(\'#profiles x-button[label="Calculate storage sizes"]\')?.shadowRoot?.querySelector("button")';
+        await eventually(root, `${calculate}?.disabled === false`);
+        assert.equal(await root.evaluate('document.querySelector(\'#profiles x-listview-column[label="Estimated size"]\').getAttribute("label")'), "Estimated size");
+        assert.equal(await root.evaluate('fixture.row("default").children[3].textContent'), "—");
+        assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), []);
+        await root.evaluate(`${calculate}.click()`);
+        await eventually(root, 'document.querySelector(\'#profiles x-notice[label="Calculating storage sizes"]\')');
+        await root.evaluate('fixture.estimates.resolve({bytes:2048, complete:true})');
+        await eventually(root, 'fixture.row("default").children[3].textContent === "2.00 KiB" && fixture.row("work").children[3].textContent === "Unavailable"');
+        await root.evaluate('fixture.profiles.update("work", {label:"New label"})');
+        await eventually(root, 'fixture.row("work").description === "New label"');
+        assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), ["default", "work"]);
+        assert.equal(await root.evaluate('fixture.row("work").children[3].textContent'), "Unavailable");
+
+        await root.evaluate(`fixture.estimates = Promise.withResolvers(); ${calculate}.click()`);
+        await eventually(root, 'fixture.estimateCalls.length === 3');
+        await root.evaluate('document.querySelector("#profiles").close()');
+        assert.equal(await root.evaluate('fixture.estimateCalls[2].signal.aborted'), true);
     });
 });

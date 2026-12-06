@@ -753,7 +753,8 @@ test("fillResolverRules rejects duplicate global contract IDs with both declarat
 test("bootstrap hands off the admitted profile and isolates exact ordered module selections by profile", async () => {
     const docs = application({dependencies:{common:"module:common:1.0.0"}}, {
         optional: {"1.0.0":entry("optional"), "2.0.0":entry("optional","2.0.0")},
-        common: {"1.0.0":entry("common")}, extra: {"1.0.0":entry("extra")}
+        common: {"1.0.0":entry("common")}, extra: {"1.0.0":entry("extra")},
+        "app-two": {"1.0.0":entry("app-two", "1.0.0", {dependencies:{xshell:"module:xshell:latest"}})}
     });
     const devKey = moduleSelectionKey("/app", "app", "development");
     const prodKey = moduleSelectionKey("/app", "app", "production");
@@ -783,6 +784,7 @@ test("bootstrap hands off the admitted profile and isolates exact ordered module
     assert.equal(restarted.config.modules.common.version, "1.0.0");
     assert.equal(storage.has(selectionKey), false);
     assert.deepEqual(plain((await start(docs, {profileId:"development", storage, basePath:"/other"})).config.app.installedModules), []);
+    assert.deepEqual(plain((await start(docs, {profileId:"development", storage, root:"module:app-two:1.0.0"})).config.app.installedModules), []);
 });
 
 test("profile rollback and safe mode leave other profiles and newer identical candidates intact", async () => {

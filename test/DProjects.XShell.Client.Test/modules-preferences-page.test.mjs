@@ -342,6 +342,26 @@ test("Modules Preferences confirms installation once, stages the selected versio
     assert.equal(globalThis.location.reload.mock.callCount(), 1);
 });
 
+test("Modules Preferences follows active profile metadata without changing the module capability", () => {
+    const state = structuredClone(ModulesPage.state);
+    const profiles = {current:{id:"development", label:"Development"}, preferred:"production"};
+    const modules = {registry:[], async getAvailableModules() { return {modules:[], loadedRepositories:0, failedRepositories:0}; }};
+    const bus = {};
+    let change;
+    const events = {on(emitter, type, method) {
+        assert.equal(emitter, bus);
+        assert.equal(type, "profiles:changed");
+        change = () => controller[method]();
+    }};
+    const controller = ModulesPage.controller({state, config:{app:{}, xshell:{}}, modules, profiles, bus, events});
+    controller.load();
+    assert.equal(state.profileLabel, "Development");
+    profiles.current = {...profiles.current, label:"Dev"};
+    change();
+    assert.equal(state.profileLabel, "Dev");
+    controller.unload();
+});
+
 test("Modules Preferences uses registry rows during normal startup", () => {
     const state = structuredClone(ModulesPage.state);
     const config = { app: { id: "app" }, xshell: {} };

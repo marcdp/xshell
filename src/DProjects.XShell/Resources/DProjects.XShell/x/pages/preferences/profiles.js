@@ -1,4 +1,5 @@
 import {confirmProfileSwitch, formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
+import {formatBytes} from "../../utils/format-bytes.js";
 
 export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},
@@ -19,12 +20,19 @@ export default {
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-datafield label="Profiles" class="no-padding">
+            <x-toolbar>
+                <x-button label="Calculate storage sizes" icon="x-refresh" x-on:click="calculateStorageSizes"
+                    x-attr:disabled="state.estimating || state.busy || !state.profiles.length"
+                    tooltip="Approximate logical size of profile-owned IndexedDB records. Actual browser storage consumption may differ."></x-button>
+                <x-notice x-if="state.estimating" type="working" label="Calculating storage sizes"></x-notice>
+            </x-toolbar>
             <x-listview view="details" x-on:activate="edit">
                 <x-listview-head>
                     <x-listview-column label="Profile"></x-listview-column>
-                    <x-listview-column label="Activate" width="5em"></x-listview-column>
+                    <x-listview-column label="Status" width="7em"></x-listview-column>
                     <x-listview-column label="Created" width="7em"></x-listview-column>
                     <x-listview-column label="Last used" width="10em"></x-listview-column>
+                    <x-listview-column label="Estimated size" width="10em" style="text-align:right"></x-listview-column>
                     <x-listview-column width="5em" style="text-align:right">
                         <x-button class="anchor" icon="x-add" tooltip="Add Profile" command="add" x-attr:disabled="state.busy"></x-button>
                     </x-listview-column>
@@ -32,17 +40,11 @@ export default {
                 <x-listview-body>
                     <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-class:profile-icon="profile.color" x-style="profile.colorStyle">
                         <span>        
-                            <x-button 
-                                class="anchor" 
-                                x-attr:icon="(profile.id == state.currentId ? 'x-toggle-on' : 'x-toggle-off')" 
-                                tooltip="Switch to profile" 
-                                x-attr:data-id="profile.id" 
-                                x-on:click="switchProfile" 
-                                x-attr:disabled="state.busy || profile.id == state.currentId"
-                            ></x-button>
+                            <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
                         <span x-text="profile.createdDisplay"></span>
                         <span x-text="profile.lastUsedDisplay"></span>
+                        <span style="text-align:right" x-text="state.sizes[profile.estimateKey] || '—'"></span>
                         <div style="text-align:right;">
                             <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="profile.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                             <x-button class="anchor" icon="x-close" x-attr:data-id="profile.id" x-on:click="remove" x-attr:disabled="state.busy || profile.id == state.currentId || profile.id == 'default'"></x-button>
@@ -60,19 +62,21 @@ export default {
             </x-toolbar>
         </x-details>
     `,
-    state: {profiles:[], pending:[], currentId:"", error:"", busy:false},
+    state: {profiles:[], pending:[], currentId:"", error:"", busy:false, estimating:false, sizes:{}},
     controller({state, page, profiles, events, bus, dialog, navigation, loader}) {
-        let alive = true, refreshGeneration = 0, pendingNotice;
+        let alive = true, refreshGeneration = 0, pendingNotice, estimation;
         return {
             load() {
                 // load
                 state.currentId = profiles.current.id;
                 events.on(bus, "profiles:changed", "refresh");
+                if (typeof globalThis.window?.addEventListener === "function") events.on(window, "pagehide", "cancelEstimation");
                 return this.refresh();
             },
             unload() { 
                 // unload
                 alive = false; 
+                this.cancelEstimation();
             },
             async refresh() {
                 // Registry notifications refresh the list without disturbing an in-progress action or form.
@@ -81,11 +85,14 @@ export default {
                     const [records, pending] = await Promise.all([profiles.list(), profiles.listPendingRemovals()]);
                     if (alive && generation === refreshGeneration) {
                         const rows = records.map(profile => ({...profile, 
+                            estimateKey:"profile-" + profile.id,
                             colorStyle:profileColorStyle(profile.color),
                             createdDisplay:this.formatDate(profile.createdAt),
                             lastUsedDisplay:formatProfileTimestamp(profile.lastUsedAt)
                         }));
                         Object.assign(state, {profiles:rows, pending});
+                        state.sizes = Object.fromEntries(rows.filter(row => Object.hasOwn(state.sizes, row.estimateKey))
+                            .map(row => [row.estimateKey, state.sizes[row.estimateKey]]));
                         if (rows.some(profile => profile.icon)) void this.refreshIcons(rows, generation);
                         if (pendingNotice && !pending.includes(pendingNotice.id)) {
                             if (state.error === pendingNotice.message) state.error = "";
@@ -102,6 +109,39 @@ export default {
                     ...profile, displayIcon:await resolveProfileIcon(loader, profile.icon)
                 })));
                 if (alive && generation === refreshGeneration) state.profiles = resolved;
+            },
+            async calculateStorageSizes() {
+                // Scan profiles in sequence and keep the last displayed values until replaced.
+                if (!alive || state.busy || estimation || !state.profiles.length) return;
+                const controller = estimation = new AbortController();
+                const {signal} = controller;
+                state.estimating = true;
+                try {
+                    for (const {id, estimateKey} of state.profiles) {
+                        if (signal.aborted) break;
+                        let label = "Unavailable";
+                        try {
+                            const {bytes, complete} = await profiles.estimateStorage(id, {signal});
+                            label = formatBytes(bytes);
+                            if (bytes !== null && !complete) label += " (partial)";
+                        } catch { /* An unreadable or removed profile has no estimate. */ }
+                        if (signal.aborted) break;
+                        if (state.profiles.some(profile => profile.id === id)) {
+                            state.sizes = {...state.sizes, [estimateKey]:label};
+                        }
+                    }
+                } finally {
+                    if (estimation === controller) {
+                        estimation = undefined;
+                        if (alive) state.estimating = false;
+                    }
+                }
+            },
+            cancelEstimation() {
+                // Cancel on Page disposal, navigation away or conflicting profile actions.
+                estimation?.abort();
+                estimation = undefined;
+                if (alive) state.estimating = false;
             },
             async add({event}) {
                 // add
@@ -137,6 +177,7 @@ export default {
             async run(action, removalId) {
                 // Serialize confirmation and execution, retaining pending cleanup notices until the registry confirms completion.
                 if (!alive || state.busy) return;
+                this.cancelEstimation();
                 state.busy = true;
                 state.error = pendingNotice?.message ?? "";
                 try { await action(); }

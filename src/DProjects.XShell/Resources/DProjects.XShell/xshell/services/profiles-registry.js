@@ -61,12 +61,12 @@ export default class ProfilesRegistry {
         });
     }
 
-    get(id) { return this.#run("readonly", store => store.get(id), validate); }
+    get(id, {existingOnly = false} = {}) { return this.#run("readonly", store => store.get(id), validate, existingOnly); }
     list() { return this.#run("readonly", store => store.getAll(), records => records.map(validate)); }
     edit(id, operation) { return this.#run("readwrite", store => store.get(id), (value, store) => operation(validate(value), store)); }
 
     // methods private
-    #open() {
+    #open(existingOnly) {
         // A request queued behind another context may never get its own blocked event.
         return new Promise((resolve, reject) => {
             let stale = false;
@@ -79,7 +79,8 @@ export default class ProfilesRegistry {
             try {
                 const request = globalThis.indexedDB.open(this.#name, VERSION);
                 request.onupgradeneeded = event => {
-                    if (stale) return request.transaction.abort();
+                    // Diagnostics may read the current registry but never create or migrate it.
+                    if (stale || existingOnly) return request.transaction.abort();
                     if (event.oldVersion === 0) request.result.createObjectStore(STORE, {keyPath:"id"});
                     else this.#upgrade(request.transaction.objectStore(STORE));
                 };
@@ -111,9 +112,9 @@ export default class ProfilesRegistry {
         };
     }
 
-    async #run(mode, read, operation) {
+    async #run(mode, read, operation, existingOnly = false) {
         // Use short-lived connections and resolve only after the transaction commits.
-        const database = await this.#open();
+        const database = await this.#open(existingOnly);
         try {
             return await new Promise((resolve, reject) => {
                 let transaction, result, failure;

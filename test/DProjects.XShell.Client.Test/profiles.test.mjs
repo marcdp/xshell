@@ -199,6 +199,55 @@ test("profile editing uses the x-listview activation payload or the button's dat
     assert.deepEqual(calls, [["navigate", {"profile-id":"work"}], ["navigate", {"profile-id":"other"}]]);
 });
 
+test("the Profiles Page estimates on demand, keeps results across metadata refreshes, and supports refreshing", async () => {
+    const {controller, profiles, state, notify} = profilesPage();
+    const pending = Promise.withResolvers();
+    const calls = [];
+    profiles.estimateStorage = async (id, {signal}) => {
+        calls.push(id);
+        assert.ok(signal instanceof AbortSignal);
+        return id === "default" ? pending.promise : {bytes:null, complete:false};
+    };
+    await controller.load();
+    assert.deepEqual(state.sizes, {});
+    assert.deepEqual(calls, []);
+    const calculating = controller.calculateStorageSizes();
+    assert.equal(state.estimating, true);
+    assert.equal(state.busy, false);
+    assert.deepEqual(calls, ["default"]);
+    await controller.calculateStorageSizes();
+    pending.resolve({bytes:2048, complete:false});
+    await calculating;
+    assert.deepEqual(state.sizes, {"profile-default":"2.00 KiB (partial)", "profile-work":"Unavailable"});
+    assert.equal(state.estimating, false);
+    await notify();
+    assert.equal(state.sizes["profile-default"], "2.00 KiB (partial)");
+    assert.deepEqual(calls, ["default", "work"]);
+
+    profiles.estimateStorage = async () => ({bytes:0, complete:true});
+    await controller.calculateStorageSizes();
+    assert.deepEqual(state.sizes, {"profile-default":"0 B", "profile-work":"0 B"});
+});
+
+test("the Profiles Page aborts estimates on unload and before conflicting profile actions", async () => {
+    for (const action of ["unload", "remove", "switchProfile"]) {
+        const {controller, profiles, state, click} = profilesPage();
+        const pending = Promise.withResolvers();
+        let signal;
+        profiles.estimateStorage = (_, options) => {
+            signal = options.signal;
+            return pending.promise;
+        };
+        await controller.load();
+        const calculating = controller.calculateStorageSizes();
+        await controller[action](click("work"));
+        assert.ok(signal.aborted, action);
+        pending.resolve({bytes:400, complete:true});
+        await calculating;
+        assert.deepEqual(state.sizes, {});
+    }
+});
+
 test("profile storage identities separate services, slugs, mounts, and custom log options", () => {
     assert.equal(indexedDBName("preferences", ""), "xshell-preferences");
     assert.equal(indexedDBName("vault", "/", "default"), "xshell-vault");

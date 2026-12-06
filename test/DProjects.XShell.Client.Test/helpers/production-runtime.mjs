@@ -1146,7 +1146,12 @@ async function verifyConcurrentProfiles(packages) {
     const root = join(workspace, "profile-composition", "x-demo");
     await cp(join(resources, "x-demo"), root, {recursive:true});
     const manifest = join(root, "manifest.jsonc");
-    await writeFile(manifest, (await readFile(manifest, "utf8")).replace(/^\s*"(?:x-logs|xshell-docs)":\s*"module:[^"]+",/gm, ""));
+    const rootDefinition = JSON.parse((await readFile(manifest, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    delete rootDefinition.modules["x-demo"].dependencies["x-logs"];
+    delete rootDefinition.modules["x-demo"].dependencies["xshell-docs"];
+    delete rootDefinition.xshell.services.logger;
+    delete rootDefinition.xshell.services.logReader;
+    await writeFile(manifest, JSON.stringify(rootDefinition));
     await pack(root);
 
     // Publish a second compatible x-logs version so both generations are live under one Service Worker.
@@ -1182,6 +1187,8 @@ async function verifyConcurrentProfiles(packages) {
         };
     `});
     const navigate = async (page, action) => {
+        // Chromium can pause rendering in the background even while that runtime remains admitted.
+        await page.send("Page.bringToFront");
         const previous = await page.evaluate("performance.timeOrigin");
         await action();
         await waitFor(page, `performance.timeOrigin !== ${previous} && navigator.serviceWorker.controller &&
@@ -1197,23 +1204,27 @@ async function verifyConcurrentProfiles(packages) {
         const reload = page => navigate(page, () => page.send("Page.reload"));
         const resolve = name => `testServices.resolve(${JSON.stringify(name)})`;
         const select = (page, id) => navigate(page, () => page.evaluate(`void ${resolve("profiles")}.select("${id}")`));
-        await Promise.all([start(development), start(production)]);
+        await start(development);
+        await start(production);
         assert.equal(await development.evaluate('testServices.has("logReader")'), false);
         assert.equal(await development.evaluate('Boolean(document.querySelector("x-profile-selector"))'), false);
         await development.evaluate(`Promise.all([
             ${resolve("profiles")}.create({id:"development", label:"Development", icon:"x-settings", color:"#003366"}),
             ${resolve("profiles")}.create({id:"production", label:"Production", icon:"x-check", color:"#2563eb"})
         ])`);
-        await Promise.all([select(development, "development"), select(production, "production")]);
+        await select(development, "development");
+        await select(production, "production");
         await Promise.all([
             development.evaluate(`${resolve("modules")}.install("module:x-logs:${newer}")`),
             production.evaluate(`${resolve("modules")}.install("module:x-logs:${older}")`)
         ]);
-        await Promise.all([reload(development), reload(production)]);
+        await reload(development);
+        await reload(production);
         await development.evaluate(`${resolve("modules")}.install("module:xshell-docs:${packages.get("xshell-docs").version}")`);
         await reload(development);
 
         const read = async (page, id, label, icon, color, version, withDocs, seed) => {
+            await page.send("Page.bringToFront");
             const button = `(${vaultControl})("x-menuitem", "${label}", true)`;
             await waitFor(page, `${button}?.icon === "${icon}" && ${button}.tooltip === "Active profile: ${label}" &&
                 ${button}.style.getPropertyValue("--x-profile-background") === "${color}"`, "The active profile button was not decorated");
@@ -1255,11 +1266,20 @@ async function verifyConcurrentProfiles(packages) {
         };
         const specs = [[development, "development", "Development", "x-settings", "#003366", newer, true],
             [production, "production", "Production", "x-check", "#2563eb", older, false]];
-        const first = await Promise.all(specs.map(args => read(...args, true)));
+        const first = [await read(...specs[0], true), await read(...specs[1], true)];
         assert.notEqual(first[0].path, first[1].path);
-        await Promise.all([reload(development), reload(production)]);
-        const restored = await Promise.all(specs.map(args => read(...args, false)));
+        await reload(development);
+        await reload(production);
+        const restored = [await read(...specs[0], false), await read(...specs[1], false)];
         assert.deepEqual(restored.map(state => state.path), first.map(state => state.path));
+
+        // Safe mode omits optional modules without changing the remembered profile or its selections.
+        await navigate(development, () => development.send("Page.navigate", {url:base + "/?xshell.safe=true"}));
+        assert.deepEqual(await development.evaluate(`(async () => [
+            ${resolve("profiles")}.current.id, ${resolve("config")}.app.safeMode,
+            ${resolve("config")}.app.installedModules, await ${resolve("modules")}.getInstalledModules(), testServices.has("logReader")
+        ])()`), ["development", true, [], first[0].modules, false]);
+        await start(development);
 
         // Uninstall in one profile; the other profile and both shared generation mappings remain usable.
         await development.evaluate(`${resolve("modules")}.uninstall("x-logs")`);

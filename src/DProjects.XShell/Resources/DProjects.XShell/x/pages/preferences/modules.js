@@ -249,13 +249,13 @@ export default {
                         const name = repository.label || repository.id;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
-                        message = `Install ${moduleId} ${version} from ${source}?`;
+                        message = `Install ${moduleId} ${version} from ${source} in this profile? The module will execute with the application's privileges.`;
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";
-                        message = `Remove ${id} ${row.selectedVersion} from your saved selection?`;
+                        message = `Remove ${id} ${row.selectedVersion} from this profile's saved selection?`;
                         if (row.required) message += " The application will continue loading this required module.";
                     }
-                    if (!installing) message += state.safeMode ? " The change will be applied when you exit safe mode." : " The application will reload to apply the change.";
+                    message += state.safeMode ? " The change will be applied when you exit safe mode." : " This tab will reload to apply the change.";
                     state.operationMessage = "";
                     if (discovery.signal.aborted || await dialog.confirm({ title, message, variant: "yesno" }) !== "yes" || discovery.signal.aborted) return;
 

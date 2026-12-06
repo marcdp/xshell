@@ -68,18 +68,14 @@ export default {
             },
 
             async refresh() {
-                // Load the available profiles and place the active profile first.
+                // Load the available profiles
                 const generation = ++refreshGeneration;
                 try {
                     const currentId = profiles.current.id;
                     const items = await profiles.list();
 
                     if (!alive || generation !== refreshGeneration) return;
-
-                    items.sort((a, b) =>
-                        Number(b.id === currentId) - Number(a.id === currentId)
-                    );
-
+                    
                     state.currentId = currentId;
                     const rows = items.map(profile => ({
                         ...profile,

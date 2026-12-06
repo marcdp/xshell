@@ -2,6 +2,7 @@ import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-
 import {validProfileColor} from "../utils/profile-color.js";
 import {customProfileLogName, indexedDBName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
+import {estimateIndexedDBSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
 import {
     checkProfileCoordination, initializeProfile, persistProfileSelection, readPreferredProfile, repairPreferredProfile,
@@ -100,6 +101,16 @@ export default class Profiles {
         const value = await this.#registry.get(checkProfileId(id));
         return value && !value.status ? profileDefinition(value) : null;
     }
+    async estimateStorage(id, {signal} = {}) {
+        // Check membership around the read so an estimate cannot outlive profile removal.
+        checkProfileId(id);
+        signal?.throwIfAborted();
+        const record = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
+        const estimate = await estimateIndexedDBSize(this.#ownedDatabases(record), {signal});
+        requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
+        signal?.throwIfAborted();
+        return estimate;
+    }
     async listPendingRemovals() {
         // Expose only IDs for cleanup retries, not internal records or retired profiles.
         return (await this.#registry.list()).filter(value => value.status === "deleting").map(value => value.id);
@@ -171,10 +182,9 @@ export default class Profiles {
             }
 
             // Reconstruct exact owned names, including custom log stores used under a previous configuration.
-            const names = ["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id));
+            const names = this.#ownedDatabases(record);
             // Include the retired Identity key database only in explicit profile removal and retries.
             names.push(indexedDBName("x-identity", this.#basePath, id));
-            for (const name of record.logNames ?? []) names.push(customProfileLogName(this.#basePath, id, name));
             await maintainStorage(names, undefined, async () => {
                 const blocked = () => outcome.reject(Object.assign(
                     new Error("Profile removal is still pending. Close tabs or tools holding its databases open, then check Incomplete removals."),
@@ -204,6 +214,14 @@ export default class Profiles {
     }
 
     // methods private
+    #ownedDatabases({id, logNames = []}) {
+        // Default's raw custom log names may be shared and are never registered as owned.
+        return [
+            ...["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id)),
+            ...logNames.map(name => customProfileLogName(this.#basePath, id, name))
+        ];
+    }
+
     async #initialize() {
         // A host startup context already holds admission. Never select again from browser preferences.
         const startup = this.#profileStartup ?? await initializeProfile(this.#basePath, id => this.#checkCompatibility(id));

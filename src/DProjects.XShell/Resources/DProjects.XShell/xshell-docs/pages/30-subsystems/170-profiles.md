@@ -37,6 +37,7 @@ and the framework's `contracts/profiles.json` for the public contract.
 | `current` | Read-only profile snapshot for this runtime. Its ID is fixed; metadata can refresh. |
 | `preferred` | Syntactically valid Local Storage preference for new tabs, or `null`. It need not match the active or remembered tab profile. |
 | `list()`, `get(id)` | Return usable definitions, ordered by ID for `list()`; `get()` returns `null` for a missing or unavailable profile. |
+| `estimateStorage(id, {signal}?)` | Estimate logical bytes on demand. Returns `{bytes, complete}`, with `bytes: null` when unavailable. |
 | `create({id, label, description?, icon?, color?})` | Add a new profile and return its definition. |
 | `update(id, {label?, description?, icon?, color?})` | Edit only the supplied display metadata and return the updated definition. |
 | `select(id)` | Validate the target, save the tab selection and preference, then reload this tab. The already-active profile is a no-op (`false`). |
@@ -130,6 +131,31 @@ mount and ID and rejects incompatible protocol generations. Each worker has its 
 policy. A reload leaves other tabs and
 any retained previous worker on their original profile. Older workers with the same Default name may have to terminate before
 an upgraded tab can connect; close older tabs and reload if Vault reports an incompatible worker.
+
+## Estimated storage size
+
+In **Preferences → Profiles**, choose **Calculate storage sizes** to fill the **Estimated size** column. Use the same action to refresh
+the results. The column starts at **—** and shows a loading indicator during the scan. Empty or missing owned databases contribute zero.
+A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
+as when the browser could not enumerate databases. Estimates stay on the Page and are refreshed on demand.
+
+The estimate includes the profile's standard Preferences, Vault, and persistent log databases plus any custom log databases registered
+to that profile. Profiles uses the same exact current database names as removal. Default's raw custom log databases can be shared and are
+excluded. The estimate also excludes the profile registry, historical Identity and other obsolete databases, Web Storage including
+module selections, other apps and profiles, packages, Service Worker and Cache Storage data, filesystem contents, and browser-managed
+credentials. Vault is measured from its stored encrypted records and can remain locked.
+
+The scan sums logical primary-key and value bytes from readonly IndexedDB cursors. It counts UTF-8 bytes for strings and property names,
+8 bytes for numbers and Dates, 1 for booleans, and 4 for null or undefined. BigInts use their decimal text size and regular expressions
+use their source and flags. Arrays contribute their present properties, and Maps and Sets contribute their entries. Binary buffers
+contribute their byte length, with shared backing buffers counted once per record graph. Blobs and Files contribute their payload
+sizes. Reference tracking handles sharing and cycles within each value. Unsupported values and scan limits yield partial estimates.
+
+The scan reads up to 3,000 records per database and bounds work on each record. It yields between short transactions and closes database
+connections on cancellation or when removal or a schema change asks for them to close. Different batches and databases may reflect
+different moments if records change. Logical bytes omit indexes, engine overhead, and compression and cannot predict disk usage, quota
+consumption, or space recovered by deleting a profile. **Preferences → Storage** uses the same IndexedDB approximation across the
+origin, alongside separate browser-reported origin usage and quota.
 
 ## Removing a profile
 

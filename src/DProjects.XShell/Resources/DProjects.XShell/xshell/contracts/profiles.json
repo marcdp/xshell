@@ -41,6 +41,20 @@
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"any", "schema":{"type":["object", "null"]}}
     },
+    "estimateStorage": {
+      "description":"Estimate logical bytes of an available profile's owned IndexedDB records on demand.",
+      "parameters":[
+        {"name":"id", "ref":"profileId", "required":true},
+        {"name":"options", "type":"object", "description":"Optional signal (AbortSignal) to cancel the scan."}
+      ],
+      "returns":{"type":"object", "schema":{
+        "type":"object", "additionalProperties":false, "required":["bytes", "complete"],
+        "properties":{
+          "bytes":{"type":["integer", "null"], "minimum":0, "description":"Known logical bytes, or null when unavailable."},
+          "complete":{"type":"boolean", "description":"Whether all owned databases and supported records were inspected without omissions."}
+        }
+      }}
+    },
     "create": {
       "description":"Create a new profile with an explicitly supplied immutable ID. Description, icon, and color can be omitted.",
       "parameters":[{"name":"profile", "type":"object", "required":true, "schema":{

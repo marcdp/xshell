@@ -1,43 +1,6 @@
+import {formatBytes} from "../../utils/format-bytes.js";
 
- // helpers
 const encoder = new TextEncoder();
-const MAX_RECORDS_PER_DATABASE = 3000;
-
-const formatBytes = bytes => {
-    if (bytes == null) return "Unavailable";
-    if (bytes < 1024) return `${bytes} B`;
-    const unit = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
-    return `${(bytes / (1024 ** unit)).toFixed(2)} ${["B", "KiB", "MiB", "GiB", "TiB"][unit]}`;
-};
-
-// Estimate structured-clone payload bytes without exposing values
-function estimateValue(value, seen = new WeakSet()) {
-    if (value == null) return 4;
-    if (typeof value === "string") return encoder.encode(value).byteLength;
-    if (typeof value === "number") return 8;
-    if (typeof value === "boolean") return 1;
-    if (typeof value === "bigint") return encoder.encode(String(value)).byteLength;
-    if (typeof value !== "object" || seen.has(value)) return 0;
-
-    seen.add(value);
-
-    if (value instanceof Blob) return value.size;
-    if (value instanceof ArrayBuffer) return value.byteLength;
-    if (ArrayBuffer.isView(value)) return value.byteLength;
-    if (value instanceof Date) return 8;
-
-    if (value instanceof Map) {
-        return [...value].reduce((sum, [key, item]) =>
-            sum + estimateValue(key, seen) + estimateValue(item, seen), 0);
-    }
-    if (value instanceof Set) {
-        return [...value].reduce((sum, item) =>
-            sum + estimateValue(item, seen), 0);
-    }
-
-    return Object.entries(value).reduce((sum, [key, item]) =>
-        sum + estimateValue(key, seen) + estimateValue(item, seen), 0);
-}
 
 // page
 export default {
@@ -113,8 +76,8 @@ export default {
         items: []
     },
 
-    controller({ state }) {
-        let refreshRevision = 0;
+    controller({ state, config, resolver }) {
+        let refreshRevision = 0, scan;
 
         const row = (category, name, bytes, count, note = "") => ({
             category,
@@ -130,9 +93,18 @@ export default {
                 this.refresh();
             },
 
+            unload() {
+                // Invalidate pending diagnostics and release IndexedDB inspection promptly.
+                refreshRevision++;
+                scan?.abort();
+            },
+
             async refresh() {
                 // Ignore results from older overlapping scans
                 const revision = ++refreshRevision;
+                scan?.abort();
+                scan = new AbortController();
+                const {signal} = scan;
                 state.busy = true;
                 state.error = "";
                 state.origin = location.origin;
@@ -141,7 +113,7 @@ export default {
                     this.webStorage("localStorage"),
                     this.webStorage("sessionStorage"),
                     this.cookies(),
-                    this.indexedDBs(),
+                    this.indexedDBs(signal),
                     this.opfs(),
                     this.cacheStorage(),
                     this.estimate()
@@ -153,7 +125,7 @@ export default {
                     "localStorage",
                     "sessionStorage",
                     "Cookies",
-                    "IndexedDBS",
+                    "IndexedDB",
                     "OPFS",
                     "Cache Storage",
                     "Quota"
@@ -214,125 +186,28 @@ export default {
                 ];
             },
 
-            async indexedDBs() {
-                // Enumerate IndexedDB databases where supported
-                if (typeof indexedDB === "undefined" || typeof indexedDB.databases !== "function") {
-                    return [
-                        row("IndexedDBS", "Databases", null, null,
-                            "Database enumeration unsupported")
-                    ];
-                }
-
-                const databases = await indexedDB.databases();
-
-                if (!databases.length) {
-                    return [row("IndexedDBS", "Databases", 0, 0, "No databases reported")];
-                }
+            async indexedDBs(signal) {
+                // Run the same readonly cursor inspection as Profiles, across the origin inventory.
+                const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/storage-estimation.js`);
+                const {listIndexedDBDatabases, inspectIndexedDB} = await import(resource.url);
+                signal.throwIfAborted();
+                const databases = await listIndexedDBDatabases();
+                if (!databases.length) return [row("IndexedDB", "Databases", 0, 0, "No databases reported")];
 
                 const items = [];
-
                 for (const info of databases) {
-                    if (!info.name) {
-                        items.push(row("IndexedDBS", "Unnamed database", null, null,
-                            "Cannot inspect an unnamed database"));
+                    signal.throwIfAborted();
+                    if (info.name == null) {
+                        items.push(row("IndexedDB", "Unnamed database", null, null, "Cannot inspect an unnamed database"));
                         continue;
                     }
-
-                    try {
-                        const estimate = await this.inspectDatabase(info.name);
-
-                        items.push(row(
-                            "IndexedDBS",
-                            info.name,
-                            estimate.bytes,
-                            estimate.records,
-                            `Version ${info.version ?? "?"}; ${estimate.stores} stores; ` +
-                            `estimated keys/values${estimate.partial ? `; limited to ${MAX_RECORDS_PER_DATABASE} records` : ""}`
-                        ));
-                    } catch (error) {
-                        items.push(row("IndexedDBS", info.name, null, null, error.message));
-                    }
+                    const result = await inspectIndexedDB(info.name, {signal});
+                    const note = result.bytes === null ? "Inspection unavailable" :
+                        `Version ${info.version ?? "?"}; ${result.stores} stores; estimated keys and values` +
+                        (result.limited ? "; record limit reached (partial)" : result.complete ? "" : "; partial");
+                    items.push(row("IndexedDB", info.name, result.bytes, result.bytes === null ? null : result.records, note));
                 }
-
                 return items;
-            },
-
-            async inspectDatabase(name) {
-                // Open an existing database without upgrading its schema
-                const database = await new Promise((resolve, reject) => {
-                    const request = indexedDB.open(name);
-
-                    request.onsuccess = () => resolve(request.result);
-                    request.onerror = () => reject(request.error ?? new Error("Could not open database"));
-                    request.onblocked = () => reject(new Error("Database open blocked"));
-                    request.onupgradeneeded = () => {
-                        request.transaction.abort();
-                        reject(new Error("Database was removed during inspection"));
-                    };
-                });
-
-                try {
-                    const stores = Array.from(database.objectStoreNames);
-                    let bytes = 0;
-                    let records = 0;
-                    let partial = false;
-
-                    // Scan records with a maximum per-database limit
-                    for (const storeName of stores) {
-                        if (records >= MAX_RECORDS_PER_DATABASE) {
-                            partial = true;
-                            break;
-                        }
-
-                        const limit = MAX_RECORDS_PER_DATABASE - records;
-
-                        const result = await new Promise((resolve, reject) => {
-                            const tx = database.transaction(storeName, "readonly");
-                            const request = tx.objectStore(storeName).openCursor();
-
-                            let size = 0;
-                            let count = 0;
-                            let truncated = false;
-
-                            request.onsuccess = () => {
-                                const cursor = request.result;
-                                if (!cursor) return;
-
-                                size += estimateValue(cursor.primaryKey);
-                                size += estimateValue(cursor.value);
-                                count++;
-
-                                if (count >= limit) {
-                                    truncated = true;
-                                    return;
-                                }
-
-                                cursor.continue();
-                            };
-
-                            tx.oncomplete = () => resolve({ size, count, truncated });
-                            tx.onerror = () => reject(tx.error ?? new Error(`Failed to read ${storeName}`));
-                            tx.onabort = () => reject(tx.error ?? new Error(`Reading ${storeName} was aborted`));
-                        });
-
-                        bytes += result.size;
-                        records += result.count;
-
-                        if (result.truncated) {
-                            partial = true;
-                            break;
-                        }
-                    }
-
-                    return {
-                        bytes,
-                        records,
-                        stores: stores.length,
-                        partial
-                    };
-                } finally {
-                    database.close();
-                }
             },
 
             async opfs() {
