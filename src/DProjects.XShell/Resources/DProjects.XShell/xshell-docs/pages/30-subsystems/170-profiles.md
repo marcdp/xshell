@@ -7,19 +7,21 @@ Vault contents. Profiles do not supply user accounts, browser permission boundar
 
 ## Using Profiles
 
-Open **Preferences → Profiles**, or select **Manage profiles** in the profile selector in the main layout. The list identifies the
+Open **Preferences → Profiles**, or select **Manage profiles** under **Profile** in the bottom-left global menu. The list identifies the
 active profile, shows when each profile was last used, and offers **Add profile**, **Edit**, **Switch**, and **Remove** where applicable.
 The detail page shows the ID, creation time, last edit, last use, and revision as read-only fields. Switching asks for confirmation because
 it reloads the whole tab at its current URL. Save pending work before switching. Other tabs do not reload or change profiles.
 
-The initial profile is `{id: "default", label: "Default", description: ""}`. Its label, description, and icon can be edited, but it cannot
+The initial profile is `{id: "default", label: "Default", description: ""}`. Its label, description, icon, and color can be edited, but it cannot
 be removed. Every profile ID is immutable. It is an exact slug of 1–48 lowercase ASCII letters or digits, optionally separated by
 single hyphens. XShell rejects invalid, duplicate, reserved, and retired IDs rather than rewriting the supplied identity.
 Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty.
 Use the optional **Icon** field in the profile editor to enter an [icon resource identifier](../10-architecture/80-resolvers.md), such as
-`x-settings`. Clear the field to remove the custom icon. The Profiles list and editor preview display `x-profile` when no custom icon is
-configured or the resource is unavailable. The fallback is not stored. Editing an icon is an ordinary metadata edit; none of these fields
-affect the profile ID or storage names.
+`x-settings`. Clear the field to remove the custom icon. To choose a background, select a swatch under **Color**.
+If the saved color is outside the preset palette, it appears as an additional swatch. Choose **Clear custom color** and save to return to the neutral theme color.
+
+The Profiles list and selector display each profile's icon and custom background color. The icon falls back to `x-profile` if no custom
+icon is configured or its resource is unavailable. Icons and colors are display metadata. Profile IDs determine storage names.
 New profiles start with their own empty user storage; data is not copied from Default.
 
 ## Service, registry, and startup
@@ -32,25 +34,26 @@ and the framework's `contracts/profiles.json` for the public contract.
 | `current` | Read-only profile snapshot for this runtime. Its ID is fixed; metadata can refresh. |
 | `preferred` | Syntactically valid Local Storage selection or `null`. It is not necessarily the active ID or a usable profile. |
 | `list()`, `get(id)` | Return usable definitions, ordered by ID for `list()`; `get()` returns `null` for a missing or unavailable profile. |
-| `create({id, label, description?, icon?})` | Add a new profile and return its definition. |
-| `update(id, {label?, description?, icon?})` | Edit only the supplied display metadata and return the updated definition. |
+| `create({id, label, description?, icon?, color?})` | Add a new profile and return its definition. |
+| `update(id, {label?, description?, icon?, color?})` | Edit only the supplied display metadata and return the updated definition. |
 | `select(id)` | Validate the target, save and verify the preference, then reload this tab. The already-active profile is a no-op (`false`). |
 | `remove(id)`, `listPendingRemovals()` | Remove an inactive profile or retry cleanup; list IDs whose cleanup has not finished. |
 
 `profiles:changed` on the XShell Bus prompts UI consumers to refresh. A mount-specific BroadcastChannel propagates registry change hints
 to participating tabs without transmitting profile records. IndexedDB, not notifications, determines the outcome of writes.
 
-The public profile definition includes `icon` only when a custom identifier is stored. Omit the field during an update to keep the current
-icon, or pass an empty or whitespace-only string to clear it.
+The public profile definition includes `icon` and `color` only when their respective custom values are stored. A color must be a six-digit
+hexadecimal RGB string such as `#2563eb`. Hex digits can be uppercase or lowercase on input and are stored in lowercase.
+Omit either field during an update to keep its current value, or pass an empty or whitespace-only string to clear it.
 
 ```js
-await profiles.create({id: "work", label: "Work", icon: "x-settings"});
-await profiles.update("work", {icon: ""});
+await profiles.create({id: "work", label: "Work", icon: "x-settings", color: "#2563eb"});
+await profiles.update("work", {color: ""});
 ```
 
 The application-wide registry uses `indexedDBName("profiles", basePath)` with schema version 2 and one `profiles` object store,
 keyed inline by `id`. Records hold display metadata and, when needed, private cleanup state and previously used custom log names.
-Records without an icon remain valid without a migration.
+Records without an icon or color remain valid without a migration.
 An IndexedDB read/write transaction creates Default only if absent, so concurrent startups cannot overwrite its metadata.
 New profiles start at revision 1 with UTC `createdAt` and `modifiedAt` timestamps. Saving an edit updates `modifiedAt` and advances
 `revision`. Admitting a profile at startup records `lastUsedAt` independently. Version 1 upgrades start at revision 1 and keep

@@ -1,4 +1,5 @@
 import {DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
+import {validProfileColor} from "../utils/profile-color.js";
 import {indexedDBName} from "../utils/urls.js";
 
 const STORE = "profiles";
@@ -7,15 +8,17 @@ const OPEN_TIMEOUT = 8000;
 const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:""});
 const registryError = "Unable to access the Profiles registry. Check that this site can use IndexedDB, close older XShell tabs, and reload.";
 
-export function newProfileRecord({icon, ...fields}) {
+export function newProfileRecord({icon, color, ...fields}) {
     // Record creation and the first revision together.
     const now = new Date().toISOString();
-    return {...fields, ...(icon === undefined ? {} : {icon}), createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
+    return {...fields, ...(icon === undefined ? {} : {icon}), ...(color === undefined ? {} : {color}),
+        createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
 }
 
-export function profileDefinition({id, label, description, icon, createdAt, modifiedAt, lastUsedAt, revision}) {
-    // Project display metadata without exposing registry bookkeeping or adding a fallback icon.
-    return Object.freeze({id, label, description, ...(icon === undefined ? {} : {icon}), createdAt, modifiedAt, lastUsedAt, revision});
+export function profileDefinition({id, label, description, icon, color, createdAt, modifiedAt, lastUsedAt, revision}) {
+    // Project display metadata without exposing registry bookkeeping or adding presentation fallbacks.
+    return Object.freeze({id, label, description, ...(icon === undefined ? {} : {icon}), ...(color === undefined ? {} : {color}),
+        createdAt, modifiedAt, lastUsedAt, revision});
 }
 
 function validTimestamp(value) {
@@ -29,6 +32,7 @@ function validate(value) {
     if (!validProfileId(value?.id) || (value.status !== undefined && (value.id === DEFAULT_PROFILE || !["deleting", "retired"].includes(value.status))) ||
         (!retired && (typeof value.label !== "string" || !value.label.trim() || typeof value.description !== "string" ||
             (Object.hasOwn(value, "icon") && (typeof value.icon !== "string" || !value.icon.trim())) ||
+            (Object.hasOwn(value, "color") && (!validProfileColor(value.color) || value.color !== value.color.toLowerCase())) ||
             !validTimestamp(value.createdAt) || !validTimestamp(value.modifiedAt) || !validTimestamp(value.lastUsedAt) ||
             !Number.isSafeInteger(value.revision) || value.revision < 1)) ||
         (value.logNames !== undefined && (value.id === DEFAULT_PROFILE || !Array.isArray(value.logNames) ||

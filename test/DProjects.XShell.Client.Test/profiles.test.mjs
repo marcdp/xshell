@@ -9,6 +9,7 @@ import {
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
 import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
+import {profileColorStyle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
 
 test("profile slugs and the Service contract accept the same exact identities", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
@@ -27,7 +28,7 @@ test("profile slugs and the Service contract accept the same exact identities", 
     }
 });
 
-test("the public Profile and metadata inputs accept only an optional string icon", async () => {
+test("the public Profile and metadata inputs validate optional icons and colors", async () => {
     const url = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/profiles.json", import.meta.url);
     const contract = JSON.parse(await readFile(url, "utf8"));
     const validator = new JsonValidator();
@@ -39,10 +40,24 @@ test("the public Profile and metadata inputs accept only an optional string icon
         [contract.methods.update.parameters[1].schema, {label:"Work"}]
     ]) {
         assert.ok(validator.validate(value, schema).valid);
-        assert.ok(validator.validate({...value, icon:"x-settings"}, schema).valid);
+        assert.ok(validator.validate({...value, icon:"x-settings", color:"#2563eb"}, schema).valid);
+        for (const color of ["#AB12CD", "", " \t\n"]) {
+            assert.equal(validator.validate({...value, color}, schema).valid, schema !== contract.types.profile.schema);
+        }
+        for (const color of [null, 42, {}, [], "red", "#fff", "#000000ff", " #2563eb", "#2563eb\n", "var(--x-color-primary)", "url(x)", "#2563eb;color:red"]) {
+            assert.equal(validator.validate({...value, color}, schema).valid, false);
+        }
         for (const icon of [null, 42, {}, []]) assert.equal(validator.validate({...value, icon}, schema).valid, false);
         assert.equal(validator.validate({...value, unexpected:true}, schema).valid, false);
     }
+});
+
+test("profile color presentation has neutral fallback and chooses a contrasting foreground", () => {
+    assert.deepEqual(profileColorStyle(undefined), {});
+    assert.deepEqual(profileColorStyle("#abcdef;color:red"), {});
+    assert.deepEqual(profileColorStyle("#ffffff"), {"--x-profile-background":"#ffffff", "--x-profile-foreground":"#000"});
+    assert.deepEqual(profileColorStyle("#003366"), {"--x-profile-background":"#003366", "--x-profile-foreground":"#fff"});
+    assert.equal(profileColorStyle("#777777")["--x-profile-foreground"], "#000");
 });
 
 function profilesPage() {

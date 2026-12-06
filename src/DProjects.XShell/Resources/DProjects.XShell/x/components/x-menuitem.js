@@ -101,6 +101,12 @@ export default {
         :host(.collapsible) x-icon.has-childs {display:none;}
         :host(.collapsible) x-button::part(button) {overflow:hidden;}
 
+        /* optional icon badge on ordinary rows */
+        :host(.profile-icon) x-anchor .icon {
+            display:inline-grid; place-items:center; flex:none; height:2em; border-radius:50%;
+            background:var(--x-profile-background); color:var(--x-profile-foreground, var(--x-color-text))!important;
+        }
+
         /* top right */
         :host(.top.right) x-contextmenu {bottom:0!important;}
         :host(.top.right) x-contextmenu::part(container) {transform:translateY(-100%); margin-left:.05em;}

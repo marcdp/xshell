@@ -10,6 +10,7 @@ import test from "node:test";
 
 import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.mjs";
 import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
+import {rewrapTestPassword} from "./fixtures/vault.mjs";
 import {mlDsaPublicKey, mlDsaVectors, verifySignature} from "./fixtures/vault-http.mjs";
 
 async function verifyXShellWorkflow() {
@@ -723,7 +724,28 @@ test("Chromium restores ML-DSA Keys and owned HTTP Signature Connections into a 
     }, {tls:{cert, key}, serve});
 });
 
-test("Vault master-password recovery works in a clean Chromium profile and in a live mapped replacement", chromiumOnly, async () => {
+async function vaultPasswordMetadata(updated) {
+    // Read the exact restored metadata or prepopulate a stronger source fixture.
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open("xshell-vault");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("metadata", updated ? "readwrite" : "readonly"), store = tx.objectStore("metadata");
+            const request = updated ? store.put(updated) : store.get("vault");
+            tx.oncomplete = () => { db.close(); resolve(request.result); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+        };
+    });
+}
+
+function passwordWrapperBytes({password:{kdf, wrappedDek}}) {
+    // Project binary fields to arrays so Chromium's test channel preserves every byte.
+    return {algorithm:kdf.algorithm, iterations:kdf.iterations, salt:[...kdf.salt], iv:[...wrappedDek.iv],
+        ciphertext:[...new Uint8Array(wrappedDek.ciphertext)]};
+}
+
+test("A stronger Vault password wrapper survives a clean Chromium restore and a live mapped replacement", chromiumOnly, async () => {
     const vaultPassword = "source vault password, never the backup password";
     const backupPassword = "separate test backup password 💾";
     const legacyRealm = "https://retired.example/";
@@ -753,6 +775,10 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                     config:{secret:${JSON.stringify(secret)}}});
                 await vault.secrets.set(${JSON.stringify(secret)}, "retired synthetic token");
                 await vault.lock();
+                const readOrWrite = ${vaultPasswordMetadata.toString()}, rewrap = ${rewrapTestPassword.toString()};
+                const stronger = await rewrap(await readOrWrite(), ${JSON.stringify(vaultPassword)}, 1_200_000);
+                await readOrWrite(stronger);
+                const wrapper = (${passwordWrapperBytes.toString()})(stronger);
                 const backup = new Backup({config, resolver: {resolve: resource => ({url: resource.slice(4)})}});
                 const resources = (await backup.list()).resources.filter(item => item.available).map(item => item.id);
                 if (resources.join() !== "preferences,vault") throw new Error("Unexpected backup resource inventory");
@@ -770,9 +796,10 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                     };
                 });
                 const orphan = await backup.export({resources:["vault"], password:${JSON.stringify(backupPassword)}});
-                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:"vault", identityId:identity.id,
+                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:"vault", identityId:identity.id, wrapper,
                     orphan:Array.from(new Uint8Array(await orphan.file.arrayBuffer()))};
             })()`);
+            assert.equal(transfer.wrapper.iterations, 1_200_000);
         });
         await withChromiumPage(join(temp, "destination"), async page => {
             await navigate(page);
@@ -787,6 +814,8 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                 if (invalid.resources[0].status !== "skipped" || (await indexedDB.databases()).length) throw new Error("Orphan restore wrote to Vault");
                 const report = await backup.restore(file, {...settings, resources:["preferences", "vault"]});
                 if (report.resources.length !== 2 || report.resources.some(item => item.status !== "completed")) throw new Error(JSON.stringify(report));
+                const readMetadata = ${vaultPasswordMetadata.toString()}, wrapperBytes = ${passwordWrapperBytes.toString()};
+                const restored = wrapperBytes(await readMetadata());
                 // Start the real Vault worker only after the database has committed.
                 const {default: Vault} = await import("/resources/xshell/services/vault.js");
                 const vault = new Vault();
@@ -803,11 +832,12 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                     .then(() => "unexpected success", error => error.code);
                 return [await vault.secrets.get("token", {interactive:false}), await vault.secrets.get("settings", {interactive:false}),
                     info.subject, info.issuer, info.claims, connection.identityId === identity.id, response.status, saved,
-                    await vault.secrets.get(${JSON.stringify(secret)}, {interactive:false}), retired];
+                    await vault.secrets.get(${JSON.stringify(secret)}, {interactive:false}), retired, restored, wrapperBytes(await readMetadata())];
             })()`);
             assert.deepEqual(result, ["portable encrypted token", {nested: [1, true, "🔒"]}, "backup-subject",
                 "Local issuer", [{type:"role", value:"tester"}], true, 204,
-                {realm:legacyRealm, authType:"httpBearer", config:{secret}}, "retired synthetic token", "connection-not-found"]);
+                {realm:legacyRealm, authType:"httpBearer", config:{secret}}, "retired synthetic token", "connection-not-found",
+                transfer.wrapper, transfer.wrapper]);
         });
         await withChromiumPage(join(temp, "replacement"), async page => {
             await navigate(page);

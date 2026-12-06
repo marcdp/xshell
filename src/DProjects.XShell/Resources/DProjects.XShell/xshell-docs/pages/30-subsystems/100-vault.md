@@ -22,9 +22,24 @@ accepted without trimming, normalization, or truncation, and no character classe
 password confirmation, and the Service enforces the minimum before starting key derivation. Password unlock and passkey enrollment verify the
 supplied password against the existing vault.
 
-PBKDF2-SHA-256 derives a key encryption key (KEK) from the password, a random 128-bit salt, and exactly 600,000 iterations. Vault rejects
-unsupported persisted KDF metadata before invoking Web Crypto password derivation. The KEK authenticates and decrypts one password-wrapped copy
-of the random DEK. Password recovery remains available when passkeys are added or removed.
+## Password key derivation
+
+The Vault SharedWorker owns password key derivation policy. Its internal `password-kdf.js` separates the **creation policy** from the
+**supported persisted configurations**. New Vaults still use PBKDF2-HMAC-SHA-256 (`PBKDF2-SHA-256`) with **600,000 iterations** and a fresh
+random 16-byte salt. An existing wrapper may use any integer from **600,000 through 5,000,000**, inclusive. The upper bound limits work on
+untrusted metadata; it is not a recommendation. There are no public KDF settings.
+
+The worker validates the exact stored algorithm, iteration count, and 16-byte salt before invoking Web Crypto. It then uses those exact
+parameters to derive a non-extractable AES-256-GCM key encryption key (KEK), which authenticates and decrypts the password-wrapped copy of the
+DEK. Missing or unexpected fields, malformed values, and unsupported algorithms are rejected; there is no fallback. Unlock and passkey
+enrollment verify the persisted wrapper without upgrading it. Passkey authentication still uses WebAuthn PRF output and HKDF-SHA-256, with a
+separate wrapper for the same DEK. Password recovery remains available when passkeys are added or removed.
+
+Existing Vaults retain their metadata format and remain unlockable. Older XShell builds that require exactly 600,000 iterations may be unable
+to authenticate a Vault with a nondefault count. The worker handshake rejects mismatched protocol generations rather than allowing tabs to
+share a worker with different KDF rules. Argon2id is a possible future native algorithm; it is not supported or accepted in stored records.
+
+## Initial passkey enrollment
 
 During first-time vault creation, the authentication Page offers **Set up a default passkey** when the secure browser context exposes both WebAuthn
 credential creation and retrieval. The checkbox is selected by default. After the master-password vault is initialized, the Page automatically
@@ -93,11 +108,13 @@ be cryptographically different from the current one and contain at least 12 Unic
 credentials. Passwords are accepted as supplied, including spaces and Unicode, and are never persisted or logged. The operation never prompts
 for authentication or retries automatically.
 
-The worker verifies the current wrapper, derives a new KEK with a fresh 128-bit salt and PBKDF2-SHA-256 (600,000 iterations), and rewraps the
-same DEK with AES-256-GCM and a fresh IV. The worker tests the current password against that proposed wrapper and rejects the change if the
-password still unwraps it. This rejection leaves the active session and its deadline intact. A protected transaction checks the original wrapper
-and Vault identity, then atomically replaces only the password wrapper. Concurrent settings changes are preserved. Bad credentials, superseded
-sessions, or conflicting writes cannot replace the wrapper. The worker locks all connected tabs after a successful commit and before acknowledging it.
+The worker verifies the current wrapper using its persisted parameters. The replacement uses the greater of the existing iteration count and the
+600,000-iteration creation policy, so an existing stronger configuration is not downgraded. The worker derives a new KEK with a fresh 16-byte
+salt and rewraps the same DEK with AES-256-GCM and a fresh IV. It tests the current password against the proposed wrapper using the replacement
+parameters and rejects the change if the password still unwraps it. This rejection leaves the active session and its deadline intact.
+A protected transaction checks the Vault identity, complete KDF configuration, and wrapped key bytes before atomically replacing only the password
+wrapper. Concurrent settings changes are preserved. Bad credentials, superseded sessions, or conflicting writes cannot replace the wrapper.
+The worker locks all connected tabs after a successful commit and before acknowledging it.
 
 While the editor shows **Changing password**, Cancel, the stack back button, the backdrop, and Escape are disabled for dismissal. The worker's
 acknowledgement closes the editor and returns to the locked Vault management Page. A failed submission with the original session still active
@@ -105,10 +122,10 @@ allows another attempt. Browser history, navigation that removes the editor, and
 its fields when it unmounts and discards late results. The worker aborts an uncommitted write when it observes request cancellation in time.
 If the write has committed, the new password is authoritative and Vault locks even if the initiating document cannot receive the acknowledgement.
 
-The previous password no longer unlocks the current password wrapper. Existing encrypted items and passkeys remain valid. Previously exported
-Vault backups are not invalidated. Someone with an earlier password wrapper and its corresponding password may still recover the unchanged
-DEK. Changing the password does not recover from a compromised DEK. Using a passkey to reset a forgotten master password is not supported, and
-full DEK rotation would be a separate feature.
+The previous password no longer unlocks the current password wrapper. Existing encrypted items and passkeys remain valid. There is no rollback
+protection: previously exported backups or captured wrappers remain usable with their original credentials, and an earlier weaker wrapper can
+still be attacked at its original cost. Changing the password does not recover from a compromised DEK. Using a passkey to reset a forgotten
+master password is not supported, and full DEK rotation would be a separate feature.
 
 ### Operational usage
 

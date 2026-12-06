@@ -263,10 +263,11 @@ test("x-menuitem renders tooltip on a normal anchor and self-embeds a lazy Page 
         /<div x-elseif="state\.open == 'embed' && state\.outlet == 'self'">\s*<x-page\s+x-attr:src="state\.href"\s+layout="embed"\s+loading="lazy"><\/x-page>\s*<\/div>/
     );
     assert.match(menuItemDefinition.template, /<x-anchor x-else/);
+    assert.equal(Object.hasOwn(menuItemDefinition.contract.slots, "trigger"), false);
     assert.doesNotMatch(menuItemDefinition.template, /state\.embedded/);
 
     assert.match(
         menuItemDefinition.template,
-        /<x-anchor x-else[^>]*x-attr:tooltip="state\.tooltip \|\| state\.shortcut"/
+        /<x-anchor[^>]*x-attr:tooltip="state\.tooltip \|\| state\.shortcut"/
     );
 });

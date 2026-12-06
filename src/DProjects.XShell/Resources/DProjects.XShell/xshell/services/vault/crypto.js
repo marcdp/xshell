@@ -155,23 +155,6 @@ function randomBytes(length) {
     return crypto.getRandomValues(new Uint8Array(length));
 }
 
-async function derivePasswordKey(password, salt, iterations) {
-    // Derive the password key used to wrap the vault key.
-    const passwordBytes = ENCODER.encode(password);
-    try {
-        const material = await crypto.subtle.importKey("raw", passwordBytes, "PBKDF2", false, ["deriveKey"]);
-        return await crypto.subtle.deriveKey(
-            { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-            material,
-            { name: "AES-GCM", length: 256 },
-            false,
-            ["encrypt", "decrypt"]
-        );
-    } finally {
-        passwordBytes.fill(0);
-    }
-}
-
 async function derivePasskeyKey(prfOutput, metadata, credentialId) {
     // Derive the passkey key used to wrap the vault key.
     const output = bytes(prfOutput, 32);
@@ -254,5 +237,5 @@ function verify(operation, key, signature, message) {
 export {
     bytes, sameBytes, base64Encode, base64urlEncode, base64urlDecode, ENCODER, DECODER, KEY_USAGES,
     copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, exportSigningKey, importSigningKey, importVerificationKey, sign, verify,
-    sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
+    sha256Hex, encryptText, decryptText, randomBytes, derivePasskeyKey, importDek, encrypt, decrypt
 };

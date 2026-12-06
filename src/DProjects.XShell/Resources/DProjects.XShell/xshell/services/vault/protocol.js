@@ -2,7 +2,8 @@
 
 import {UUID_PATTERN} from "./storage-schema.js";
 
-export const VERSION = 16;
+// Older worker generations reject supported nondefault password KDF configurations.
+export const VERSION = 17;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

@@ -120,6 +120,11 @@ store and compound index definitions, supported Identity and Connection record v
 before it modifies destination storage. The Vault worker authenticates encrypted ownership when the restored records are used. Use the original
 Vault master password after restoration. Backups with the former root-level Connections layout are preserved as archives and rejected for restore.
 
+Vault export and restore copy the password wrapper, including exact KDF parameters, salt, IV, and ciphertext, without deriving a Vault password
+key or rewriting its protection. Vault validates the stored KDF when authenticating after restore. A backup with a supported nondefault
+PBKDF2 count can be restored and unlocked with its original master password in a compatible XShell build. Older builds that require exactly
+600,000 iterations may fail to authenticate it. This is separate from the KDF used to encrypt the backup file itself.
+
 A supported archive can contain Preferences entries or Vault Secrets from the retired Identity module. Restoring those records does not reactivate
 the old authentication runtime, migrate registrations, or clean up legacy data. The separate historical key database is not a supported export
 or restore resource. See [Legacy registrations](70-identity.md#legacy-registrations).

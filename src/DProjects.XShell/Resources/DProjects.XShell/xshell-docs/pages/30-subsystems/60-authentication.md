@@ -68,6 +68,15 @@ Here `privateSeedBase64` is the canonical standard Base64 encoding of a 32-byte 
 and reports an explicit error if the required ML-DSA operation is unavailable. Each Connection stores its own credential. See
 [Vault HTTP Message Signature configuration](100-vault.md#http-message-signature).
 
+## Unlocking Vault
+
+Vault unlock is separate from authentication to an HTTP destination. The Vault SharedWorker derives the password wrapping key from the exact
+validated configuration stored with the encrypted DEK. New Vaults use PBKDF2-HMAC-SHA-256 with 600,000 iterations and a random 16-byte salt.
+Existing wrappers can use 600,000–5,000,000 iterations; unlocking does not rewrite them, and password replacement keeps a stronger count.
+Passkeys still derive their independent wrapping key from WebAuthn PRF output using HKDF-SHA-256. Cancellation prevents a late result
+from unlocking Vault; it need not interrupt native cryptography that has already started. See
+[Vault password key derivation](100-vault.md#password-key-derivation).
+
 ## Related documentation
 
 - [Identity](70-identity.md)

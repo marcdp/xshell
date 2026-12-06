@@ -47,6 +47,9 @@
                                     {"label": "Background Tasks", "href": "/pages/tasks.js", "open": "embed", "outlet": "self"}
                                 ]},
                                 {"id": "root", "order": 950, "label": "Settings", "icon": "x-admin", "class": "top right", "children": [
+                                    {"label": "Profile", "children": [
+                                        {"label": "Profile selector", "href": "/pages/profile-selector.js", "open":"embed", "outlet": "self"}
+                                    ]},
                                     {"label": "Preferences", "href": "/pages/workspace.js?menu-name=preferences", "open":"stack"},
                                     {"label": "-", "order": 100},
                                     {"label": "About", "order": 101, "href": "/pages/about.js"}

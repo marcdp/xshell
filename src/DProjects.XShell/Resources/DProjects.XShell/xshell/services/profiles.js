@@ -1,4 +1,5 @@
 import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
+import {validProfileColor} from "../utils/profile-color.js";
 import {customProfileLogName, indexedDBName, preferredProfileKey, profileLifecycleName, profileLogStorage} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./profiles-registry.js";
@@ -10,8 +11,8 @@ const coordinationError = "Profile removal requires Web Locks and BroadcastChann
 function metadata(value, creating) {
     // Only the creation form accepts an identity; metadata edits can never replace it.
     if (!value || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
-        Reflect.ownKeys(value).some(key => !["label", "description", "icon", ...(creating ? ["id"] : [])].includes(key))) {
-        throw new TypeError("Invalid profile fields. Only the label, description, and icon can be edited.");
+        Reflect.ownKeys(value).some(key => !["label", "description", "icon", "color", ...(creating ? ["id"] : [])].includes(key))) {
+        throw new TypeError("Invalid profile fields. Only the label, description, icon, and color can be edited.");
     }
     const result = {};
     if (creating || Object.hasOwn(value, "label")) {
@@ -27,6 +28,14 @@ function metadata(value, creating) {
     if (Object.hasOwn(value, "icon")) {
         if (typeof value.icon !== "string") throw new TypeError("Profile icon must be text.");
         result.icon = value.icon.trim() || undefined;
+    }
+    // Normalize RGB input and distinguish omission from explicitly clearing the color.
+    if (Object.hasOwn(value, "color")) {
+        const color = value.color;
+        if (typeof color !== "string" || (color.trim() && !validProfileColor(color))) {
+            throw new TypeError("Profile color must be a six-digit hexadecimal color or blank.");
+        }
+        result.color = color.trim() ? color.toLowerCase() : undefined;
     }
     return result;
 }
@@ -114,6 +123,7 @@ export default class Profiles {
             if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error("Profile revision cannot be incremented.");
             const record = {...current, ...fields, modifiedAt:new Date().toISOString(), revision:current.revision + 1};
             if (Object.hasOwn(fields, "icon") && fields.icon === undefined) delete record.icon;
+            if (Object.hasOwn(fields, "color") && fields.color === undefined) delete record.color;
             store.put(record);
             return profileDefinition(record);
         });

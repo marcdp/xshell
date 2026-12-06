@@ -11,7 +11,7 @@ import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
-import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault} from "./fixtures/vault.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
@@ -1076,32 +1076,39 @@ test("locking during an in-flight secrets.get never returns the decrypted value"
     await assert.rejects(reading, /locked during the operation/u);
 });
 
-test("locking during passkey registration does not persist a registration", async () => {
-    const database = createIndexedDB();
-    let releaseCreation;
-    let creationStarted;
-    const started = new Promise(resolve => { creationStarted = resolve; });
-    const gate = new Promise(resolve => { releaseCreation = resolve; });
-    const webauthn = createWebAuthn({ registrationResult: true });
-    const nativeCreate = webauthn.credentialsContainer.create;
-    webauthn.credentialsContainer.create = async options => {
-        creationStarted();
-        await gate;
-        return nativeCreate(options);
-    };
-    installEnvironment(database, webauthn);
-    const vault = makeCore({logger});
-    await vault.ready();
-    await vault.initialize({ password: "synthetic master passphrase" });
+for (const interruption of ["locking", "a changed password wrapper"]) {
+    test(`${interruption} during passkey registration prevents it from committing`, {timeout:10_000}, async () => {
+        const database = createIndexedDB();
+        const started = Promise.withResolvers(), proceed = Promise.withResolvers();
+        const webauthn = createWebAuthn({registrationResult:true});
+        const nativeCreate = webauthn.credentialsContainer.create;
+        webauthn.credentialsContainer.create = async options => {
+            started.resolve();
+            await proceed.promise;
+            return nativeCreate(options);
+        };
+        installEnvironment(database, webauthn);
+        const vault = makeCore({logger});
+        const password = "synthetic master passphrase";
+        await vault.initialize({password});
 
-    const enrollment = vault.passkeys.add({ id: "interrupted", label: "Interrupted", password: "synthetic master passphrase" });
-    await started;
-    await vault.lock();
-    releaseCreation();
-    await assert.rejects(enrollment, /locked during the operation/u);
-    assert.deepEqual(database.records("passkeys"), []);
-    assert.equal(vault.status, "locked");
-});
+        const locking = interruption === "locking";
+        const rejection = assert.rejects(vault.passkeys.add({id:"interrupted", label:"Interrupted", password}),
+            locking ? /locked during the operation/u : /password metadata changed during enrollment/u);
+        await started.promise;
+        if (locking) vault.lock();
+        else {
+            // Change only one KDF parameter, without invalidating the in-memory session.
+            const [metadata] = database.records("metadata");
+            metadata.password.kdf.iterations++;
+            database.putRecord("metadata", metadata);
+        }
+        proceed.resolve();
+        await rejection;
+        assert.deepEqual(database.records("passkeys"), []);
+        assert.equal(vault.status, locking ? "locked" : "unlocked");
+    });
+}
 
 test("Vault options are immutable, defaulted, and validated independently", async () => {
     installEnvironment(createIndexedDB());
@@ -2516,10 +2523,10 @@ test("initialization enforces the Unicode password policy before deriving a key"
     assert.equal(minimum.status, "unlocked");
 });
 
-test("Vault rejects every unsupported persisted KDF policy before Web Crypto derivation", async () => {
+test("Vault rejects malformed and unsupported persisted KDFs before Web Crypto and stays initialized", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const vault = makeCore({logger});
+    const vault = new Vault({logger});
     const password = "synthetic master passphrase";
     await vault.initialize({password});
     await vault.lock();
@@ -2529,22 +2536,109 @@ test("Vault rejects every unsupported persisted KDF policy before Web Crypto der
         deriveKey(method, ...args) { derivations++; return method(...args); }
     });
 
-    for (const [algorithm, iterations] of [
-        ["PBKDF2-SHA-256", 599_999], ["PBKDF2-SHA-256", 600_001], ["PBKDF2-SHA-256", Number.MAX_SAFE_INTEGER],
-        ["PBKDF2-SHA-256", 600_000.1], ["PBKDF2-SHA-256", undefined], ["PBKDF2-SHA-512", 600_000]
+    for (const [changes, error] of [
+        [{iterations:599_999}, /metadata is damaged/u], [{iterations:5_000_001}, /metadata is damaged/u],
+        [{iterations:undefined}, /metadata is damaged/u], [{salt:new Uint8Array(15)}, /metadata is damaged/u],
+        [{unexpected:true}, /metadata is damaged/u], [{algorithm:"PBKDF2-SHA-512"}, /Unsupported Vault password KDF algorithm/u]
     ]) {
-        const metadata = copy(valid);
-        Object.assign(metadata.password.kdf, {algorithm, iterations});
-        if (iterations === undefined) delete metadata.password.kdf.iterations;
+        const metadata = {...valid, password:{...valid.password, kdf:{...valid.password.kdf, ...changes}}};
         database.putRecord("metadata", metadata);
-        await assert.rejects(vault.unlock({password}), /metadata is damaged/u);
+        await assert.rejects(vault.unlock({password}), error);
         assert.equal(vault.status, "locked");
     }
+    installEnvironment(database);
+    const restarted = new Vault({logger});
+    assert.equal(await restarted.ready(), "locked");
+    await assert.rejects(restarted.unlock({password}), /Unsupported Vault password KDF algorithm/u);
+    await assert.rejects(restarted.initialize({password}), /already initialized/u);
     assert.equal(derivations, 0);
     database.putRecord("metadata", valid);
-    await vault.unlock({password});
+    await restarted.unlock({password});
     assert.equal(derivations, 1);
 });
+
+test("password unlock uses the stored PBKDF2 parameters once and never rewrites the wrapper", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const vault = makeCore({logger});
+    const password = "  synthetic stronger 🔑 password  ";
+    await vault.initialize({password});
+    await vault.secrets.set("token", "protected by the original DEK");
+    await vault.lock();
+    const [original] = database.records("metadata");
+    const stronger = await rewrapTestPassword(original, password, 1_200_000);
+    const {kdf} = stronger.password;
+    const calls = [];
+    interceptCrypto({
+        deriveKey(derive, params, ...args) {
+            calls.push([params.iterations, params.salt]);
+            return derive(params, ...args);
+        }
+    });
+
+    // Both classic and stronger wrappers unlock with the same encrypted records.
+    for (const metadata of [original, stronger]) {
+        database.putRecord("metadata", metadata);
+        calls.length = 0;
+        await vault.unlock({password});
+        assert.deepEqual(calls, [[metadata.password.kdf.iterations, metadata.password.kdf.salt]]);
+        assert.equal(await vault.secrets.get("token"), "protected by the original DEK");
+        assert.deepEqual(database.records("metadata"), [metadata]);
+        await vault.lock();
+    }
+
+    // A valid but altered iteration count or salt cannot decrypt the original wrapper; no retry uses the defaults.
+    const alteredSalt = kdf.salt.slice();
+    alteredSalt[0] ^= 1;
+    const damaged = copy(stronger);
+    new Uint8Array(damaged.password.wrappedDek.ciphertext)[0] ^= 1;
+    for (const [metadata, candidate] of [[stronger, password.trim()], [damaged, password],
+        [{...stronger, password:{...stronger.password, kdf:{...kdf, iterations:600_001}}}, password],
+        [{...stronger, password:{...stronger.password, kdf:{...kdf, salt:alteredSalt}}}, password]]) {
+        database.putRecord("metadata", metadata);
+        calls.length = 0;
+        await assert.rejects(vault.unlock({password:candidate}), /Invalid master password or damaged Vault/u);
+        assert.deepEqual(calls, [[metadata.password.kdf.iterations, metadata.password.kdf.salt]]);
+        assert.deepEqual(database.records("metadata"), [metadata]);
+        assert.equal(vault.status, "locked");
+    }
+});
+
+for (const interruption of ["lock", "cancellation", "wrapper conflict"]) {
+    test(`late password derivation cannot activate a session after ${interruption}`, {timeout:10_000}, async () => {
+        const database = createIndexedDB();
+        installEnvironment(database);
+        const vault = makeCore({logger});
+        const password = "synthetic master passphrase";
+        await vault.initialize({password});
+        await vault.lock();
+        const ready = Promise.withResolvers(), proceed = Promise.withResolvers();
+        const abort = new AbortController();
+        interceptCrypto({
+            async deriveKey(derive, ...args) {
+                const pending = derive(...args);
+                ready.resolve();
+                await proceed.promise;
+                return pending;
+            }
+        });
+        const expected = interruption === "lock" ? /locked during unlocking/u
+            : interruption === "cancellation" ? {name:"AbortError"} : /metadata changed during authentication/u;
+        const rejection = assert.rejects(vault.unlock({password}, abort.signal), expected);
+        await ready.promise;
+        await assert.rejects(vault.unlock({password}), /authentication is already in progress/u);
+        if (interruption === "lock") vault.lock();
+        if (interruption === "cancellation") abort.abort();
+        if (interruption === "wrapper conflict") {
+            const [metadata] = database.records("metadata");
+            metadata.password.kdf.iterations++;
+            database.putRecord("metadata", metadata);
+        }
+        proceed.resolve();
+        await rejection;
+        assert.equal(vault.status, "locked");
+    });
+}
 
 const minute = 60_000;
 
@@ -2904,15 +2998,34 @@ test("initialization and unlock reject unknown authentication properties", async
     const vault = makeCore({logger});
     const password = "synthetic master passphrase";
     await assert.rejects(vault.initialize({password, remember:true}), /unknown property/u);
+    await assert.rejects(vault.initialize({password, kdf:{iterations:1_200_000}}), /unknown property/u);
     assert.deepEqual(database.records("metadata"), []);
+    let derived;
+    interceptCrypto({
+        deriveKey(derive, params, ...args) {
+            derived = params;
+            return derive(params, ...args);
+        }
+    });
     await vault.initialize({password});
+    const [{password:{kdf}}] = database.records("metadata");
+    assert.equal(kdf.iterations, 600_000);
+    assert.deepEqual(derived, {name:"PBKDF2", hash:"SHA-256", iterations:kdf.iterations, salt:kdf.salt});
     await vault.lock();
     await assert.rejects(vault.unlock({password, rememberSession:false}), /unknown property/u);
     await assert.rejects(vault.unlockWithPasskey({id:"device", remember:true}), /unknown property/u);
     assert.equal(vault.status, "locked");
+
+    // A separate initialization persists the same policy with its own salt.
+    const separate = createIndexedDB();
+    installEnvironment(separate);
+    await makeCore({logger}).initialize({password});
+    const second = separate.records("metadata")[0].password.kdf;
+    assert.equal(second.iterations, kdf.iterations);
+    assert.notDeepEqual(second.salt, kdf.salt);
 });
 
-test("password changes rewrap the same DEK and preserve all stored entities, passkeys, and settings", async () => {
+test("password changes preserve stronger KDF settings, the same DEK, all stored entities, and passkeys", async () => {
     const database = createIndexedDB();
     const webauthn = installEnvironment(database);
     const vault = new Vault({logger});
@@ -2926,7 +3039,19 @@ test("password changes rewrap the same DEK and preserve all stored entities, pas
     await vault.certificates.import("certificate", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"certificate.der"});
     const identity = await vault.identities.create({realm:"service", subject:"account"});
     await identity.connections.create("service", {authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
+    const [original] = database.records("metadata");
+    database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));
+    const derivations = [];
+    interceptCrypto({
+        deriveKey(derive, params, ...args) {
+            derivations.push(params);
+            return derive(params, ...args);
+        }
+    });
     await vault.passkeys.add({id:"laptop", label:"Laptop", password:currentPassword});
+    assert.deepEqual(derivations.map(params => [params.name, params.hash, params.iterations]), [
+        ["PBKDF2", "SHA-256", 1_200_000], ["HKDF", "SHA-256", undefined], ["PBKDF2", "SHA-256", 1_200_000]
+    ]);
     const oldDek = await unwrapTestDek(database, currentPassword);
     const [before] = database.records("metadata");
     const snapshot = () => Object.fromEntries(Object.keys(database.schema()).filter(store => store !== "metadata")
@@ -2955,7 +3080,7 @@ test("password changes rewrap the same DEK and preserve all stored entities, pas
     assert.deepEqual({...after, password:before.password}, before);
     assert.deepEqual(snapshot(), usedEntities);
     assert.equal(after.password.kdf.algorithm, "PBKDF2-SHA-256");
-    assert.equal(after.password.kdf.iterations, 600_000);
+    assert.equal(after.password.kdf.iterations, 1_200_000);
     assert.equal(after.password.kdf.salt.byteLength, 16);
     assert.equal(after.password.wrappedDek.iv.byteLength, 12);
     assert.notDeepEqual(after.password.kdf.salt, before.password.kdf.salt);
@@ -3003,7 +3128,7 @@ test("password change rejects malformed, unknown, and short credentials and neve
     const hidden = Object.defineProperty({...options}, "confirmation", {value:newPassword});
     for (const value of [undefined, null, [], "bad", {}, {currentPassword}, {...options, currentPassword:7},
         {...options, newPassword:null}, {...options, newPassword:"🗝".repeat(11)}, {...options, newPassword:currentPassword},
-        {...options, confirmPassword:newPassword}, {...options, [Symbol()]:true}, hidden]) {
+        {...options, confirmPassword:newPassword}, {...options, iterations:1_200_000}, {...options, [Symbol()]:true}, hidden]) {
         await assert.rejects(vault.changePassword(value), TypeError);
     }
     assert.deepEqual(database.records("metadata"), before);
@@ -3013,6 +3138,7 @@ test("password change rejects malformed, unknown, and short credentials and neve
     assert.equal(prompts, 0);
     await vault.unlock({password:currentPassword});
     await vault.changePassword(options);
+    assert.equal(database.records("metadata")[0].password.kdf.iterations, 600_000);
     await assert.rejects(vault.unlock({password:currentPassword}), /Invalid master password/u);
     await vault.unlock({password:newPassword});
 });
@@ -3028,10 +3154,18 @@ for (const [equivalence, currentPassword, newPassword] of [
         const core = makeCore({logger});
         await core.initialize({password:currentPassword});
         await core.secrets.set("token", "synthetic");
+        if (equivalence !== "identical strings") {
+            const [original] = database.records("metadata");
+            database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));
+        }
         const snapshot = () => Object.fromEntries(Object.keys(database.schema()).map(store => [store, database.records(store)]));
         const before = snapshot(), epoch = core.sessionEpoch(), deadline = core.sessionExpiresAt;
-        const plaintexts = [];
+        const plaintexts = [], configurations = [];
         interceptCrypto({
+            deriveKey(derive, params, ...args) {
+                configurations.push(params);
+                return derive(params, ...args);
+            },
             async decrypt(decrypt, ...args) {
                 const result = await decrypt(...args);
                 plaintexts.push(new Uint8Array(result));
@@ -3045,6 +3179,11 @@ for (const [equivalence, currentPassword, newPassword] of [
                 : "The new master password must be cryptographically different from the current password."
         });
         assert.equal(plaintexts.length, equivalence === "identical strings" ? 0 : 2);
+        if (equivalence !== "identical strings") {
+            assert.deepEqual(configurations.map(params => params.iterations), [1_200_000, 1_200_000, 1_200_000]);
+            assert.notDeepEqual(configurations[0].salt, configurations[1].salt);
+            assert.deepEqual(configurations[1].salt, configurations[2].salt);
+        }
         assert.ok(plaintexts.every(plaintext => plaintext.every(value => value === 0)));
         assert.equal(database.putCount("metadata"), 0);
         assert.deepEqual(snapshot(), before);
@@ -3116,7 +3255,7 @@ for (const [operation, invocation, failure] of [
         });
 
         await assert.rejects(core.changePassword({currentPassword, newPassword:"genuinely different synthetic password"}),
-            error => error === failure);
+            operation === "deriveKey" ? {message:"Vault password key derivation failed."} : error => error === failure);
         assert.equal(database.putCount("metadata"), 0);
         assert.deepEqual(database.records("metadata"), before);
         assert.equal(core.sessionEpoch(), epoch);

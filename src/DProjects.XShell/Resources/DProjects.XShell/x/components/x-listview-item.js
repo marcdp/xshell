@@ -136,7 +136,7 @@ export default {
         <div class="row" x-class:selected="state.selected" >
             <x-anchor x-if="state.href" data-item-anchor class="item-anchor plain" x-attr:href="state.href" x-attr:target="state.target" x-attr:open="state.open" x-prop:breadcrumb="state.breadcrumb" x-attr:tooltip="state.description || state.tooltip">
                 <div class="primary">
-                    <x-icon x-attr:icon="state.icon || 'x-file'"></x-icon>
+                    <x-icon part="icon" x-attr:icon="state.icon || 'x-file'"></x-icon>
                     <span class="text">
                         <span class="label" x-text="state.label"></span>
                         <span class="description" x-text="state.description"></span>
@@ -147,7 +147,7 @@ export default {
             </x-anchor>
             <label x-else data-item-anchor class="item-anchor" x-attr:title="state.tooltip">
                 <div class="primary">
-                    <x-icon x-attr:icon="state.icon || 'x-file'"></x-icon>
+                    <x-icon part="icon" x-attr:icon="state.icon || 'x-file'"></x-icon>
                     <span class="text">
                         <span class="label" x-text="state.label"></span>
                         <span class="description" x-text="state.description"></span>

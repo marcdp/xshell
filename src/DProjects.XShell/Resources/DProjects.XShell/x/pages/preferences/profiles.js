@@ -1,8 +1,18 @@
-import {confirmProfileSwitch, formatProfileTimestamp, resolveProfileIcon} from "../../utils/profiles.js";
+import {confirmProfileSwitch, formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
 
 export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
+    style: `
+        x-listview-item.profile-icon::part(icon) {
+            display:inline-grid; place-items:center; flex:none; width:1.5em; height:1.5em; 
+            border-radius:50%;
+            line-height:1em;
+            transform:translateY(.05em);
+            background:var(--x-profile-background); 
+            color:var(--x-profile-foreground);
+        }
+    `,
     template: `
         <p>Each profile has its own Preferences, Vault, identities, and persistent logs. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>
@@ -20,7 +30,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-class:profile-icon="profile.color" x-style="profile.colorStyle">
                         <span>        
                             <x-button 
                                 class="anchor" 
@@ -71,6 +81,7 @@ export default {
                     const [records, pending] = await Promise.all([profiles.list(), profiles.listPendingRemovals()]);
                     if (alive && generation === refreshGeneration) {
                         const rows = records.map(profile => ({...profile, 
+                            colorStyle:profileColorStyle(profile.color),
                             createdDisplay:this.formatDate(profile.createdAt),
                             lastUsedDisplay:formatProfileTimestamp(profile.lastUsedAt)
                         }));

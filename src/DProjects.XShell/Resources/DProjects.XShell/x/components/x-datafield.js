@@ -150,6 +150,12 @@ export default {
                 template: `<x-datafield type="select" label="Status" x-prop:domain="state.options" x-model="state.status"></x-datafield>`
             },
             {
+                name: "color-palette",
+                description: "Choose a color from a radio domain rendered as swatches.",
+                state: {color: "#9333ea", colors: [{value: "#2563eb", label: "Blue"}, {value: "#9333ea", label: "Purple"}]},
+                template: `<x-datafield type="radios" class="palette" label="Color" x-prop:domain="state.colors" x-model="state.color"></x-datafield>`
+            },
+            {
                 name: "searchable-picker",
                 description: "Search a status domain and commit an option to the model.",
                 state: {status: "A"},
@@ -416,6 +422,29 @@ export default {
         :host(.segmented) .container input:focus-visible + label {outline:2px solid var(--x-color-primary); outline-offset:2px;}
         :host(.segmented) .container input:disabled + label {opacity:.5; cursor:default;}
 
+        /* palette */
+        :host(.palette) .input.radios {display:flex; flex-wrap:wrap; gap:.5em; padding:0; border:none; background:none;}
+        :host(.palette) .radios > div {position:relative;}
+        :host(.palette) .radios input {position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; cursor:pointer;}
+        :host(.palette) .radios label {
+            display:grid; place-items:center; box-sizing:border-box; width:2em; height:2em;
+            border:1px solid var(--x-datafield-color-placeholder); border-radius:50%;
+            background-color:var(--swatch-color, var(--x-datafield-background));
+        }
+        :host(.palette) .radios label > span {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);}
+        :host(.palette) .radios x-icon {display:none;}
+        :host(.palette) .radios input:enabled:hover:not(:focus-visible) ~ label {outline:1px solid var(--x-datafield-border-focus); outline-offset:1px;}
+        :host(.palette) .radios input:focus-visible ~ label {outline:2px solid var(--x-color-primary); outline-offset:2px;}
+        :host(.palette) .radios input:disabled {pointer-events:none;}
+        :host(.palette) .radios input:disabled ~ label {opacity:.5; cursor:default;}
+        :host(.palette) .radios input:checked ~ label::before {
+            content:""; grid-area:1 / 1; width:1.15em; height:1.15em; border-radius:50%; background:var(--x-color-black);
+        }
+        :host(.palette) .radios input:checked ~ label::after {
+            content:""; grid-area:1 / 1; width:.28em; height:.5em; margin-top:-.1em; transform:rotate(45deg);
+            border:solid var(--x-color-white); border-width:0 .13em .13em 0;
+        }
+
         /* other */
         :host(.no-padding) {--x-datafield-padding-left: var(--x-datafield-padding);}
         :host(.no-border) {--x-datafield-padding:0; }
@@ -536,10 +565,11 @@ export default {
         </select>
 
         <div x-elseif="state.type=='radios'" class="input container radios">
-            <div x-for="(option,index) in state.domainNormalized">
-                <input type="radio" x-attr:value="option.value | stringify" name="radio" x-attr:id="'radio' + index" x-model="state.value" x-attr:disabled="state.disabled || option.disabled"/>
+            <div x-for="(option,index) in state.domainNormalized" x-attr:title="state.isPalette ? option.label : null">
+                <input type="radio" x-attr:value="option.value | stringify" name="radio" x-attr:id="'radio' + index" x-model="state.value"
+                    x-attr:disabled="state.disabled || option.disabled || (state.isPalette && state.readonly)"/>
                 <x-icon x-if="option.icon" x-attr:icon="option.icon"></x-icon>
-                <label x-attr:for="'radio' + index">
+                <label x-attr:for="'radio' + index" x-style:--swatch-color="state.isPalette ? option.swatchColor : null">
                     <span x-text="option.label" class="label"></span>
                     <span x-if="option.description" x-text="option.description" class="description"></span>
                 </label>                
@@ -865,6 +895,7 @@ export default {
     `,
     state: {
         isSwitch: false,
+        isPalette: false,
         isI18n: false,
         langLabels: {},
         emptyTranslations: {},
@@ -893,7 +924,7 @@ export default {
         let applyingDefault = false;
         let implicitNullDefault = false;
         let pendingDateRange;
-        let switchClassObserver;
+        let variantClassObserver;
         let revealedPasswordToggle;
         let passwordClassObserver;
         let domainRevision = 0;
@@ -995,7 +1026,7 @@ export default {
                                 pendingDateRange = {from:null, to:null};
                                 state.value = pendingDateRange;
                             }
-                            if (host.isConnected) this.updateSwitch();
+                            if (host.isConnected) this.updateInputVariant();
                             if (newValue === "picker" || oldValue === "picker") this.refreshDomain();
                         }
                         this.validate();
@@ -1030,7 +1061,7 @@ export default {
             async mount(args) {
                 // mount
                 initializeDefault(true);
-                this.updateSwitch();
+                this.updateInputVariant();
                 if (state.autofocus && state.type === "picker") {
                     postRender("focus", {afterSlot: true});
                 } else if (state.autofocus) {
@@ -1052,8 +1083,8 @@ export default {
             },
 
             unmount() {
-                // Release the observer used for checkbox semantics.
-                switchClassObserver?.disconnect();
+                // Release the observer used for input variants.
+                variantClassObserver?.disconnect();
                 // Never carry visibility over to a new mount.
                 this.maskPassword();
                 if (state.type === "picker") this.closePicker({dispose: true});
@@ -1064,16 +1095,18 @@ export default {
                 if (state.pickerStarted) this.closePicker({dispose: true});
             },
 
-            updateSwitch() {
-                // Keep the accessible role in sync with the opt-in class, leaving checked state to the native input.
+            updateInputVariant() {
+                // Keep variant attributes in sync with the host class, leaving checked state to the native inputs.
                 const isCheckbox = state.type == "checkbox";
-                if (isCheckbox) {
-                    switchClassObserver ??= new MutationObserver(() => this.updateSwitch());
-                    switchClassObserver.observe(host, {attributeFilter:["class"]});
+                const isRadios = state.type == "radios";
+                if (isCheckbox || isRadios) {
+                    variantClassObserver ??= new MutationObserver(() => this.updateInputVariant());
+                    variantClassObserver.observe(host, {attributeFilter:["class"]});
                 } else {
-                    switchClassObserver?.disconnect();
+                    variantClassObserver?.disconnect();
                 }
                 state.isSwitch = isCheckbox && host.classList.contains("switch");
+                state.isPalette = isRadios && host.classList.contains("palette");
             },
 
             preservePasswordFocus({event}) {
@@ -1440,6 +1473,10 @@ export default {
                     }
                     const items = await loadDomainItems(domain, {loader, queries});
                     if (current !== domainRevision) return;
+                    // Validate swatch colors without changing the domain values used for selection.
+                    for (const item of items) {
+                        if (typeof item.value === "string" && globalThis.CSS?.supports("background-color", item.value)) item.swatchColor = item.value;
+                    }
                     state.domainNormalized = items;
                     updateTemplateState();
                 } catch (error) {

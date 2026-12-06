@@ -87,13 +87,32 @@ export default {
             <x-datafield type="select" label="Select" placeholder="Choose a country" x-prop:domain="state.countries"></x-datafield>
             <x-datafield type="select" label="Multiple select" multiple x-prop:domain="state.countries"></x-datafield>
             <x-datafield type="radios" label="Radio buttons" x-prop:domain="state.priorities"></x-datafield>
+            <x-datafield type="radios" class="segmented" label="Segmented" x-prop:domain="state.priorities"></x-datafield>
             <x-datafield type="checkboxes" label="Checkbox group" x-prop:domain="state.channels"></x-datafield>
             <x-datafield type="checkbox" label="Checkbox" label-secondary="Enable notifications"></x-datafield>
         </x-datafields>
         <x-code language="html" x-pre>&lt;x-datafield type="select" label="Country" x-prop:domain="state.countries"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="radios" label="Priority" x-prop:domain="state.priorities"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="radios" class="segmented" label="Priority" x-prop:domain="state.priorities"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkboxes" label="Channels" x-prop:domain="state.channels"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkbox" label="Enabled" label-secondary="Enable feature"&gt;&lt;/x-datafield&gt;</x-code>
+
+        <h3>Color palettes</h3>
+        <p>Add <code>class="palette"</code> to a radio field whose domain values are CSS colors. The labels identify the swatches and appear as tooltips.</p>
+        <x-datafields columns="2">
+            <x-datafield type="radios" class="palette" label="Color" x-prop:domain="state.colors" x-model="state.color"></x-datafield>
+            <x-datafield type="radios" class="palette" label="Disabled palette" x-prop:domain="state.colors" x-prop:value="state.color" disabled></x-datafield>
+            <x-datafield type="radios" class="palette" label="Readonly palette" x-prop:domain="state.colors" x-prop:value="state.color" readonly></x-datafield>
+            <x-datafield type="radios" class="palette" label="Static domain" domain="#ffffff=White|#64748b=Slate|#2563eb=Blue" value="#ffffff"></x-datafield>
+        </x-datafields>
+        <x-code language="html" x-pre>&lt;x-datafield type="radios" class="palette" label="Color"
+    x-prop:domain="state.colors" x-model="state.color"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="radios" class="palette" label="Disabled palette"
+    x-prop:domain="state.colors" x-prop:value="state.color" disabled&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="radios" class="palette" label="Readonly palette"
+    x-prop:domain="state.colors" x-prop:value="state.color" readonly&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="radios" class="palette" label="Static domain"
+    domain="#ffffff=White|#64748b=Slate|#2563eb=Blue" value="#ffffff"&gt;&lt;/x-datafield&gt;</x-code>
 
         <x-datafields columns="2">
             <x-datafield type="checkbox" class="switch" label="Enabled" x-model="state.switchEnabled"></x-datafield>
@@ -312,6 +331,17 @@ controller({state}) {
         password: "",
         rating: 3,
         quality: 6.5,
+        color: "#9333ea",
+        colors: [
+            {value: "#64748b", label: "Slate"},
+            {value: "#2563eb", label: "Blue"},
+            {value: "#16a34a", label: "Green"},
+            {value: "#dc2626", label: "Red"},
+            {value: "#9333ea", label: "Purple"},
+            {value: "#ea580c", label: "Orange"},
+            {value: "#eab308", label: "Yellow"},
+            {value: "#0891b2", label: "Cyan"}
+        ],
         period: {from: "2026-12-01", to: "2026-12-31"},
         requiredPeriod: {from: null, to: null},
         restrictedPeriod: {from: "2026-01-01", to: null},

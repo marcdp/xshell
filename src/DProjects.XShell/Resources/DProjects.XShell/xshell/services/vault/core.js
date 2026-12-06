@@ -3,8 +3,9 @@
 import {
     bytes, sameBytes, base64Encode, base64urlEncode, base64urlDecode, ENCODER, DECODER, KEY_USAGES,
     copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, exportSigningKey, importSigningKey, importVerificationKey, sign, verify,
-    sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
+    sha256Hex, encryptText, decryptText, randomBytes, derivePasskeyKey, importDek, encrypt, decrypt
 } from "./crypto.js";
+import {createPasswordKdf, validatePasswordKdf, derivePasswordKey, samePasswordKdf, createReplacementPasswordKdf} from "./password-kdf.js";
 import {CERTIFICATE_STORE, CONNECTION_STORE, IDENTITY_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX, OWNER_INDEX} from "./storage.js";
 import {OWNED_RECORD_VERSION, UUID_PATTERN} from "./storage-schema.js";
 import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, isJsonValue, record as isEnvelope} from "./protocol.js";
@@ -17,7 +18,6 @@ const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
 const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
 const VAULT_ID = "vault";
-const KDF_ITERATIONS = 600_000;
 const MIN_PASSWORD_LENGTH = 12;
 const MAX_DIGEST_NONCE_ENTRIES = 1024;
 const MAX_DIGEST_NONCE_COUNT = 0xffffffff;
@@ -218,26 +218,22 @@ function validateMetadata(metadata) {
         const version = Number.isSafeInteger(metadata.version) ? metadata.version : "unknown";
         throw new Error(`Unsupported Vault format version ${version}; only version 2 is supported.`);
     }
-    const kdf = metadata.password?.kdf;
     const wrappedDek = metadata.password?.wrappedDek;
     if (typeof metadata.vaultId !== "string" || !metadata.vaultId ||
         typeof metadata.user?.name !== "string" || !metadata.user.name ||
         typeof metadata.user?.displayName !== "string" || !metadata.user.displayName ||
         !bytes(metadata.user?.id, 32) ||
-        kdf?.algorithm !== "PBKDF2-SHA-256" ||
-        kdf.iterations !== KDF_ITERATIONS ||
-        !bytes(kdf.salt, 16) ||
         !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
         throw new Error("Vault version 2 metadata is damaged.");
     }
     validateMetadataDuration(metadata);
+    validatePasswordKdf(metadata.password?.kdf);
     return metadata;
 }
 
 function samePasswordWrapper(original, current) {
     // Compare validated wrappers from independent IndexedDB reads by value.
-    return original.kdf.algorithm === current.kdf.algorithm && original.kdf.iterations === current.kdf.iterations &&
-        sameBytes(original.kdf.salt, current.kdf.salt) && sameBytes(original.wrappedDek.iv, current.wrappedDek.iv) &&
+    return samePasswordKdf(original.kdf, current.kdf) && sameBytes(original.wrappedDek.iv, current.wrappedDek.iv) &&
         sameBytes(original.wrappedDek.ciphertext, current.wrappedDek.ciphertext);
 }
 
@@ -424,11 +420,11 @@ export default class VaultCore {
         let password;
         try {
             check();
-            const salt = randomBytes(16);
-            const key = await derivePasswordKey(newPassword, salt, KDF_ITERATIONS);
+            const kdf = createReplacementPasswordKdf(metadata.password.kdf);
+            const key = await derivePasswordKey(newPassword, kdf);
             check();
             const wrappedDek = await encrypt(key, rawDek, purpose);
-            password = {kdf:{algorithm:"PBKDF2-SHA-256", iterations:KDF_ITERATIONS, salt}, wrappedDek};
+            password = {kdf, wrappedDek};
         } finally {
             rawDek.fill(0);
         }
@@ -436,7 +432,7 @@ export default class VaultCore {
         // Test the current credential against the proposed wrapper with its own salt and KDF parameters.
         const {kdf, wrappedDek} = password;
         check();
-        const currentKey = await derivePasswordKey(currentPassword, kdf.salt, kdf.iterations);
+        const currentKey = await derivePasswordKey(currentPassword, kdf);
         check();
         if (!bytes(wrappedDek.ciphertext, 48)) throw new Error("Invalid password-wrapped data encryption key.");
         let decrypted;
@@ -522,16 +518,16 @@ export default class VaultCore {
         check();
         if (this.#metadata) throw new Error("Vault is already initialized.");
 
-        const rawDek = randomBytes(32);
-        const salt = randomBytes(16);
+        const kdf = createPasswordKdf();
         const vaultId = base64urlEncode(randomBytes(16));
+        const rawDek = randomBytes(32);
         let dek;
         let passwordKey;
         let wrappedDek;
         try {
             [dek, passwordKey] = await Promise.all([
                 importDek(rawDek),
-                derivePasswordKey(password, salt, KDF_ITERATIONS)
+                derivePasswordKey(password, kdf)
             ]);
             check();
             wrappedDek = await encrypt(passwordKey, rawDek, `wrapped-dek:password:${vaultId}`);
@@ -551,7 +547,7 @@ export default class VaultCore {
                 displayName: "XShell Vault"
             },
             password: {
-                kdf: { algorithm: "PBKDF2-SHA-256", iterations: KDF_ITERATIONS, salt },
+                kdf,
                 wrappedDek
             }
         };
@@ -1814,10 +1810,14 @@ export default class VaultCore {
             ...this.#newNamedRevision()
         };
         // Serialize enrollment with password changes as well as concurrent registrations.
-        await this.#writeRecord([PASSKEY_STORE, META_STORE], session, store => store.getAll(), (store, current) => {
-            check();
-            if (current.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
-            if (current.some(item => item.credentialId === credentialId)) {
+        await this.#writeRecord([PASSKEY_STORE, META_STORE], session, (store, transaction) =>
+            [store.getAll(), transaction.objectStore(META_STORE).get(VAULT_ID)], (store, [registrations, current]) => {
+            validateMetadata(current);
+            if (current.vaultId !== metadata.vaultId || !samePasswordWrapper(metadata.password, current.password)) {
+                throw new Error("Vault password metadata changed during enrollment.");
+            }
+            if (registrations.some(item => item.id === id)) throw new Error(`Passkey ID '${id}' is already in use.`);
+            if (registrations.some(item => item.credentialId === credentialId)) {
                 throw new Error("This passkey is already registered for the local vault.");
             }
             return store.add(record);
@@ -2181,7 +2181,7 @@ export default class VaultCore {
     async #unwrapWithPassword(password, metadata, check) {
         // Unwrap the vault key with the persisted password-derived key.
         const { kdf, wrappedDek } = validateMetadata(metadata).password;
-        const key = await derivePasswordKey(password, bytes(kdf.salt, 16), kdf.iterations);
+        const key = await derivePasswordKey(password, kdf);
         check();
         let rawDek;
         try {

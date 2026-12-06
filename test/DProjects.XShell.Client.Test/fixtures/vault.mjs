@@ -1,5 +1,25 @@
 function copy(value) { return structuredClone(value); }
 
+export async function rewrapTestPassword(metadata, password, iterations) {
+    // Build a compatible fixture independently of Vault's KDF policy; this also runs in browser tests.
+    const {kdf, wrappedDek} = metadata.password;
+    const encoder = new TextEncoder();
+    const encoded = encoder.encode(password);
+    let material;
+    try { material = await crypto.subtle.importKey("raw", encoded, "PBKDF2", false, ["deriveKey"]); }
+    finally { encoded.fill(0); }
+    const derive = ({iterations, salt}, usage) => crypto.subtle.deriveKey({name:"PBKDF2", hash:"SHA-256", salt, iterations},
+        material, {name:"AES-GCM", length:256}, false, [usage]);
+    const cipher = iv => ({name:"AES-GCM", iv, additionalData:encoder.encode("xshell-vault:v2:wrapped-dek:password:" + metadata.vaultId)});
+    const raw = new Uint8Array(await crypto.subtle.decrypt(cipher(wrappedDek.iv), await derive(kdf, "decrypt"), wrappedDek.ciphertext));
+    try {
+        const replacement = {...kdf, iterations, salt:crypto.getRandomValues(new Uint8Array(16))};
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ciphertext = await crypto.subtle.encrypt(cipher(iv), await derive(replacement, "encrypt"), raw);
+        return {...metadata, password:{kdf:replacement, wrappedDek:{iv, ciphertext}}};
+    } finally { raw.fill(0); }
+}
+
 function indexValue(record, keyPath) {
     return Array.isArray(keyPath) ? keyPath.map(field => record[field]) : record[keyPath];
 }
