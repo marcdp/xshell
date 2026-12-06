@@ -19,6 +19,7 @@ Pages reuse the contract and state model with Page-specific query/context initia
 - [Rendering Engines](70-rendering.md) — Output ownership and engine selection.
 - [Form Validation](80-forms.md) — Field validation, cross-field assertions, aggregation, and submission.
 - [List View](90-listview.md) — List selection, filesystem integration, and defaults for list data fields.
+- [Charts](95-charts.md) — DataSet charts with composable plots, scales, axes, and series.
 
 See [Component Architecture](../10-architecture/60-components.md), [Pages](../10-architecture/70-pages.md), and [X Templates](../40-extensions/x-templates/index.md).
 

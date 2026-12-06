@@ -1,0 +1,24 @@
+:host {
+    display: block;
+    inline-size: 100%;
+    block-size: 20rem;
+    min-inline-size: 0;
+    position: relative;
+}
+
+slot, [hidden] {display: none;}
+svg {display: block; inline-size: 100%; block-size: 100%;}
+
+.axis:not([color]) {color: var(--x-color-text-gray, #596370);}
+.axis line {stroke: currentColor;}
+.axis text {fill: currentColor; text-anchor: middle; dominant-baseline: central;}
+
+.serie:not([color]) {color: var(--x-color-primary, #356ab2);}
+.serie:not([color])[data-palette="1"] {color: #b55f32;}
+.serie:not([color])[data-palette="2"] {color: #288267;}
+.serie:not([color])[data-palette="3"] {color: #8b5aab;}
+.serie rect, .serie circle {fill: currentColor;}
+.serie path {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+
+[role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; color: var(--x-color-text-gray, #596370);}
+

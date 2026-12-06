@@ -12,11 +12,11 @@ const browser = process.env.XSHELL_TEST_BROWSER;
 export const chromiumOnly = { skip: !browser && "Set XSHELL_TEST_BROWSER to a Chromium executable" };
 const chromiumFlags = ["--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run"];
 
-export async function runInChromium(verify, scenarios, {realTime = false, handleRequest} = {}) {
+export async function runInChromium(verify, scenarios, {realTime = false, handleRequest, csp} = {}) {
     // Serve the actual runtime modules to an isolated Chromium profile for each scenario.
     const root = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     let ready;
-    const html = `<!doctype html><body data-result="pending">${realTime ? '<img hidden src="/app/ready">' : ""}<script type="module">
+    const script = `
         try {
             await (${verify})();
             document.body.dataset.result = "passed";
@@ -25,22 +25,25 @@ export async function runInChromium(verify, scenarios, {realTime = false, handle
             document.body.prepend(error.stack);
         }
         ${realTime ? 'await fetch("/app/ready", {method: "POST"});' : ""}
-    </script>`;
+    `;
+    const html = `<!doctype html><body data-result="pending">${realTime ? '<img hidden src="/app/ready">' : ""}<script type="module"${csp ? ' src="/app/test.js"' : ""}>${csp ? "" : script}</script>`;
     const server = createServer(async (request, response) => {
         const path = new URL(request.url, "http://localhost").pathname;
         const assetStyle = path.match(/^\/_assets\/([\w-]+)\/current(\/[\w./-]+\.css)$/);
         if (path === "/app/test") {
-            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
+            response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...csp && {"Content-Security-Policy": csp} }).end(html);
+        } else if (csp && path === "/app/test.js") {
+            response.writeHead(200, {"Content-Type": "text/javascript"}).end(script);
         } else if (realTime && path === "/app/ready") {
             // Keep the document load pending while native asynchronous APIs run in real time.
             if (request.method === "POST") ready.resolve();
             else await ready.promise;
             response.writeHead(204).end();
-        } else if (assetStyle || /^\/resources\/[\w./-]+\.(?:js|jsonc?)$/.test(path)) {
+        } else if (assetStyle || /^\/resources\/[\w./-]+\.(?:js|jsonc?|css)$/.test(path)) {
             try {
                 const resource = assetStyle ? assetStyle[1] + assetStyle[2] : path.slice(11);
                 const content = await readFile(new URL("./" + resource, root));
-                const mime = assetStyle ? "text/css" : path.endsWith(".js") ? "text/javascript" : "application/json";
+                const mime = path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "text/javascript" : "application/json";
                 response.writeHead(200, { "Content-Type": mime }).end(content);
             } catch {
                 response.writeHead(404).end();
