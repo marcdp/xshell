@@ -13,6 +13,7 @@ export function createIndexedDB(seed = {}) {
     const opens = [];
     const puts = new Map();
     let version = seed.version || 0;
+    let readObserver, beforeAbort;
     let writeActive = false;
     const writeQueue = [];
     for (const [name, definition] of Object.entries(seed.stores || {})) {
@@ -97,23 +98,28 @@ export function createIndexedDB(seed = {}) {
                 aborted = true;
                 transaction.error ||= new Error("Transaction aborted.");
                 if (before) for (const [definition, records] of before) definition.records = records;
-                queueMicrotask(() => {
+                const finish = () => {
                     if (finished) return;
                     finished = true;
                     releaseWriteLock();
                     transaction.onabort?.();
-                });
+                };
+                const pause = beforeAbort;
+                beforeAbort = undefined;
+                queueMicrotask(() => pause ? pause(finish) : finish());
             },
             objectStore(storeName) {
                 const definition = definitions.get(storeName);
                 if (!definition) throw new DOMException("Store is outside the transaction.", "NotFoundError");
-                const operation = callback => {
+                const operation = (callback, read) => {
                     if (finished || aborted) throw new Error("Transaction is inactive.");
                     pending++;
                     const request = { result: undefined, error: null, onsuccess: null, onerror: null };
                     const run = () => {
                         if (aborted) return;
                         try {
+                            if (read) readObserver?.({scope:names, mode, store:storeName, ...read});
+                            if (aborted) return;
                             request.result = callback();
                             request.onsuccess?.();
                         } catch (error) {
@@ -166,9 +172,9 @@ export function createIndexedDB(seed = {}) {
                 };
                 return {
                     ...schemaStore(definition),
-                    get(key) { return operation(() => copy(definition.records.get(key))); },
-                    getAll() { return operation(() => [...definition.records.values()].map(copy)); },
-                    getAllKeys() { return operation(() => [...definition.records.keys()]); },
+                    get(key) { return operation(() => copy(definition.records.get(key)), {method:"get", key}); },
+                    getAll() { return operation(() => [...definition.records.values()].map(copy), {method:"getAll"}); },
+                    getAllKeys() { return operation(() => [...definition.records.keys()], {method:"getAllKeys"}); },
                     add(value) {
                         return operation(() => {
                             const key = keyFor(value);
@@ -212,13 +218,26 @@ export function createIndexedDB(seed = {}) {
                         return {
                             keyPath:index.keyPath, unique:index.unique, multiEntry:false,
                             get(value) {
-                                return operation(() => copy([...definition.records.values()].find(record => sameKey(indexValue(record, index.keyPath), value))));
+                                return operation(() => copy([...definition.records.values()].find(record => sameKey(indexValue(record, index.keyPath), value))),
+                                    {method:"get", index:name, key:value});
                             },
                             getAll(value) {
-                                return operation(() => [...definition.records.values()].filter(record => sameKey(indexValue(record, index.keyPath), value)).map(copy));
+                                return operation(() => [...definition.records.values()].filter(record => sameKey(indexValue(record, index.keyPath), value)).map(copy),
+                                    {method:"getAll", index:name, key:value});
                             },
                             getKey(value) {
-                                return operation(() => [...definition.records].find(([, record]) => sameKey(indexValue(record, index.keyPath), value))?.[0]);
+                                return operation(() => [...definition.records].find(([, record]) => sameKey(indexValue(record, index.keyPath), value))?.[0],
+                                    {method:"getKey", index:name, key:value});
+                            },
+                            count(value) {
+                                // Count matching index entries without cloning stored values.
+                                return operation(() => {
+                                    let count = 0;
+                                    for (const record of definition.records.values()) {
+                                        if (sameKey(indexValue(record, index.keyPath), value)) count++;
+                                    }
+                                    return count;
+                                }, {method:"count", index:name, key:value});
                             }
                         };
                     }
@@ -303,6 +322,8 @@ export function createIndexedDB(seed = {}) {
         onNextCommit(name, callback) {
             stores.get(name).nextCommit = callback;
         },
+        observeReads(callback) { readObserver = callback; },
+        beforeNextAbort(callback) { beforeAbort = callback; },
         hasIndex(name, index) {
             return stores.get(name)?.indexes.has(index) === true;
         }

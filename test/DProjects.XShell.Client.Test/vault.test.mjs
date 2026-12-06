@@ -235,6 +235,21 @@ test("Vault contract validates and exposes only the declared Service and entity 
         assert.deepEqual(items.properties.lastUsedAt, properties.lastUsedAt);
     }
 
+    // Both Identity projections require a nonnegative count or an explicit unavailable value.
+    const identityInfo = contract.types.identityInfo.schema;
+    const identityListItem = contract.types.identitiesApi.methods.list.returns.schema.items;
+    for (const {required, properties} of [identityInfo, identityListItem]) {
+        assert.ok(required.includes("connectionCount"));
+        assert.equal(properties.connectionCount.readOnly, true);
+        for (const [value, valid] of [[null, true], [0, true], [3, true], [-1, false], [1.5, false], ["1", false]]) {
+            assert.equal(validator.validate(value, properties.connectionCount).valid, valid);
+        }
+    }
+    assert.deepEqual(identityListItem.properties.connectionCount, identityInfo.properties.connectionCount);
+    for (const type of ["identityCreate", "identityUpdate", "identityHandle"]) {
+        assert.equal(Object.hasOwn(contract.types[type].schema.properties, "connectionCount"), false, type);
+    }
+
     assert.deepEqual(Object.keys(contract.events), ["vault:changed", "vault:settings-changed", "vault:status-changed"]);
     assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "identity", "connection"]);
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);

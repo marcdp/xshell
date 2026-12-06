@@ -31,7 +31,7 @@ const certificate = {
 };
 const certificateButton = {event:{currentTarget:{dataset:{id:certificate.id, name:certificate.name}}}};
 const identity = {id:"identity-id", subject:"storage", label:"Storage", issuer:null, realm:"https://example.test/",
-    createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null, revision:1};
+    connectionCount:1, createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null, revision:1};
 const identityButton = {event:{currentTarget:{dataset:{id:identity.id, name:identity.subject}}}};
 
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
@@ -90,7 +90,6 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             }
         },
         identities:{
-            async get(id) { return id === identity.id ? {id, connections:{async list() { return [{}]; }}} : undefined; },
             async list() { return identities; },
             async remove(id, expected) {
                 calls.removeIdentity.push([id, expected]);
@@ -144,8 +143,10 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
 test("management opens Identity editors and rejects stale removal confirmations", async () => {
     const f = createPage({status:"unlocked"});
     await f.controller.load();
-    assert.deepEqual(f.state.identities, [{...identity, connectionCount:1, createdDisplay:new Date(identity.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
-    assert.match(VaultPage.template, /<x-listview-column label="Issuer"[\s\S]*?<x-listview-column label="Created"/);
+    assert.deepEqual(f.state.identities, [{...identity, connectionCountDisplay:1,
+        createdDisplay:new Date(identity.createdAt).toLocaleDateString(), lastUsedDisplay:"Never"}]);
+    assert.match(VaultPage.template, /<x-listview-column label="Connections"[^>]*><\/x-listview-column>/);
+    assert.match(VaultPage.template, /x-text="identity.connectionCountDisplay"/);
     assert.match(VaultPage.template, /x-text="identity.createdDisplay"/);
     await f.controller.addIdentity();
     await f.controller.editIdentity(identityButton);
@@ -170,6 +171,42 @@ test("management opens Identity editors and rejects stale removal confirmations"
     await f.controller.removeIdentity(identityButton);
     assert.deepEqual(f.calls.removeIdentity.at(-1), [identity.id, {expectedId:identity.id, expectedRevision:2}]);
     assert.deepEqual(f.state.identities, []);
+});
+
+test("management distinguishes zero from unavailable counts and ignores pre-lock Identity results", async () => {
+    const {state, vault, calls, controller, change, changeStatus} = createPage({status:"unlocked"});
+    const list = vault.identities.list;
+    vault.identities.list = async () => [{...identity, connectionCount:null}, {...identity, id:"empty", connectionCount:0}];
+    await controller.load();
+    assert.deepEqual(state.identities.map(info => [info.id, info.connectionCountDisplay]), [[identity.id, "—"], ["empty", 0]]);
+    assert.equal(state.identitiesError, "");
+    await controller.editIdentity(identityButton);
+    assert.equal(calls.navigate[0].params["identity-id"], identity.id);
+    await controller.removeIdentity(identityButton);
+    assert.deepEqual(calls.removeIdentity, [[identity.id, {expectedId:identity.id, expectedRevision:1}]]);
+
+    // A genuine collection error still shows separately from the other lists.
+    vault.identities.list = async () => { throw new Error("Unreadable Identity metadata."); };
+    await change("identity");
+    assert.equal(state.identitiesError, "Unreadable Identity metadata.");
+    assert.deepEqual(state.identities, []);
+    assert.equal(state.keys.length, 1);
+    assert.equal(state.certificates.length, 1);
+    assert.equal(state.passkeys.length, 1);
+    assert.equal(state.items.length, 1);
+
+    const started = Promise.withResolvers(), pending = Promise.withResolvers();
+    vault.identities.list = () => { started.resolve(); return pending.promise; };
+    const refreshing = change("connection");
+    await started.promise;
+    await changeStatus("locked");
+    assert.equal(state.identitiesError, "");
+    pending.resolve([identity]);
+    await refreshing;
+    assert.deepEqual(state.identities, []);
+    vault.identities.list = list;
+    await changeStatus("unlocked");
+    assert.deepEqual(state.identities, []);
 });
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
@@ -221,6 +258,62 @@ test("the Identity editor owns its Connection navigation and saves validated cla
         ["update", id, {label:"Updated", description:"", claims}, {expectedId:id, expectedRevision:4}],
         ["close"]
     ]);
+});
+
+test("the Identity editor reports child failures independently, recovers on refresh, and clears on lock", async () => {
+    const state = {...structuredClone(IdentityPage.state), identityId:identity.id};
+    const item = {...identity, description:"description", claims:[]};
+    const initial = Promise.withResolvers(), entered = Promise.withResolvers();
+    const connections = {list() { entered.resolve(); return initial.promise; }};
+    const updates = [];
+    const vault = {status:"unlocked", async ready() {}, identities:{
+        async get() { return {id:identity.id, connections}; },
+        async getInfo() { return item; },
+        async update(...args) { updates.push(args); throw new Error("Keep editor open for test."); }
+    }};
+    const page = {refs:{claims:{value:{claims:[]}, validate:() => []}}};
+    const controller = IdentityPage.controller({state, page, vault, bus:{}, events:{on() {}}});
+    const loading = controller.load();
+    await entered.promise;
+    assert.equal(state.ready, true);
+    assert.equal(state.connectionsReady, false);
+    initial.reject(new Error("Private storage details"));
+    await loading;
+    assert.equal(state.ready, true);
+    assert.equal(state.error, "");
+    assert.equal(state.connectionsError, "Connection metadata is unavailable.");
+    assert.equal(state.connectionsReady, false);
+    assert.match(IdentityPage.template, /x-notice x-if="state.connectionsError"/);
+    assert.match(IdentityPage.template, /x-empty x-elseif="state.connectionsReady"/);
+    state.label = "Pending edit";
+    await controller.save();
+    assert.deepEqual(updates, [[identity.id, {label:"Pending edit", description:item.description, claims:[]},
+        {expectedId:identity.id, expectedRevision:identity.revision}]]);
+
+    const stale = Promise.withResolvers();
+    connections.list = () => stale.promise;
+    const refreshing = controller.onChanged({detail:{kind:"connection"}});
+    connections.list = async () => [{id:"healthy", createdAt:item.createdAt}];
+    await controller.onChanged({detail:{kind:"connection"}});
+    stale.reject(new Error("Obsolete failure"));
+    await refreshing;
+    assert.equal(state.connectionsError, "");
+    assert.equal(state.connectionsReady, true);
+    assert.equal(state.connections[0].id, "healthy");
+    assert.equal(state.label, "Pending edit");
+
+    const late = Promise.withResolvers();
+    connections.list = () => late.promise;
+    const pending = controller.onChanged({detail:{kind:"connection"}});
+    vault.status = "locked";
+    controller.onStatusChanged();
+    late.reject(new Error("Late failure"));
+    await pending;
+    assert.equal(state.ready, false);
+    assert.equal(state.connectionsReady, false);
+    assert.equal(state.connectionsError, "");
+    assert.deepEqual(state.connections, []);
+    assert.equal(state.label, "");
 });
 
 // Read complete opening tags so quoted X Template expressions can contain greater-than signs.

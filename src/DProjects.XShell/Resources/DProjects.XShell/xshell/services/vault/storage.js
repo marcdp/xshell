@@ -1,7 +1,10 @@
 // IndexedDB storage for the fresh Vault layout.
 
-import {STORES, vaultSchema} from "./storage-schema.js";
+import {CONNECTION_STORE, IDENTITY_STORE, OWNER_INDEX, STORES, vaultSchema} from "./storage-schema.js";
 export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, IDENTITY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
+
+// class
+class ConnectionCountError extends Error {}
 
 function abort(transaction) {
     try { transaction?.abort(); } catch { /* The transaction may already be inactive. */ }
@@ -89,6 +92,29 @@ export default class VaultStorage {
         return this.#run(name, read, null, checkCurrent, signal);
     }
 
+    async readIdentityMetadata(id, checkCurrent, signal) {
+        // Count only the owners in this snapshot without reading Connection records.
+        const read = store => id === undefined ? store.getAll() : store.get(id);
+        const asList = result => id === undefined ? result : result ? [result] : [];
+        const readCounts = (result, transaction) => {
+            const records = asList(result);
+            if (!records.length) return [];
+            const index = transaction.objectStore(CONNECTION_STORE).index(OWNER_INDEX);
+            return records.map(record => index.count(record.id));
+        };
+        try {
+            const [result, counts] = await this.#run([IDENTITY_STORE, CONNECTION_STORE], read, null, checkCurrent, signal, readCounts);
+            return asList(result).map((record, i) => [record, counts[i]]);
+        } catch (error) {
+            // Retry only when the count failed, under the original request and session.
+            if (!(error instanceof ConnectionCountError)) throw error;
+            signal?.throwIfAborted();
+            checkCurrent();
+            const result = await this.read(IDENTITY_STORE, read, checkCurrent, signal);
+            return asList(result).map(record => [record, null]);
+        }
+    }
+
     write(name, read, write, checkCurrent, signal) {
         return this.#run(name, read, write, checkCurrent, signal);
     }
@@ -100,7 +126,7 @@ export default class VaultStorage {
     }
 
     // methods private
-    #run(name, read, write, checkCurrent, signal) {
+    #run(name, read, write, checkCurrent, signal, readCounts) {
         // Queue a single request or an atomic read/modify/write and settle at transaction completion.
         return new Promise((resolve, reject) => {
             let transaction, result, failure;
@@ -126,13 +152,23 @@ export default class VaultStorage {
                 transaction.onerror = () => {};
                 // Read coordinated snapshots and queue dependent writes in the same active transaction.
                 const store = transaction.objectStore(Array.isArray(name) ? name[0] : name);
-                const observe = (request, onSuccess) => {
+                const observe = (request, onSuccess, onError = fail) => {
                     request.onsuccess = () => {
                         if (checkCurrent && !this.#protected.has(transaction)) return;
                         try { onSuccess(request.result); }
                         catch (error) { fail(error); }
                     };
-                    request.onerror = () => fail(request.error);
+                    request.onerror = () => onError(request.error);
+                };
+                const collect = (requests, accept, onError) => {
+                    if (!Array.isArray(requests)) return observe(requests, accept, onError);
+                    const values = [];
+                    let remaining = requests.length;
+                    if (!remaining) return accept(values);
+                    requests.forEach((request, index) => observe(request, value => {
+                        values[index] = value;
+                        if (--remaining === 0) accept(values);
+                    }, onError));
                 };
                 const commit = current => {
                     checkCurrent();
@@ -141,19 +177,23 @@ export default class VaultStorage {
                     for (const request of [].concat(requests ?? [])) observe(request, checkCurrent);
                 };
                 if (!read) return commit();
-                const requests = read(store, transaction);
                 const accept = value => {
                     checkCurrent?.();
                     if (write) commit(value);
-                    else result = value;
+                    else if (!readCounts) result = value;
+                    else {
+                        // Queue the dependent index requests while the readonly transaction is active.
+                        const countFailed = cause => fail(new ConnectionCountError("Connection count is unavailable.", {cause}));
+                        let counts;
+                        try { counts = readCounts(value, transaction); }
+                        catch (error) { return countFailed(error); }
+                        collect(counts, values => {
+                            checkCurrent();
+                            result = [value, values];
+                        }, countFailed);
+                    }
                 };
-                if (!Array.isArray(requests)) return observe(requests, accept);
-                const values = [];
-                let remaining = requests.length;
-                requests.forEach((request, index) => observe(request, value => {
-                    values[index] = value;
-                    if (--remaining === 0) accept(values);
-                }));
+                collect(read(store, transaction), accept);
             } catch (error) {
                 cleanup();
                 fail(error);

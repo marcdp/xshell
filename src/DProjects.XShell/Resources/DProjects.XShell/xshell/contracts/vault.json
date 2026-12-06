@@ -907,7 +907,7 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "realm", "issuer", "subject", "label", "description", "claims", "createdAt", "lastUsedAt", "modifiedAt", "revision"],
+        "required": ["id", "realm", "issuer", "subject", "label", "description", "claims", "connectionCount", "createdAt", "lastUsedAt", "modifiedAt", "revision"],
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "realm": {"type": "string", "minLength": 1, "description": "Exact logical authentication namespace. Immutable after creation."},
@@ -926,13 +926,19 @@
             },
             "default": []
           },
-          "createdAt": {"type": "string", "format": "date-time", "description": "When the Connection was created."},
+          "connectionCount": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "readOnly": true,
+            "description": "Number of persisted Connections indexed under this Identity, or null when the count is unavailable. Informational metadata; does not establish Connection integrity or usability."
+          },
+          "createdAt": {"type": "string", "format": "date-time", "description": "When the Identity was created."},
           "lastUsedAt": {
             "type": ["string", "null"],
             "format": "date-time",
             "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
           },
-          "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Connection was created or last updated."},
+          "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Identity was created or last updated."},
           "revision": {
             "type": "integer",
             "minimum": 1,
@@ -1009,6 +1015,7 @@
                   "label",
                   "description",
                   "claims",
+                  "connectionCount",
                   "createdAt",
                   "lastUsedAt",
                   "modifiedAt",
@@ -1040,13 +1047,19 @@
                     },
                     "default": []
                   },
-                  "createdAt": {"type": "string", "format": "date-time", "description": "When the Connection was created."},
+                  "connectionCount": {
+                    "type": ["integer", "null"],
+                    "minimum": 0,
+                    "readOnly": true,
+                    "description": "Number of persisted Connections indexed under this Identity, or null when the count is unavailable. Informational metadata; does not establish Connection integrity or usability."
+                  },
+                  "createdAt": {"type": "string", "format": "date-time", "description": "When the Identity was created."},
                   "lastUsedAt": {
                     "type": ["string", "null"],
                     "format": "date-time",
                     "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
                   },
-                  "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Connection was created or last updated."},
+                  "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Identity was created or last updated."},
                   "revision": {
                     "type": "integer",
                     "minimum": 1,

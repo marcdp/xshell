@@ -338,6 +338,7 @@ Connections. Secrets, Keys, and Certificates are independent Vault collections.
 | `subject` | Required exact account or principal identifier, such as a username, email address, account ID, or external subject. |
 | `label`, `description` | Editable display metadata. Both default to empty strings. |
 | `claims` | Editable informational records with exactly two string fields, `type` and `value`. Repeated types are allowed. Defaults to an empty array. |
+| `connectionCount` | Read-only number of persisted Connection records indexed under this Identity UUID, or `null` if unavailable. |
 | `createdAt`, `modifiedAt`, `lastUsedAt` | UTC timestamps. `lastUsedAt` starts at `null`. |
 | `revision` | Positive integer that advances on each committed metadata change. |
 
@@ -352,6 +353,15 @@ configured information. Entering an issuer or a claim conveys no verified trust 
 | `remove(id, preconditions?)` | Atomically remove the Identity and every owned Connection. Active operations for that Identity are cancelled and old handles become unusable. |
 | `listConnectionProviders()` | Return detached declarative provider schemas, including while locked. |
 | `fetch(input, init?)` | Resolve a Connection by destination across Identities or within the optional `init.identity` UUID. |
+
+For `list()` and `getInfo(id)`, the SharedWorker derives Connection counts from the ownership index in the same readonly transaction as the Identity
+records. A count of zero means there are no indexed Connections for the Identity; if the count fails but Identity metadata can still be read and
+authenticated in the same session, the count is `null`. Counting never opens confidential Connection fields. Counts are not persisted or writable,
+and count changes do not change Identity timestamps or revisions or emit extra mutation events.
+
+An indexed count can include damaged Connections and does not authenticate ownership or prove that a Connection is usable. Invalid Connection
+metadata does not by itself prevent Identity listing or editing. Authenticated routing, Connection operations, and cascading Identity removal still
+perform their own validation; the count is never used for authorization, routing, integrity checks, or deletion.
 
 Management requires an unlocked Vault. Updates and removals accept `{ expectedId, expectedRevision }` to act on an observed revision. A
 concurrent child change can require reloading a removal confirmation. Committed changes emit `vault:changed` with `kind: "identity"`.
@@ -657,7 +667,9 @@ In the unlocked manager, choose **Add certificate**, select a type and format, a
 file. Vault reads it in the browser and stores it encrypted. Editing displays metadata and allows changes to the name, label, and description.
 Removing a certificate deletes its locally stored original file after confirmation.
 
-**Identities** appears immediately after **Certificates**. Confirming Identity removal explicitly includes all owned Connections.
+The **Identities** list shows Connection counts from the Identity listing itself, using **—** for unavailable counts. The Identity editor reports an
+unreadable Connections list in its own section without disabling Identity metadata editing. Confirming Identity removal explicitly includes all
+owned Connections, but removal can still fail if the worker cannot authenticate the records it needs to remove.
 The Connection editor uses `vault.identities.listConnectionProviders()` and `x-schema` with blank replacement fields. It clears generated values
 on provider or replacement-mode changes, submission, cancellation, lock, session replacement, parent removal, and unload. For a saved Connection, the editor shows **Created**, **Modified**, and **Revision** under
 **Advanced** as read-only metadata.

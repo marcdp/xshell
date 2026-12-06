@@ -11,6 +11,7 @@ import {digestResponse} from "../../src/DProjects.XShell/Resources/DProjects.XSh
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 import {validVaultOwnership} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
+import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 
 const password = "connections synthetic test password";
 const root = "https://storage.example/";
@@ -116,6 +117,192 @@ test("Vault Identities use detached encrypted metadata and immutable UUID-scoped
     await vault.lock();
     await assert.rejects(vault.identities.has(duplicate.id), /locked/);
     await assert.rejects(vault.identities.list(), /locked/);
+});
+
+test("Vault Preferences uses one Identity RPC and worker-side index counts without decrypting Connections", async t => {
+    const requests = [];
+    const {database, make, events} = fixture((_port, message) => {
+        if (message.type === "request") requests.push(message.method);
+    });
+    const vault = make(), peer = make();
+    await vault.initialize({password});
+    const definition = {realm:"accounts", subject:"shared"};
+    await assert.rejects(vault.identities.create({...definition, connectionCount:0}), TypeError);
+    const [first, second, empty] = await Promise.all([0, 1, 2].map(() => vault.identities.create(definition)));
+    const before = await vault.identities.list();
+    assert.deepEqual(before.map(info => info.connectionCount), [0, 0, 0]);
+    await assert.rejects(vault.identities.update(first.id, {connectionCount:1}), TypeError);
+    const persisted = database.records("identities");
+    assert.ok(persisted.every(record => !Object.hasOwn(record, "connectionCount")));
+
+    // Both owners may use the same names and realms, without sharing a count.
+    const peerOwner = await peer.identities.get(second.id);
+    const writesStart = events.length;
+    await Promise.all([first.connections.create("one", bearer()), peerOwner.connections.create("one", bearer())]);
+    await Promise.all([first.connections.create("two", bearer(root + "docs")), peerOwner.connections.create("two", bearer(root + "docs"))]);
+    assert.equal((await peer.identities.getInfo(first.id)).connectionCount, 2);
+    const [, , concurrent] = await Promise.all([
+        first.connections.remove("two"), peerOwner.connections.create("three", bearer(root + "admin")), vault.identities.list()
+    ]);
+    assert.ok([1, 2].includes(concurrent.find(info => info.id === first.id).connectionCount));
+    assert.ok([2, 3].includes(concurrent.find(info => info.id === second.id).connectionCount));
+    assert.equal(concurrent.find(info => info.id === empty.id).connectionCount, 0);
+    assert.deepEqual(database.records("identities"), persisted);
+    assert.deepEqual(new Set(events.slice(writesStart).map(({event, detail}) => [event, detail.kind].join(":"))),
+        new Set(["vault:changed:connection"]));
+
+    // Observe the actual Page, Service, worker, storage requests and cryptographic calls.
+    const reads = [], openedFields = [];
+    database.observeReads(read => reads.push(read));
+    const decrypt = crypto.subtle.decrypt;
+    t.mock.method(crypto.subtle, "decrypt", function (algorithm, ...args) {
+        openedFields.push(new TextDecoder().decode(algorithm.additionalData));
+        return decrypt.call(this, algorithm, ...args);
+    });
+    const counts = new Map([[first.id, 1], [second.id, 3], [empty.id, 0]]);
+    const expected = before.map(info => ({...info, connectionCount:counts.get(info.id)}));
+    requests.length = 0;
+    const eventCount = events.length;
+    const state = structuredClone(VaultPage.state);
+    await VaultPage.controller({state, vault, events:{on() {}}}).load();
+    assert.equal(state.identitiesError, "");
+    assert.deepEqual(state.identities.map(({connectionCountDisplay, createdDisplay, lastUsedDisplay, ...info}) => info), expected);
+    assert.deepEqual(requests.filter(method => /^(identities|connections)\./u.test(method)), ["identities.list"]);
+    assert.equal(openedFields.length, 4 * expected.length);
+    assert.ok(openedFields.every(purpose => purpose.includes('["identity",')));
+    assert.deepEqual(reads.filter(read => read.store === "connections"), expected.map(({id}) => ({
+        scope:["identities", "connections"], mode:"readonly", store:"connections", method:"count", index:"identityId", key:id
+    })));
+    assert.deepEqual(reads.filter(read => read.store === "identities"), [{
+        scope:["identities", "connections"], mode:"readonly", store:"identities", method:"getAll"
+    }]);
+
+    reads.length = 0;
+    assert.deepEqual(await peer.identities.getInfo(second.id), expected.find(info => info.id === second.id));
+    assert.equal(await vault.identities.getInfo(crypto.randomUUID()), undefined);
+    assert.equal(await vault.identities.has(first.id), true);
+    assert.deepEqual(Object.keys(await vault.identities.get(second.id)), ["id", "connections"]);
+    assert.deepEqual(reads.filter(read => read.store === "connections").map(read => [read.method, read.key]), [["count", second.id]]);
+    assert.equal(events.length, eventCount);
+    assert.deepEqual(database.records("identities"), persisted);
+});
+
+test("Identity projections survive damaged Connection fields without weakening protected operations", async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const affected = await vault.identities.create({realm:"accounts", subject:"affected"});
+    const healthy = await vault.identities.create({realm:"accounts", subject:"healthy"});
+    const damaged = await affected.connections.create("same", bearer());
+    await healthy.connections.create("same", bearer(root, "healthy"));
+    const original = database.records("connections").find(({id}) => id === damaged.id);
+    const expected = await vault.identities.getInfo(affected.id);
+    const fetch = t.mock.fn(async request => new Response(request.headers.get("authorization")));
+    setGlobal("fetch", fetch);
+    const assertVisible = async () => {
+        const infos = await vault.identities.list();
+        assert.deepEqual(infos.find(({id}) => id === affected.id), expected);
+        assert.deepEqual(await vault.identities.getInfo(affected.id), expected);
+        assert.equal(infos.find(({id}) => id === healthy.id).connectionCount, 1);
+        assert.equal(expected.connectionCount, 1);
+    };
+
+    database.putRecord("connections", {...original, label:original.description});
+    await assertVisible();
+    await assert.rejects(affected.connections.list(), /Connection metadata.*damaged/);
+    // Descriptive metadata is not needed to route an explicitly selected, usable Connection.
+    assert.equal(await (await affected.connections.fetch(root)).text(), "Bearer synthetic-token");
+    await vault.identities.update(healthy.id, {label:"still editable"});
+    assert.equal((await vault.identities.getInfo(healthy.id)).label, "still editable");
+    await vault.identities.update(affected.id, {label:"also editable"});
+    assert.equal((await vault.identities.getInfo(affected.id)).label, "also editable");
+
+    database.putRecord("connections", {...original, authInfo:original.label});
+    assert.deepEqual((await vault.identities.list()).map(info => info.connectionCount), [1, 1]);
+    await assert.rejects(affected.connections.fetch(root), /configuration.*damaged/);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(await (await healthy.connections.fetch(root)).text(), "Bearer healthy");
+    await assert.rejects(vault.identities.fetch(root), {code:"connection-ambiguous"});
+});
+
+test("Failed index counts yield null, but Identity storage and authentication failures still reject", async () => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const owner = await vault.identities.create({realm:"accounts", subject:"owner"});
+    const empty = await vault.identities.create({realm:"accounts", subject:"empty"});
+    await owner.connections.create("saved", bearer());
+    const reads = [];
+    database.observeReads(read => {
+        reads.push(read);
+        if (read.method === "count") throw new Error("Injected count failure.");
+    });
+    const items = await vault.identities.list();
+    assert.equal(items.length, 2);
+    assert.ok(items.every(item => item.connectionCount === null));
+    assert.deepEqual(await vault.identities.getInfo(owner.id), items.find(info => info.id === owner.id));
+    assert.deepEqual(reads.filter(read => read.store === "identities").map(read => read.scope),
+        [["identities", "connections"], ["identities"], ["identities", "connections"], ["identities"]]);
+    const original = database.records("identities").find(({id}) => id === owner.id);
+    for (const damaged of [{...original, label:original.claims}, {...original, definition:original.claims}]) {
+        database.putRecord("identities", damaged);
+        await assert.rejects(vault.identities.list(), /Identity metadata.*damaged/);
+        await assert.rejects(vault.identities.getInfo(owner.id), /Identity metadata.*damaged/);
+    }
+    database.putRecord("identities", original);
+    database.observeReads(read => {
+        if (read.store === "identities") throw new Error("Injected Identity read failure.");
+    });
+    await assert.rejects(vault.identities.list(), /Injected Identity read failure/);
+    database.observeReads();
+    assert.equal((await vault.identities.getInfo(empty.id)).connectionCount, 0);
+    assert.equal((await vault.identities.getInfo(owner.id)).connectionCount, 1);
+});
+
+test("Identity counting rejects lock, expiry, cancellation, and fallback across session replacement", {timeout:10_000}, async t => {
+    const {database} = fixture();
+    const core = new VaultCore({storage:new VaultStorage("count-session")});
+    await core.initialize({password});
+    const {id} = await core.identities.create({realm:"accounts", subject:"owner"});
+    await core.connections.create(id, "saved", bearer());
+
+    // Lock while the transaction is still counting, before a result can be published.
+    database.observeReads(read => { if (read.method === "count") core.lock(); });
+    await assert.rejects(core.identities.list(), /lock|abort/i);
+    await core.unlock({password});
+
+    // Expiration must also be enforced when the deadline timer has not run yet.
+    const expires = Date.parse(core.sessionExpiresAt);
+    const now = t.mock.method(Date, "now");
+    database.observeReads(read => { if (read.method === "count") now.mock.mockImplementation(() => expires); });
+    await assert.rejects(core.identities.list(), /lock|session/i);
+    now.mock.restore();
+    assert.equal(core.status, "locked");
+    await core.unlock({password});
+
+    // Hold the aborted transaction's notification until the original request is cancelled or the session is replaced.
+    for (const replace of [false, true]) {
+        const aborting = Promise.withResolvers(), controller = new AbortController();
+        const request = {epoch:core.sessionEpoch(), signal:controller.signal};
+        const scopes = [];
+        database.beforeNextAbort(aborting.resolve);
+        database.observeReads(read => {
+            if (read.store === "identities") scopes.push(read.scope);
+            if (read.method === "count") throw new Error("Injected count failure.");
+        });
+        const pending = assert.rejects(core.identities.getInfo(id, request), replace ? /session|lock/i : {name:"AbortError"});
+        const finishAbort = await aborting.promise;
+        if (replace) {
+            core.lock();
+            await core.unlock({password});
+            assert.notEqual(core.sessionEpoch(), request.epoch);
+        } else controller.abort();
+        finishAbort();
+        await pending;
+        assert.deepEqual(scopes, [["identities", "connections"]]);
+    }
+    database.observeReads();
+    assert.equal((await core.identities.getInfo(id)).connectionCount, 1);
 });
 
 test("global routing rejects ambiguity before body or credential admission and resolves the most specific eligible Connection", async t => {

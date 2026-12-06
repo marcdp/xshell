@@ -794,6 +794,63 @@ test("Chromium resolves owned Connections across tabs and atomically removes the
     }), {serve});
 });
 
+test("Chromium derives Identity counts from committed indexes even with damaged Connection metadata",
+    {...chromiumOnly, timeout:30_000}, async () => withVaultBrowserFixture(async ({origin, profile}) => {
+        await withChromiumPage(profile, async a => {
+            assert.equal(await setup(a, origin), "uninitialized");
+            const ids = await a.evaluate(`(async () => {
+                const {vault} = fixture;
+                await vault.initialize({password:${literal(password)}});
+                fixture.owner = await vault.identities.create({realm:"accounts", subject:"first"});
+                fixture.other = await vault.identities.create({realm:"accounts", subject:"second"});
+                return [fixture.owner.id, fixture.other.id, (await vault.identities.getInfo(fixture.owner.id)).connectionCount];
+            })()`);
+            assert.equal(ids[2], 0);
+
+            const b = await a.createPage();
+            assert.equal(await setup(b, origin), "unlocked");
+            const primary = `{realm:"https://service.test/", authType:"httpBearer", authInfo:{token:"fixture"}}`;
+            const extra = `{realm:"https://service.test/docs", authType:"httpBearer", authInfo:{token:"fixture"}}`;
+            const saved = await a.evaluate(`fixture.owner.connections.create("service", ${primary})`);
+            await a.evaluate(`fixture.owner.connections.create("docs", ${extra})`);
+            await b.evaluate(`(async () => {
+                fixture.owner = await fixture.vault.identities.get(${literal(ids[1])});
+                await fixture.owner.connections.create("service", ${primary});
+            })()`);
+            const counts = `fixture.vault.identities.list().then(items => Object.fromEntries(items.map(info => [info.id, info.connectionCount])))`;
+            assert.deepEqual(await b.evaluate(counts), {[ids[0]]:2, [ids[1]]:1});
+
+            // Read while separate tabs commit ownership changes for their respective Identities.
+            const [, , concurrent] = await Promise.all([
+                a.evaluate(`fixture.owner.connections.remove("docs")`),
+                b.evaluate(`fixture.owner.connections.create("docs", ${extra})`),
+                a.evaluate(counts)
+            ]);
+            assert.ok([1, 2].includes(concurrent[ids[0]]));
+            assert.ok([1, 2].includes(concurrent[ids[1]]));
+            assert.deepEqual(await b.evaluate(counts), {[ids[0]]:1, [ids[1]]:2});
+
+            // Damage the saved label in a native IndexedDB transaction without changing its indexed owner.
+            await a.evaluate(`new Promise((resolve, reject) => {
+                const open = indexedDB.open("xshell-vault");
+                open.onerror = () => reject(open.error);
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const tx = db.transaction("connections", "readwrite");
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onabort = () => { db.close(); reject(tx.error); };
+                    const store = tx.objectStore("connections");
+                    const get = store.get(${literal(saved.id)});
+                    get.onsuccess = () => store.put({...get.result, label:get.result.description});
+                };
+            })`);
+            assert.deepEqual(await a.evaluate(counts), {[ids[0]]:1, [ids[1]]:2});
+            assert.equal(await b.evaluate(`fixture.vault.identities.getInfo(${literal(ids[0])}).then(info => info.connectionCount)`), 1);
+            assert.match(await a.evaluate(`fixture.owner.connections.list().then(() => "", error => error.message)`),
+                /Connection metadata.*damaged/);
+        });
+    }));
+
 test("Chromium reconnects to the same Vault worker after removing an incompatible test database", chromiumOnly, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => {
         await withChromiumPage(profile, async page => {

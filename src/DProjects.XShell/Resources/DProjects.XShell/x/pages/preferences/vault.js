@@ -129,6 +129,7 @@ export default {
                 <x-listview x-elseif="state.identities.length > 0" view="details" x-on:activate="editIdentity">
                     <x-listview-head>
                         <x-listview-column label="Identity"></x-listview-column>
+                        <x-listview-column label="Connections" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="7em"></x-listview-column>
                         <x-listview-column label="Last used" width="10em"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
@@ -138,6 +139,7 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="identity in state.identities" x-key="id" x-prop:value="identity.id" x-attr:path="identity.id"
                             x-attr:label="identity.subject" x-attr:description="identity.realm" icon="x-link">
+                            <span x-text="identity.connectionCountDisplay"></span>
                             <span x-text="identity.createdDisplay"></span>
                             <span x-text="identity.lastUsedDisplay"></span>
                             <div style="text-align:right">
@@ -347,14 +349,7 @@ export default {
                     // Report Key, Certificate and Identity loading errors independently of the other lists.
                     const [items, passkeys, [keys, certificates, identities]] = await Promise.all([
                         vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([
-                            vault.keys.list(), vault.certificates.list(), (async () => {
-                                // Count owned Connections through the protected Identity handle.
-                                const items = await vault.identities.list();
-                                return Promise.all(items.map(async item => {
-                                    const owner = await vault.identities.get(item.id);
-                                    return {...item, connectionCount:owner ? (await owner.connections.list()).length : 0};
-                                }));
-                            })()
+                            vault.keys.list(), vault.certificates.list(), vault.identities.list()
                         ])
                     ]);
 
@@ -383,7 +378,8 @@ export default {
                     })) : [];
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
                     state.identities = identities.status === "fulfilled" ? identities.value.map(identity => ({
-                        ...identity, createdDisplay:this.formatDate(identity.createdAt), lastUsedDisplay:this.formatLastUsed(identity.lastUsedAt)
+                        ...identity, connectionCountDisplay:identity.connectionCount ?? "—",
+                        createdDisplay:this.formatDate(identity.createdAt), lastUsedDisplay:this.formatLastUsed(identity.lastUsedAt)
                     })) : [];
                     state.identitiesError = identities.status === "rejected" ? identities.reason?.message || "Unable to load Identities." : "";
                 } catch (error) {

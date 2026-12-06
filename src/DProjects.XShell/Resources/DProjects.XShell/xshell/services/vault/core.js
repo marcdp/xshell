@@ -329,9 +329,9 @@ export default class VaultCore {
     });
     #identities = Object.freeze({
         create: (options, request) => this.#createIdentity(options, request),
-        has: async (id, request) => !!await this.#getIdentity(id, request, false),
-        get: (id, request) => this.#getIdentity(id, request, false),
-        getInfo: (id, request) => this.#getIdentity(id, request, true),
+        has: async (id, request) => !!await this.#getIdentity(id, request),
+        get: (id, request) => this.#getIdentity(id, request),
+        getInfo: (id, request) => this.#getIdentityInfo(id, request),
         list: request => this.#listIdentities(request),
         update: (id, options, expected, request) => this.#updateIdentity(id, options, expected, request),
         remove: (id, expected, request) => this.#removeIdentity(id, expected, request),
@@ -1125,20 +1125,31 @@ export default class VaultCore {
         return {id:record.id};
     }
 
-    async #getIdentity(id, request, includeMetadata) {
+    async #getIdentity(id, request) {
         const session = await this.#session(request);
         const record = await this.#findIdentity(id, session);
         if (!record) return undefined;
-        if (includeMetadata) return this.#readIdentityInfo(record, session);
         await this.#authenticateIdentity(record, session);
         return {id:record.id};
     }
 
-    async #listIdentities(request) {
-        // Return freshly decoded metadata for management, independently of Connection configurations.
+    async #getIdentityInfo(id, request) {
         const session = await this.#session(request);
-        const records = await this.#readRecord(IDENTITY_STORE, store => store.getAll(), session);
-        return Promise.all(records.map(record => this.#readIdentityInfo(record, session)));
+        checkIdentityId(id);
+        const [info] = await this.#readIdentityInfos(session, id);
+        return info;
+    }
+
+    async #listIdentities(request) {
+        const session = await this.#session(request);
+        return this.#readIdentityInfos(session);
+    }
+
+    async #readIdentityInfos(session, id) {
+        // Authenticate the Identity snapshots independently of the informational counts.
+        const snapshots = await this.#storage.readIdentityMetadata(id, () => this.assertSession(session), session.signal);
+        this.assertSession(session);
+        return Promise.all(snapshots.map(([record, count]) => this.#readIdentityInfo(record, count, session)));
     }
 
     async #updateIdentity(id, options, expected, request) {
@@ -1241,13 +1252,13 @@ export default class VaultCore {
         return definition;
     }
 
-    async #readIdentityInfo(record, session) {
+    async #readIdentityInfo(record, connectionCount, session) {
         // Decode fresh JSON so no returned claim can mutate the persisted metadata.
         const definition = await this.#authenticateIdentity(record, session);
         const [label, description, claims] = (await this.#readFields(record, session, identityPurpose, IDENTITY_FIELDS, "Identity")).map(text => JSON.parse(text));
         checkIdentityOptions({label, description, claims}, false);
         const {id, createdAt, modifiedAt, lastUsedAt, revision} = record;
-        return {id, ...definition, label, description, claims, createdAt, modifiedAt, lastUsedAt, revision};
+        return {id, ...definition, label, description, claims, connectionCount, createdAt, modifiedAt, lastUsedAt, revision};
     }
 
     async #createConnection(identityId, name, options, request) {

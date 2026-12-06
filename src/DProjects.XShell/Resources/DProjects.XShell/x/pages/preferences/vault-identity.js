@@ -43,7 +43,8 @@ export default {
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
         <x-details x-if="state.ready && state.editing" label="Connections" open>
-            <x-listview x-if="state.connections.length" view="details" x-on:activate="editConnection">
+            <x-notice x-if="state.connectionsError" type="error" label="Unable to load Connections" x-attr:message="state.connectionsError"></x-notice>
+            <x-listview x-elseif="state.connections.length" view="details" x-on:activate="editConnection">
                 <x-listview-head>
                     <x-listview-column label="Connection"></x-listview-column>
                     <x-listview-column label="Realm"></x-listview-column>
@@ -68,16 +69,18 @@ export default {
                     </x-listview-item>
                 </x-listview-body>
             </x-listview>
-            <x-empty x-else icon="x-link" label="No Connections" message="Add a destination and authentication provider for this Identity.">
+            <x-empty x-elseif="state.connectionsReady" icon="x-link" label="No Connections" message="Add a destination and authentication provider for this Identity.">
                 <x-button icon="x-add" label="Add Connection" x-on:click="addConnection" x-attr:disabled="state.busy"></x-button>
             </x-empty>
+            <p x-else>Loading Connections…</p>
         </x-details>
         <x-button x-if="!state.ready" label="Close" command="cancel"></x-button>
     `,
 
     state:{
         ready:false, busy:false, editing:false, error:"", realm:"", issuer:"", subject:"", label:"", description:"",
-        claimsSchema, claimValues:{claims:[]}, connections:[], createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null
+        claimsSchema, claimValues:{claims:[]}, connections:[], connectionsReady:false, connectionsError:"",
+        createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null
     },
 
     controller({state, page, vault, dialog, bus, events, navigation}) {
@@ -104,9 +107,10 @@ export default {
                         Object.assign(state, {realm, issuer:issuer ?? "", subject, label, description, claimValues:{claims},
                             createdDisplay:new Date(createdAt).toLocaleString(), modifiedDisplay:new Date(modifiedAt).toLocaleString(),
                             lastUsedDisplay:this.formatLastUsed(lastUsedAt), revision});
-                        await this.refreshConnections();
                     }
-                    if (this.canAccess()) state.ready = true;
+                    if (!this.canAccess()) return;
+                    state.ready = true;
+                    if (owner) await this.refreshConnections();
                 } catch (error) {
                     if (alive && sessionActive) this.invalidate(error.message);
                 }
@@ -121,7 +125,8 @@ export default {
                 sessionActive = false;
                 owner = original = undefined;
                 Object.assign(state, {ready:false, busy:false, error:message, realm:"", issuer:"", subject:"", label:"",
-                    description:"", claimValues:{claims:[]}, connections:[], createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null});
+                    description:"", claimValues:{claims:[]}, connections:[], connectionsReady:false, connectionsError:"",
+                    createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null});
             },
 
             onStatusChanged() {
@@ -145,10 +150,21 @@ export default {
             },
 
             async refreshConnections() {
+                // Keep authenticated Identity metadata editable if its child list is unreadable.
                 const current = ++refresh;
-                const items = await owner.connections.list();
-                if (current === refresh && this.canAccess()) state.connections = items.map(item => ({...item,
-                    createdDisplay:new Date(item.createdAt).toLocaleDateString(), lastUsedDisplay:this.formatLastUsed(item.lastUsedAt)}));
+                try {
+                    const items = await owner.connections.list();
+                    if (current !== refresh || !this.canAccess()) return;
+                    state.connections = items.map(item => ({...item, createdDisplay:new Date(item.createdAt).toLocaleDateString(),
+                        lastUsedDisplay:this.formatLastUsed(item.lastUsedAt)}));
+                    state.connectionsReady = true;
+                    state.connectionsError = "";
+                } catch {
+                    if (current !== refresh || !this.canAccess()) return;
+                    state.connections = [];
+                    state.connectionsReady = false;
+                    state.connectionsError = "Connection metadata is unavailable.";
+                }
             },
 
             formatLastUsed(timestamp) {
