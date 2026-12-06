@@ -1404,25 +1404,29 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
         await root.evaluate('fixture.mountPage("storage")');
         await eventually(root, 'document.querySelector("#storage x-listview-item")');
         const getRows = `[...document.querySelectorAll("#storage x-listview-item")].map(item => ({
-            name:item.getAttribute("label"), category:item.closest("x-listview").getAttribute("aria-label"),
-            icon:item.getAttribute("icon"), cells:[...item.children].map(cell => cell.textContent.trim())
+            name:item.getAttribute("label"), category:item.closest("x-listview").getAttribute("aria-label").split(" (").slice(0, -1).join(" ("),
+            cells:[...item.children].map(cell => cell.textContent.trim())
         }))`;
         const rows = await root.evaluate(getRows);
         const find = name => rows.find(row => row.name === name);
-        const defaultCategory = "Default — Active (default)", workCategory = "Default (work)", otherCategory = "Other or unclassified storage";
-        const groupLabels = [defaultCategory, workCategory, "Pending — Removal incomplete (pending)",
+        const defaultCategory = "Default — Active [default]", workCategory = "Default [work]", otherCategory = "Other or unclassified storage";
+        const groupLabels = [defaultCategory, workCategory, "Pending — Removal incomplete [pending]",
             "Shared application storage", "Shared origin storage", otherCategory];
-        assert.deepEqual(await root.evaluate(`[...document.querySelectorAll("#storage x-listview")].map(list => [
+        const sections = await root.evaluate(`[...document.querySelectorAll("#storage x-listview")].map(list => [
             list.getAttribute("aria-label"), list.closest("x-datafield").getAttribute("label"),
             [...list.querySelectorAll("x-listview-column")].map(column => column.getAttribute("label"))
-        ])`), groupLabels.map(label => [label, label, ["Resource", "Technology", "Size", "Count", "Notes"]]));
+        ])`);
+        assert.deepEqual(sections.map(([label, heading, columns]) => [label.slice(0, label.lastIndexOf(" (")), label === heading, columns]),
+            groupLabels.map(label => [label, true, ["Resource", "Technology", "Size", "Count", "Notes"]]));
+        for (const [label] of sections) assert.match(label, /\(\d+(?:\.\d+)? (?:B|KiB)(?:, partial)?\)$/u);
+        assert.match(sections[4][0], /, partial\)$/u);
         assert.equal(find("/sizes:xshell-preferences").category, defaultCategory);
         assert.equal(find("/sizes:xshell-vault").category, defaultCategory);
         assert.equal(find(seeded.work).category, workCategory);
         assert.equal(find(seeded.historical).category, workCategory);
         assert.match(find(seeded.historical).cells[3], /Version 1 · 1 stores/);
         assert.equal(find(seeded.historical).cells[2], "1");
-        assert.equal(find(seeded.pending).category, "Pending — Removal incomplete (pending)");
+        assert.equal(find(seeded.pending).category, "Pending — Removal incomplete [pending]");
         for (const name of [...seeded.unrelated, seeded.otherDir, "legacy.txt"]) assert.equal(find(name).category, otherCategory);
         for (const name of ["/sizes:xshell-profiles", "Last active profile", "Current tab profile"]) {
             assert.equal(find(name).category, "Shared application storage");
@@ -1430,12 +1434,11 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
         assert.match(find("Current tab profile").cells[3], /current tab/);
         for (const name of ["shared-packages", "Visible cookies"]) assert.equal(find(name).category, "Shared origin storage");
         assert.deepEqual(rows.filter(row => row.name === "Installed module selections").map(row => row.category), [defaultCategory, workCategory, workCategory]);
-        const subtotal = rows.find(row => row.category === workCategory && row.name === "Logical subtotal");
-        const workBytes = rows.filter(row => row.category === workCategory && row !== subtotal).reduce((sum, row) => sum + parseInt(row.cells[1]), 0);
-        assert.equal(subtotal.cells[1], workBytes + " B");
+        assert.equal(find("Logical subtotal"), undefined);
+        const workBytes = rows.filter(row => row.category === workCategory).reduce((sum, row) => sum + parseInt(row.cells[1]), 0);
+        assert.equal(sections[1][0], workCategory + " (" + workBytes + " B)");
         assert.deepEqual(find(seeded.ownedDir).cells.slice(0, 3), ["OPFS", "7 B", "2"]);
         assert.match(find(seeded.ownedDir).cells[3], /1 nested directories/);
-        await eventually(root, 'document.querySelector(\'#storage x-listview[aria-label="Default (work)"] x-listview-item[icon="x-settings"]\')');
         assert.deepEqual(await root.evaluate(`(() => {
             const {opens, reads} = fixture.storageObserved;
             return [opens.sort(), reads.sort(), document.querySelector('#storage x-datafield[label="Browser-reported origin usage"]').textContent.trim(),
@@ -1449,11 +1452,13 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
             fixture.failFile = true;
             document.querySelector('#storage x-button[command="refresh"]').shadowRoot.querySelector("button").click();
         })()`);
-        await eventually(root, 'document.querySelector("#storage").textContent.includes("Partial subtotal")');
+        await eventually(root, 'document.querySelector(\'#storage x-listview[aria-label^="Default [work]"]\')?.getAttribute("aria-label").endsWith(", partial)")');
         const partial = await root.evaluate(getRows);
         assert.equal(partial.find(row => row.name === seeded.ownedDir).cells[1], "5 B");
-        assert.equal(partial.find(row => row.name === "Logical subtotal" && row.category === workCategory).cells[1], workBytes - 2 + " B");
-        assert.equal(partial.find(row => row.name === "Logical subtotal" && row.category === defaultCategory).cells[3], "Estimated logical payload");
+        assert.equal(await root.evaluate(`document.querySelector('#storage x-listview[aria-label^="Default [work]"]').getAttribute("aria-label")`),
+            workCategory + " (" + (workBytes - 2) + " B, partial)");
+        assert.equal(await root.evaluate(`document.querySelector('#storage x-listview[aria-label^="Default — Active [default]"]').getAttribute("aria-label")`),
+            sections[0][0]);
         assert.doesNotMatch(JSON.stringify(partial), /private diagnostic detail/);
         assert.deepEqual(await root.evaluate(`(async () => ({
             databases:(await indexedDB.databases()).map(({name}) => name).sort(),

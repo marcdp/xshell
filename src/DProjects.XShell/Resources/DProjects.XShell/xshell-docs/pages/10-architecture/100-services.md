@@ -36,14 +36,14 @@ listening. Each service's static
 `optionsSchema` validates its options before construction. Every declarative registration explicitly declares its `lifetime`.
 
 The `theme` service is the one explicit startup exception. The X module controller declares `theme` as a constructor dependency, so normal service
-injection resolves it while modules initialize. The service starts with `system` and restores a saved `system`, `light`, or `dark` mode asynchronously
-through Preferences. It applies a saved forced mode to the root `data-theme` attribute when the read completes. The service remains the single source
-of truth and emits `x:theme:changed` with `{ mode }` on the Bus when a selection or restoration changes the mode. A newer selection takes precedence
-over an unfinished restore. Native CSS `color-scheme` and `light-dark()` continue to resolve the visual palette;
-`system` is represented by an absent root attribute.
+injection resolves it while modules initialize. The service starts with System mode and the Blue accent, then restores each preference independently
+through Preferences. It applies forced modes using `data-theme` and accents using `data-accent` on the document root. System and Blue use the
+default CSS declarations and omit their respective attributes. Native CSS `color-scheme` and `light-dark()` resolve the visual palette.
+The service emits `x:theme:changed` with `{ mode, accent }` on the Bus when a selection or restoration changes either value.
+A newer selection takes precedence over an unfinished restore for the same preference.
 
 This startup integration does not run until asynchronous configuration, contract, and implementation discovery reaches `XShell.init()`. A saved forced
-mode may take effect after the initial UI render because the preference read is asynchronous. Preventing an earlier host-document flash would require
+mode or accent may take effect after the initial UI render because the preference reads are asynchronous. Preventing an earlier host-document flash would require
 integration before the current asynchronous bootstrap boundary.
 
 `Services.register()` is therefore an initialization-time API. Core/runtime services are registered before `Services.init()`, and configured

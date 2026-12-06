@@ -1,5 +1,4 @@
 import {formatBytes} from "../../utils/format-bytes.js";
-import {profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
 
 const application = "Shared application storage";
 const origin = "Shared origin storage";
@@ -8,8 +7,16 @@ const encoder = new TextEncoder();
 
 function row(group, technology, name, {bytes = null, count = null, complete = bytes !== null, note = ""} = {}) {
     // Keep numeric measurements for subtotals and supply labels for the inventory.
-    return {group, technology, name, bytes, complete, note, colorStyle:{},
+    return {group, technology, name, bytes, complete, note,
         sizeLabel:formatBytes(bytes), countLabel:count == null ? "—" : String(count)};
+}
+
+function formatSubtotal(items, inventoryComplete = true) {
+    // Sum known payload sizes while preserving partial and unavailable states.
+    const complete = inventoryComplete && items.every(item => item.complete);
+    const measured = items.filter(item => item.bytes !== null);
+    const bytes = complete || measured.length ? measured.reduce((total, item) => total + item.bytes, 0) : null;
+    return formatBytes(bytes) + (!complete && bytes !== null ? ", partial" : "");
 }
 
 // page
@@ -60,7 +67,7 @@ export default {
                         </x-listview-head>
                         <x-listview-body>
                             <x-listview-item x-for="item in group.items" x-attr:label="item.name"
-                                x-attr:title="item.name" x-attr:icon="item.icon || 'x-database'" x-class:profile-icon="item.icon" x-style="item.colorStyle">
+                                x-attr:title="item.name" icon="x-database">
                                 <div>{{ item.technology }}</div>
                                 <div style="text-align:right">{{ item.sizeLabel }}</div>
                                 <div style="text-align:right">{{ item.countLabel }}</div>
@@ -83,7 +90,7 @@ export default {
         groups: []
     },
 
-    controller({state, config, resolver, profiles, loader}) {
+    controller({state, config, resolver, profiles}) {
         const basePath = config.app.basePath ?? "";
         let scan;
 
@@ -161,39 +168,32 @@ export default {
                 // Report catalog failures separately and charge each measured resource to exactly one group.
                 const technologies = ["IndexedDB", "OPFS", "Local Storage", "Session Storage", "Cookies", "Cache Storage"];
                 const groups = new Map([...ordered.map(({id}) => id), application, origin, other].map(group => [group, []]));
-                let incomplete = !registry?.complete;
+                let incomplete = !registry?.complete, applicationIncomplete = false;
                 for (const [index, task] of tasks.entries()) {
                     const technology = technologies[index];
-                    if (task.status === "rejected") {
+                    if (task.status === "rejected" || task.value.complete === false) {
                         if (index < 3) incomplete = true;
+                        if ([0, 2, 3].includes(index)) applicationIncomplete = true;
+                    }
+                    if (task.status === "rejected") {
                         const group = index >= 4 ? origin : other;
                         groups.get(group).push(row(group, technology, "Inventory", {note:"Inspection unavailable"}));
                         continue;
                     }
-                    if (task.value.complete === false && index < 3) incomplete = true;
                     for (const item of task.value.items) groups.get(item.group).push(item);
                 }
 
-                // Give each profile its own list with a subtotal and the existing profile icon styling.
-                const profileGroups = ordered.map(({id, label, deleting, color}) => {
-                    const resources = groups.get(id);
+                // Put each subtotal in its section title and retain only inventory rows.
+                const profileGroups = ordered.map(({id, label, deleting}) => {
+                    const items = groups.get(id);
                     const status = deleting ? " — Removal incomplete" : id === active.id ? " — Active" : "";
-                    const complete = !incomplete && resources.every(item => item.complete);
-                    const measured = resources.filter(item => item.bytes !== null);
-                    const bytes = complete || measured.length ? measured.reduce((total, item) => total + item.bytes, 0) : null;
-                    const note = complete ? (resources.length ? "Estimated logical payload" : "No owned resources found") :
-                        (bytes === null ? "Partial inventory. No sizes available." : "Partial subtotal. Some sizes are unavailable.");
-                    const subtotal = row(id, "", "Logical subtotal", {bytes, complete, note});
-                    return {id, label:`${label}${status} (${id})`, items:[{...subtotal, icon:"x-profile", colorStyle:profileColorStyle(color)}, ...resources]};
+                    return {id, label:`${label}${status} [${id}] (${formatSubtotal(items, !incomplete)})`, items};
                 });
-                const sharedGroups = [application, origin, other].map(label => ({id:label, label, items:groups.get(label)}));
+                const sharedGroups = [application, origin, other].map(id => {
+                    const items = groups.get(id);
+                    return {id, label:`${id} (${formatSubtotal(items, id !== application || !applicationIncomplete)})`, items};
+                });
                 state.groups = [...profileGroups, ...sharedGroups];
-
-                // Resolve custom icons without delaying the inventory.
-                void Promise.all(ordered.filter(profile => profile.icon).map(async ({id, icon}) => {
-                    const resolved = await resolveProfileIcon(loader, icon);
-                    if (!signal.aborted) state.groups.find(group => group.id === id).items[0].icon = resolved;
-                }));
             },
 
             async indexedDBs(databases, inspect, owners, registryName, registryMeasurement, signal) {

@@ -34,5 +34,5 @@ Service contracts describe published Bus events as metadata; declarations do not
 multiple Services with separate contracts. Modules have no public contracts. Component and Page contracts describe their own public APIs.
 
 Area consumers listen for `xshell:area:change` and `xshell:menus:change`; Navigation emits `xshell:navigation:end`; the Theme service emits
-`x:theme:changed` with `{ mode }` when the selected theme mode changes.
+`x:theme:changed` with `{ mode, accent }` when the selected theme mode or accent changes.
 See [Areas](10-areas.md), [Navigation](../10-architecture/120-navigation.md), and [Component Events](../20-components/40-events.md).

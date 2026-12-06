@@ -110,6 +110,57 @@
     color-scheme: dark;
 }
 
+/* Accent variants use the active color scheme, including the system scheme. */
+:root[data-accent="slate"] {
+    --x-color-primary:light-dark(#475569, #A5B4C7);
+    --x-color-primary-dark:light-dark(#3C495C, #97A7BC);
+    --x-color-primary-x-dark:light-dark(#334155, #8A9BB2);
+    --x-color-primary-light:light-dark(#4B596E, #BAC7D7);
+    --x-color-primary-x-light:light-dark(#505E73, #CBD5E1);
+}
+:root[data-accent="cyan"] {
+    --x-color-primary:light-dark(#0E6577, #22C7E4);
+    --x-color-primary-dark:light-dark(#10596A, #20B6D1);
+    --x-color-primary-x-dark:light-dark(#164E63, #21A6C0);
+    --x-color-primary-light:light-dark(#0D697C, #67E8F9);
+    --x-color-primary-x-light:light-dark(#0B6D80, #A5F3FC);
+}
+:root[data-accent="green"] {
+    --x-color-primary:light-dark(#166534, #4ADE80);
+    --x-color-primary-dark:light-dark(#15592F, #3FCE73);
+    --x-color-primary-x-dark:light-dark(#14532D, #35BE68);
+    --x-color-primary-light:light-dark(#176A37, #86EFAC);
+    --x-color-primary-x-light:light-dark(#18703B, #BBF7D0);
+}
+:root[data-accent="purple"] {
+    --x-color-primary:light-dark(#7E22CE, #CA9AFF);
+    --x-color-primary-dark:light-dark(#6B21A8, #BD8AF0);
+    --x-color-primary-x-dark:light-dark(#581C87, #B680E8);
+    --x-color-primary-light:light-dark(#8329CF, #D8B4FE);
+    --x-color-primary-x-light:light-dark(#8730D2, #E9D5FF);
+}
+:root[data-accent="orange"] {
+    --x-color-primary:light-dark(#A83B10, #FF9D65);
+    --x-color-primary-dark:light-dark(#96330E, #F58E56);
+    --x-color-primary-x-dark:light-dark(#7C2D12, #E9834B);
+    --x-color-primary-light:light-dark(#AD3E11, #FDBA74);
+    --x-color-primary-x-light:light-dark(#B44012, #FED7AA);
+}
+:root[data-accent="red"] {
+    --x-color-primary:light-dark(#B91C1C, #FF999C);
+    --x-color-primary-dark:light-dark(#A51C1C, #FA878B);
+    --x-color-primary-x-dark:light-dark(#991B1B, #EE797E);
+    --x-color-primary-light:light-dark(#BF2020, #FCA5A5);
+    --x-color-primary-x-light:light-dark(#C42121, #FECACA);
+}
+:root[data-accent="yellow"] {
+    --x-color-primary:light-dark(#805700, #FACC15);
+    --x-color-primary-dark:light-dark(#744E00, #EBBD15);
+    --x-color-primary-x-dark:light-dark(#654400, #D9AD12);
+    --x-color-primary-light:light-dark(#855A00, #FDE047);
+    --x-color-primary-x-light:light-dark(#895D00, #FEF08A);
+}
+
 @media only screen and (min-width: 769px) {
     :root {
         scrollbar-width: var(--x-scrollbar-width);

@@ -54,11 +54,11 @@ test("Storage Preferences cancels overlapping and unloaded scans and discards la
     opens[1].onsuccess();
     await second;
     const groups = state.groups;
-    assert.deepEqual(groups.map(group => group.label), ["Default — Active (default)", "Shared application storage", "Shared origin storage", "Other or unclassified storage"]);
-    assert.equal(groups[1].items.length, 0);
+    assert.deepEqual(groups.map(group => group.label), ["Default — Active [default] (Unavailable)",
+        "Shared application storage (Unavailable)", "Shared origin storage (Unavailable)", "Other or unclassified storage (0 B, partial)"]);
+    assert.deepEqual(groups[0].items, []);
+    assert.deepEqual(groups[1].items, []);
     assert.equal(groups[3].items.find(item => item.name === "unrelated").sizeLabel, "0 B");
-    assert.equal(groups[0].items[0].sizeLabel, "Unavailable");
-    assert.match(groups[0].items[0].note, /Partial/);
 
     // Unloading aborts the in-flight scan and still closes a late native connection.
     const thirdOpen = opened(), third = controller.refresh();

@@ -209,7 +209,8 @@ is marked partial if sizes are missing or an owned resource catalog could not be
 
 The Profiles registry and last active profile are shared within the application mount. The current tab's remembered profile is also
 application-scoped. Session Storage diagnostics cover only this tab. Shared application storage, shared origin storage, and unclassified
-storage each have their own list. Shared origin storage shows cache names and visible cookie totals. The cache API can create a missing cache
+storage each have their own list. Each list heading shows its logical subtotal, including whether the measurement is partial or unavailable.
+Shared origin storage shows cache names and visible cookie totals. The cache API can create a missing cache
 when opening it, so read-only inventory reports cache names with size and entry count
 unavailable. Cookie totals exclude HttpOnly or otherwise inaccessible cookies. Unrelated databases, unrecognized root entries and Web Storage,
 and resources from other mounts or retired profiles remain visible under **Other or unclassified storage**.

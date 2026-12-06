@@ -1,22 +1,33 @@
 {
   "label": "Theme",
-  "description": "Controls the application color-scheme preference.",
+  "description": "Controls the application color scheme and accent color.",
   "properties": {
     "mode": {
       "type": "string",
       "readonly": true,
       "enum": [ "system", "light", "dark" ],
       "description": "Active theme mode. System follows the operating system color scheme."
+    },
+    "accent": {
+      "type": "string",
+      "readonly": true,
+      "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
+      "description": "Active accent ID. Blue is the default."
     }
   },
   "events": {
     "x:theme:changed": {
-      "description": "Emitted on the Bus when the selected theme mode changes.",
+      "description": "Emitted on the Bus when the theme mode or accent changes.",
       "detail": {
         "mode": {
           "type": "string",
           "required": true,
-          "description": "The newly selected theme mode."
+          "description": "The active theme mode."
+        },
+        "accent": {
+          "type": "string",
+          "required": true,
+          "description": "The active accent ID."
         }
       }
     }
@@ -50,6 +61,38 @@
     },
     "toggleMode": {
       "description": "Selects the next supported theme mode."
+    },
+    "getAccents": {
+      "description": "Returns the supported accent options.",
+      "returns": {
+        "type": "array",
+        "description": "Accent IDs, display labels and CSS swatch colors.",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "color": { "type": "string" }
+            },
+            "required": [ "id", "label", "color" ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "setAccent": {
+      "description": "Applies and persists a supported accent. Use blue to restore the default.",
+      "parameters": [
+        {
+          "name": "accent",
+          "type": "string",
+          "required": true,
+          "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
+          "description": "Accent ID to apply."
+        }
+      ]
     }
   }
 }
