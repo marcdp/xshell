@@ -102,6 +102,7 @@ function createListView(options = {}) {
         view: options.view ?? contract.properties.view.default,
         views: options.views ?? contract.properties.views.default,
         multiple: options.multiple ?? contract.properties.multiple.default,
+        activateOnClick: options.activateOnClick ?? contract.properties.activateOnClick.default,
         autoScroll: options.autoScroll ?? contract.properties.autoScroll.default,
         availableViews: []
     };
@@ -277,6 +278,29 @@ test("clicking the empty list surface preserves selection", async () => {
     await controller.click({event:pointerEvent([surface, host])});
     assert.equal(item.selected, true);
     assert.equal(item.events.length, 0);
+});
+
+test("listbox selection skips disabled options and supports activation from an external control", async () => {
+    const first = createItem("First", {role:"option", path:"first", value:{id:1}});
+    const disabled = createItem("Disabled", {role:"option", path:"disabled", "aria-disabled":"true"});
+    const last = createItem("Last", {role:"option", path:"last", value:{id:3}});
+    const {controller, host} = createListView({items:[first, disabled, last], activateOnClick:true});
+    controller.select("first");
+    controller.moveSelection(1);
+    assert.equal(first.getAttribute("aria-selected"), "false");
+    assert.equal(last.getAttribute("aria-selected"), "true");
+    assert.equal(last.events[0].type, "select");
+    controller.activateSelection();
+    assert.strictEqual(last.events.at(-1).detail.value, last.value);
+    await controller.click({event:pointerEvent([disabled, host])});
+    assert.equal(disabled.events.length, 0);
+    assert.equal(last.selected, true);
+    await controller.click({event:pointerEvent([first, host])});
+    assert.deepEqual(first.events.map(event => event.type), ["select", "activate"]);
+    assert.equal(first.getAttribute("aria-selected"), "true");
+    controller.clear();
+    controller.activateSelection();
+    assert.equal(first.events.length, 2);
 });
 
 test("details items expose the default slot for additional cells without duplicating templates", () => {

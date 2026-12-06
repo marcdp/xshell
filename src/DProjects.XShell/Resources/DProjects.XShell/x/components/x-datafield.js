@@ -358,6 +358,8 @@ export default {
         :host .object > input {width:unset;}
         :host .object ::slotted(x-datafields:last-child) {margin-bottom:.5em; }
 
+        x-dropdown {width:100%;}
+        x-dropdown .picker-icon {transform: translateY(-.1em); margin-top:-.1em;}
         .picker {display:flex; align-items:center; gap:.35em; color:var(--x-datafield-color);}
         .picker input {flex:1; min-width:0; border:0; outline:0; background:transparent; color:inherit; font:inherit; padding:0;}
         .picker input::-webkit-search-cancel-button {display:none;}
@@ -380,6 +382,8 @@ export default {
         :host .search x-icon {position:absolute; left:.5em; top:.25em; color:var(--x-datafield-color-placeholder); }
         :host .search:focus-within x-icon {color:var(--x-color-text);}
         :host .search input {padding-left:2em; }
+
+        
         
         /* menuitem */
         :host(.menuitem) {display:flex; flex-wrap:wrap; align-items:flex-start; gap:0em; --x-datafield-label-display:block; padding-right:0}
@@ -562,31 +566,29 @@ export default {
             x-attr:readonly="state.readonly" 
         ></textarea>
 
-        <x-dropdown x-elseif="state.type=='picker'" manual class="input-dropdown" x-prop:expanded="state.pickerOpen" x-on:focusout="pickerBlur">
+        <x-dropdown x-elseif="state.type=='picker'" class="input-dropdown" x-prop:expanded="state.pickerKeyword != null" x-on:focusout="closePicker">
             <div class="input picker">
-                <x-icon x-if="state.pickerIcon" x-attr:icon="state.pickerIcon" aria-hidden="true"></x-icon>
+                <x-icon x-if="state.pickerItem && state.pickerItem.icon" x-attr:icon="state.pickerItem.icon" aria-hidden="true" class="picker-icon"></x-icon>
                 <input type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off"
                     x-attr:id="state.inputId" x-attr:aria-label="state.label || 'Choose an option'"
-                    x-attr:aria-expanded="state.pickerOpen ? 'true' : 'false'"
-                    x-attr:aria-controls="state.pickerOpen ? state.pickerListId : null"
-                    x-attr:aria-activedescendant="state.pickerOpen ? state.pickerActiveId : null"
+                    x-attr:aria-expanded="state.pickerKeyword != null ? 'true' : 'false'"
+                    x-attr:aria-controls="state.pickerKeyword != null ? state.pickerListId : null"
+                    x-attr:aria-activedescendant="state.pickerActiveId"
                     x-attr:aria-required="state.required ? 'true' : null" x-attr:aria-invalid="state.errors.length ? 'true' : null"
                     x-attr:placeholder="state.placeholder" x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" x-attr:autofocus="state.autofocus"
-                    x-prop:value="state.pickerOpen ? state.pickerKeyword : state.pickerLabel"
-                    x-on:focus="pickerFocus" x-on:input.stop="pickerInput" x-on:keydown="pickerKeydown"
-                    x-on:compositionstart="pickerCompositionStart" x-on:compositionend="pickerCompositionEnd" />
-                <button x-if="state.pickerHasValue && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
-                    aria-label="Clear selection" x-on:mousedown="keepPickerFocus" x-on:click="clearPicker">
+                    x-prop:value="state.pickerKeyword ?? (state.pickerItem ? state.pickerItem.label : state.value ?? '')"
+                    x-on:focus="pickerInput" x-on:input.stop="pickerInput" x-on:keydown="pickerKeydown"
+                    x-on:compositionstart="pickerInput" x-on:compositionend="pickerInput" />
+                <button x-if="state.value != null && state.value != '' && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
+                    aria-label="Clear selection" data-clear x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
                     <x-icon icon="x-close" aria-hidden="true"></x-icon>
                 </button>
                 <button x-if="state.pickerIndicator && !state.disabled && !state.readonly" type="button" tabindex="-1"
-                    aria-label="Show options" x-on:mousedown="keepPickerFocus" x-on:click="pick">
+                    aria-label="Show options" x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
                     <x-icon icon="x-keyboard-arrow-down" aria-hidden="true"></x-icon>
                 </button>
             </div>
-            <x-page x-if="state.pickerStarted" slot="dropdown" src="x:/pages/picker.js" layout="embed"
-                x-prop:context="state.pickerContext" x-on:load="pickerReady"
-                x-on:pickerhighlight="pickerHighlight" x-on:close.stop="commitPicker"></x-page>
+            <x-page x-if="state.pickerStarted" slot="dropdown" src="x:/pages/picker.js" layout="embed" x-prop:context="state.pickerContext" x-on:load="searchPicker" x-on:pickerhighlight="pickerHighlight" x-on:close.stop="commitPicker"></x-page>
         </x-dropdown>
 
         <div x-elseif="state.type=='text_i18n'" class="input i18n">
@@ -861,11 +863,8 @@ export default {
         domainNormalized: [],
         pickerContext: {deferSearch: true},
         pickerStarted: false,
-        pickerOpen: false,
-        pickerKeyword: "",
-        pickerLabel: "",
-        pickerIcon: "",
-        pickerHasValue: false,
+        pickerKeyword: null,
+        pickerItem: null,
         pickerListId: null,
         pickerActiveId: null,
         selectedOptions: {},
@@ -888,9 +887,8 @@ export default {
         let revealedPasswordToggle;
         let passwordClassObserver;
         let domainRevision = 0;
-        let pickerLookup = 0;
-        let pickerItem;
         let composingPicker = false;
+        const pickerPage = () => host.shadowRoot?.querySelector(".input-dropdown > x-page");
         const initializeDefault = (finalize = false) => {
             if (defaultInitialized) return;
             if (state.value !== undefined && state.value !== pendingDateRange) {
@@ -956,7 +954,7 @@ export default {
                 // Clear any reveal when the password field becomes unavailable or changes type.
                 events.on(state, ["change:disabled", "change:readonly", "change:collapsed", "change:type"], ({prop, newValue}) => {
                     if (prop == "type" || newValue) this.maskPassword();
-                    if (prop == "type" || newValue) this.closePicker();
+                    if (prop != "type" && newValue && state.type === "picker") this.closePicker();
                 });
                 // Recheck the rating when its precision changes.
                 events.on(state, ["change:step", "change:readonly"], () => {
@@ -968,15 +966,17 @@ export default {
                     let oldValue = event.oldValue;
                     if (prop == "domain") {
                         // Restart label lookup and invalidate results belonging to the old domain.
-                        pickerItem = null;
-                        this.closePicker();
+                        if (state.type === "picker") {
+                            state.pickerItem = null;
+                            this.closePicker();
+                        }
                         this.refreshDomain();
 
                     } else if (prop == "type" || prop == "required" || prop == "min" || prop == "max" || prop == "minlength" || prop == "maxlength" || prop == "pattern") {
                         //value changed
                         if (prop == "type") {
                             state.slugDraft = null;
-                            if (oldValue === "picker") this.disposePicker();
+                            if (oldValue === "picker") this.closePicker({dispose: true});
                             // Keep value bindable before mount, but let a declarative range default initialize it there.
                             if (newValue == "daterange" && implicitNullDefault && !host.isConnected) {
                                 defaultInitialized = false;
@@ -991,7 +991,7 @@ export default {
                     } else if (prop == "value") {
                         if (state.type === "picker") {
                             this.closePicker();
-                            this.refreshPickerValue();
+                            this.refreshDomain();
                         }
                         if (!applyingDefault) implicitNullDefault = false;
                         // Discard a pending separator when the bound value is replaced.
@@ -1020,7 +1020,7 @@ export default {
                 initializeDefault(true);
                 this.updateSwitch();
                 if (state.autofocus && state.type === "picker") {
-                    postRender("focusMountedPicker");
+                    postRender("focus", {afterSlot: true});
                 } else if (state.autofocus) {
                     timer.setTimeout(() => {
                         let element = host.shadowRoot.querySelector(state.type == "daterange" ? ".daterange input" : ".input");
@@ -1036,7 +1036,7 @@ export default {
                     this.validate();
                 }
                 state.hasChilds = (host.firstElementChild != null);
-                if (state.type === "picker") this.refreshPickerValue();
+                if (state.type === "picker") this.refreshDomain();
             },
 
             unmount() {
@@ -1044,12 +1044,12 @@ export default {
                 switchClassObserver?.disconnect();
                 // Never carry visibility over to a new mount.
                 this.maskPassword();
-                if (state.type === "picker") this.disposePicker();
+                if (state.type === "picker") this.closePicker({dispose: true});
             },
 
             unload() {
                 ++domainRevision;
-                this.disposePicker();
+                if (state.pickerStarted) this.closePicker({dispose: true});
             },
 
             updateSwitch() {
@@ -1412,20 +1412,24 @@ export default {
             },
 
             refreshDomain() {
-                // Keep ordinary selection fields on the shared normalization path.
+                // Load the domain for selection fields or resolve the picker’s current value.
                 const current = ++domainRevision;
-                const {domain} = state;
-                if (state.type === "picker") {
-                    this.refreshPickerValue();
-                    return;
+                const {domain, value, type} = state;
+                const picker = type === "picker";
+                if (picker) {
+                    if (!Object.is(state.pickerItem?.value, value)) state.pickerItem = null;
+                    if (state.pickerItem || !hasDomainValue(value)) return;
                 }
                 const apply = items => {
                     if (current !== domainRevision) return;
-                    state.domainNormalized = items;
-                    updateTemplateState();
+                    if (picker) state.pickerItem ??= items.find(item => Object.is(item.value, value)) ?? null;
+                    else {
+                        state.domainNormalized = items;
+                        updateTemplateState();
+                    }
                 };
                 const fail = error => {
-                    if (current !== domainRevision) return;
+                    if (current !== domainRevision || picker) return;
                     apply([]);
                     console.error("x-datafield: unable to load domain", error);
                 };
@@ -1440,169 +1444,103 @@ export default {
                 }
             },
 
-            refreshPickerValue() {
-                // Resolve an assigned value from the domain, keeping the value itself as a fallback label.
-                const current = ++pickerLookup;
-                const {value, domain} = state;
-                state.pickerHasValue = hasDomainValue(value);
-                if (!Object.is(pickerItem?.value, value)) pickerItem = null;
-                this.showPickerItem(pickerItem);
-                if (!state.pickerHasValue || pickerItem) return;
-                const resolve = items => {
-                    if (current !== pickerLookup) return;
-                    const match = items.find(item => Object.is(item.value, value));
-                    if (match) this.showPickerItem(match);
-                };
-                if (typeof domain === "string" && /^(dataset|query):/u.test(domain)) {
-                    // Query label lookup uses the first unfiltered batch. Search errors appear in the picker.
-                    loadDomainItems(domain, {loader, queries}).then(resolve, () => {});
+            searchPicker({event, keyword = "", restart = false} = {}) {
+                // Keep the draft and open state together, and search again once the Page loads.
+                if (state.disabled || state.readonly) return;
+                const opening = state.pickerKeyword === null;
+                const ready = event?.type === "load";
+                if (ready) {
+                    if (opening || composingPicker) return;
+                    keyword = state.pickerKeyword;
                 } else {
-                    try {
-                        resolve(normalizeDomainItems(domain));
-                    } catch {
-                        // The picker reports invalid domains when opened.
-                    }
+                    if (!restart && keyword === state.pickerKeyword) return;
+                    state.pickerKeyword = keyword;
+                    state.pickerStarted = true;
                 }
-            },
-
-            showPickerItem(item) {
-                pickerItem = item;
-                state.pickerLabel = item?.label ?? (hasDomainValue(state.value) ? String(state.value) : "");
-                state.pickerIcon = item?.icon ?? "";
-            },
-
-            pickerPage() {
-                return host.shadowRoot?.querySelector(".input-dropdown > x-page");
-            },
-
-            pickerFocus({event}) {
-                // Select the committed label so typing starts a new search.
-                if (!state.pickerOpen && !state.readonly && state.pickerHasValue) event.currentTarget.select();
-            },
-
-            focusMountedPicker() {
-                // The dropdown renders its trigger slot on the next frame.
-                requestAnimationFrame(() => {
-                    if (state.type !== "picker" || state.disabled || !host.isConnected) return;
-                    const input = host.shadowRoot.querySelector(".picker input");
-                    input?.focus();
-                    if (state.autoselect) input?.select();
-                });
-            },
-
-            keepPickerFocus({event}) {
-                event.preventDefault();
-            },
-
-            pick() {
-                // Toggle the panel explicitly and keep the search input focused.
-                if (state.disabled || state.readonly) return;
-                host.shadowRoot?.querySelector(".picker input")?.focus();
-                if (state.pickerOpen) this.closePicker();
-                else this.openPicker();
-            },
-
-            openPicker(keyword = "") {
-                // Create one Page for the field and search through its public methods thereafter.
-                if (state.disabled || state.readonly) return;
-                const opening = !state.pickerOpen;
-                if (!opening && keyword === state.pickerKeyword) return;
-                state.pickerOpen = true;
-                state.pickerStarted = true;
-                state.pickerKeyword = keyword;
-                this.searchPicker(opening && keyword === "");
-            },
-
-            searchPicker(immediate = false) {
                 state.pickerActiveId = null;
-                this.pickerPage()?.page?.search?.({keyword: state.pickerKeyword, domain: state.domain, value: state.value, immediate});
-            },
-
-            pickerReady() {
-                if (state.pickerOpen && !composingPicker) this.searchPicker(state.pickerKeyword === "");
+                pickerPage()?.page?.search?.({keyword, domain: state.domain, value: state.value, immediate: (opening || ready) && keyword === ""});
             },
 
             pickerHighlight({event}) {
-                if (!state.pickerOpen) return;
+                // Use the rendered list selection for the input’s accessibility references.
+                if (state.pickerKeyword === null) return;
                 const {listId, id, selection} = event.detail;
                 state.pickerListId = listId;
                 state.pickerActiveId = id;
-                if (selection && Object.is(selection.value, state.value)) this.showPickerItem(selection);
+                if (selection && Object.is(selection.value, state.value)) state.pickerItem = selection;
             },
 
             pickerInput({event}) {
-                if (!composingPicker && !event.isComposing) this.openPicker(event.currentTarget.value);
+                // Start typing over the displayed label and search only committed IME text.
+                const input = event.currentTarget;
+                if (event.type === "focus") {
+                    if (state.pickerKeyword === null && !state.readonly && hasDomainValue(state.value)) input.select();
+                } else if (event.type === "compositionstart") {
+                    composingPicker = true;
+                    state.pickerActiveId = null;
+                    pickerPage()?.page?.cancelSearch?.();
+                } else if (event.type === "compositionend") {
+                    composingPicker = false;
+                    this.searchPicker({keyword: input.value, restart: true});
+                } else if (!composingPicker && !event.isComposing) {
+                    this.searchPicker({keyword: input.value});
+                }
             },
 
-            pickerCompositionStart() {
-                // Ignore transitional IME input and invalidate the previous results.
-                composingPicker = true;
-                state.pickerActiveId = null;
-                this.pickerPage()?.page?.cancelSearch?.();
-            },
-
-            pickerCompositionEnd(args) {
-                composingPicker = false;
-                if (state.pickerOpen && state.pickerKeyword === args.event.currentTarget.value) this.searchPicker();
-                else this.pickerInput(args);
+            pickerButton({event}) {
+                // Mouse down preserves input focus. The click clears or toggles the picker.
+                if (event.type !== "click" || state.disabled || state.readonly) return;
+                this.focus();
+                if (event.currentTarget.hasAttribute("data-clear")) this.commitPicker();
+                else if (state.pickerKeyword === null) this.searchPicker();
+                else this.closePicker();
             },
 
             pickerKeydown({event}) {
                 // Consume selection keys only while the editable combobox handles them.
                 if (state.readonly || state.disabled || composingPicker || event.isComposing || event.keyCode === 229) return;
                 const key = event.key;
+                const open = state.pickerKeyword !== null;
                 if (key === "Tab") {
                     this.closePicker();
                     return;
                 }
-                if (key === "Escape" && state.pickerOpen) this.closePicker();
-                else if (key === "Delete" && !state.pickerOpen && state.pickerHasValue && !state.required) this.clearPicker();
+                if (key === "Escape" && open) this.closePicker();
+                else if (key === "Delete" && !open && hasDomainValue(state.value) && !state.required) this.commitPicker();
                 else if (key === "ArrowDown" || key === "ArrowUp" || key === "Enter") {
-                    if (!state.pickerOpen) this.openPicker();
-                    else if (key === "Enter") this.pickerPage()?.page?.acceptSelection?.();
-                    else this.pickerPage()?.page?.moveSelection?.({direction: key === "ArrowDown" ? 1 : -1});
+                    if (!open) this.searchPicker();
+                    else if (key === "Enter") pickerPage()?.page?.acceptSelection?.();
+                    else pickerPage()?.page?.moveSelection?.({direction: key === "ArrowDown" ? 1 : -1});
                 } else return;
                 event.preventDefault();
                 event.stopPropagation();
             },
 
-            pickerBlur({event}) {
-                // Keep the popup open when focus moves between controls within the picker.
-                if (!isDescendantOfElement(event.currentTarget, event.relatedTarget)) this.closePicker();
-            },
-
-            closePicker() {
-                if (!state.pickerOpen) return;
-                state.pickerOpen = false;
-                state.pickerKeyword = "";
-                state.pickerActiveId = null;
+            closePicker({event, dispose = false} = {}) {
+                // Ignore internal focus moves and release the embedded Page when the field unmounts.
+                if (event && isDescendantOfElement(event.currentTarget, event.relatedTarget)) return;
                 composingPicker = false;
-                this.pickerPage()?.page?.cancelSearch?.();
+                if (state.pickerKeyword !== null) {
+                    state.pickerKeyword = null;
+                    state.pickerActiveId = null;
+                    pickerPage()?.page?.cancelSearch?.();
+                }
+                if (dispose) {
+                    ++domainRevision;
+                    pickerPage()?.removePage?.().catch(error => console.error("x-datafield: picker cleanup failed", error));
+                    state.pickerStarted = false;
+                    state.pickerListId = null;
+                }
             },
 
-            disposePicker() {
-                // Finalize the embedded Page on a type change or final field unload.
+            commitPicker({event} = {}) {
+                // Commit a Page result or clear an optional field through its normal value binding.
+                if (state.disabled || state.readonly) return;
+                const item = event?.currentTarget.result;
+                if (event ? state.pickerKeyword === null || !item || item.disabled : state.required) return;
+                state.pickerItem = item ?? null;
+                state.value = item ? item.value : null;
                 this.closePicker();
-                ++pickerLookup;
-                this.pickerPage()?.removePage?.().catch(error => console.error("x-datafield: picker cleanup failed", error));
-                state.pickerStarted = false;
-                state.pickerListId = null;
-            },
-
-            commitPicker({event}) {
-                const item = event.currentTarget.result;
-                if (!state.pickerOpen || state.disabled || state.readonly || !item || item.disabled) return;
-                ++pickerLookup;
-                this.showPickerItem(item);
-                state.value = item.value;
-                this.closePicker();
-            },
-
-            clearPicker() {
-                if (state.required || state.disabled || state.readonly) return;
-                this.closePicker();
-                state.value = null;
-                host.shadowRoot?.querySelector(".picker input")?.focus();
             },
 
             validate(detail = false) {
@@ -1753,9 +1691,16 @@ export default {
                 return result;
             },
 
-            focus() {
+            focus(options) {
                 // Focus either a native input or a composed input component.
-                host.shadowRoot.querySelector("input, textarea, select, x-tags, x-rating")?.focus();
+                const input = host.shadowRoot.querySelector("input, textarea, select, x-tags, x-rating");
+                if (!options?.afterSlot) return input?.focus();
+                // An embedded dropdown renders its trigger slot on the following frame.
+                requestAnimationFrame(() => {
+                    if (state.type !== "picker" || state.disabled || !input?.isConnected) return;
+                    input.focus();
+                    if (state.autoselect) input.select();
+                });
             }
         };
     }

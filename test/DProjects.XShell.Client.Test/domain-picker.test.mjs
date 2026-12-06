@@ -1,10 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {loadDomainItems, normalizeDomainItems} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/domain.js";
+import dropdown from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dropdown.js";
 import picker from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/picker.js";
 import icons from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/queries/x.icons.js";
 
 const queryContract = icons.contract;
+
+test("A dropdown reads its editable trigger class after construction", () => {
+    for (const editable of [true, false]) {
+        const state = {...dropdown.state};
+        const classes = [];
+        const host = {classList: {contains: name => classes.includes(name)}, shadowRoot: {addEventListener() {}}};
+        const controller = dropdown.controller({state, host, events: {on() {}}, getPage() {}, postRender() {}});
+        controller.load();
+        if (editable) classes.push("input-dropdown");
+        controller.mount?.();
+        controller.focusHead();
+        assert.equal(state.expanded, !editable);
+    }
+});
 
 test("Domains copy array items, parse key/value text and search local text and metadata", async () => {
     const source = Object.freeze([Object.freeze({value: 0, label: "Café", icon: "x-file", description: "Drinks", category: "Été", disabled: true}),
@@ -67,33 +82,52 @@ test("Query domains bind search and limit and reject incompatible contracts and 
     }
 });
 
-test("Picker Page skips disabled items, suppresses stale work, and returns a selected item", async () => {
+test("Picker Page debounces searches, suppresses stale work and delegates selection to the list", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const state = {...structuredClone(picker.state), domain:"query:example", value:2};
     const responses = new Map();
     const results = [];
-    const controller = picker.controller({state, context:{deferSearch:true}, postRender() {},
-        page:{id:"fixture", close: item => results.push(item)}, loader:{load: async () => ({contract:queryContract})},
+    const renders = [];
+    const selectionCalls = [];
+    const list = {
+        select: path => selectionCalls.push(["select", path]),
+        moveSelection: direction => selectionCalls.push(["move", direction]),
+        activateSelection: () => selectionCalls.push(["activate"]),
+        querySelector: () => null
+    };
+    const controller = picker.controller({state, context:{deferSearch:true}, postRender: (...args) => renders.push(args),
+        page:{id:"fixture", host:{dispatchEvent() {}}, refs:{options:list}, close: item => results.push(item)},
+        loader:{load: async () => ({contract:queryContract})},
         queries:{run({args}) { const result = Promise.withResolvers(); responses.set(args.search, result); return result.promise; }}});
     controller.mount();
     const old = controller.search({keyword:"old", immediate:true});
-    const current = controller.search({keyword:"new", immediate:true});
+    controller.search({keyword:"n"});
+    t.mock.timers.tick(100);
+    controller.search({keyword:"new"});
+    t.mock.timers.tick(199);
     await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([...responses.keys()], ["old"]);
+    t.mock.timers.tick(1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([...responses.keys()], ["old", "new"]);
     assert.equal(state.loading, true);
     responses.get("new").resolve([{value:1, label:"Disabled", disabled:true}, {value:2, label:"Selected"}, {value:3, label:"Next"}]);
-    await current;
+    await new Promise(resolve => setImmediate(resolve));
     responses.get("old").reject(new Error("Stale failure"));
     await old;
     assert.equal(state.error, "");
-    assert.equal(state.highlight, 1);
+    for (const [command, ...args] of renders.splice(0)) controller[command](...args);
     controller.moveSelection({direction:-1});
-    assert.equal(state.highlight, 1);
-    controller.moveSelection({direction:1});
     controller.acceptSelection();
+    assert.deepEqual(selectionCalls.slice(-3), [["select", "fixture-options-1"], ["move", -1], ["activate"]]);
+    controller.acceptItem({event:{detail:{value:{value:4, label:"Stale"}}}});
+    controller.acceptItem({event:{detail:{value:state.items[2]}}});
     assert.deepEqual(results, [{value:3, label:"Next"}]);
 
     controller.search({keyword:"queued"});
     controller.unmount();
-    await new Promise(resolve => setTimeout(resolve, 155));
+    t.mock.timers.tick(200);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(responses.has("queued"), false);
     const pending = controller.search({keyword:"closing", immediate:true});
     await new Promise(resolve => setImmediate(resolve));

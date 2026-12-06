@@ -9,7 +9,6 @@ export default {
         properties: {
             expanded:       {type:"boolean", default:false, attribute:true, state:true, description:""},
             collapseOnClick:{type:"boolean", default:false, attribute:true, state:true, description:""},
-            manual:         {type:"boolean", default:false, attribute:true, state:true, description:"Lets the caller control an anchored top-layer panel and its focus."}
         },
         methods: {
             expand: {description: "Expands the dropdown panel."},
@@ -78,10 +77,12 @@ export default {
             scrollbar-gutter: var(--x-scrollbar-gutter);
         }
 
+        /* expanded */
         :host .body.expanded {
             display:block;
             max-width:95vw;
         }
+        .expanded ::slotted(x-button) {--x-button-background: var(--x-button-background-hover-light);}
 
         /* left */
         :host(.bottom.left) .body {
@@ -98,38 +99,38 @@ export default {
             position: fixed;
         }
             
-        /* input-dropdown  (used in search page) */
-        :host(.input-dropdown) .header.expanded {
-            --x-datafield-border-radius: .5em .5em 0 0;
-        }
+        /* Editable triggers keep the panel aligned and clear of viewport edges. */
+        :host(.input-dropdown) {anchor-scope:--dropdown-trigger;}
+        :host(.input-dropdown) .header {cursor:auto; anchor-name:--dropdown-trigger;}
         :host(.input-dropdown) .body {
             width:100%;
-            border-radius:  0 0 var(--x-datafield-border-radius) var(--x-datafield-border-radius);
-            border-top:none;
+            min-width:0;
+            border-radius:var(--x-datafield-border-radius);
             background:var(--x-datafield-background);
+            margin-top: .25em;
         }
-
-        /* Editable triggers manage their own opening and focus. */
-        :host([manual]) {display:block; anchor-scope:--dropdown-trigger;}
-        :host([manual]) .header {cursor:auto; anchor-name:--dropdown-trigger;}
-        :host([manual]) .body {
-            position:fixed; position-anchor:--dropdown-trigger; position-area:block-end span-inline-end;
-            position-try-fallbacks:flip-block; justify-self:start; align-self:start;
-            inset:auto; margin:0; width:anchor-size(width); min-width:0;
-            overflow:auto; color:inherit;
+        @supports (position-area: block-end) {
+            :host(.input-dropdown) .body {
+                position:fixed;
+                position-anchor:--dropdown-trigger;
+                position-area:block-end span-inline-end;
+                position-try-fallbacks:flip-block;
+                justify-self:start;
+                align-self:start;
+                width:anchor-size(width);
+            }
         }
-        :host([manual]) .body > div {max-height:min(45dvh, 20rem);}
-        :host([manual]) .body:not(:popover-open) {display:none;}
+        :host(.input-dropdown) .body > div {
+            padding:.1em; 
+            max-height:min(45dvh, 20rem);
+            scrollbar-width: thin;
+            scrollbar-gutter: auto;
+        }
 
         /* menu */
-        :host(.menu) .body > div {
-            padding:.25em;
-            padding-bottom:.1em;
-        }
+        :host(.menu) .body > div {padding:.25em;padding-bottom:.1em;}
 
-        .expanded ::slotted(x-button) {
-            --x-button-background: var(--x-button-background-hover-light);
-        }
+        
  
     `,
     template: `
@@ -137,22 +138,22 @@ export default {
             <slot></slot>
         </div>
         <div class="body" x-class:expanded="state.expanded" x-on:collapse.stop="collapse" x-on:mousedown.stop="mousedown-body" x-on:click="clickBody" x-attr:fixed="state.fixed"
-            x-attr:popover="state.manual ? 'manual' : null" x-attr:tabindex="state.manual ? -1 : null">
-            <div x-attr:tabindex="state.manual ? -1 : null">
+            x-attr:tabindex="state.inputDropdown ? -1 : null">
+            <div x-attr:tabindex="state.inputDropdown ? -1 : null">
                 <slot name="dropdown"></slot>
             </div>
         </div>
     `,
     state: {
         expanded: false,
+        inputDropdown: false,
     },
     controller({ state, events, bus, host, postRender, getPage }) {
         return {
             load() {
-                //load
-                events.on(state, ["change:expanded", "change:manual"], () => postRender("syncPopover"));
+                // Ordinary dropdowns close when focus leaves or navigation starts.
                 host.shadowRoot.addEventListener("focusout", (event) => {
-                    if (!state.manual && !state.collapseOnClick) {
+                    if (!state.inputDropdown && !state.collapseOnClick) {
                         //if new focused element is a descendant of this element, does nothing
                         let relatedTarget = event.relatedTarget ?? document.activeElement;
                         if (isDescendantOfElement(host, relatedTarget)) return;
@@ -162,30 +163,18 @@ export default {
                     }
                 }, false);
                 events.on(bus, "xshell:navigation:start", () => {
-                    //if navigation occurred, collapse
-                    if (state.expanded) {
-                        if (!state.manual && !state.collapseOnClick) {
-                            this.collapse();
-                        }
-                    }
+                    if (state.expanded && !state.inputDropdown && !state.collapseOnClick) this.collapse();
                 });
             },
 
             mount() {
-                if (state.manual) postRender("syncPopover");
+                // Read the trigger class after the caller sets attributes.
+                state.inputDropdown = host.classList.contains("input-dropdown");
             },
 
-            syncPopover() {
-                // Use the top layer so scroll containers and native dialogs do not clip the panel.
-                const panel = host.shadowRoot.querySelector(".body");
-                if (!state.manual || !panel?.isConnected || !panel.hasAttribute("popover")) return;
-                if (state.expanded && !panel.matches(":popover-open")) panel.showPopover();
-                if (!state.expanded && panel.matches(":popover-open")) panel.hidePopover();
-            },
-            
             focusHead() {
                 //focus-head
-                if (!state.manual && !state.collapseOnClick) {
+                if (!state.inputDropdown && !state.collapseOnClick) {
                     this.expand();
                 }
             },
@@ -205,7 +194,7 @@ export default {
 
             clickHead() {
                 //click-head
-                if (state.manual) return;
+                if (state.inputDropdown) return;
                 if (state.expanded) {
                     let diff = performance.now() - this._expandedAt;
                     if (diff > 200) {
@@ -223,7 +212,7 @@ export default {
 
             clickBody() {
                 //click-body
-                if (state.manual) return;
+                if (state.inputDropdown) return;
                 let a = findFocusableElement(host);
                 let activeElement = getDeepActiveElement();
                 if (a != null && activeElement && activeElement.localName == "body") {
@@ -235,17 +224,13 @@ export default {
             expand() {
                 //expand
                 if (!state.expanded) {
-                    if (state.manual) {
-                        state.expanded = true;
-                        return;
+                    if (!state.inputDropdown) {
+                        const page = getPage();
+                        if (page) state.fixed = (page.layout == "dialog");
+                        this._expandedAt = performance.now();
                     }
-                    const page = getPage();
-                    if (page) {
-                        state.fixed = (page.layout == "dialog")
-                    }
-                    this._expandedAt = performance.now();
                     state.expanded = true;
-                    postRender("focus");
+                    if (!state.inputDropdown) postRender("focus");
                 }
             },
 

@@ -38,12 +38,18 @@ export default {
             views:      {type:"string", default:"", attribute:true, state:true, description:"Comma-separated list of views available in the built-in selector."},
             multiple:   {type:"boolean", default:false, attribute:true, state:true, description:"Whether more than one item can be selected."},
             autoScroll: {type:"boolean", default:false, attribute:true, state:true, description:"Whether to scroll to the newest item when the collection grows."},
-            tabStop:    {type:"boolean", default:true, state:true, description:"Includes the list in sequential keyboard focus."}
+            tabStop:    {type:"boolean", default:true, state:true, description:"Includes the list in sequential keyboard focus."},
+            activateOnClick: {type:"boolean", default:false, attribute:true, state:true, description:"Activates an item with a single click."}
         },
         methods: {
             focus: {description: "Focuses the list view."},
             clear: {description: "Clears the selection."},
-            select: {description: "Selects an item."}
+            select: {description: "Selects an item by path."},
+            moveSelection: {
+                description: "Moves the selection by a number of enabled items while leaving focus in place.",
+                parameters: [{name:"offset", type:"integer", required:true}, {name:"extend", type:"boolean", default:false}]
+            },
+            activateSelection: {description: "Activates the first selected item."}
         },
         slots: {
             "": {
@@ -179,25 +185,32 @@ export default {
             },
             async focus() {
                 timer.setTimeout(() => {
-                    let items = host.querySelectorAll(":scope > x-listview-body > x-listview-item");
-                    let selected = null;
-                    for(let target of items) {
-                        if (target.selected) selected = target;
-                    }
-                    if (!selected && items.length > 0) {
-                        items[0].selected = true;
-                        items[0].focus();        
-                        items[0].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[0], [items[0]])}));
+                    // Give a newly focused list its first enabled item.
+                    const items = this.getItems();
+                    const first = items.find(item => !this.isDisabled(item));
+                    if (first && !items.some(item => item.selected)) {
+                        this.setSelected(first, true);
+                        first.focus();
+                        first.dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(first, [first])}));
                     }
                 }, 100);
             },
             clear() {
-                const items = [...host.querySelectorAll(":scope > x-listview-body > x-listview-item")];
-                items.forEach(item => { item.selected = false; });
+                this.getItems().forEach(item => this.setSelected(item, false));
             },
             select(path) {
-                const items = [...host.querySelectorAll(":scope > x-listview-body > x-listview-item")];
-                items.forEach(item => { item.selected = (item.path === path); });
+                this.getItems().forEach(item => this.setSelected(item, item.path === path && !this.isDisabled(item)));
+            },
+            getItems() {
+                return [...host.querySelectorAll(":scope > x-listview-body > x-listview-item")];
+            },
+            isDisabled(item) {
+                return item.getAttribute("aria-disabled") === "true";
+            },
+            setSelected(item, selected) {
+                // Keep listbox options in sync with the visual selection.
+                item.selected = selected;
+                if (item.getAttribute("role") === "option") item.setAttribute("aria-selected", String(selected));
             },
             getEventDetail(item, items) {
                 // expose generic values alongside the existing path identities
@@ -226,7 +239,7 @@ export default {
                 if (!state.multiple) {
                     const items = [...host.querySelectorAll(":scope > x-listview-body > x-listview-item")];;
                     const selectedItems = items.filter(item => item.selected);
-                    selectedItems.slice(1).forEach(item => { item.selected = false; });
+                    selectedItems.slice(1).forEach(item => this.setSelected(item, false));
                 }
             },
             refresh(args = {}) {
@@ -270,21 +283,21 @@ export default {
                 }
             },
             async dblClick(args) {
-                // dblClick
-                let event = args.event;
-                let item = event.target.closest("x-listview-item");
-                if (item) {
+                // Lists that activate on click have already handled this item.
+                const item = this.getEventItem(args.event);
+                if (item && !state.activateOnClick && !this.isDisabled(item)) {
                     item.dispatchEvent(new CustomEvent("activate", {bubbles: true, detail: this.getEventDetail(item, [item])}));
                 }
             },
             async click(args) {
                 // click                
                 let event = args.event;
-                let item = event.target.closest("x-listview-item");
+                const item = this.getEventItem(event);
+                if (item && this.isDisabled(item)) return;
                 if (item) {
                     if (state.multiple && event.ctrlKey) {
                         // multiple selection with Ctrl key
-                        item.selected = !item.selected;
+                        this.setSelected(item, !item.selected);
                     } else if (state.multiple && event.shiftKey) {
                         // multiple selection with Shift key
                         const items = Array.from(host.querySelectorAll("x-listview-item"));
@@ -294,25 +307,25 @@ export default {
                             const start = Math.min(anchor, target);
                             const end = Math.max(anchor, target);
                             items.forEach((item, index) => {
-                                item.selected = item.selected || index >= start && index <= end;
+                                this.setSelected(item, !this.isDisabled(item) && (item.selected || index >= start && index <= end));
                             });
                         } else {
-                            item.selected = true;
+                            this.setSelected(item, true);
                         }
                     } else {                        
                         let items = host.querySelectorAll("x-listview-item");
-                        items.forEach((item) => {
-                            item.selected = false;
-                        });
-                        item.selected = true;
+                        items.forEach(target => this.setSelected(target, target === item));
                     }
                     const selectedItems = Array.from(host.querySelectorAll("x-listview-item")).filter(item => item.selected);
                     item.dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(item, selectedItems)}));
+                    if (state.activateOnClick && item.selected && !item.href) {
+                        item.dispatchEvent(new CustomEvent("activate", {bubbles: true, detail: this.getEventDetail(item, selectedItems)}));
+                    }
                 }
                 // set selection anchor
                 if (!event.shiftKey || !selectionAnchor) selectionAnchor = item;
                 // focus if required
-                if (!document.activeElement || document.activeElement.localName == "body") {
+                if (state.tabStop !== false && (!document.activeElement || document.activeElement.localName == "body")) {
                     host.shadowRoot.querySelector('[ref="items"]').focus();
                 }
             },
@@ -321,105 +334,44 @@ export default {
                 const fromPath = path.find(element => element?.localName === "x-listview-item");
                 return fromPath || event.target?.closest?.("x-listview-item") || null;
             },
-            async keydown(args) {
-                let event = args.event;
-                // get visible items
-                const items = [...host.querySelectorAll(":scope > x-listview-body > x-listview-item")];
-                // get selected items
-                let firstSelected = null;
-                let lastSelected = null;
-                let selecteds = [];
-                for(let target of items) {
-                    if (target.selected) {
-                        selecteds.push(target);
-                        firstSelected = firstSelected || target;
-                        lastSelected = target;
-                    }
-                }
-                let pageSize = 10;
-                // process key
-                let newSelecteds = null;
-                if (event.key == "ArrowUp") {
-                    let index = items.indexOf(firstSelected);
-                    if (index > 0) {
-                        if (event.shiftKey) {
-                            newSelecteds = [...selecteds, items[index-1]];
-                            newSelecteds[newSelecteds.length-1].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[index-1], newSelecteds)}));
-                            newSelecteds[newSelecteds.length-1].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        } else {
-                            newSelecteds = [items[index-1]];
-                            newSelecteds[0].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[index-1], [items[index-1]])}));
-                            newSelecteds[0].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        }
-                    }
-                    event.preventDefault();
-                } else if (event.key == "ArrowDown") {
-                    let index = items.indexOf(lastSelected);
-                    if (index < items.length - 1) {
-                        if (event.shiftKey) {
-                            newSelecteds = [...selecteds, items[index+1]];
-                            newSelecteds[newSelecteds.length-1].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[index+1], newSelecteds)}));
-                            newSelecteds[newSelecteds.length-1].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        } else {
-                            newSelecteds = [items[index+1]];
-                            newSelecteds[0].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[index+1], [items[index+1]])}));
-                            newSelecteds[0].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        }
-                    }
-                    event.preventDefault();
-                } else if (event.key == "PageUp") {
-                    let inc = pageSize;
-                    let index = items.indexOf(firstSelected);
-                    if (index > 0) {
-                        if (event.shiftKey) {
-                            newSelecteds = [...selecteds, items[Math.max(index-inc, 0)]];
-                            newSelecteds[newSelecteds.length-1].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[Math.max(index-inc, 0)], newSelecteds)}));
-                            newSelecteds[newSelecteds.length-1].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        } else {
-                            newSelecteds = [items[Math.max(index-inc, 0)]];
-                            newSelecteds[0].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[Math.max(index-inc, 0)], [items[Math.max(index-inc, 0)]])}));
-                            newSelecteds[0].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        }
-                    }
-                    event.preventDefault();
-                } else if (event.key == "PageDown") {
-                    let inc = pageSize;
-                    let index = items.indexOf(lastSelected);
-                    if (index < items.length - 1) {
-                        if (event.shiftKey) {
-                            newSelecteds = [...selecteds, items[Math.min(index+inc, items.length-1)]];
-                            newSelecteds[newSelecteds.length-1].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[Math.min(index+inc, items.length-1)], newSelecteds)}));
-                            newSelecteds[newSelecteds.length-1].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        } else {
-                            newSelecteds = [items[Math.min(index+inc, items.length-1)]];
-                            newSelecteds[0].dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(items[Math.min(index+inc, items.length-1)], [items[Math.min(index+inc, items.length-1)]])}));
-                            newSelecteds[0].scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
-                        }
-                    }
-                    event.preventDefault();
-                } else if (event.key == "Enter" && !event.altKey) {
-                    const href = firstSelected.href;
-                    if (href) {
-                        firstSelected.activate();
-                    } else {
-                        firstSelected.dispatchEvent(new CustomEvent("activate", {bubbles: true, detail: this.getEventDetail(firstSelected, selecteds)}));
-                    }
-                    event.preventDefault();
-                }
-                // reselect
-                if (newSelecteds) {
-                    selecteds.forEach((item) => { item.selected = false; });
-                    newSelecteds.forEach((item) => { item.selected = true; });
-                }
+            keydown({event}) {
+                // Route list keyboard navigation through the same methods as external controls.
+                const offsets = {ArrowUp: -1, ArrowDown: 1, PageUp: -10, PageDown: 10};
+                if (Object.hasOwn(offsets, event.key)) this.moveSelection(offsets[event.key], event.shiftKey);
+                else if (event.key === "Enter" && !event.altKey) this.activateSelection();
+                else return;
+                event.preventDefault();
+            },
+            moveSelection(offset, extend = false) {
+                // Move relative to the appropriate end of the current selection.
+                if (!Number.isInteger(offset) || offset === 0) return;
+                const items = this.getItems().filter(item => !this.isDisabled(item));
+                const selected = items.filter(item => item.selected);
+                const index = items.indexOf(offset < 0 ? selected[0] : selected.at(-1));
+                if (offset < 0 ? index <= 0 : index >= items.length - 1) return;
+                const next = items[Math.max(0, Math.min(items.length - 1, index + offset))];
+                const selection = extend ? [...selected, next] : [next];
+                items.forEach(item => this.setSelected(item, selection.includes(item)));
+                const scroll = {block: "nearest", inline: "nearest", behavior: "instant"};
+                if (state.tabStop === false) scroll.container = "nearest";
+                next.scrollIntoView(scroll);
+                next.dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(next, selection)}));
+            },
+            activateSelection() {
+                // Match Enter semantics for both native and externally managed keyboard focus.
+                const selected = this.getItems().filter(item => item.selected && !this.isDisabled(item));
+                const first = selected[0];
+                if (!first) return;
+                if (first.href) first.activate();
+                else first.dispatchEvent(new CustomEvent("activate", {bubbles: true, detail: this.getEventDetail(first, selected)}));
             },
             contextMenu({event}) {
                 const item = this.getEventItem(event);
-                if (item && !item.selected) {
+                if (item && !item.selected && !this.isDisabled(item)) {
                     const items = host.querySelectorAll(":scope > x-listview-body > x-listview-item");
                     for(let target of items) {
-                        target.selected = false;
+                        this.setSelected(target, target === item);
                     }
-                    item.selected = true;
                     const selectedItems = Array.from(host.querySelectorAll("x-listview-item")).filter(item => item.selected);
                     item.dispatchEvent(new CustomEvent("select", {bubbles: true, detail: this.getEventDetail(item, selectedItems)}));
                     host.invalidate();

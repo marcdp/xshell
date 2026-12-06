@@ -227,6 +227,7 @@ export default {
             display:block;
             position:relative;
             min-width:0;
+            margin-bottom:.5em;
         }
 
         .container {position:relative;}

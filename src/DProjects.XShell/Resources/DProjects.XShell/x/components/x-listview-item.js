@@ -54,7 +54,7 @@ export default {
         :host([hidden]) {display:none!important;}
         
         /* category */
-        .category {display: none;box-sizing: border-box; padding-left:2.1em; font-weight: 600; color: var(--x-color-text); }
+        .category {display: none; box-sizing: border-box; padding-left:.6em; font-weight: 300; color: var(--x-color-text-gray); }
 
         /* row */
         .row {min-width: 0;box-sizing: border-box;border-radius: var(--x-menuitem-border-radius); user-select: none;}

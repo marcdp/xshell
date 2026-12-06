@@ -253,8 +253,8 @@ x-page[layout='stack'] + x-page[layout='stack'] + x-page[layout='stack'] + x-pag
     /* x-dropdown */
     --x-dropdown-background: light-dark(white, #2C2C2C);
     --x-dropdown-border-radius: .75em;
-    --x-dropdown-border-color: light-dark(#B4B4BB, #2C2C2C);
-    --x-dropdown-border: .1em light-dark(#B4B4BB, #2C2C2C) solid;
+    --x-dropdown-border-color: light-dark(#B4B4BB, #505058);
+    --x-dropdown-border: .1em var(--x-dropdown-border-color) solid;
     --x-dropdown-shadow: 0 4px 15px light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, .45));
     --x-dropdown-padding-vertical: 1em;
     --x-dropdown-padding-horizontal: 1em;

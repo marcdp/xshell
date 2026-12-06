@@ -234,18 +234,27 @@ async function verifyDomainPicker(page, base) {
     await page.evaluate(`globalThis.pickerSpec = {
         field: ${formIcon}, readonly: ${readonly}, changes: [],
         input() { return this.field.shadowRoot.querySelector("[role=combobox]"); },
-        popup() { return this.field.shadowRoot.querySelector("x-dropdown").shadowRoot.querySelector("[popover]"); },
+        popup() { return this.field.shadowRoot.querySelector("x-dropdown")?.shadowRoot?.querySelector(".body"); },
+        isOpen() { return this.popup()?.checkVisibility() === true; },
         options() { return [...this.field.shadowRoot.querySelectorAll('[role=option]')]; },
         key(key) { const event = new KeyboardEvent("keydown", {key, bubbles:true, composed:true, cancelable:true});
             this.input().dispatchEvent(event); return event.defaultPrevented; },
         type(text) { this.input().value = text; this.input().dispatchEvent(new InputEvent("input", {bubbles:true, composed:true})); }
     };
     pickerSpec.field.addEventListener("change", event => pickerSpec.changes.push(event.detail.newValue));
-    pickerSpec.field.focus(); pickerSpec.type("folder"); true`);
-    await waitFor(page, `pickerSpec.options().some(option => option.label === "x-folder") && pickerSpec.input().ariaActiveDescendantElement`,
+    pickerSpec.field.focus(); true`);
+    assert.equal(await page.evaluate("pickerSpec.isOpen()"), false, "Focusing the editable trigger opened the dropdown");
+    const showOptions = `pickerSpec.field.shadowRoot.querySelector('[aria-label="Show options"]').click(); true`;
+    await page.evaluate(showOptions);
+    await waitFor(page, "pickerSpec.isOpen()", "The options button did not open the picker");
+    await page.evaluate(showOptions);
+    await waitFor(page, "!pickerSpec.isOpen()", "The options button did not close the picker");
+    await page.evaluate(`pickerSpec.type("folder"); true`);
+    await waitFor(page, `pickerSpec.isOpen() && pickerSpec.options().some(option => option.label === "x-folder")
+        && pickerSpec.input().ariaActiveDescendantElement`,
         "The icon Query results or accessibility references did not render");
     assert.deepEqual(await page.evaluate(`[
-        pickerSpec.field.value, pickerSpec.changes.length, pickerSpec.popup().matches(":popover-open"),
+        pickerSpec.field.value, pickerSpec.changes.length, pickerSpec.isOpen(),
         pickerSpec.input().ariaControlsElements[0].getAttribute("role"),
         pickerSpec.input().ariaActiveDescendantElement.getAttribute("role"),
         pickerSpec.field.shadowRoot.activeElement === pickerSpec.input()
@@ -258,7 +267,7 @@ async function verifyDomainPicker(page, base) {
     await waitFor(page, `pickerSpec.field.shadowRoot.querySelector('x-empty[label="No matching options"]')`, "The picker did not show an empty state");
     assert.equal(await page.evaluate(`pickerSpec.field.shadowRoot.querySelector(".picker > x-icon").icon === pickerSpec.field.value`), true);
     assert.equal(await page.evaluate(`pickerSpec.key("Escape")`), true);
-    await waitFor(page, `pickerSpec.input().value === pickerSpec.field.value && !pickerSpec.popup().matches(":popover-open")`,
+    await waitFor(page, `pickerSpec.input().value === pickerSpec.field.value && !pickerSpec.isOpen()`,
         "Escape did not restore the committed label");
     assert.equal(await page.evaluate(`pickerSpec.changes.length`), 1);
     await page.evaluate(`pickerSpec.field.value = "missing-icon"; true`);
@@ -293,7 +302,7 @@ async function verifyDomainPicker(page, base) {
     }
     assert.equal(await page.evaluate("pickerSpec.field.validate().length"), 0);
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
-    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not open");
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The modal dropdown did not open");
     const geometry = await page.evaluate(`(() => {
         const option = pickerSpec.options()[2], rect = option.getBoundingClientRect();
         const hit = pickerSpec.field.shadowRoot.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -305,20 +314,20 @@ async function verifyDomainPicker(page, base) {
     assert.equal(await page.evaluate(`pickerSpec.key("ArrowDown") && pickerSpec.key("Enter")`), true);
     await waitFor(page, `pickerSpec.field.value === false && pickerSpec.input().value === "Off"`, "The disabled option was not skipped");
 
-    // Click through the top layer and verify that both a mouse and a touch can select an option.
+    // Verify that both a mouse and a touch can select a visible option in the dialog.
     const optionCenter = index => page.evaluate(`(() => {
         const rect = pickerSpec.options()[${index}].getBoundingClientRect();
         return {x:Math.round(rect.x + rect.width / 2), y:Math.round(rect.y + rect.height / 2)};
     })()`);
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
-    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen");
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The modal dropdown did not reopen");
     const mouse = await optionCenter(0);
     for (const type of ["mousePressed", "mouseReleased"]) {
         await page.send("Input.dispatchMouseEvent", {type, ...mouse, button:"left", clickCount:1});
     }
     await waitFor(page, `pickerSpec.field.value === 0 && pickerSpec.input().value === "Café"`, "Mouse selection did not reach the modal popup");
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
-    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen for touch");
+    await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The modal dropdown did not reopen for touch");
     await page.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[await optionCenter(2)]});
     await page.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
     await waitFor(page, `pickerSpec.field.value === false && pickerSpec.input().value === "Off"`, "Touch selection did not reach the modal popup");
@@ -335,13 +344,13 @@ async function verifyDomainPicker(page, base) {
     })()`), true);
     await waitFor(page, `pickerSpec.options().length === 1 && pickerSpec.options()[0].label === "Café"`, "Composition did not search the completed text");
     await page.evaluate(`pickerSpec.key("Escape"); true`);
-    await waitFor(page, `!pickerSpec.popup().matches(":popover-open")`, "Escape did not close the modal picker");
+    await waitFor(page, `!pickerSpec.isOpen()`, "Escape did not close the modal picker");
 
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
-    await waitFor(page, `pickerSpec.popup().matches(":popover-open")`, "The modal dropdown did not reopen");
+    await waitFor(page, `pickerSpec.isOpen()`, "The modal dropdown did not reopen");
     await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
     await page.send("Input.dispatchKeyEvent", {type:"keyUp", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
-    await waitFor(page, `document.activeElement === pickerSpec.next && !pickerSpec.popup().matches(":popover-open")`, "Tab did not exit the popup");
+    await waitFor(page, `document.activeElement === pickerSpec.next && !pickerSpec.isOpen()`, "Tab did not exit the popup");
     assert.equal(await page.evaluate(`(() => {
         pickerSpec.field.disabled = true;
         return !pickerSpec.key("ArrowDown");

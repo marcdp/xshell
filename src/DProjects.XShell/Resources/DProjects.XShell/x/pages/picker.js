@@ -8,41 +8,70 @@ export default {
             value: {type: "any", context: true, state: true, description: "Current selected value."}
         },
         methods: {
-            search: {description: "Searches the current domain, optionally replacing the domain or selected value.",
-                parameters: [{name:"options", type:"object", description:"Keyword and optional domain and value."}]},
-            moveSelection: {description: "Moves the highlight to an enabled option.",
-                parameters: [{name:"options", type:"object", description:"Direction is 1 for next or -1 for previous."}]},
-            acceptSelection: {description: "Closes the Page with the highlighted domain item as its result."},
-            cancelSearch: {description: "Discards pending results and clears the highlight."}
+            search: {
+                description: "Searches the current domain after typing pauses, optionally replacing the domain or selected value.",
+                parameters: [
+                    {name:"options", type:"object", description:"Keyword and optional domain and value."}
+                ]
+            },
+            moveSelection: {
+                description: "Moves the highlight to an enabled option.",
+                parameters: [
+                    {name:"options", type:"object", description:"Direction is 1 for next or -1 for previous."}
+                ]
+            },
+            acceptSelection: {
+                description: "Closes the Page with the highlighted domain item as its result."
+            },
+            cancelSearch: {
+                description: "Discards pending results and clears the highlight."
+            }
         }
     },
     meta: {
         title: "Choose an option",
         description: "Search and select an item from a domain.",
-        classes: ["embed-hide-header"]
+        classes: ["embed-no-title"]
     },
     style: `
+        :scope {}
         x-listview-item {cursor:pointer;}
         x-listview-item[aria-disabled="true"] {opacity:.55; cursor:default;}
     `,
     template: `
-        <x-datafield x-if="!state.embedded" type="search" label="Search options" placeholder="Search options"
-            x-model="state.keyword" x-on:change="searchStandalone"></x-datafield>
+        <x-datafield x-if="!state.embedded" type="search" label="Search options" placeholder="Search options" x-model="state.keyword" x-on:change="searchStandalone"></x-datafield>
         <x-loading x-if="state.loading" role="status" aria-label="Loading options"></x-loading>
         <x-notice x-if="state.error" type="error" role="alert" label="Options could not be loaded" x-attr:message="state.error"></x-notice>
-        <x-empty x-if="state.searched && !state.error && !state.items.length" label="No matching options" role="status"></x-empty>
-        <x-listview role="listbox" aria-label="Options" x-attr:id="state.listId" x-prop:tab-stop="!state.embedded"
-            x-attr:aria-busy="state.loading ? 'true' : null" x-on:mousedown="preserveFocus" x-on:activate="chooseActivated">
+        <x-empty x-if="state.searched && !state.error && !state.items.length" icon="x-file" label="No matching options" message="No options match your search." role="status"></x-empty>
+        <x-listview ref="options" role="listbox" aria-label="Options" activate-on-click x-attr:id="state.listId" x-prop:tab-stop="!state.embedded"
+            x-attr:aria-busy="state.loading ? 'true' : null" x-on:mousedown="preserveFocus" x-on:select="reportHighlight" x-on:activate="acceptItem" view="details">
             <x-listview-body role="presentation">
-                <x-listview-item x-for="(item,index) in state.items" role="option" x-attr:id="state.listId + '-' + index"
-                    x-attr:data-index="index" x-attr:aria-selected="state.highlight == index ? 'true' : 'false'"
-                    x-attr:aria-disabled="item.disabled ? 'true' : null" x-attr:aria-label="item.label"
-                    x-attr:label="item.label" x-attr:icon="item.icon" x-attr:category="item.category" x-attr:description="item.description"
-                    x-prop:selected="state.highlight == index" x-on:click.stop="choose"></x-listview-item>
+                <x-listview-item 
+                    x-for="(item,index) in state.items" 
+                    role="option" 
+                    aria-selected="false"
+                    x-attr:id="state.listId + '-' + index" 
+                    x-attr:path="state.listId + '-' + index" 
+                    x-prop:value="item"
+                    x-attr:aria-disabled="item.disabled ? 'true' : null" 
+                    x-attr:aria-label="item.label"
+                    x-attr:label="item.label" 
+                    x-attr:icon="item.icon" 
+                    x-attr:category="item.category" 
+                    x-attr:description="item.description">
+                </x-listview-item>
             </x-listview-body>
         </x-listview>
     `,
-    state: {listId: "", embedded: false, keyword: "", items: [], highlight: -1, loading: false, searched: false, error: ""},
+    state: {
+        listId: "",
+        embedded: false,
+        keyword: "",
+        items: [],
+        loading: false,
+        searched: false,
+        error: ""
+    },
     controller({state, context, page, loader, queries, postRender}) {
         let revision = 0;
         let timer = null;
@@ -71,13 +100,13 @@ export default {
                 const keyword = String(options.keyword ?? "").trim();
                 const current = revision;
                 state.loading = true;
-                postRender("reportHighlight", current, false);
+                postRender("restoreSelection", current);
                 const execute = () => {
                     timer = null;
                     return this.fetchOptions(keyword, current);
                 };
                 if (options.immediate) return execute();
-                timer = setTimeout(execute, 140);
+                timer = setTimeout(execute, 200);
             },
             searchStandalone() {
                 if (!state.embedded) this.search({keyword: state.keyword});
@@ -91,15 +120,12 @@ export default {
                 state.searched = false;
                 state.error = "";
                 state.items = [];
-                state.highlight = -1;
             },
             async fetchOptions(keyword, current) {
                 try {
                     const items = await loadDomainItems(state.domain, {loader, queries}, {keyword, limit});
                     if (current !== revision) return;
                     state.items = items;
-                    const selected = items.findIndex(item => !item.disabled && Object.is(item.value, state.value));
-                    state.highlight = selected >= 0 ? selected : items.findIndex(item => !item.disabled);
                 } catch (error) {
                     if (current !== revision) return;
                     state.error = error.message || String(error);
@@ -107,46 +133,39 @@ export default {
                     if (current === revision) {
                         state.loading = false;
                         state.searched = true;
-                        postRender("reportHighlight", current, false);
+                        postRender("restoreSelection", current);
                     }
                 }
             },
-            moveSelection({direction} = {}) {
-                // Keep the focus in the embedding control and skip disabled options.
-                const step = direction < 0 ? -1 : 1;
-                const start = state.highlight < 0 && step < 0 ? state.items.length : state.highlight;
-                for (let index = start + step; index >= 0 && index < state.items.length; index += step) {
-                    if (state.items[index].disabled) continue;
-                    state.highlight = index;
-                    postRender("reportHighlight", revision, true);
-                    return;
-                }
+            restoreSelection(current) {
+                // Select the current value or the first enabled option once the results are rendered.
+                if (current !== revision || !page.host) return;
+                const list = page.refs.options;
+                const selected = state.items.findIndex(item => !item.disabled && Object.is(item.value, state.value));
+                const index = selected >= 0 ? selected : state.items.findIndex(item => !item.disabled);
+                if (index >= 0) list.select(state.listId + "-" + index);
+                else list.clear();
+                this.reportHighlight();
+            },
+            reportHighlight() {
+                // Publish the list's current selection as a combobox accessibility reference.
+                const id = page.refs.options.querySelector('[aria-selected="true"]')?.id ?? null;
+                const selection = state.items.find(item => Object.is(item.value, state.value));
+                page.host.dispatchEvent(new CustomEvent("pickerhighlight", {detail: {listId: state.listId, id, selection}}));
             },
             preserveFocus({event}) {
                 if (state.embedded) event.preventDefault();
             },
-            reportHighlight(current, scroll) {
-                // Publish rendered IDs so a combobox can reference real listbox and option elements.
-                if (current !== revision || !page.host) return;
-                const id = state.highlight < 0 ? null : state.listId + "-" + state.highlight;
-                if (scroll && id) page.host.getRootNode().getElementById(id)?.scrollIntoView({block: "nearest", container: "nearest"});
-                const selection = state.items.find(item => Object.is(item.value, state.value));
-                page.host.dispatchEvent(new CustomEvent("pickerhighlight", {detail: {listId: state.listId, id, selection}}));
-            },
-            choose({event}) {
-                return this.chooseIndex(Number(event.currentTarget.dataset.index));
-            },
-            chooseActivated({event}) {
-                if (!state.embedded) return this.chooseIndex(Number(event.target.dataset.index));
-            },
-            chooseIndex(index) {
-                if (!state.items[index] || state.items[index].disabled) return;
-                state.highlight = index;
-                return this.acceptSelection();
+            moveSelection({direction} = {}) {
+                if (state.items.length) page.refs.options?.moveSelection(direction < 0 ? -1 : 1);
             },
             acceptSelection() {
-                const item = state.items[state.highlight];
-                if (item && !item.disabled) return page.close({...item});
+                if (state.items.length) page.refs.options?.activateSelection();
+            },
+            acceptItem({event}) {
+                // Ignore activation from rows awaiting removal after a new search.
+                const item = event.detail.value;
+                if (state.items.includes(item)) return page.close({...item});
             }
         };
     }

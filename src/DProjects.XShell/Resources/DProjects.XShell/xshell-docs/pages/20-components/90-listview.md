@@ -35,6 +35,10 @@ directly. User interactions emit a bubbling `select` event whose `value` and `pa
 the resulting selection. For example, on a Ctrl+click that deselects an item, the singular fields identify that item while the arrays reflect the
 remaining selection.
 
+`moveSelection(offset, extend)` moves the selection and emits `select` while keeping focus in the calling control. `activateSelection()` uses
+the same activation behavior as Enter. Set `activate-on-click` to activate items with one click. Rows marked `aria-disabled="true"` are skipped
+by selection and activation. For rows with `role="option"`, the list updates `aria-selected` when it changes the selection.
+
 A double-click emits a bubbling `activate` event with the clicked item as its only entry in `values` and `paths`. `Enter` on a selected item with an
 `href` invokes its link. For an item without an `href`, `Enter` emits `activate` with the first selected item in `value` and `path`, and the current
 selection in `values` and `paths`. The separate `contextmenuitem` event carries `item`, `path`, `index`, and the pointer coordinates `x` and `y`.
