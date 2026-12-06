@@ -11,7 +11,11 @@ export function chartController(host, refresh) {
 export function configuration(kind, drawing = {}) {
     // Property bindings notify the chart through the state engine, including non-reflected changes.
     return ({host}) => {
-        const changed = () => charts.get(host.closest("x-chart"))?.();
+        let owner;
+        const changed = () => {
+            owner = host.closest("x-chart");
+            charts.get(owner)?.();
+        };
         return {
             mount() {
                 // Keep plot children in the flattened tree so their computed CSS is available.
@@ -23,6 +27,8 @@ export function configuration(kind, drawing = {}) {
             unmount() {
                 configurations.delete(host);
                 host.shadowRoot.replaceChildren();
+                charts.get(owner)?.();
+                owner = null;
             }
         };
     };
@@ -34,7 +40,7 @@ export function prop(type, value, options = {}) {
 
 export const seriesProperties = {
     name: prop("string", ""), label: prop("string", ""), table: prop("string", ""),
-    xScale: prop("string", "", {required: true}), yScale: prop("string", "", {required: true}),
-    xField: prop("string", "", {required: true}), yField: prop("string", "", {required: true}), visible: prop("boolean", true)
+    scaleX: prop("string", "", {required: true}), scaleY: prop("string", "", {required: true}),
+    fieldX: prop("string", "", {required: true}), fieldY: prop("string", "", {required: true}), visible: prop("boolean", true)
 };
 

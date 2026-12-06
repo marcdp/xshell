@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-scales.js";
-import {coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-coordinator.js";
+import {coordinateBarRanges, coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-coordinator.js";
 import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-layout.js";
 
 function scale(type, values = [], options = {}) {
@@ -17,14 +17,46 @@ test("linear scale preserves explicit boundaries and supports reverse, constant 
     assert.equal(project(amount, 0, 100).map(0.19), 100);
     assert.equal(project(amount, 0, 100).map(10), 0);
     assert.deepEqual(scale("linear", [], {domain: [2.41, 2.45], zero: true}).domain, [2.41, 2.45]);
-    assert.deepEqual(scale("linear", [17]).domain, [17, 17]);
-    assert.equal(project(scale("linear", [17]), 10, 90).map(17), 50);
     assert.deepEqual(scale("linear").domain, [0, 1]);
     assert.deepEqual(tickValues(scale("linear", [], {domain: [-3, 5]}), null, 2), [-2, 0, 2, 4]);
     assert.throws(() => scale("linear", [Infinity]), /Invalid linear/);
     assert.throws(() => scale("linear", ["3"]), /Invalid linear/);
     assert.throws(() => scale("linear", [], {domain: [1, 2], min: 1}), /either/);
     assert.throws(() => scale("linear", [], {min: 2, max: 1}), /ascending/);
+});
+
+test("constant domains preserve finite observations, distinct projections and explicit boundaries", () => {
+    for (const [type, values] of Object.entries({linear: [0, 17, -17, Number.MIN_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE],
+        time: [Date.UTC(2024, 1, 29), -8.64e15, 8.64e15], logarithmic: [Number.MIN_VALUE, 100, Number.MAX_VALUE]})) {
+        for (const value of values) {
+            const definition = scale(type, [value, value], {reverse: true});
+            const [min, max] = definition.domain;
+            const projection = project(definition, 10, 90);
+            assert.ok(Number.isFinite(min) && Number.isFinite(max) && min <= value && max >= value && min < max);
+            assert.equal(projection.map(min), 90);
+            assert.equal(projection.map(max), 10);
+            assert.ok(Number.isFinite(projection.map(value)));
+        }
+        assert.throws(() => scale(type, [], {domain: [values[0], values[0]]}), /distinct continuous/);
+        assert.throws(() => scale(type, [], {min: values[0], max: values[0]}), /distinct continuous/);
+    }
+    assert.deepEqual(scale("linear", [0], {zero: true}).domain, [-1, 1]);
+    assert.deepEqual(scale("linear", [], {zero: true}).domain, [-1, 1]);
+    assert.deepEqual(scale("time").domain, [0, 86_400_000]);
+    assert.deepEqual(scale("logarithmic", [], {base: 2}).domain, [1, 2]);
+    assert.deepEqual(scale("linear", [10], {min: 50, nice: false}).domain, [50, 52.5]);
+    assert.deepEqual(scale("linear", [], {max: -50, nice: false}).domain, [-52.5, -50]);
+    assert.deepEqual(scale("time", [0], {min: 0}).domain, [0, 43_200_000]);
+    assert.deepEqual(scale("logarithmic", [], {max: 2}).domain, [1, 2]);
+    assert.throws(() => scale("linear", [], {min: Number.MAX_VALUE}), /no representable domain/);
+    const wide = scale("linear", [-Number.MAX_VALUE, 0, Number.MAX_VALUE]);
+    const extreme = project(wide, 0, 100);
+    assert.deepEqual([-Number.MAX_VALUE, 0, Number.MAX_VALUE].map(extreme.map), [0, 50, 100]);
+    assert.ok(tickValues(wide).every(value => Number.isFinite(extreme.map(value))));
+    const adjacent = scale("logarithmic", [], {domain: [1e300, 1e300 + 2e284]});
+    assert.deepEqual(adjacent.domain.map(project(adjacent, 10, 90).map), [10, 90]);
+    const narrow = scale("linear", [], {domain: [0, Number.MIN_VALUE]});
+    assert.throws(() => project(narrow, 0, 100).map(Number.MAX_VALUE), /finite position/);
 });
 
 test("point and band mappings preserve category order, use centers and handle empty domains", () => {
@@ -35,6 +67,7 @@ test("point and band mappings preserve category order, use centers and handle em
     assert.equal(project(band, 0, 100).map("A"), 75);
     assert.deepEqual(scale("point", ["A", "B"], {domain: ["B", "A"]}).domain, ["B", "A"]);
     assert.equal(project(scale("point", ["A"]), 100, 0).map("A"), 50);
+    assert.deepEqual(["A", "B"].map(project(scale("point", ["A", "B"]), 10, 90).map), [10, 90]);
     assert.ok(Number.isNaN(project(scale("band"), 0, 100).map("A")));
     assert.throws(() => scale("band", [], {domain: ["A", "A"]}), /duplicate/);
     assert.throws(() => scale("band", [], {padding: 1}), /padding/);
@@ -48,6 +81,7 @@ test("time parses deterministic UTC values and logarithmic scales validate posit
     }
     const time = scale("time", [], {domain: ["2026-01-01", "2026-01-03"]});
     assert.deepEqual(tickValues(time, null, 86_400_000), [1, 2, 3].map(day => Date.UTC(2026, 0, day)));
+    assert.deepEqual(time.domain.map(project(time, 10, 90).map), [10, 90]);
     const log = scale("logarithmic", [1, 1000]);
     assert.equal(project(log, 0, 3).map(10).toFixed(8), "1.00000000");
     assert.deepEqual(tickValues(log), [1, 10, 100, 1000]);
@@ -55,21 +89,55 @@ test("time parses deterministic UTC values and logarithmic scales validate posit
     assert.throws(() => scale("logarithmic", [], {base: 1}), /above 1/);
 });
 
+test("automatic time ticks align to UTC clock and calendar boundaries", () => {
+    const ticks = (low, high, count, reverse) => tickValues(scale("time", [], {domain: [low, high], reverse}), count);
+    const dates = (low, high, count, reverse) => ticks(low, high, count, reverse).map(value => new Date(value).toISOString().slice(0, 10));
+    assert.deepEqual(ticks(-2, 3, 5), [-2, -1, 0, 1, 2, 3]);
+    assert.deepEqual(ticks(-2500, 2500, 5), [-2000, -1000, 0, 1000, 2000]);
+    assert.deepEqual(ticks(10_000, 250_000, 4), [60_000, 120_000, 180_000, 240_000]);
+    assert.deepEqual(ticks(150_000, 11_000_000, 3), [3_600_000, 7_200_000, 10_800_000]);
+    assert.deepEqual(ticks(Date.UTC(2024, 0, 2, 3), Date.UTC(2024, 0, 2, 22), 1), [Date.UTC(2024, 0, 2, 12)]);
+    assert.deepEqual(dates("2024-02-28T15:00Z", "2024-03-02T03:00Z", 3), ["2024-02-29", "2024-03-01", "2024-03-02"]);
+    assert.deepEqual(dates("1969-12-22", "1970-01-18", 4), ["1969-12-22", "1969-12-29", "1970-01-05", "1970-01-12"]);
+    assert.deepEqual(dates("2023-12-20", "2024-04-04", 4, true), ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"]);
+    assert.deepEqual(dates("2023-12-20", "2024-11-01", 4), ["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01"]);
+    assert.deepEqual(dates("1999-02-01", "2003-10-01", 5), ["2000-01-01", "2001-01-01", "2002-01-01", "2003-01-01"]);
+    const long = ticks(-8.64e15, 8.64e15, 10);
+    assert.ok(long.length > 1 && long.length <= 20 && long.every(time => new Date(time).getUTCMonth() === 0));
+    assert.deepEqual(tickValues(scale("time", [], {domain: [-11, 11]}), 10, 5), [-10, -5, 0, 5, 10]);
+    assert.throws(() => tickValues(scale("time", [], {domain: [0, 200]}), 10, 1), /more than 200/);
+});
+
 test("stack lanes are stable and totals follow normalized keys and sign", () => {
     const x = scale("time"), y = scale("linear", [], {nice: false});
     const one = parseTime("2026-01-01"), two = parseTime("2026-01-02");
-    const bars = (values, stack = "cash") => ({x, y, points: values.map(([x, y]) => ({x, y})),
+    const bars = (values, stack = "cash") => ({scales: {x, y}, points: values.map(([x, y]) => ({x, y})),
         element: {}, bars: {key: "x", value: "y", horizontal: false, stack}});
     const first = bars([[one, 10], [two, -2]]), second = bars([[two, -5], [one, 7]]);
     const third = bars([[two, 3], [one, null]], "profit"), fourth = bars([[one, 5]], "");
-    const line = {x, y, points: [{x: two, y: 12}]};
-    coordinateSeries([first, second, third, fourth, line]);
+    coordinateSeries([first, second, third, fourth]);
     assert.deepEqual([first, second, third, fourth].map(serie => serie.bars.lane), [0, 0, 1, 2]);
     assert.equal(first.bars.group.lanes.size, 3);
     assert.deepEqual(second.bars.segments, [{position: two, from: -2, to: -7}, {position: one, from: 10, to: 17}]);
     assert.deepEqual(third.bars.segments, [{position: two, from: 0, to: 3}]);
     assert.deepEqual(calculateDomain(y), [-7, 17]);
     assert.throws(() => coordinateSeries([bars([[one, 1], [one, null]])]), /Duplicate bar key/);
+});
+
+test("bar groups merge directional range requirements without extending explicit boundaries", () => {
+    const x = scale("time", [0, 10, 30], {min: 0, reverse: true}), y = scale("linear");
+    const bars = keys => ({scales: {x, y}, points: keys.map(x => ({x, y: 1})), element: {}, bars: {key: "x", value: "y", horizontal: false}});
+    const series = [bars([0, 10, 30]), bars([0, 30])];
+    const plots = series.map(serie => ({series: [serie]}));
+    plots.forEach(plot => coordinateSeries(plot.series));
+    coordinateBarRanges(plots);
+    const projection = project(x, 20, 220, x.barRanges.x);
+    assert.equal(projection.map(0), 220);
+    assert.ok(projection.map(30) > 20);
+    const last = projection.map(30) - series[1].bars.group.relativeWidth * projection.span / 2;
+    assert.ok(Math.abs(last - 20) < 1e-10);
+    assert.deepEqual(x.domain, [0, 30]);
+    assert.equal(x.barRanges.y, undefined);
 });
 
 test("plot layout uses weights and gaps while aligning the shared dimension", () => {
@@ -87,4 +155,15 @@ test("plot layout uses weights and gaps while aligning the shared dimension", ()
     assert.equal(left.height, right.height);
     assert.equal(left.width, right.width * 2);
     assert.equal(chartLayout({plots: [a], sharedAxes: []}, 0, 0, false, 14), null);
+});
+
+test("shared label overhang and local axes can use the same outer margin", () => {
+    const axis = (position, size, overhang = 0) => ({position, measurement: {size, start: overhang, end: overhang}});
+    const plots = [{weight: 1, axes: [axis("left", 35), axis("bottom", 12)]}];
+    const sharedAxes = [axis("bottom", 10, 40), axis("bottom", 8, 24)];
+    const layout = chartLayout({plots, sharedAxes}, 100, 80, true, 0);
+    assert.deepEqual(layout.rectangles, [{x: 46, y: 6, width: 8, height: 38}]);
+    assert.deepEqual(sharedAxes.map(axis => axis.offset), [12, 22]);
+    assert.equal(chartLayout({plots, sharedAxes}, 85, 80, true, 0), null);
+    assert.equal(chartLayout({plots: [], sharedAxes}, 100, 80, true, 0), null);
 });

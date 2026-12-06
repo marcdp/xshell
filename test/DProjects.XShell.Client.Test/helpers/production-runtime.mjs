@@ -903,33 +903,58 @@ async function verifyPackedCharts(packages, name, prefix) {
         `});
         await page.send("Page.navigate", {url: base + "/"});
         await waitForPage(page, home);
-        function chartsReady(scenario) {
+        function chartsReady(scenario, binding) {
             const charts = [];
+            const buttons = [];
             const visit = root => {
                 for (const element of root.querySelectorAll("*")) {
                     if (element.localName === "x-chart") charts.push(element.shadowRoot);
                     else if (element.shadowRoot) visit(element.shadowRoot);
+                    if (element.localName === "x-button") buttons.push(element);
                 }
             };
             visit(document);
             const ready = chart => chart?.querySelector(".serie > rect, .serie > path");
             if (scenario === "bars") return charts.filter(ready).length === 5;
-            if (scenario === "lines") return charts.filter(ready).length === 2;
-            if (scenario === "reactivity") return charts.filter(ready).length === 1
-                && charts.some(chart => chart?.querySelector("[role=status]:not([hidden])")?.textContent.includes("Unknown chart scale"));
+            if (scenario === "lines") return charts.filter(ready).length === 3 && charts[1]?.querySelectorAll(".lines circle").length === 3;
+            if (scenario === "reactivity") {
+                const comparison = charts[0]?.querySelector('[aria-label="Comparison"]');
+                if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle actual orders").click();
+                if (binding === "switch") return buttons.find(button => button.textContent.trim() === "Switch comparison field").click();
+                if (binding) {
+                    const bars = [...(comparison?.querySelectorAll("rect") ?? [])];
+                    const ratio = bars.length === 2 ? +bars[0].getAttribute("height") / +bars[1].getAttribute("height") : NaN;
+                    return comparison?.dataset.palette === "1" && !charts[0].querySelector('[aria-label="total"]')
+                        && charts[0].host.querySelector('[label="Comparison"]').fieldY === binding
+                        && Math.abs(ratio - (binding === "plan" ? 17 / 20 : 14 / 22)) < 1e-8;
+                }
+                return comparison?.dataset.palette === "1" && charts[0].querySelector('[aria-label="total"]')
+                    && charts[1]?.querySelector("[role=status]:not([hidden])")?.textContent.includes("Unknown chart scale");
+            }
             const [timeline, sideBySide] = charts;
-            const bar = timeline?.querySelector(".bars rect"), marker = timeline?.querySelector(".lines circle");
-            return Boolean(bar && marker && Math.abs(+bar.getAttribute("x") + +bar.getAttribute("width") / 2 - +marker.getAttribute("cx")) < 1e-8
+            const lanes = timeline?.querySelectorAll(".bars"), marker = timeline?.querySelector(".lines circle");
+            const first = lanes?.[0]?.querySelector("rect"), second = lanes?.[1]?.querySelector("rect"), clip = timeline?.querySelector("clipPath rect");
+            const center = bar => +bar.getAttribute("x") + +bar.getAttribute("width") / 2;
+            const bars = [...(timeline?.querySelectorAll(".bars rect") ?? [])];
+            return Boolean(clip && first && second && marker && Math.abs((center(first) + center(second)) / 2 - +marker.getAttribute("cx")) < 1e-8
+                && bars.every(bar => +bar.getAttribute("x") >= +clip.getAttribute("x") - 1e-8
+                    && +bar.getAttribute("x") + +bar.getAttribute("width") <= +clip.getAttribute("x") + +clip.getAttribute("width") + 1e-8)
                 && timeline.querySelectorAll(".plot").length === 2 && timeline.querySelectorAll(".shared-axis").length === 1
                 && sideBySide?.querySelectorAll(".plot .bars rect").length === 10);
         }
         for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity"] : ["plots"]) {
             await page.send("Page.navigate", {url: base + "/cookbook/charts/" + pageName});
             await waitFor(page, `(${chartsReady})(${JSON.stringify(pageName)})`, "The production Cookbook chart did not render: " + pageName);
+            if (pageName === "reactivity") {
+                await page.evaluate(`(${chartsReady})("reactivity", "toggle")`);
+                await waitFor(page, `(${chartsReady})("reactivity", "plan")`, "The visibility binding changed the comparison color");
+                await page.evaluate(`(${chartsReady})("reactivity", "switch")`);
+                await waitFor(page, `(${chartsReady})("reactivity", "total")`, "The field binding did not update fieldY");
+            }
             assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
         }
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
-        for (const path of ["/components/x-chart.js", "/components/x-chart-serie-bars.js", "/styles/charts.css"]) {
+        for (const path of ["/components/x-chart.js", "/components/x-chart-serie-bars.js", "/utils/chart-data.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
         const zip = app + "/repository/x-charts/" + chart.version + "." + chart.entry.hash + "/module.zip";

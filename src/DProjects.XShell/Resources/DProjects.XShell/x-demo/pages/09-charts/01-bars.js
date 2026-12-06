@@ -10,7 +10,7 @@ export default {
                 <x-chart-scale name="sales" zero></x-chart-scale>
                 <x-chart-axis scale="month" position="bottom"></x-chart-axis>
                 <x-chart-axis scale="sales" label="Hardware"></x-chart-axis>
-                <x-chart-serie-bars x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="hardware"></x-chart-serie-bars>
+                <x-chart-serie-bars scale-x="month" scale-y="sales" field-x="month" field-y="hardware"></x-chart-serie-bars>
             </x-chart>
         </x-card>
         <h2>Horizontal bars</h2>
@@ -20,7 +20,7 @@ export default {
                 <x-chart-scale name="sales" zero></x-chart-scale>
                 <x-chart-axis scale="month"></x-chart-axis>
                 <x-chart-axis scale="sales" position="bottom"></x-chart-axis>
-                <x-chart-serie-bars orientation="horizontal" x-attr:x-scale="'sales'" y-scale="month" x-attr:x-field="'software'" y-field="month"></x-chart-serie-bars>
+                <x-chart-serie-bars orientation="horizontal" scale-x="sales" scale-y="month" field-x="software" field-y="month"></x-chart-serie-bars>
             </x-chart>
         </x-card>
         <h2>Grouped bars</h2>
@@ -30,8 +30,8 @@ export default {
                 <x-chart-scale name="sales" zero></x-chart-scale>
                 <x-chart-axis scale="month" position="bottom"></x-chart-axis>
                 <x-chart-axis scale="sales"></x-chart-axis>
-                <x-chart-serie-bars x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="hardware"></x-chart-serie-bars>
-                <x-chart-serie-bars x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="software"></x-chart-serie-bars>
+                <x-chart-serie-bars scale-x="month" scale-y="sales" field-x="month" field-y="hardware"></x-chart-serie-bars>
+                <x-chart-serie-bars scale-x="month" scale-y="sales" field-x="month" field-y="software"></x-chart-serie-bars>
             </x-chart>
         </x-card>
         <h2>Stacked bars</h2>
@@ -41,8 +41,8 @@ export default {
                 <x-chart-scale name="sales" zero></x-chart-scale>
                 <x-chart-axis scale="month" position="bottom"></x-chart-axis>
                 <x-chart-axis scale="sales"></x-chart-axis>
-                <x-chart-serie-bars stack="sales" x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="hardware"></x-chart-serie-bars>
-                <x-chart-serie-bars stack="sales" x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="software"></x-chart-serie-bars>
+                <x-chart-serie-bars stack="sales" scale-x="month" scale-y="sales" field-x="month" field-y="hardware"></x-chart-serie-bars>
+                <x-chart-serie-bars stack="sales" scale-x="month" scale-y="sales" field-x="month" field-y="software"></x-chart-serie-bars>
             </x-chart>
         </x-card>
         <h2>Positive and negative stacks</h2>
@@ -52,9 +52,9 @@ export default {
                 <x-chart-scale name="sales" zero></x-chart-scale>
                 <x-chart-axis scale="month" position="bottom"></x-chart-axis>
                 <x-chart-axis scale="sales"></x-chart-axis>
-                <x-chart-serie-bars stack="cash" x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="hardware"></x-chart-serie-bars>
-                <x-chart-serie-bars stack="cash" x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="software"></x-chart-serie-bars>
-                <x-chart-serie-bars stack="cash" x-attr:x-scale="'month'" y-scale="sales" x-attr:x-field="'month'" y-field="cost"></x-chart-serie-bars>
+                <x-chart-serie-bars stack="cash" scale-x="month" scale-y="sales" field-x="month" field-y="hardware"></x-chart-serie-bars>
+                <x-chart-serie-bars stack="cash" scale-x="month" scale-y="sales" field-x="month" field-y="software"></x-chart-serie-bars>
+                <x-chart-serie-bars stack="cash" scale-x="month" scale-y="sales" field-x="month" field-y="cost"></x-chart-serie-bars>
             </x-chart>
         </x-card>
     `,

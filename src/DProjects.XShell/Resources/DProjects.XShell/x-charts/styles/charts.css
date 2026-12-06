@@ -13,10 +13,14 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .axis line {stroke: currentColor;}
 .axis text {fill: currentColor; text-anchor: middle; dominant-baseline: central;}
 
-.serie:not([color]) {color: var(--x-color-primary, #356ab2);}
-.serie:not([color])[data-palette="1"] {color: #b55f32;}
-.serie:not([color])[data-palette="2"] {color: #288267;}
-.serie:not([color])[data-palette="3"] {color: #8b5aab;}
+.serie:not([color]) {color: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.serie:not([color])[data-palette="1"] {color: light-dark(#a95226, #f3a277);}
+.serie:not([color])[data-palette="2"] {color: light-dark(#23785e, #62cba8);}
+.serie:not([color])[data-palette="3"] {color: light-dark(#8050a1, #c59ae1);}
+.serie:not([color])[data-palette="4"] {color: light-dark(#9a6800, #eac364);}
+.serie:not([color])[data-palette="5"] {color: light-dark(#147782, #69c9d6);}
+.serie:not([color])[data-palette="6"] {color: light-dark(#af4165, #ef90b0);}
+.serie:not([color])[data-palette="7"] {color: light-dark(#5f7122, #bbcb6c);}
 .serie rect, .serie circle {fill: currentColor;}
 .serie path {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
 

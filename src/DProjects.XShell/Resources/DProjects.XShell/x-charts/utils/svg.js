@@ -45,8 +45,11 @@ export function textMeasurer(host) {
     // Use the chart font, in CSS pixels, for both SVG labels and canvas measurement.
     const {fontFamily, fontStyle, fontWeight} = getComputedStyle(host);
     const context = document.createElement("canvas").getContext("2d");
+    context.textAlign = "center";
     return (value, size) => {
         context.font = `${fontStyle} ${fontWeight} ${size}px ${fontFamily}`;
-        return context.measureText(value).width;
+        const metrics = context.measureText(value);
+        return {width: Math.max(metrics.width, 2 * metrics.actualBoundingBoxLeft, 2 * metrics.actualBoundingBoxRight),
+            height: Math.max(size, metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent)};
     };
 }

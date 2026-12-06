@@ -4,6 +4,8 @@ import {chartLayout, horizontalAxis} from "../utils/chart-layout.js";
 import {project} from "../utils/chart-scales.js";
 import {clipPlot, color, opacity, svgElement, textMeasurer} from "../utils/svg.js";
 
+const paletteSize = 8;
+
 function drawChart(svg, model, layout) {
     // Draw data in light DOM order, then paint plot axes and shared axes above the data.
     const defs = svgElement("defs", {}, svg);
@@ -12,8 +14,8 @@ function drawChart(svg, model, layout) {
         const x = new Map(), y = new Map();
         return (scale, horizontal) => {
             const map = horizontal ? x : y;
-            if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width)
-                : project(scale, rect.y + rect.height, rect.y));
+            if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, scale.barRanges?.x)
+                : project(scale, rect.y + rect.height, rect.y, scale.barRanges?.y));
             return map.get(scale);
         };
     };
@@ -25,11 +27,11 @@ function drawChart(svg, model, layout) {
         const rect = layout.rectangles[index], resolve = projections(rect);
         const plotGroup = svgElement("g", {class: "plot", "data-name": plot.element?.name || null}, svg);
         const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clipPlot(defs, rect) : null}, plotGroup);
-        plot.series.forEach((serie, i) => {
+        plot.series.forEach(serie => {
             const style = getComputedStyle(serie.element);
-            const group = svgElement("g", {class: `serie ${serie.className}`, "data-palette": i % 4, "aria-label": serie.label,
+            const group = svgElement("g", {class: `serie ${serie.className ?? ""}`, "data-palette": serie.palette, "aria-label": serie.label || null,
                 color: color(style, "--x-chart-serie-color"), opacity: opacity(style)}, series);
-            serie.draw(serie, {group, rect, x: resolve(serie.x, true), y: resolve(serie.y, false), style});
+            serie.draw(serie, {group, rect, project: resolve, style});
         });
         plot.axes.forEach(axis => drawAxis(axis, rect, resolve, false));
     });
@@ -59,6 +61,8 @@ export default {
     controller({host, state, events, loader, bus, i18n, jsonValidator, dependencies}) {
         let svg, status, resize, observer, scheme, frame = null, width = 0, height = 0;
         let revision = 0, sourcePending = false, reloadSource = false, sourceWriting = false, sourceOwnsValue = false, sourceError = null;
+        const palette = new WeakMap();
+        let nextColor = 0;
         const changed = () => controller.refresh();
         const controller = {
             load() {
@@ -166,7 +170,7 @@ export default {
                 // Rebuild private geometry from the current configuration; never change the input DataSet.
                 svg.replaceChildren();
                 status.hidden = true;
-                if (width <= 0 || height <= 0) return;
+                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
                 svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
                 try {
                     const layout = state.layout ?? "vertical", gap = state.gap ?? 12;
@@ -181,8 +185,7 @@ export default {
                         }
                     }
                     if (dataset && new Set(dataset.tables.map(table => table.name)).size !== dataset.tables.length) throw new Error("Duplicate DataSet table name.");
-                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical);
-                    if (!model) return;
+                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element));
                     const context = {measureText: textMeasurer(host), locale: i18n.config.lang};
                     for (const axis of [...model.sharedAxes, ...model.plots.flatMap(plot => plot.axes)]) axis.measurement = axis.measure(axis, context);
                     const geometry = chartLayout(model, width, height, vertical, gap);
@@ -193,6 +196,14 @@ export default {
                     svg.replaceChildren();
                     this.showStatus(error.message);
                 }
+            },
+            paletteFor(element) {
+                // Keep identity chart-local and let discarded elements be collected.
+                if (!palette.has(element)) {
+                    palette.set(element, nextColor);
+                    nextColor = (nextColor + 1) % paletteSize;
+                }
+                return palette.get(element);
             },
             showStatus(message) {
                 // Configuration and source errors are visible as plain text in the chart.

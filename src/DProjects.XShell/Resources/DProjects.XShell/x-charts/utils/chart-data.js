@@ -1,0 +1,48 @@
+import {parseTime} from "./chart-scales.js";
+
+export function selectTable(dataset, name) {
+    // Use the first table unless the plot or series explicitly names one.
+    if (!dataset) return null;
+    if (!name) return dataset.tables[0];
+    const table = dataset.tables.find(table => table.name === name);
+    if (!table) throw new Error(`Unknown DataSet table '${name}'.`);
+    return table;
+}
+
+export function prepareCartesian(serie, {rows, scale, bind}) {
+    // Bind Cartesian columns while retaining source order and null observations.
+    const {element} = serie;
+    const x = scale(element.scaleX), y = scale(element.scaleY);
+    const columns = {x: bind(element.fieldX, x), y: bind(element.fieldY, y)};
+    serie.scales = {x, y};
+    serie.points = rows.map(row => ({x: readField(row, columns.x, x), y: readField(row, columns.y, y)}));
+    serie.label = element.label || columns.y.label || columns.y.name;
+    return columns;
+}
+
+export function bindField(table, name, scale) {
+    // Validate the column declaration and its compatibility with the chosen scale.
+    if (typeof name !== "string" || !name.trim()) throw new Error("Every chart field binding needs a column name.");
+    if (!table) return {name};
+    const column = table.columns?.find(column => column.name === name);
+    if (!column && (table.columns?.length || (table.rows.length && !table.rows.some(row => Object.hasOwn(row, name))))) {
+        throw new Error(`Unknown field '${name}' in DataSet table '${table.name}'.`);
+    }
+    const type = column?.type;
+    const compatible = scale.categorical ? ["string", "number", "integer", "boolean", "date"]
+        : scale.type === "time" ? ["date", "string", "number", "integer"] : ["number", "integer"];
+    if (type && type !== "any" && !compatible.includes(type)) throw new Error(`Field '${name}' is incompatible with scale '${scale.name}'.`);
+    return column ?? {name};
+}
+
+function readField(row, {name, type}, scale) {
+    // Validate a non-null observation before normalizing it for the scale.
+    const value = Object.hasOwn(row, name) ? row[name] : null;
+    if (value == null) return null;
+    const compatible = type === "integer" ? Number.isInteger(value) : type === "date" ? typeof value === "string" && Number.isFinite(parseTime(value))
+        : !type || type === "any" || typeof value === type;
+    if (!compatible) {
+        throw new Error(`Value in field '${name}' does not match its '${type}' column type.`);
+    }
+    return scale.parse(value);
+}

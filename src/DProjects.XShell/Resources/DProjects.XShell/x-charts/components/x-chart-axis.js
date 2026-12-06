@@ -11,27 +11,28 @@ function measure(axis, {measureText, locale}) {
     const rotation = element.labelRotation ?? 0;
     if (!Number.isFinite(rotation)) throw new Error("Axis label rotation must be a finite number.");
     const ticks = element.ticks ? 5 : 0;
-    const format = formatLabels(scale, element.format, locale);
     const values = tickValues(scale, element.tickCount, element.tickInterval);
+    const format = formatLabels(scale, element.format, locale, element.tickInterval ?? (values.length > 1 ? values[1] - values[0] : null));
     const labels = element.labels ? values.map(format) : [];
     const radians = (rotation % 360) / 180 * Math.PI;
     const sin = Math.abs(Math.sin(radians)), cos = Math.abs(Math.cos(radians));
     const extents = labels.map(label => {
-        const width = measureText(label, font);
-        return {width: width * cos + font * sin, height: width * sin + font * cos};
+        const {width, height} = measureText(label, font);
+        return {width: width * cos + height * sin, height: width * sin + height * cos};
     });
     const outward = Math.max(0, ...extents.map(extent => horizontal ? extent.height : extent.width));
     const along = Math.max(0, ...extents.map(extent => horizontal ? extent.width : extent.height));
     const title = element.label || "";
     const labelOffset = labels.length ? ticks + 4 + outward / 2 : 0;
     const content = labels.length ? ticks + 4 + outward : ticks;
-    const titleOffset = content + 5 + font / 2;
-    return {start: along / 2, end: along / 2, size: title ? content + 5 + font : content,
+    const titleHeight = title ? measureText(title, font).height : 0;
+    const titleOffset = content + 5 + titleHeight / 2;
+    return {start: along / 2, end: along / 2, size: title ? content + 5 + titleHeight : content,
         values, labels, ticks, font, rotation: rotation % 360, title, labelOffset, titleOffset,
         paint: color(style, "--x-chart-axis-color")};
 }
 
-function formatLabels(scale, options, locale) {
+function formatLabels(scale, options, locale, interval) {
     // Restrict formatting to Intl options and use the application's language and UTC by default.
     if (options != null && (typeof options !== "object" || Array.isArray(options))) throw new Error("Axis format must be an Intl options object.");
     if (scale.categorical) {
@@ -40,7 +41,10 @@ function formatLabels(scale, options, locale) {
     }
     if (scale.type !== "time") return new Intl.NumberFormat(locale, options ?? {maximumSignificantDigits: 8}).format;
     const span = scale.domain[1] - scale.domain[0];
-    const defaults = span > 86_400_000 ? {dateStyle: "medium"} : {dateStyle: "short", timeStyle: "medium"};
+    const step = interval ?? span;
+    const defaults = step >= 86_400_000 ? {dateStyle: "medium"} : step < 1000
+        ? {hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3}
+        : {dateStyle: "short", timeStyle: "medium"};
     return new Intl.DateTimeFormat(locale, {timeZone: "UTC", ...options ?? defaults}).format;
 }
 

@@ -4,7 +4,7 @@ export default {
         description: "Compose SVG charts from DataSets, plots, scales, axes and series."
     },
     template: `
-        <p>These examples use the same DataSet to show how bars, lines and plots fit together.</p>
+        <p>Explore bars, lines, shared scales and reactive DataSet bindings.</p>
         <x-page-index></x-page-index>
     `
 };
