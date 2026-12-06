@@ -42,7 +42,7 @@
       "returns":{"type":"any", "schema":{"type":["object", "null"]}}
     },
     "estimateStorage": {
-      "description":"Estimate logical bytes of an available profile's owned IndexedDB records on demand.",
+      "description":"Estimate logical bytes of an available profile's owned IndexedDB records and OPFS files on demand.",
       "parameters":[
         {"name":"id", "ref":"profileId", "required":true},
         {"name":"options", "type":"object", "description":"Optional signal (AbortSignal) to cancel the scan."}
@@ -51,7 +51,7 @@
         "type":"object", "additionalProperties":false, "required":["bytes", "complete"],
         "properties":{
           "bytes":{"type":["integer", "null"], "minimum":0, "description":"Known logical bytes, or null when unavailable."},
-          "complete":{"type":"boolean", "description":"Whether all owned databases and supported records were inspected without omissions."}
+          "complete":{"type":"boolean", "description":"Whether the owned databases, supported records, and OPFS files were inspected without omissions."}
         }
       }}
     },

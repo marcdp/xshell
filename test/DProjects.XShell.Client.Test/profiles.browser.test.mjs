@@ -31,7 +31,7 @@ const fixture = `<!doctype html><script type="module">
     const key = urls.preferredProfileKey(config.app.basePath);
     const signals = [];
     const bus = Object.assign(new EventTarget(), {
-        emit(event) { signals.push(event); this.dispatchEvent(new Event(event)); }
+        emit(event, detail) { signals.push(event); this.dispatchEvent(new CustomEvent(event, {detail})); }
     });
     const logger = {error() {}, warn() {}};
     const profiles = new Profiles({config, bus});
@@ -46,6 +46,10 @@ const fixture = `<!doctype html><script type="module">
     const nativeRead = Storage.prototype.getItem;
     let vault;
     window.fixture = {profiles, key, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
+    fixture.openOpfs = async (options = {}) => {
+        const {default:Implementation} = await import("/resources/x-filesystem/providers/filesystem-opfs.js");
+        return new Implementation({config, profiles, resolver}, options);
+    };
     try {
         if (params.has("legacy")) {
             // Write the original database names without an active Profiles context.
@@ -66,11 +70,48 @@ const fixture = `<!doctype html><script type="module">
             Object.assign(fixture, {activeAtBootstrap:profiles.current.id, preferences:new Preferences(dependencies),
                 writer:new Writer(dependencies), reader:new Reader(dependencies),
                 customWriter:new Writer(dependencies, {databaseName:"custom logs"}), customReader:new Reader(dependencies, {databaseName:"custom logs"})});
+            if (params.has("titles")) await (${mountTitlePages})();
         }
     } catch (error) { fixture.startupError = error.message; }
     finally { Storage.prototype.getItem = nativeRead; }
     fixture.ready = true;
 </script>`;
+
+async function mountTitlePages() {
+    // Exercise real Navigation, XPage, and Page notifications with a small in-memory Page catalog.
+    const [{default:Navigation}, {createXPageClass}, {default:Page}] = await Promise.all([
+        "services/navigation.js", "x-page.js", "page.js"
+    ].map(path => import("/resources/xshell/" + path)));
+    const {bus, config, profiles} = fixture;
+    const labels = {"/landing":"", "/preferences":"Preferences", "/dashboard":"Dashboard"};
+    const pathOf = src => new URL(src, location.origin).pathname;
+    const areas = {getDefaultArea:() => ({home:"/landing"}), getAreas:() => [], getArea:() => null, resolveAreaId:() => null};
+    const menus = {resolvePath:() => null, resolveHref:() => null, getMenuitemBreadcrumb(src) {
+        const label = labels[pathOf(src)];
+        return label ? [{label:"Home", href:"/landing"}, {label, href:pathOf(src)}] : null;
+    }};
+    const logger = {debug() {}, trace() {}, warn() {}, error() {}};
+    const navConfig = {app:{...config.app, label:"XShell Test"}, xshell:{ui:{layouts:{main:"test-layout", stack:"test-layout"}}}};
+    const params = new URLSearchParams(location.search);
+    if (params.has("host-title")) document.title = "Host title";
+    const navigation = new Navigation({config:navConfig, areas, menus, bus, logger, services:{
+        has:id => id === "profiles" && !params.has("no-profiles"), resolve:() => profiles
+    }}, {mode:"hash"});
+    const loader = {async load(resource) {
+        if (resource.startsWith("layout:")) return HTMLElement;
+        return class extends Page {
+            static definition = {meta:{label:labels[pathOf(resource.slice(5))]}};
+            constructor(dependencies) {
+                super(dependencies);
+                this.label = this.meta.label;
+            }
+        };
+    }};
+    customElements.define("x-page", createXPageClass({config:navConfig, navigation, areas, menus, bus, logger, loader,
+        modules:{resolveModuleId:() => null}}));
+    fixture.navigation = navigation;
+    await navigation.init();
+}
 
 async function eventually(page, expression, message) {
     for (let attempt = 0; attempt < 160; attempt++) {
@@ -808,7 +849,205 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
     });
 });
 
-test("Chromium estimates exact profile-owned Preferences, locked Vault and log databases", chromiumOnly, async () => {
+test("Chromium keeps browser titles in sync with Navigation and each tab's active profile", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        const title = (target, expected) => eventually(target, "document.title === " + JSON.stringify(expected));
+        const navigate = (target, href, nav) => target.evaluate(`fixture.navigation.navigate(${JSON.stringify({href, nav})})`);
+        await open(root, "?titles");
+        assert.equal(await root.evaluate("fixture.startupError"), undefined);
+        await eventually(root, 'fixture.signals.includes("xshell:navigation:end")');
+        assert.equal(await root.evaluate("document.title"), "");
+        await root.evaluate('fixture.profiles.update("default", {label:"Personal"})');
+        await navigate(root, "/preferences");
+        await title(root, "Preferences / XShell Test");
+
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
+        await root.evaluate('fixture.profiles.create({id:"production", label:"Production"})');
+        const standalone = await tab("?titles&no-profiles&host-title");
+        await title(standalone, "Host title");
+        await navigate(standalone, "/preferences");
+        await title(standalone, "Preferences / XShell Test");
+
+        const work = await tab("?titles&tab=work");
+        const production = await tab("?titles&tab=production&host-title");
+        await work.evaluate('void fixture.profiles.select("work")');
+        await title(work, "Work — XShell Test");
+        await production.evaluate('void fixture.profiles.select("production")');
+        await title(production, "Production — Host title");
+
+        await navigate(work, "/preferences");
+        await title(work, "Work — Preferences / XShell Test");
+        await navigate(work, "/dashboard", {title:"Overview"});
+        await title(work, "Work — Overview / XShell Test");
+        await work.evaluate('fixture.navigation.getXPage().page.label = "Live dashboard"');
+        await title(work, "Work — Live dashboard / XShell Test");
+        await work.evaluate('fixture.navigation.getXPage().label = "Live overview"');
+        await title(work, "Work — Live overview / XShell Test");
+        assert.deepEqual(await work.evaluate(`(() => {
+            const page = fixture.navigation.getXPage().page;
+            return [page.label, page.meta.label, page.breadcrumb.at(-1).label];
+        })()`), ["Live overview", "Dashboard", "Live overview"]);
+
+        await work.evaluate('fixture.profiles.update("work", {label:"Development"})');
+        await title(work, "Development — Live overview / XShell Test");
+        await title(production, "Production — Host title");
+        await root.evaluate('fixture.profiles.update("work", {label:"Engineering"})');
+        await title(work, "Engineering — Live overview / XShell Test");
+        await work.evaluate('fixture.profiles.update("production", {label:"Live"})');
+        await title(production, "Live — Host title");
+        await root.evaluate('fixture.profiles.update("work", {description:"Repeated refresh"})');
+        await title(work, "Engineering — Live overview / XShell Test");
+        await title(root, "Preferences / XShell Test");
+
+        await work.send("Page.reload");
+        await eventually(work, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
+        await title(work, "Engineering — Overview / XShell Test");
+        await work.evaluate('void fixture.profiles.select("default")');
+        await title(work, "Overview / XShell Test");
+        assert.equal(await work.evaluate("fixture.activeAtBootstrap"), "default");
+    });
+});
+
+test("Chromium scopes logical OPFS paths to the admitted mount and profile across tabs and reloads", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        await open(root);
+        const directoryNames = "Array.fromAsync((await navigator.storage.getDirectory()).keys()).then(names => names.sort())";
+        const read = '(await new Response(await fixture.fs.loadReadStream("/documents/report.txt")).text())';
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
+        await root.evaluate('fixture.profiles.list()');
+        assert.deepEqual(await root.evaluate(`(async () => ${directoryNames})()`), []);
+
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const origin = await navigator.storage.getDirectory();
+            await origin.getFileHandle("legacy.txt", {create:true});
+            const readonly = await fixture.openOpfs({isReadonly:true});
+            const result = [readonly.url, (await readonly.getEntry("/")).path, await readonly.getEntry("/legacy.txt"),
+                (await Array.fromAsync(readonly.getEntries("/"))).length, await fixture.capture(readonly.createDirectory("/denied"))];
+            return [...result, await ${directoryNames}];
+        })()`), ["opfs:", "/", null, 0, "Unable to modify filesystem: filesystem is readonly", ["legacy.txt"]]);
+
+        const store = async (page, value) => page.evaluate(`(async () => {
+            fixture.fs = await fixture.openOpfs();
+            await fixture.fs.createDirectory("/documents");
+            await fixture.fs.saveFile("/documents/report.txt", ${JSON.stringify(value)});
+        })()`);
+        await store(root, "default");
+        const switching = await tab("?tab=switching");
+        await switching.evaluate("fixture.openOpfs().then(fs => {fixture.fs = fs;})");
+        assert.equal(await switching.evaluate(`(async () => ${read})()`), "default");
+        await switching.evaluate('void fixture.profiles.select("work")');
+        await eventually(switching, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
+        await switching.evaluate("fixture.openOpfs().then(fs => {fixture.fs = fs;})");
+        assert.equal(await switching.evaluate('fixture.fs.getEntry("/documents/report.txt")'), null);
+        await store(switching, "work");
+        const peer = await tab("?tab=peer");
+        await peer.evaluate("fixture.openOpfs({isReadonly:true}).then(fs => {fixture.fs = fs;})");
+        assert.equal(await peer.evaluate(`(async () => ${read})()`), "work");
+        assert.equal(await root.evaluate(`(async () => ${read})()`), "default");
+
+        const beforeReload = await root.evaluate("performance.timeOrigin");
+        await root.send("Page.reload");
+        await eventually(root, `window.fixture?.ready && performance.timeOrigin !== ${beforeReload}`);
+        assert.equal(await root.evaluate("fixture.activeAtBootstrap"), "default");
+        await root.evaluate("fixture.openOpfs().then(fs => {fixture.fs = fs;})");
+        assert.equal(await root.evaluate(`(async () => ${read})()`), "default");
+        assert.equal(await root.evaluate("fixture.profiles.preferred"), "work");
+
+        const mounted = await tab("?mount=/apps/demo");
+        await store(mounted, "mounted");
+        assert.deepEqual(await mounted.evaluate(`(async () => ${directoryNames})()`),
+            ["%2Fapps%2Fdemo:xshell-opfs", "legacy.txt", "xshell-opfs", "xshell-opfs@work"]);
+        assert.equal(await mounted.evaluate(`(async () => ${read})()`), "mounted");
+        assert.equal(await peer.evaluate(`(async () => ${read})()`), "work");
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const {default:storage} = await import("/resources/x/pages/preferences/storage.js");
+            const [row] = await storage.controller({state:{}}).opfs();
+            return [row.name, row.countLabel];
+        })()`), ["Origin-wide files", "4"]);
+
+        assert.deepEqual(await switching.evaluate(`(async () => {
+            const {fs} = fixture;
+            await fs.copy("/documents/report.txt", "/copy.txt");
+            await fs.move("/copy.txt", "/moved.txt");
+            const writer = (await fs.loadWriteStream("/stream.txt")).getWriter();
+            await writer.write(new Uint8Array([65, 66, 67]));
+            await writer.close();
+            const file = await fs.getEntry("/moved.txt"), root = await fs.getEntry("/");
+            const url = await fs.getReadUrl(file.path);
+            const contents = await (await fetch(url.url)).text();
+            url.dispose();
+            const range = await new Response(await fs.loadReadStream("/stream.txt", {offset:1,length:1})).text();
+            await fs.delete("/");
+            const entries = (await Array.fromAsync(fs.getEntries("/"))).map(entry => entry.path);
+            await fs.delete("/stream.txt");
+            await fs.delete("/documents");
+            return {url:fs.url, root:root.path, file:[file.path, file.name, file.length], entries, contents, range,
+                remaining:(await Array.fromAsync(fs.getEntries("/"))).map(entry => entry.path),
+                traversal:await fixture.capture(fs.getEntry("/../legacy.txt")),
+                canceled:await fixture.capture(fs.getEntry("/", {signal:AbortSignal.abort(new Error("stop"))}))};
+        })()`), {url:"opfs:", root:"/", file:["/moved.txt", "moved.txt", 4], entries:["/documents", "/moved.txt", "/stream.txt"],
+            contents:"work", range:"B", remaining:["/moved.txt"], traversal:"Invalid filesystem path: /../legacy.txt", canceled:"stop"});
+
+        assert.match(await switching.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /active/);
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /another XShell tab/);
+        await close(peer);
+        await close(switching);
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName("", "work")))');
+        await root.evaluate('fixture.profiles.remove("work")');
+        assert.deepEqual(await root.evaluate(`(async () => ${directoryNames})()`), ["%2Fapps%2Fdemo:xshell-opfs", "legacy.txt", "xshell-opfs"]);
+        assert.equal(await root.evaluate(`(async () => ${read})()`), "default");
+        assert.equal(await mounted.evaluate(`(async () => ${read})()`), "mounted");
+    });
+});
+
+test("Chromium retries incomplete OPFS removal in Core without the filesystem module", chromiumOnly, async () => {
+    await withFixture(async ({root, open}) => {
+        await open(root, "?mount=/cleanup");
+        const results = await root.evaluate(`(async () => {
+            const {profiles, config, capture, urls} = fixture;
+            const origin = await navigator.storage.getDirectory();
+            const name = urls.opfsDirectoryName(config.app.basePath, "retry");
+            await profiles.create({id:"retry",label:"Retry"});
+            const directory = await origin.getDirectoryHandle(name, {create:true});
+            await directory.getFileHandle("owned.txt", {create:true});
+
+            const getDirectory = StorageManager.prototype.getDirectory;
+            StorageManager.prototype.getDirectory = undefined;
+            let unavailable;
+            try { unavailable = await capture(profiles.remove("retry")); }
+            finally { StorageManager.prototype.getDirectory = getDirectory; }
+            const pending = await profiles.listPendingRemovals();
+
+            const removeEntry = FileSystemDirectoryHandle.prototype.removeEntry;
+            let failed;
+            FileSystemDirectoryHandle.prototype.removeEntry = function(entry, options) {
+                if (entry === name && options.recursive) throw new DOMException("Denied", "NotAllowedError");
+                return removeEntry.call(this, entry, options);
+            };
+            try { failed = await capture(profiles.remove("retry")); }
+            finally { FileSystemDirectoryHandle.prototype.removeEntry = removeEntry; }
+            const stillPending = await profiles.listPendingRemovals();
+            const retained = (await directory.getFileHandle("owned.txt")).name;
+            await profiles.remove("retry");
+            await profiles.create({id:"empty", label:"Empty"});
+            await profiles.remove("empty");
+            return {modules:Object.keys(config.modules), unavailable, failed, pending, stillPending, retained,
+                done:await profiles.listPendingRemovals(), names:await Array.fromAsync(origin.keys()),
+                recreate:await capture(profiles.create({id:"retry",label:"Recreate"}))};
+        })()`);
+        assert.deepEqual(results.modules, []);
+        assert.match(results.unavailable, /OPFS cleanup was incomplete/);
+        assert.match(results.failed, /OPFS cleanup was incomplete/);
+        assert.deepEqual(results.pending, ["retry"]);
+        assert.deepEqual(results.stillPending, ["retry"]);
+        assert.equal(results.retained, "owned.txt");
+        assert.deepEqual(results.done, []);
+        assert.deepEqual(results.names, []);
+        assert.match(results.recreate, /cannot be reused/);
+    });
+});
+
+test("Chromium estimates exact profile-owned Preferences, locked Vault, log databases and OPFS files", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab, close}) => {
         await open(root, "?mount=/sizes");
         const estimate = (page, id) => page.evaluate(`fixture.profiles.estimateStorage("${id}")`);
@@ -844,10 +1083,23 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault and log d
         await work.evaluate('fixture.preferences.set("large", "a".repeat(8192))');
         const workTotal = await estimate(root, "work");
         assert.ok(workTotal.complete && workTotal.bytes >= workLogs.bytes + 8192);
+        // Add nested OPFS files to Work; neither legacy root files nor other mounts count.
+        await work.evaluate(`(async () => {
+            const fs = await fixture.openOpfs();
+            await fs.createDirectory("/docs/empty");
+            await fs.saveFile("/docs/file", "é");
+            await fs.saveFile("/a", "12345");
+            const origin = await navigator.storage.getDirectory();
+            const legacy = await (await origin.getFileHandle("legacy.txt", {create:true})).createWritable();
+            await legacy.write("not included");
+            await legacy.close();
+        })()`);
+        const combined = {bytes:workTotal.bytes + 7, complete:true};
+        assert.deepEqual(await estimate(root, "work"), combined);
         assert.deepEqual(await estimate(root, "default"), withLogs);
         const other = await tab("?mount=/other");
         await other.evaluate('fixture.preferences.set("large", "b".repeat(12000))');
-        assert.deepEqual(await estimate(root, "work"), workTotal);
+        assert.deepEqual(await estimate(root, "work"), combined);
         assert.ok((await estimate(other, "default")).bytes >= 12000);
 
         // Only the registered exact names are opened and Vault stays locked.
@@ -945,7 +1197,7 @@ test("Chromium handles missing, unavailable and canceled scans and releases conn
                 await write;
             } finally { IDBObjectStore.prototype.openCursor = native; writer.close(); }
             await fixture.seed("concurrent", 3001);
-            const capped = await fixture.storage.estimateIndexedDBSize(["concurrent"]);
+            const expanded = await fixture.storage.estimateIndexedDBSize(["concurrent"]);
 
             const controller = new AbortController();
             IDBObjectStore.prototype.openCursor = function(...args) {
@@ -957,9 +1209,9 @@ test("Chromium handles missing, unavailable and canceled scans and releases conn
                 canceled = await fixture.capture(fixture.storage.estimateIndexedDBSize(["concurrent"], {signal:controller.signal}));
             } finally { IDBObjectStore.prototype.openCursor = native; }
             await fixture.request(indexedDB.deleteDatabase("concurrent"));
-            return [full, capped, canceled];
+            return [full, expanded, canceled];
         })()`);
-        assert.deepEqual(results, [{bytes:27000, complete:true}, {bytes:27000, complete:false}, "test cancellation"]);
+        assert.deepEqual(results, [{bytes:27000, complete:true}, {bytes:27009, complete:true}, "test cancellation"]);
 
         const diagnostics = await root.evaluate(`(async () => {
             const {default:page} = await import("/resources/x/pages/preferences/storage.js");
@@ -996,7 +1248,7 @@ test("Chromium handles missing, unavailable and canceled scans and releases conn
     });
 });
 
-test("Chromium renders on-demand estimates in the Profiles list and cancels them when the Page closes", chromiumOnly, async () => {
+test("Chromium estimates profile storage in parallel and cancels when the Page closes", chromiumOnly, async () => {
     await withFixture(async ({root, open}) => {
         await open(root);
         await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
@@ -1005,17 +1257,16 @@ test("Chromium renders on-demand estimates in the Profiles list and cancels them
             fixture.estimates = Promise.withResolvers();
             fixture.profiles.estimateStorage = (id, {signal}) => {
                 fixture.estimateCalls.push({id, signal});
-                return id === "default" ? fixture.estimates.promise : {bytes:null, complete:false};
+                return id === "work" ? {bytes:null, complete:false} : fixture.estimates.promise;
             };
         })()`);
         await root.evaluate(`(${mountProfilePages})()`);
         await root.evaluate('fixture.mountPage("profiles")');
-        const calculate = 'document.querySelector(\'#profiles x-button[label="Calculate storage sizes"]\')?.shadowRoot?.querySelector("button")';
-        await eventually(root, `${calculate}?.disabled === false`);
+        await eventually(root, 'fixture.row("work")?.children[3].textContent === "Unavailable"');
+        assert.equal(await root.evaluate('document.querySelector(\'#profiles x-button[label="Calculate storage sizes"]\') === null'), true);
         assert.equal(await root.evaluate('document.querySelector(\'#profiles x-listview-column[label="Estimated size"]\').getAttribute("label")'), "Estimated size");
         assert.equal(await root.evaluate('fixture.row("default").children[3].textContent'), "—");
-        assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), []);
-        await root.evaluate(`${calculate}.click()`);
+        assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), ["default", "work"]);
         await eventually(root, 'document.querySelector(\'#profiles x-notice[label="Calculating storage sizes"]\')');
         await root.evaluate('fixture.estimates.resolve({bytes:2048, complete:true})');
         await eventually(root, 'fixture.row("default").children[3].textContent === "2.00 KiB" && fixture.row("work").children[3].textContent === "Unavailable"');
@@ -1024,8 +1275,8 @@ test("Chromium renders on-demand estimates in the Profiles list and cancels them
         assert.deepEqual(await root.evaluate('fixture.estimateCalls.map(call => call.id)'), ["default", "work"]);
         assert.equal(await root.evaluate('fixture.row("work").children[3].textContent'), "Unavailable");
 
-        await root.evaluate(`fixture.estimates = Promise.withResolvers(); ${calculate}.click()`);
-        await eventually(root, 'fixture.estimateCalls.length === 3');
+        await root.evaluate('fixture.estimates = Promise.withResolvers(); fixture.profiles.create({id:"new", label:"New"})');
+        await eventually(root, 'fixture.estimateCalls[2]?.id === "new"');
         await root.evaluate('document.querySelector("#profiles").close()');
         assert.equal(await root.evaluate('fixture.estimateCalls[2].signal.aborted'), true);
     });

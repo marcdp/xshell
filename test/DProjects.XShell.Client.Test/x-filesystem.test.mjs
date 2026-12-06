@@ -373,15 +373,21 @@ test("Filesystems.test observes caller cancellation and a bounded root timeout",
 test("Filesystems.test reads root metadata through each bundled provider", async t => {
     // Stub the browser APIs at their boundaries while leaving provider root lookup in place.
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/", import.meta.url);
+    const config = {app:{basePath:"/admin/"}, xshell:{assets:{path:"/_assets/xshell"}}};
+    const urls = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url);
     const {filesystems} = createRuntime({
         http: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "http"}},
         https: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "https"}},
         mem: {implementation: new URL("filesystem-mem.js", root).href},
         opfs: {implementation: new URL("filesystem-opfs.js", root).href},
         file: {implementation: new URL("filesystem-file.js", root).href}
-    });
+    }, {config, profiles:{current:{id:"work"}}, resolver:{resolve(key) {
+        assert.equal(key, "esm:/_assets/xshell/utils/urls.js");
+        return {url:urls.href};
+    }}});
     const handle = {kind: "directory"};
-    const getDirectory = t.mock.fn(async () => handle);
+    const getDirectoryHandle = t.mock.fn(async () => handle);
+    const getDirectory = t.mock.fn(async () => ({getDirectoryHandle}));
     const selectDirectory = t.mock.fn(async () => handle);
     Object.defineProperty(navigator, "storage", {configurable: true, value: {getDirectory}});
     Object.defineProperty(globalThis, "showDirectoryPicker", {configurable: true, value: selectDirectory});
@@ -401,6 +407,7 @@ test("Filesystems.test reads root metadata through each bundled provider", async
         assert.deepEqual(result, {success: true, url, duration: result.duration});
     }
     assert.equal(getDirectory.mock.callCount(), 1);
+    assert.deepEqual(getDirectoryHandle.mock.calls.map(call => call.arguments), [["%2Fadmin:xshell-opfs@work", {create:true}]]);
     assert.deepEqual(selectDirectory.mock.calls.map(call => call.arguments), [[{mode: "read"}]]);
     for (const {arguments: [url, request]} of fetch.mock.calls) {
         assert.equal(url.pathname, "/files");
@@ -1302,7 +1309,8 @@ test("filesystem implementations retain direct dependency/options construction",
         new Filesystem({isReadonly: true}),
         new FilesystemMem(services, {instance: "direct", isReadonly: true}, credentials),
         new FilesystemHttp(services, {scheme: "https", host: "example.test", path: "/files/", isReadonly: true}, credentials),
-        new FilesystemOpfs(services, {isReadonly: true}, credentials),
+        new FilesystemOpfs({config:{app:{basePath:"/"}, xshell:{assets:{path:"/_assets/xshell"}}},
+            profiles:{current:{id:"default"}}, resolver:{resolve:key => ({url:key})}}, {isReadonly: true}, credentials),
         new FilesystemFile(services, {handle, isReadonly: true}, credentials)
     ];
 

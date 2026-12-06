@@ -26,19 +26,24 @@ for Default. Service identifiers exclude `/`, `:`, and `@`. The registry and pre
 
 Non-default custom logs use a distinct `:logs:` namespace containing the scoped log name, escaped custom name, and profile suffix.
 Raw custom names cannot alias either generated namespace. Vault uses its profile-aware database name as the SharedWorker and generation
-lock name. A versioned handshake validates this identity. Module packages, Service Worker state, file contents and browser permissions
-are outside profile ownership. Only the explicit module references belong to the profile, as defined in [ADR-0008](0008-user-installed-modules.md).
+lock name. A versioned handshake validates this identity. The OPFS provider owns one directory per mount and profile, using
+`[application-path:]xshell-opfs[@{profile-id}]` with the mount escaped as a single segment. It resolves that directory lazily from the
+admitted runtime identity and keeps `opfs:` and `/` as its logical URL and root. Module packages, Service Worker state, external files,
+unrelated origin files and browser permissions are outside profile ownership. Only the explicit module references belong to the profile,
+as defined in [ADR-0008](0008-user-installed-modules.md).
 
 For non-default profiles, hold shared document admission (including documents in the back-forward cache) and require exclusive admission
 for removal. Build cleanup on [ADR-0009](0009-cooperative-indexeddb-maintenance.md) and exact, explicitly owned names.
-Register optional custom log names before use; remove only precisely matched module selection records owned by that mount and profile. Retain a deletion marker through partial
-or blocked cleanup and a minimal retirement marker after success. This conservatively prevents reuse across interrupted operations and
+Register optional custom log names before use; remove only precisely matched module selections and the exact OPFS directory owned by
+that mount and profile. Retain a deletion marker through partial or blocked cleanup and a minimal retirement marker after success.
+This conservatively prevents reuse across interrupted operations and
 stale clients without adding per-incarnation database generations.
 
 ## Consequences
 
 Root databases with the current names remain accessible in place. XShell does not migrate databases or preferred-profile keys from earlier
-naming conventions. Same-profile tabs at the same mount share a Vault session. Other profiles need their own authentication.
+naming conventions, or migrate legacy files from the OPFS origin root. Same-profile tabs at the same mount share OPFS files and a Vault session.
+Other profiles need their own authentication.
 Duplicated tabs may start with a browser-provided copy of Session Storage; subsequent selections are independent. Session restoration
 follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed. Core admits the legacy `x-backup` module only in Default.
 Isolation is logical and cooperative, not a same-origin security boundary. Existing browser quota, permission and external

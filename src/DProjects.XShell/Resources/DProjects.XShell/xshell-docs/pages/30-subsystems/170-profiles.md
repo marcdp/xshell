@@ -1,6 +1,6 @@
 # Profiles
 
-A Profile is a browser-local XShell environment. Tabs using the same profile share its persistent settings and Vault worker;
+A Profile is a browser-local XShell environment. Tabs using the same profile at the same mount share its persistent settings, OPFS files and Vault worker;
 tabs using different profiles can run at the same time without sharing that state. Profiles are a Core capability, not a module.
 They provide logical isolation, not authorization or a security boundary between same-origin scripts. Vault encryption still protects
 Vault contents. Profiles do not supply user accounts, browser permission boundaries, backup, cloning, or synchronization.
@@ -11,6 +11,9 @@ Open **Preferences → Profiles**, or use the active profile button in the botto
 active profile, shows when each profile was last used, and offers **Add profile**, **Edit**, **Switch**, and **Remove** where applicable.
 The detail page shows the ID, creation time, last edit, last use, and revision as read-only fields. Switching asks for confirmation because
 it reloads the whole tab at its current URL. Save pending work before switching. Other tabs do not reload or change profiles.
+
+Non-default profiles prefix the browser tab title with their label (`Work — Preferences`, for example), so tabs running different profiles are easy
+to tell apart. The `default` profile never adds a prefix, even if you rename it.
 
 XShell creates the `default` profile with the label **Default**, an empty description, the `x-profile` icon, and the theme's primary color
 (`var(--x-color-primary)`). Its display metadata can be edited, but the Default profile cannot be removed.
@@ -91,11 +94,20 @@ application-wide registry shared by all profiles at the mount.
 | Vault | `xshell-vault` | `xshell-vault@work` | `/admin:xshell-vault` | `/admin:xshell-vault@work` |
 | Logs | `xshell-logs` | `xshell-logs@work` | `/admin:xshell-logs` | `/admin:xshell-logs@work` |
 | Historical Identity keys (removal only) | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
+| OPFS directory | `xshell-opfs` | `xshell-opfs@work` | `%2Fadmin:xshell-opfs` | `%2Fadmin:xshell-opfs@work` |
 
 Only the pathname of a full application URL participates in the name. Origins, query strings, and fragments are ignored.
 Mount paths retain their slashes and hyphens, so `/apps/demo` and `/apps-demo` remain distinct. The path escapes percent signs as `%25`,
 colons as `%3A`, and at signs as `%40`. This keeps `/a@b/` (prefix `/a%40b`) distinct from `/a%40b/` (prefix `/a%2540b`).
 Service identifiers must be nonblank and may not contain `/`, `:`, or `@`.
+
+OPFS uses one directory immediately below the origin's root. Its name follows `[application-path:]xshell-opfs[@{profile-id}]`.
+The mount uses the same normalization and namespace escaping as IndexedDB, but also escapes separators and unsafe filename characters
+to fit one path segment. Work at `/apps/demo/` uses `%2Fapps%2Fdemo:xshell-opfs@work`; at `/apps%2Fdemo/` it uses
+`%2Fapps%252Fdemo:xshell-opfs@work`. Existing URL escapes are not decoded. Only the immutable ID participates, never display metadata.
+The [OPFS provider](130-filesystems.md) still uses `opfs:` and logical root `/`. It creates the directory on first use if writable,
+not at bootstrap, profile creation, or listing. Read-only access never creates it. Legacy origin-root files are not moved, copied,
+scanned for migration, or removed, and are no longer visible through the normal provider.
 
 Non-default custom logs use `:logs:<application-scoped standard log name>:<custom name>@<profile-id>`, such as
 `:logs:/admin:xshell-logs:custom logs@work`. The custom name escapes percent signs, `@`, ASCII controls, and lone surrogates.
@@ -117,7 +129,8 @@ only databases owned under the current naming convention.
 | Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
 | Filesystem registrations and stored provider credentials | Active profile through Preferences and Vault |
 | Persistent IndexedDB logs and matching notifications | Active profile; existing Default custom names retain their legacy sharing semantics |
-| OPFS file contents, remote and external files, server-managed temporary files | Shared or externally owned; unaffected by Profiles |
+| Files written through the XShell OPFS provider | Application mount and active profile |
+| Legacy or unrelated origin-root files, remote and external files, server-managed temporary files | Not owned by Profiles |
 | Service Worker registration/state, downloaded package ZIPs and Cache Storage | Shared framework infrastructure; not duplicated per profile |
 | Browser permissions, authenticator credentials, storage policy and quota | Browser-managed |
 | Storage diagnostics and Page lifecycle demo session storage | Origin diagnostics and demo-only state, not managed by Profiles |
@@ -134,28 +147,34 @@ an upgraded tab can connect; close older tabs and reload if Vault reports an inc
 
 ## Estimated storage size
 
-In **Preferences → Profiles**, choose **Calculate storage sizes** to fill the **Estimated size** column. Use the same action to refresh
-the results. The column starts at **—** and shows a loading indicator during the scan. Empty or missing owned databases contribute zero.
+**Preferences → Profiles** shows the profile list while it estimates sizes in parallel. Each row starts at **—** and shows its estimate
+as soon as the scan for that profile finishes. New profiles are estimated as they appear. Reopen the Page to recalculate all sizes.
+Empty or missing owned databases and OPFS directories contribute zero.
 A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
-as when the browser could not enumerate databases. Estimates stay on the Page and are refreshed on demand.
+as when the browser could not enumerate databases. Estimates stay on the Page.
 
 The estimate includes the profile's standard Preferences, Vault, and persistent log databases plus any custom log databases registered
 to that profile. Profiles uses the same exact current database names as removal. Default's raw custom log databases can be shared and are
 excluded. The estimate also excludes the profile registry, historical Identity and other obsolete databases, Web Storage including
-module selections, other apps and profiles, packages, Service Worker and Cache Storage data, filesystem contents, and browser-managed
+module selections, other apps and profiles, packages, Service Worker and Cache Storage data, unrelated and external files, and browser-managed
 credentials. Vault is measured from its stored encrypted records and can remain locked.
 
 The scan sums logical primary-key and value bytes from readonly IndexedDB cursors. It counts UTF-8 bytes for strings and property names,
 8 bytes for numbers and Dates, 1 for booleans, and 4 for null or undefined. BigInts use their decimal text size and regular expressions
 use their source and flags. Arrays contribute their present properties, and Maps and Sets contribute their entries. Binary buffers
 contribute their byte length, with shared backing buffers counted once per record graph. Blobs and Files contribute their payload
-sizes. Reference tracking handles sharing and cycles within each value. Unsupported values and scan limits yield partial estimates.
+sizes. Reference tracking handles sharing and cycles within each value. Unsupported values can yield partial estimates.
 
-The scan reads up to 3,000 records per database and bounds work on each record. It yields between short transactions and closes database
+Profiles adds the logical payload sizes of files recursively enumerated under the exact owned OPFS directory. The scan reads file
+metadata and leaves missing storage untouched. Cancellation stops between native operations. Inaccessible files or directories can
+make the combined result partial or unavailable.
+
+The scan waits for pending IndexedDB opens, including temporarily blocked opens, until they finish or the scan is canceled.
+It scans all records in batches, yields between short transactions, and closes database
 connections on cancellation or when removal or a schema change asks for them to close. Different batches and databases may reflect
 different moments if records change. Logical bytes omit indexes, engine overhead, and compression and cannot predict disk usage, quota
-consumption, or space recovered by deleting a profile. **Preferences → Storage** uses the same IndexedDB approximation across the
-origin, alongside separate browser-reported origin usage and quota.
+consumption, or space recovered by deleting a profile. **Preferences → Storage** shows origin-wide IndexedDB estimates and OPFS
+file totals (including unrelated files) alongside separate browser-reported origin usage and quota.
 
 ## Removing a profile
 
@@ -169,7 +188,9 @@ After explicit confirmation, removal takes exclusive profile admission and marks
 maintenance. It obtains exclusive database locks and stops a retained Vault worker using the existing maintenance handshake.
 Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously configured custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
-that legacy database. Shared data, other profiles' databases, browser credentials, and the registry itself are not deleted.
+that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
+A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
+storage, unrelated origin files, browser credentials, and the registry itself are not deleted.
 The preferred ID is cleared if it still points at the profile. Cleanup also removes all committed and pending module selections
 owned by the profile at this mount, across all root module IDs. It does not evict shared ZIPs or mappings. A stale copy of the retired ID
 in another tab's Session Storage cannot be admitted.
@@ -178,8 +199,9 @@ A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pendi
 the native requests are unresolved. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
 partially fails, **Incomplete removals** offers a retry; the profile stays unavailable. Completed removals retain only a private
 retirement marker; this implementation never reuses a removed ID, including after reload or interrupted cleanup.
-Cooperative locks cannot control arbitrary same-origin code or older runtimes. Default cannot be removed. Other software that opens
-a profile-owned database can still block removal.
+Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their
+operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate
+directories directly. Other software that opens a profile-owned database can still block removal. Profiles do not provide separate browser quotas.
 
 The unchanged `x-backup` module only supports Default. A composition containing it cannot select or start a non-default profile:
 the Core rejects the combination before Logger and module controllers initialize, not just in the UI. To recover if startup is

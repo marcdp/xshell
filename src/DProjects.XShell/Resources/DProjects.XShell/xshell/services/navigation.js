@@ -1,6 +1,7 @@
 import { combineUrls, HASH_PREFIX, matchesPathPrefix } from "../utils/urls.js";
 import { base64UrlEncode, base64UrlDecode } from "../utils/base64.js";
 import { compileRoute } from "../utils/route.js";
+import { DEFAULT_PROFILE } from "../utils/profile-id.js";
 
 const safeModeParameter = "xshell.safe";
 
@@ -41,6 +42,8 @@ export default class Navigation {
     #container = null;
     #resolver = null;
     #logger;
+    #profiles;
+    #documentTitle;
 
     #mode = "";
     #appBasePath = "";
@@ -52,7 +55,7 @@ export default class Navigation {
     #browserHash = "";
     
     // ctor
-    constructor( { areas, bus, config, menus, resolver, logger }, options = {}, { container = document.body } = {} ) {
+    constructor( { areas, bus, config, menus, resolver, logger, services }, options = {}, { container = document.body } = {} ) {
         this.#logger = logger;
         // initialize injected dependencies
         this.#areas = areas;
@@ -60,6 +63,7 @@ export default class Navigation {
         this.#bus = bus;
         this.#config = config;
         this.#resolver = resolver;
+        this.#profiles = services?.has("profiles") ? services.resolve("profiles") : null;
 
         // initialize navigation settings
         this.#mode = options.mode;
@@ -105,6 +109,17 @@ export default class Navigation {
             const url = this.#getBrowserPath();
             if (url && url !== "/") destination = url + document.location.hash;
         } else return;
+
+        // XShell initializes Profiles before Navigation. Leave the legacy title path alone for Default.
+        if (this.#profiles && this.#profiles.current.id !== DEFAULT_PROFILE) {
+            this.#updateDocumentTitle();
+            this.#bus.addEventListener("profiles:changed", () => this.#updateDocumentTitle());
+            this.#bus.addEventListener("xshell:page:change", ({ detail }) => {
+                // A controller can change the Page label directly, without a change event on its host.
+                const main = this.getXPage();
+                if (main?.page?.id === detail.id) this.#updateDocumentTitle(main.label);
+            });
+        }
 
         // Preserve the default home behavior when the browser has no destination.
         if (destination) await this.#applyBrowserStack(destination);
@@ -532,6 +547,16 @@ export default class Navigation {
         }
         return stack;
     }
+    #updateDocumentTitle(label) {
+        // Keep the unprefixed title, including the startup fallback, across metadata refreshes.
+        if (label) this.#documentTitle = label + " / " + this.#config.app.label;
+        const profile = this.#profiles?.current;
+        if (profile && profile.id !== DEFAULT_PROFILE) {
+            this.#documentTitle ??= document.title || this.#config.app.label;
+            const title = `${profile.label} - ${this.#documentTitle}`;
+            if (document.title !== title) document.title = title;
+        } else if (label) document.title = this.#documentTitle;
+    }
     #stackToDom() {
         // serialize reconciliations so a pending Page unload cannot be selected again
         const task = this.#stackToDomTask.then(() => this.#reconcileStackToDom());
@@ -589,19 +614,13 @@ export default class Navigation {
                     });
                 }
                 xpage.addEventListener("change", (event) => {
-                    //page change
-                    let xpages = this.getXPages();
-                    if (xpages.indexOf(event.target) == 0) {
-                        var label = event.target.label;
-                        if (label) document.title = label + " / " + this.#config.app.label;
-                    }
+                    // Only the main Page controls the browser title.
+                    if (this.getXPage() === event.target) this.#updateDocumentTitle(event.target.label);
                 });
                 xpage.addEventListener("load", (event) => {
-                    //page load
-                    let xpages = this.getXPages();
-                    if (xpages.indexOf(event.target) == 0) {
-                        var label = event.target.label;
-                        if (label) document.title = label + " / " + this.#config.app.label;
+                    // Refresh the title when the main Page finishes loading.
+                    if (this.getXPage() === event.target) {
+                        this.#updateDocumentTitle(event.target.label);
                         this.#bus.emit("xshell:navigation:end", { src: event.target.src, id: event.target.page.id});
                     }
                 });

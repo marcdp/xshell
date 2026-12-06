@@ -1,11 +1,18 @@
 import {watchStorageMaintenance} from "./storage-maintenance.js";
+import {opfsDirectoryName} from "./urls.js";
 
-const encoder = new TextEncoder();
-const maxRecords = 3000;
-const openTimeout = 8000;
-const maxValues = 20000;
-const maxText = 1048576;
-const bigIntLimit = 10n ** 4096n;
+function utf8Size(text) {
+    // Count UTF-8 bytes without allocating an encoded copy of a potentially large string.
+    let bytes = 0;
+    for (let index = 0; index < text.length; index++) {
+        const code = text.codePointAt(index);
+        if (code <= 0x7F) bytes++;
+        else if (code <= 0x7FF) bytes += 2;
+        else if (code <= 0xFFFF) bytes += 3;
+        else { bytes += 4; index++; }
+    }
+    return bytes;
+}
 
 function* objectValues(value) {
     // Enumerate only present own properties, including those of sparse arrays.
@@ -25,30 +32,20 @@ function* mapValues(map) {
 
 export function estimateLogicalSize(value, {signal} = {}) {
     // Walk one structured-clone graph iteratively and charge shared objects and backing buffers once.
-    let bytes = 0, complete = true, remaining = maxValues, textRemaining = maxText;
+    let bytes = 0, complete = true;
     const seen = new WeakSet(), stack = [[value][Symbol.iterator]()];
-    const countText = text => {
-        if (text.length > textRemaining) { complete = false; return; }
-        textRemaining -= text.length;
-        bytes += encoder.encode(text).byteLength;
-    };
     while (stack.length) {
         signal?.throwIfAborted();
         const next = stack.at(-1).next();
         if (next.done) { stack.pop(); continue; }
-        if (remaining-- === 0) return {bytes, complete:false};
         const item = next.value;
 
         // Use fixed-size scalars and UTF-8 for text and decimal BigInt representations.
         if (item == null) { bytes += 4; continue; }
-        if (typeof item === "string") { countText(item); continue; }
+        if (typeof item === "string") { bytes += utf8Size(item); continue; }
         if (typeof item === "number") { bytes += 8; continue; }
         if (typeof item === "boolean") { bytes++; continue; }
-        if (typeof item === "bigint") {
-            if (item <= -bigIntLimit || item >= bigIntLimit) complete = false;
-            else countText(String(item));
-            continue;
-        }
+        if (typeof item === "bigint") { bytes += String(item).length; continue; }
         if (typeof item !== "object") { complete = false; continue; }
         if (seen.has(item)) continue;
         seen.add(item);
@@ -58,7 +55,7 @@ export function estimateLogicalSize(value, {signal} = {}) {
         else if (item instanceof ArrayBuffer) bytes += item.byteLength;
         else if (ArrayBuffer.isView(item)) stack.push([item.buffer][Symbol.iterator]());
         else if (item instanceof Date) bytes += 8;
-        else if (item instanceof RegExp) { countText(item.source); countText(item.flags); }
+        else if (item instanceof RegExp) bytes += utf8Size(item.source) + item.flags.length;
         else if (item instanceof Map) stack.push(mapValues(item));
         else if (item instanceof Set) stack.push(item.values());
         else if (Array.isArray(item) || [Object.prototype, null].includes(Object.getPrototypeOf(item))) stack.push(objectValues(item));
@@ -75,7 +72,7 @@ export async function listIndexedDBDatabases() {
 }
 
 function openExistingDatabase(name, signal) {
-    // The native open cannot be canceled. Abort every upgrade and close any late connection.
+    // Let pending opens finish, even if temporarily blocked. Abort every upgrade and close any connection that arrives after cancellation.
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
         const request = indexedDB.open(name);
@@ -84,14 +81,11 @@ function openExistingDatabase(name, signal) {
             if (settled) { database?.close(); return; }
             settled = true;
             signal.removeEventListener("abort", cancel);
-            clearTimeout(timeout);
             if (error) reject(error);
             else resolve(database);
         };
         const cancel = () => finish(signal.reason);
-        const timeout = setTimeout(() => finish(new Error("IndexedDB open timed out.")), openTimeout);
         signal.addEventListener("abort", cancel, {once:true});
-        request.onblocked = () => finish(new Error("IndexedDB open was blocked."));
         request.onerror = () => finish(request.error ?? new Error("Could not open IndexedDB."));
         request.onupgradeneeded = ({oldVersion}) => {
             request.transaction.abort();
@@ -101,7 +95,7 @@ function openExistingDatabase(name, signal) {
     });
 }
 
-function scanBatch(database, storeName, after, limit, signal) {
+function scanBatch(database, storeName, after, signal) {
     // Keep each readonly transaction short and resume using the last primary key.
     signal.throwIfAborted();
     const range = after === undefined ? undefined : IDBKeyRange.lowerBound(after, true);
@@ -109,14 +103,14 @@ function scanBatch(database, storeName, after, limit, signal) {
     const request = transaction.objectStore(storeName).openCursor(range);
     const started = performance.now();
     return new Promise((resolve, reject) => {
-        let bytes = 0, records = 0, complete = true, next, limited = false, failure;
+        let bytes = 0, records = 0, complete = true, next, failure;
         const cancel = () => {
             try { transaction.abort(); } catch { /* The transaction may have just finished. */ }
         };
         signal.addEventListener("abort", cancel, {once:true});
         transaction.oncomplete = () => {
             signal.removeEventListener("abort", cancel);
-            resolve({bytes, records, complete, next, limited});
+            resolve({bytes, records, complete, next});
         };
         transaction.onabort = () => {
             signal.removeEventListener("abort", cancel);
@@ -126,7 +120,6 @@ function scanBatch(database, storeName, after, limit, signal) {
             try {
                 const cursor = request.result;
                 if (!cursor) return;
-                if (records === limit) { limited = true; return; }
                 const key = cursor.primaryKey;
                 const keySize = estimateLogicalSize(key, {signal}), valueSize = estimateLogicalSize(cursor.value, {signal});
                 bytes += keySize.bytes + valueSize.bytes;
@@ -146,7 +139,7 @@ export async function inspectIndexedDB(name, {signal} = {}) {
     // Vault holds its database lock for the worker generation. Readers yield through maintenance hints and native version changes.
     const stop = new AbortController();
     const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    let bytes = 0, records = 0, stores = 0, complete = true, limited = false;
+    let bytes = 0, records = 0, stores = 0, complete = true;
     let database, unwatch;
     const close = () => database?.close();
     try {
@@ -155,24 +148,22 @@ export async function inspectIndexedDB(name, {signal} = {}) {
         unwatch = watchStorageMaintenance(name, () => stop.abort());
         database = await openExistingDatabase(name, scanSignal);
         scanSignal.throwIfAborted();
-        if (!database) return {bytes:0, complete:true, records:0, stores:0, limited:false};
+        if (!database) return {bytes:0, complete:true, records:0, stores:0};
         database.onversionchange = () => stop.abort();
         const names = [...database.objectStoreNames];
         stores = names.length;
         for (const store of names) {
             let after;
             do {
-                const batch = await scanBatch(database, store, after, maxRecords - records, scanSignal);
+                const batch = await scanBatch(database, store, after, scanSignal);
                 scanSignal.throwIfAborted();
                 bytes += batch.bytes;
                 records += batch.records;
                 complete &&= batch.complete;
-                limited = batch.limited;
                 after = batch.next;
                 // Yield between transactions so writes and input can run without invalidating a cursor.
                 if (after !== undefined) await new Promise(resolve => setTimeout(resolve, 0));
             } while (after !== undefined);
-            if (limited) { complete = false; break; }
         }
     } catch {
         complete = false;
@@ -182,7 +173,7 @@ export async function inspectIndexedDB(name, {signal} = {}) {
         unwatch?.();
     }
     signal?.throwIfAborted();
-    return {bytes:complete || bytes > 0 ? bytes : null, complete, records, stores, limited};
+    return {bytes:complete || bytes > 0 ? bytes : null, complete, records, stores};
 }
 
 export async function estimateIndexedDBSize(databaseNames, {signal} = {}) {
@@ -204,5 +195,45 @@ export async function estimateIndexedDBSize(databaseNames, {signal} = {}) {
         bytes += estimate.bytes ?? 0;
     }
     // Reserve a zero result for a complete measurement.
+    return {bytes:complete || bytes > 0 ? bytes : null, complete};
+}
+
+export async function estimateOpfsSize(basePath, profileId, {signal} = {}) {
+    // Find only the owned directory and never create it during inspection.
+    const name = opfsDirectoryName(basePath, profileId);
+    signal?.throwIfAborted();
+    let bytes = 0, complete = true;
+    try {
+        const origin = await globalThis.navigator.storage.getDirectory();
+        signal?.throwIfAborted();
+        let directory;
+        try { directory = await origin.getDirectoryHandle(name); }
+        catch (error) {
+            if (error?.name !== "NotFoundError") throw error;
+            signal?.throwIfAborted();
+            return {bytes:0, complete:true};
+        }
+
+        // Walk one entry at a time and keep scanning siblings if an entry cannot be read.
+        const visit = async directory => {
+            try {
+                signal?.throwIfAborted();
+                for await (const [, handle] of directory.entries()) {
+                    signal?.throwIfAborted();
+                    if (handle.kind === "directory") await visit(handle);
+                    else {
+                        try { bytes += (await handle.getFile()).size; }
+                        catch { complete = false; }
+                    }
+                    signal?.throwIfAborted();
+                }
+            } catch {
+                signal?.throwIfAborted();
+                complete = false;
+            }
+        };
+        await visit(directory);
+    } catch { complete = false; }
+    signal?.throwIfAborted();
     return {bytes:complete || bytes > 0 ? bytes : null, complete};
 }

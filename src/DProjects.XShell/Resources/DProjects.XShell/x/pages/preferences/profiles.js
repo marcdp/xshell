@@ -6,12 +6,16 @@ export default {
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
     style: `
         x-listview-item.profile-icon::part(icon) {
-            display:inline-grid; place-items:center; flex:none; width:1.5em; height:1.5em; 
-            border-radius:50%;
-            line-height:1em;
-            transform:translateY(.05em);
+            _display:inline-grid; 
+            _place-items:center; 
+            _flex:none; 
+            _width:1.5em; 
+            _height:1.5em; 
+            _border-radius:50%;
+            _line-height:1em;
             background:var(--x-profile-background); 
             color:var(--x-profile-foreground);
+            __border-radius:50%;
         }
     `,
     template: `
@@ -20,31 +24,25 @@ export default {
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-datafield label="Profiles" class="no-padding">
-            <x-toolbar>
-                <x-button label="Calculate storage sizes" icon="x-refresh" x-on:click="calculateStorageSizes"
-                    x-attr:disabled="state.estimating || state.busy || !state.profiles.length"
-                    tooltip="Approximate logical size of profile-owned IndexedDB records. Actual browser storage consumption may differ."></x-button>
-                <x-notice x-if="state.estimating" type="working" label="Calculating storage sizes"></x-notice>
-            </x-toolbar>
             <x-listview view="details" x-on:activate="edit">
                 <x-listview-head>
                     <x-listview-column label="Profile"></x-listview-column>
                     <x-listview-column label="Status" width="7em"></x-listview-column>
+                    <x-listview-column label="Size" width="7em" title="Approximate logical size of profile-owned IndexedDB records and OPFS files. Actual browser storage consumption may differ."></x-listview-column>
                     <x-listview-column label="Created" width="7em"></x-listview-column>
-                    <x-listview-column label="Last used" width="10em"></x-listview-column>
-                    <x-listview-column label="Estimated size" width="10em" style="text-align:right"></x-listview-column>
+                    <x-listview-column label="Last used" width="10em"></x-listview-column>                        
                     <x-listview-column width="5em" style="text-align:right">
                         <x-button class="anchor" icon="x-add" tooltip="Add Profile" command="add" x-attr:disabled="state.busy"></x-button>
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-class:profile-icon="profile.color" x-style="profile.colorStyle">
+                    <x-listview-item class="icon-round" x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-class:profile-icon="profile.color" x-style="profile.colorStyle">
                         <span>        
                             <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
+                        <span x-text="state.sizes[profile.estimateKey] || ''"></span>
                         <span x-text="profile.createdDisplay"></span>
                         <span x-text="profile.lastUsedDisplay"></span>
-                        <span style="text-align:right" x-text="state.sizes[profile.estimateKey] || '—'"></span>
                         <div style="text-align:right;">
                             <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="profile.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                             <x-button class="anchor" icon="x-close" x-attr:data-id="profile.id" x-on:click="remove" x-attr:disabled="state.busy || profile.id == state.currentId || profile.id == 'default'"></x-button>
@@ -62,7 +60,14 @@ export default {
             </x-toolbar>
         </x-details>
     `,
-    state: {profiles:[], pending:[], currentId:"", error:"", busy:false, estimating:false, sizes:{}},
+    state: {
+        profiles:[], 
+        pending:[], 
+        currentId:"", 
+        error:"", 
+        busy:false, 
+        sizes:{}
+    },
     controller({state, page, profiles, events, bus, dialog, navigation, loader}) {
         let alive = true, refreshGeneration = 0, pendingNotice, estimation;
         return {
@@ -70,7 +75,10 @@ export default {
                 // load
                 state.currentId = profiles.current.id;
                 events.on(bus, "profiles:changed", "refresh");
-                if (typeof globalThis.window?.addEventListener === "function") events.on(window, "pagehide", "cancelEstimation");
+                if (typeof globalThis.window?.addEventListener === "function") {
+                    events.on(window, "pagehide", "cancelEstimation");
+                    events.on(window, "pageshow", "calculateStorageSizes");
+                }
                 return this.refresh();
             },
             unload() { 
@@ -98,6 +106,7 @@ export default {
                             if (state.error === pendingNotice.message) state.error = "";
                             pendingNotice = undefined;
                         }
+                        void this.calculateStorageSizes();
                     }
                 } catch (error) {
                     if (alive && generation === refreshGeneration) state.error ||= error.message;
@@ -110,38 +119,39 @@ export default {
                 })));
                 if (alive && generation === refreshGeneration) state.profiles = resolved;
             },
-            async calculateStorageSizes() {
-                // Scan profiles in sequence and keep the last displayed values until replaced.
-                if (!alive || state.busy || estimation || !state.profiles.length) return;
-                const controller = estimation = new AbortController();
-                const {signal} = controller;
-                state.estimating = true;
+            calculateStorageSizes() {
+                // Start unmeasured profiles independently and reuse the pending set across list refreshes.
+                if (!alive || state.busy) return;
+                const rows = state.profiles.filter(({id, estimateKey}) => !estimation?.pending.has(id) && !Object.hasOwn(state.sizes, estimateKey));
+                if (!rows.length) return;
+                const batch = estimation ??= {controller:new AbortController(), pending:new Set()};
+                for (const {id} of rows) batch.pending.add(id);
+                for (const row of rows) void this.estimateStorageSize(row, batch);
+            },
+            async estimateStorageSize({id, estimateKey}, batch) {
+                // Publish each result as it arrives, provided the scan and row are still current.
+                const {signal} = batch.controller;
                 try {
-                    for (const {id, estimateKey} of state.profiles) {
-                        if (signal.aborted) break;
-                        let label = "Unavailable";
-                        try {
-                            const {bytes, complete} = await profiles.estimateStorage(id, {signal});
-                            label = formatBytes(bytes);
-                            if (bytes !== null && !complete) label += " (partial)";
-                        } catch { /* An unreadable or removed profile has no estimate. */ }
-                        if (signal.aborted) break;
-                        if (state.profiles.some(profile => profile.id === id)) {
-                            state.sizes = {...state.sizes, [estimateKey]:label};
-                        }
+                    let label = "Unavailable";
+                    try {
+                        const {bytes, complete} = await profiles.estimateStorage(id, {signal});
+                        label = formatBytes(bytes);
+                        if (bytes !== null && !complete) label += " (partial)";
+                    } catch { /* An unreadable or removed profile has no estimate. */ }
+                    if (!signal.aborted && state.profiles.some(profile => profile.id === id)) {
+                        state.sizes = {...state.sizes, [estimateKey]:label};
                     }
                 } finally {
-                    if (estimation === controller) {
+                    batch.pending.delete(id);
+                    if (estimation === batch && !batch.pending.size) {
                         estimation = undefined;
-                        if (alive) state.estimating = false;
                     }
                 }
             },
             cancelEstimation() {
                 // Cancel on Page disposal, navigation away or conflicting profile actions.
-                estimation?.abort();
+                estimation?.controller.abort();
                 estimation = undefined;
-                if (alive) state.estimating = false;
             },
             async add({event}) {
                 // add
@@ -190,7 +200,10 @@ export default {
                 finally {
                     if (alive) {
                         await this.refresh();
-                        if (alive) state.busy = false;
+                        if (alive) {
+                            state.busy = false;
+                            void this.calculateStorageSizes();
+                        }
                     }
                 }
             },

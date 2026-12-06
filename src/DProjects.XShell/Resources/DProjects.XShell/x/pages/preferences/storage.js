@@ -204,17 +204,17 @@ export default {
                     const result = await inspectIndexedDB(info.name, {signal});
                     const note = result.bytes === null ? "Inspection unavailable" :
                         `Version ${info.version ?? "?"}; ${result.stores} stores; estimated keys and values` +
-                        (result.limited ? "; record limit reached (partial)" : result.complete ? "" : "; partial");
+                        (result.complete ? "" : "; partial");
                     items.push(row("IndexedDB", info.name, result.bytes, result.bytes === null ? null : result.records, note));
                 }
                 return items;
             },
 
             async opfs() {
-                // Measure files in the origin-private filesystem
+                // Measure the entire origin, including all profile directories and unrelated files.
                 if (!navigator.storage?.getDirectory) {
                     return [
-                        row("OPFS", "Origin-private files", null, null,
+                        row("OPFS", "Origin-wide files", null, null,
                             "OPFS API unavailable")
                     ];
                 }
@@ -239,7 +239,7 @@ export default {
                 await visit(root);
 
                 return [
-                    row("OPFS", "Origin-private files", bytes, files,
+                    row("OPFS", "Origin-wide files", bytes, files,
                         `${directories} directories; actual file payload bytes`)
                 ];
             },

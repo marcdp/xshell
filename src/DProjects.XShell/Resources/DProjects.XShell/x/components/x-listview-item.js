@@ -65,11 +65,24 @@ export default {
 
         /* primary */
         .primary {display: flex; align-items:center; gap:.3em; min-width:0; width:100%; box-sizing: border-box;  cursor:pointer;}
-        .primary x-icon {display: inline-block; transform: translateY(-.1em);}
+        .primary x-icon {display: inline-block; transform: translateY(-.15em);}
         .primary .text {display: flex; align-items: baseline; min-width: 0;flex: 1;}
         .primary .label {cursor:pointer; white-space: nowrap;}
         .primary .description {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap; color: var(--x-color-text-x-gray);}
         .primary .description:empty {display:none;}
+        :host(.icon-round) .primary x-icon {
+            display:flex;
+            width:1.6em;
+            
+            font-size:.9em;
+            height:1.6em;
+            border-radius: 50%;
+            transform: translateY(0em);
+            justify-content: center;
+            padding-bottom:.15em;
+            box-sizing: border-box;
+            align-items: center;
+        }
 
         /* list */
         @container style(--x-listview-view: 'list') {

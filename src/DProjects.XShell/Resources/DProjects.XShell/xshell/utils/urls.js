@@ -54,8 +54,16 @@ export function indexedDBName(service, prefix, profileId = DEFAULT_PROFILE) {
         throw new TypeError("Database service must be a nonblank string without '/', ':', or '@'.");
     }
 
-    // Escape percent signs first so existing URL escapes stay distinct from literal separators.
-    const path = normalizeUrlPrefix(prefix).slice(0, -1).replaceAll("%", "%25").replaceAll(":", "%3A").replaceAll("@", "%40");
+    return storageName(service, prefix, profileId, /[%:@]/gu);
+}
+export function opfsDirectoryName(basePath, profileId = DEFAULT_PROFILE) {
+    // Keep the entire normalized mount in one filesystem segment.
+    return storageName("opfs", basePath, checkProfileId(profileId), /[%:@/\\<>|"*?\x00-\x1F\x7F]/gu);
+}
+function storageName(service, prefix, profileId, reserved) {
+    // Escape the normalized pathname in one pass so literal separators cannot alias existing URL escapes.
+    const path = normalizeUrlPrefix(prefix).slice(0, -1).replace(reserved, char =>
+        "%" + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
     const name = `${path ? path + ":" : ""}xshell-${service}`;
     return profileId === DEFAULT_PROFILE ? name : `${name}@${profileId}`;
 }

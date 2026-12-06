@@ -21,12 +21,7 @@ const MIME_TYPES = Object.freeze({
     wav: "audio/wav"
 });
 
-/**
- * Persistent, origin-scoped browser filesystem using the Origin Private File System.
- * Requires a secure context and navigator.storage.getDirectory().
- * Filesystem paths refer to the OPFS root, not to operating-system paths.
- * Created timestamps, custom metadata and arbitrary touch times are unsupported.
- */
+// class
 export default class FilesystemOpfs extends Filesystem {
 
     // options definition
@@ -46,21 +41,29 @@ export default class FilesystemOpfs extends Filesystem {
         },
 
         getUrl(options) {
-            // OPFS has one origin-scoped canonical identity.
+            // The profile directory is not part of the canonical identity.
             void options;
             return "opfs:";
         }
     };
 
+    // fields
+    #basePath;
+    #profileId;
+    #urls;
+    #rootPromise;
+
     // ctor
-    constructor(services, options = {}, credentials = null) {
-        // Derive the constant canonical identity from provider options alone.
+    constructor({config, profiles, resolver}, options = {}) {
+        // Bind to the admitted runtime rather than the mutable selection for future tabs.
         super(options);
-        this._rootPromise = null;
+        this.#basePath = config.app.basePath ?? "";
+        this.#profileId = profiles.current.id;
+        this.#urls = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`).url;
     }
 
 
-    // LEVEL 0: provider primitives
+    // methods
     async getEntry(path, { signal } = {}) {
         validatePath(path);
         checkAbort(signal);
@@ -69,6 +72,7 @@ export default class FilesystemOpfs extends Filesystem {
         }
         try {
             const parent = await this.#directory(parentPath(path), { signal });
+            if (!parent) return null;
             const name = pathName(path);
             let handle;
             try {
@@ -103,6 +107,8 @@ export default class FilesystemOpfs extends Filesystem {
             throw new Error(entry ? `Not a directory: ${path}` : `Path not found: ${path}`);
         }
 
+        // A missing physical directory presents an empty logical root in read-only mode.
+        if (!directory) return;
         const walk = async function* (owner, currentDirectory, currentPath) {
             checkAbort(signal);
             const children = [];
@@ -234,7 +240,7 @@ export default class FilesystemOpfs extends Filesystem {
         validatePath(path);
         this._ensureWritable();
         checkAbort(signal);
-        if (path === "/") return; // never delete the origin's storage root
+        if (path === "/") return; // never delete the physical profile directory
         try {
             const parent = await this.#directory(parentPath(path), { signal });
             checkAbort(signal);
@@ -248,7 +254,7 @@ export default class FilesystemOpfs extends Filesystem {
     // The base class provides copy/move through the stream API.
 
     
-    // private methods
+    // methods private
     #isNotFound(error) {
         return error?.name === "NotFoundError" || error?.name === "TypeMismatchError";
     }
@@ -258,15 +264,27 @@ export default class FilesystemOpfs extends Filesystem {
         if (!globalThis.navigator?.storage?.getDirectory) {
             throw new Error("Origin Private File System is unavailable (requires browser support and a secure context)");
         }
-        if (!this._rootPromise) {
-            this._rootPromise = globalThis.navigator.storage.getDirectory();
-        }
-        try {
-            const root = await this._rootPromise;
-            checkAbort(signal);
+        // Cache an existing handle, but retry failures or an absent read-only root on the next access.
+        this.#rootPromise ??= this.#openRoot().then(root => {
+            if (!root) this.#rootPromise = null;
             return root;
-        } catch (error) {
-            this._rootPromise = null;
+        }, error => {
+            this.#rootPromise = null;
+            throw error;
+        });
+        const root = await this.#rootPromise;
+        checkAbort(signal);
+        return root;
+    }
+
+    async #openRoot() {
+        // Non-default runtimes hold shared profile admission for the document's lifetime.
+        const {opfsDirectoryName} = await import(this.#urls);
+        const origin = await globalThis.navigator.storage.getDirectory();
+        const name = opfsDirectoryName(this.#basePath, this.#profileId);
+        try { return await origin.getDirectoryHandle(name, {create:!this.isReadonly}); }
+        catch (error) {
+            if (this.isReadonly && error?.name === "NotFoundError") return null;
             throw error;
         }
     }
@@ -275,6 +293,7 @@ export default class FilesystemOpfs extends Filesystem {
         validatePath(path);
         let directory = await this.#root(signal);
         if (path === "/") return directory;
+        if (!directory) throw new DOMException("Profile directory does not exist.", "NotFoundError");
         for (const name of path.slice(1).split("/")) {
             checkAbort(signal);
             directory = await directory.getDirectoryHandle(name, { create });
@@ -288,12 +307,13 @@ export default class FilesystemOpfs extends Filesystem {
         if (path === "/") throw new Error("Cannot access the filesystem root as a file");
         const parent = await this.#directory(parentPath(path), { signal });
         checkAbort(signal);
+        if (!parent) throw new DOMException("Profile directory does not exist.", "NotFoundError");
         return parent.getFileHandle(pathName(path), { create });
     }
 
     async #snapshot(path, handle, signal) {
         checkAbort(signal);
-        const file = handle.kind === "file" ? await handle.getFile() : null;
+        const file = handle?.kind === "file" ? await handle.getFile() : null;
         checkAbort(signal);
         return {
             path,

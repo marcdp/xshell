@@ -103,18 +103,19 @@ function createAreas({ globalPrefix, root = false, bus = {
 
 function createNavigation({ areas = createAreas(), mode = "path", basePath = "", baseUrl = "https://example.test/",
     resolver = null, assetsBasePath = "/_assets", bus = { emit() {} }, container = { querySelectorAll() { return []; } }, logger = new Logger({}),
-    safeMode = false, modules = {}, framework = {} } = {}) {
+    safeMode = false, modules = {}, framework = {}, services, appLabel } = {}) {
     return new Navigation({
         logger,
         areas,
         menus: menusByAreaService.get(areas),
         bus,
         config: {
-            app: { basePath, baseUrl, safeMode },
+            app: { basePath, baseUrl, safeMode, label: appLabel },
             modules,
             xshell: { ...framework, assets: { ...framework.assets, basePath: assetsBasePath } }
         },
-        resolver
+        resolver,
+        services
     }, { mode }, { container });
 }
 
@@ -709,6 +710,49 @@ test("Navigation.init preserves path-mode fragments on load and popstate without
         assert.equal(rootNavigation.stack[0].href, areas.getDefaultArea().home);
     }
     assert.equal(pushedUrls.length, 2);
+});
+
+test("Navigation formats the original main Page title using active profile metadata", async t => {
+    const mounted = [], pageEvents = {}, busEvents = {};
+    const bus = {emit() {}, addEventListener(name, listener) { busEvents[name] = listener; }};
+    const doc = {title: "", location: {pathname: "/demo/navigation", search: "", hash: ""}, createElement() {
+        return {
+            page: {id: "main", meta: {label: "Navigation"}}, label: "Navigation",
+            addEventListener(name, listener) { pageEvents[name] = listener; },
+            setAttribute(name, value) { this[name] = value; }
+        };
+    }};
+    const previous = {document: globalThis.document, window: globalThis.window};
+    Object.assign(globalThis, {document: doc, window: {addEventListener() {}}});
+    t.after(() => {
+        for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete globalThis[name];
+            else globalThis[name] = value;
+        }
+    });
+
+    // Construct before the Profiles Service has established its active profile.
+    let active;
+    const profiles = {get current() { assert.ok(active); return active; }};
+    const container = {querySelectorAll: () => mounted, appendChild: page => mounted.push(page)};
+    const navigation = createNavigation({bus, container, appLabel: "XShell", services: {has: () => true, resolve: () => profiles}});
+    active = {id: "work", label: "Work"};
+    await navigation.init();
+    assert.equal(doc.title, "Work — XShell");
+
+    // Only the main Page's notifications update the original title.
+    const main = mounted[0];
+    pageEvents.load({target: main});
+    assert.equal(doc.title, "Work — Navigation / XShell");
+    main.label = "Live";
+    busEvents["xshell:page:change"]({detail: {id: "not-main"}});
+    assert.equal(doc.title, "Work — Navigation / XShell");
+    busEvents["xshell:page:change"]({detail: {id: main.page.id}});
+    assert.equal(doc.title, "Work — Live / XShell");
+    active = {...active, label: "Development"};
+    for (let i = 0; i < 2; i++) busEvents["profiles:changed"]();
+    assert.equal(doc.title, "Development — Live / XShell");
+    assert.deepEqual(main.page.meta, {label: "Navigation"});
 });
 
 function createSharedRouteContext({ definitions, defaultArea, mode = "path", basePath = "", baseUrl = "https://example.test/", assetsBasePath = "/_assets",

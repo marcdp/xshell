@@ -75,6 +75,7 @@ function profilesPage() {
         current:{id:"default"},
         async list() { return records; },
         async listPendingRemovals() { return pending; },
+        async estimateStorage() { return {bytes:0, complete:true}; },
         async select(id) { calls.push(["select", id]); },
         async remove(id) { calls.push(["remove", id]); records = records.filter(record => record.id !== id); }
     };
@@ -199,7 +200,7 @@ test("profile editing uses the x-listview activation payload or the button's dat
     assert.deepEqual(calls, [["navigate", {"profile-id":"work"}], ["navigate", {"profile-id":"other"}]]);
 });
 
-test("the Profiles Page estimates on demand, keeps results across metadata refreshes, and supports refreshing", async () => {
+test("the Profiles Page estimates in parallel and keeps results across metadata refreshes", async () => {
     const {controller, profiles, state, notify} = profilesPage();
     const pending = Promise.withResolvers();
     const calls = [];
@@ -209,24 +210,23 @@ test("the Profiles Page estimates on demand, keeps results across metadata refre
         return id === "default" ? pending.promise : {bytes:null, complete:false};
     };
     await controller.load();
-    assert.deepEqual(state.sizes, {});
-    assert.deepEqual(calls, []);
-    const calculating = controller.calculateStorageSizes();
+    assert.deepEqual(state.sizes, {"profile-work":"Unavailable"});
     assert.equal(state.estimating, true);
     assert.equal(state.busy, false);
-    assert.deepEqual(calls, ["default"]);
-    await controller.calculateStorageSizes();
-    pending.resolve({bytes:2048, complete:false});
-    await calculating;
-    assert.deepEqual(state.sizes, {"profile-default":"2.00 KiB (partial)", "profile-work":"Unavailable"});
-    assert.equal(state.estimating, false);
+    assert.deepEqual(calls, ["default", "work"]);
     await notify();
-    assert.equal(state.sizes["profile-default"], "2.00 KiB (partial)");
     assert.deepEqual(calls, ["default", "work"]);
 
-    profiles.estimateStorage = async () => ({bytes:0, complete:true});
-    await controller.calculateStorageSizes();
-    assert.deepEqual(state.sizes, {"profile-default":"0 B", "profile-work":"0 B"});
+    // A new profile can finish while the first estimate is still waiting.
+    profiles.list = async () => [{id:"default"}, {id:"work"}, {id:"new"}];
+    profiles.estimateStorage = async id => { calls.push(id); return {bytes:0, complete:true}; };
+    await notify();
+    assert.deepEqual(calls, ["default", "work", "new"]);
+    assert.equal(state.sizes["profile-new"], "0 B");
+    pending.resolve({bytes:2048, complete:false});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(state.sizes, {"profile-default":"2.00 KiB (partial)", "profile-work":"Unavailable", "profile-new":"0 B"});
+    assert.equal(state.estimating, false);
 });
 
 test("the Profiles Page aborts estimates on unload and before conflicting profile actions", async () => {
@@ -235,16 +235,17 @@ test("the Profiles Page aborts estimates on unload and before conflicting profil
         const pending = Promise.withResolvers();
         let signal;
         profiles.estimateStorage = (_, options) => {
+            if (signal?.aborted) return {bytes:0, complete:true};
             signal = options.signal;
             return pending.promise;
         };
         await controller.load();
-        const calculating = controller.calculateStorageSizes();
         await controller[action](click("work"));
         assert.ok(signal.aborted, action);
         pending.resolve({bytes:400, complete:true});
-        await calculating;
-        assert.deepEqual(state.sizes, {});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(state.sizes, action === "unload" ? {}
+            : action === "remove" ? {"profile-default":"0 B"} : {"profile-default":"0 B", "profile-work":"0 B"});
     }
 });
 

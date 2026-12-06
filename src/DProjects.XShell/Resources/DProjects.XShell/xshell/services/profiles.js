@@ -1,8 +1,8 @@
 import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {customProfileLogName, indexedDBName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
+import {customProfileLogName, indexedDBName, opfsDirectoryName, preferredProfileKey, profileLogStorage} from "../utils/urls.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
-import {estimateIndexedDBSize} from "../utils/storage-estimation.js";
+import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
 import {
     checkProfileCoordination, initializeProfile, persistProfileSelection, readPreferredProfile, repairPreferredProfile,
@@ -53,6 +53,20 @@ function deleteDatabase(name, onBlocked) {
         request.onsuccess = resolve;
         request.onerror = () => reject(request.error ?? new Error("IndexedDB deletion failed."));
     });
+}
+
+async function removeOpfsDirectory(basePath, id) {
+    // Resolve the origin separately: an inaccessible origin is not evidence that the directory is absent.
+    const storage = globalThis.navigator?.storage;
+    if (typeof storage?.getDirectory !== "function") throw new Error("Origin Private File System is unavailable.");
+    const origin = await storage.getDirectory(), name = opfsDirectoryName(basePath, id);
+    try {
+        // Confirm this is a directory before removing anything at the exact owned name.
+        await origin.getDirectoryHandle(name);
+        await origin.removeEntry(name, {recursive:true});
+    } catch (error) {
+        if (error?.name !== "NotFoundError") throw error;
+    }
 }
 
 // class
@@ -106,10 +120,12 @@ export default class Profiles {
         checkProfileId(id);
         signal?.throwIfAborted();
         const record = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
-        const estimate = await estimateIndexedDBSize(this.#ownedDatabases(record), {signal});
+        const databases = await estimateIndexedDBSize(this.#ownedDatabases(record), {signal});
+        const opfs = await estimateOpfsSize(this.#basePath, id, {signal});
         requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         signal?.throwIfAborted();
-        return estimate;
+        const complete = databases.complete && opfs.complete, bytes = (databases.bytes ?? 0) + (opfs.bytes ?? 0);
+        return {bytes:complete || bytes > 0 ? bytes : null, complete};
     }
     async listPendingRemovals() {
         // Expose only IDs for cleanup retries, not internal records or retired profiles.
@@ -193,6 +209,11 @@ export default class Profiles {
                 const outcomes = await Promise.allSettled([...new Set(names)].map(name => deleteDatabase(name, blocked)));
                 if (outcomes.some(item => item.status === "rejected")) {
                     throw new Error("Profile storage cleanup was incomplete. Close other tabs or tools and retry removal.");
+                }
+                // Keep the durable deleting state if the owned directory cannot be inspected or removed.
+                try { await removeOpfsDirectory(this.#basePath, id); }
+                catch (cause) {
+                    throw new Error("Profile OPFS cleanup was incomplete. Allow access to origin-private storage and retry removal.", {cause});
                 }
                 // Keep a minimal retirement marker; never admit stale clients or reattach an ID to unresolved prior storage.
                 await this.#registry.edit(id, (_, store) => store.put({id, status:"retired"}));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {combineUrls, indexedDBName, normalizeUrlPrefix} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+import {combineUrls, indexedDBName, normalizeUrlPrefix, opfsDirectoryName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 
 test("URL prefixes normalize while preserving pathname encoding", () => {
     // Cover root, trailing-slash, nested, escaped, and complete URL inputs with one shared convention.
@@ -58,6 +58,34 @@ test("IndexedDB service names cannot disguise a profile suffix or application mo
         assert.throws(() => indexedDBName(service, "/", "work"), /Database service/);
     }
     assert.equal(indexedDBName("vault-xshell-vault", "/"), "xshell-vault-xshell-vault");
+});
+
+test("OPFS uses a single collision-safe segment scoped by normalized mount and immutable profile ID", () => {
+    // Keep normalized aliases equal, while distinguishing encoded separators and namespace delimiters.
+    for (const [path, profile, expected] of [
+        ["", undefined, "xshell-opfs"],
+        ["/", "default", "xshell-opfs"],
+        ["/", "work", "xshell-opfs@work"],
+        ["/", "development", "xshell-opfs@development"],
+        ["/admin/", "default", "%2Fadmin:xshell-opfs"],
+        ["/admin", "work", "%2Fadmin:xshell-opfs@work"],
+        ["https://example.test/admin/child/../?query#fragment", "work", "%2Fadmin:xshell-opfs@work"],
+        ["/apps/demo/", "work", "%2Fapps%2Fdemo:xshell-opfs@work"],
+        ["/apps\\demo/", "work", "%2Fapps%2Fdemo:xshell-opfs@work"],
+        ["/apps%2Fdemo/", "work", "%2Fapps%252Fdemo:xshell-opfs@work"],
+        ["/apps%5Cdemo/", "work", "%2Fapps%255Cdemo:xshell-opfs@work"],
+        ["/a:@%/", "work", "%2Fa%3A%40%25:xshell-opfs@work"],
+        ["/a%3A%40%25/", "work", "%2Fa%253A%2540%2525:xshell-opfs@work"],
+        ["/a*|b", undefined, "%2Fa%2A%7Cb:xshell-opfs"],
+        ["/..", undefined, "xshell-opfs"]
+    ]) {
+        const name = opfsDirectoryName(path, profile);
+        assert.equal(name, expected);
+        assert.doesNotMatch(name, /[/\\]|^\.{0,2}$/u);
+    }
+    for (const id of ["Work", "work/..", "..", "a@b", "a:b", "", null]) {
+        assert.throws(() => opfsDirectoryName("/", id), /profile ID/i);
+    }
 });
 
 test("combineUrls resolves colons in query and fragment references relatively", () => {

@@ -18,15 +18,14 @@ export default {
                 <x-datafield type="picker" label="Icon" placeholder="x-profile" x-model="state.icon" domain="query:x.icons" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield type="radios" class="palette" label="Color" x-prop:domain="state.colors" x-model="state.color" x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
-            <section x-if="state.editing">
-                <h2>Profile history</h2>
+            <x-details label="Advanced">
                 <x-datafields columns="2">
                     <x-datafield type="text" label="Created at" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified at" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
                     <x-datafield type="text" label="Last used at" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
-            </section>
+            </x-details>
             <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>

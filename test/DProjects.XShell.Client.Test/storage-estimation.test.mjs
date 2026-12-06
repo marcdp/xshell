@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {estimateLogicalSize, inspectIndexedDB} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-estimation.js";
+import {estimateLogicalSize, estimateOpfsSize, inspectIndexedDB} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-estimation.js";
 
 test("logical size uses UTF-8 names and strings, fixed primitives and decimal BigInt", () => {
     assert.deepEqual(estimateLogicalSize({}), {bytes:0, complete:true});
@@ -26,36 +26,94 @@ test("logical size counts common structured-clone graphs and shared backing buff
     assert.deepEqual(estimateLogicalSize(new Set([new Blob(["é"]), new File(["abc"], "name.txt")])), {bytes:5, complete:true});
 });
 
-test("unsupported and overly complex graphs produce a partial estimate and cancellation propagates", () => {
+test("large supported values are counted in full and cancellation propagates", () => {
     assert.deepEqual(estimateLogicalSize({known:"ok", error:new Error("hidden payload")}), {bytes:12, complete:false});
     assert.deepEqual(estimateLogicalSize(Symbol()), {bytes:0, complete:false});
 
     let deep = {};
     for (let i = 0; i < 25000; i++) deep = {deep};
-    assert.equal(estimateLogicalSize(deep).complete, false);
-    assert.deepEqual(estimateLogicalSize("x".repeat(1048577)), {bytes:0, complete:false});
-    assert.deepEqual(estimateLogicalSize(10n ** 4097n), {bytes:0, complete:false});
+    assert.deepEqual(estimateLogicalSize(deep), {bytes:100000, complete:true});
+    assert.deepEqual(estimateLogicalSize("x".repeat(1048577)), {bytes:1048577, complete:true});
+    assert.deepEqual(estimateLogicalSize(10n ** 4097n), {bytes:4098, complete:true});
     assert.throws(() => estimateLogicalSize("ignored", {signal:AbortSignal.abort(new Error("stop"))}), /stop/);
 });
 
-test("blocked and canceled opens close late connections and still abort attempts to recreate a database", async t => {
+test("IndexedDB inspection waits for slow opens and closes late connections after cancellation", async t => {
+    t.mock.timers.enable({apis:["setTimeout"]});
     let request, closed = 0, aborted = 0;
     const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
     Object.defineProperty(globalThis, "indexedDB", {configurable:true, value:{open() {
-        request = {result:{close() { closed++; }}, transaction:{abort() { aborted++; }}};
+        request = {result:{objectStoreNames:[], close() { closed++; }}, transaction:{abort() { aborted++; }}};
         return request;
     }}});
     t.after(() => previous ? Object.defineProperty(globalThis, "indexedDB", previous) : delete globalThis.indexedDB);
-    const blocked = inspectIndexedDB("owned");
-    request.onblocked();
-    assert.equal((await blocked).bytes, null);
+    // Let a blocked open last beyond the former deadline, then return an existing empty database.
+    const opening = inspectIndexedDB("owned");
+    request.onblocked?.();
+    t.mock.timers.tick(10000);
     request.onsuccess();
+    assert.deepEqual(await opening, {bytes:0, complete:true, records:0, stores:0});
     assert.equal(closed, 1);
 
     const controller = new AbortController();
     const canceled = inspectIndexedDB("owned", {signal:controller.signal});
     controller.abort(new Error("stop open"));
     await assert.rejects(canceled, /stop open/);
+    request.onsuccess();
+    assert.equal(closed, 2);
+
+    // If a deleted database reaches the upgrade callback, abort the creation.
+    const missing = inspectIndexedDB("owned");
     request.onupgradeneeded({oldVersion:0});
+    assert.equal((await missing).bytes, 0);
     assert.equal(aborted, 1);
+});
+
+test("OPFS estimation opens only the owned directory without creation and uses file metadata only", async t => {
+    // Expose only size metadata, plus nested, empty and unreadable directories.
+    const file = size => ({kind:"file", async getFile() {
+        return {size, get stream() { assert.fail("Read file contents"); }, get arrayBuffer() { assert.fail("Read file contents"); }};
+    }});
+    const directory = children => ({kind:"directory", async *entries() { yield* Object.entries(children); }});
+    const unreadable = {kind:"directory", async *entries() { throw new DOMException("Denied", "NotAllowedError"); }};
+    const calls = [];
+    let owned = directory({nested:directory({payload:file(32), empty:directory({})}), top:file(10)});
+    const storage = {async getDirectory() { return {async getDirectoryHandle(...args) {
+        calls.push(args);
+        if (!owned) throw new DOMException("Missing", "NotFoundError");
+        return owned;
+    }}; }};
+    Object.defineProperty(navigator, "storage", {configurable:true, value:storage});
+    t.after(() => delete navigator.storage);
+    const estimate = options => estimateOpfsSize("/apps/demo/", "work", options);
+    assert.deepEqual(await estimate(), {bytes:42, complete:true});
+    assert.deepEqual(calls, [["%2Fapps%2Fdemo:xshell-opfs@work"]]);
+    owned = directory({unreadable, top:file(10)});
+    assert.deepEqual(await estimate(), {bytes:10, complete:false});
+    owned = unreadable;
+    assert.deepEqual(await estimate(), {bytes:null, complete:false});
+    owned = null;
+    assert.deepEqual(await estimate(), {bytes:0, complete:true});
+
+    // Abort during native metadata lookup, and confirm the iterator stops before the next file.
+    const controller = new AbortController();
+    let visited = 0;
+    owned = {async *entries() {
+        yield ["first", {kind:"file", async getFile() { controller.abort(new Error("stop")); return {size:1}; }}];
+        visited++;
+        yield ["second", file(200)];
+    }};
+    await assert.rejects(estimate({signal:controller.signal}), /stop/);
+    assert.equal(visited, 0);
+
+    // Include files beyond the former entry and depth limits.
+    let deep = directory({payload:file(32)});
+    for (let i = 0; i < 160; i++) deep = directory({deep});
+    owned = {async *entries() {
+        for (let i = 0; i < 4000; i++) yield [String(i), file(1)];
+        yield ["nested", deep];
+    }};
+    assert.deepEqual(await estimate(), {bytes:4032, complete:true});
+    storage.getDirectory = undefined;
+    assert.deepEqual(await estimate(), {bytes:null, complete:false});
 });

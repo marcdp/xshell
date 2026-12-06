@@ -79,7 +79,7 @@ The result is `{success: true, url, duration}` or `{success: false, error, durat
 Credentials are optional for providers that allow access without them. The optional final `{signal}` supports cancellation where the provider honors it.
 The root lookup has a 10-second timeout. For `file:`, call from a user gesture so the browser can open the directory picker in the provider's configured
 access mode. The timeout starts after the picker returns, and the returned handle is used only for that attempt. The native picker must be dismissed separately.
-`opfs:` checks the current origin's storage, and a memory test checks a fresh instance. Success verifies access to root metadata only.
+`opfs:` checks the current profile's logical root, and a memory test checks a fresh instance. Success verifies access to root metadata only.
 
 ## Named Filesystem definitions
 
@@ -241,6 +241,16 @@ The bundled `http` and `https` provider entries supply their respective `scheme`
 The memory provider represents its logical identity as the nullable string option `instance`. `mem:` parses as `{instance: null}`, while
 `mem:workspace` parses as `{instance: "workspace"}`; projecting those options returns the same canonical URLs.
 OPFS and local-file URLs project to the constant canonical forms `opfs:` and `file:`.
+
+The OPFS provider binds to the current application's mount and admitted [Profile](170-profiles.md#storage-scope-and-compatibility).
+The provider's logical root is always `/`: for example, `/documents/report.pdf` is stored under `xshell-opfs` in root-mounted Default
+and under `xshell-opfs@work` in root-mounted Work. The physical directory name is not a provider option, part of a URL, or exposed in
+entry metadata. Named registrations continue to use the same provider. Deleting logical `/` does not delete the physical directory.
+
+The provider resolves and caches its physical directory on first use, not at bootstrap. A read-only provider presents an empty logical
+root if its physical directory is missing and does not create it. The provider never falls back to the origin root. Files previously
+written directly there are left untouched and no longer appear in the normal `opfs:` explorer. **Preferences → Storage** diagnostics
+still report OPFS across the origin, not just the active profile.
 
 `url` is always derived and is not part of `Implementation.optionsDefinition.schema`, authored `options`, or constructor options. Runtime-only constructor values such as a
 directly supplied `FileSystemDirectoryHandle` also remain outside declarative JSON configuration. Configuration UIs can therefore consume
