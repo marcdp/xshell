@@ -64,6 +64,7 @@ export default {
                     x-attr:data-menu-index="menuitem.shortcut && menuitem.children.length && !(menuitem.path || menuitem.href || menuitem.command) ? indexAbsolute : null"
                     x-attr:label="menuitem.label" x-attr:icon="menuitem.icon" x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                     x-attr:href="menuitem.href" x-attr:open="menuitem.open" x-attr:outlet="menuitem.outlet" x-attr:disabled="menuitem.disabled"
+                    x-attr:loading="menuitem.loading || 'lazy'"
                     >
                     <hr x-if="menuitem.label == '-'">
                     <x-button x-elseif="menuitem.command" class="menuitem"

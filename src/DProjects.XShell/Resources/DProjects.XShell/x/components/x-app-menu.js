@@ -67,6 +67,7 @@ export default {
                 x-attr:tooltip="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? 'Active profile: ' + state.profileLabel : menuitem.tooltip"
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
+                x-attr:loading="menuitem.loading || 'lazy'"
                 x-attr:badge="(menuitem.icon == 'x-tasks' ? ((state.tasksRunning + state.tasksFinished) || '') : menuitem.badge)"
                 x-attr:badge-class="(menuitem.icon == 'x-tasks' ? (state.tasksRunning ? 'animate ' : '') + ( state.tasksFinished ? '' : 'plain ' ) : '')"
                 x-on:command="command"

@@ -55,6 +55,7 @@ export default {
                 x-attr:tooltip="menuitem.tooltip" 
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
+                x-attr:loading="menuitem.loading || 'lazy'"
                 >                
             </x-menuitem>
         </nav>        

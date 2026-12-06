@@ -99,6 +99,12 @@ without query parameters or fragments. A supplied Area ID or a recognized non-em
 href, Menus searches effective destinations in the current Area, then the other Areas in their configured sort order. `menus.getMenuitemBreadcrumb(href, areaId)` returns the matching Area's depth-first ancestor
 chain for the canonical Area-aware href. Breadcrumb entries carry `path` and `href` for navigation.
 
+### Embedded Pages
+
+Set `open: "embed"` and `outlet: "self"` to host a Page inside a menu item. The optional `loading` property controls when that Page loads.
+The default, `"lazy"`, loads the Page as it comes into view. Use `"eager"` to start loading when the embedded Page host connects, even
+while its parent menu is collapsed. The bundled Profile selector uses eager loading. The global Search Page uses the lazy default.
+
 ### Sources
 
 Set `sources` to an ordered array of objects with a `source` string and optional merge `id`. Menus applies each source's root items in array

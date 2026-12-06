@@ -257,10 +257,16 @@ test("x-menuitem preserves destination and command activation while providing an
 });
 
 
-test("x-menuitem renders tooltip on a normal anchor and self-embeds a lazy Page without an additional anchor", () => {
+test("menu presenters forward the loading strategy and x-menuitem applies it only to self-embedded Pages", () => {
+    const { loading } = menuItemContract.properties;
+    assert.equal(loading.default, "lazy");
+    assert.deepEqual(loading.enum, ["lazy", "eager"]);
+    for (const presenter of [menuDefinition, appMenuDefinition, pageMenuDefinition]) {
+        assert.match(presenter.template, /x-attr:loading="menuitem\.loading \|\| 'lazy'"/);
+    }
     assert.match(
         menuItemDefinition.template,
-        /<div x-elseif="state\.open == 'embed' && state\.outlet == 'self'">\s*<x-page\s+x-attr:src="state\.href"\s+layout="embed"\s+loading="lazy"><\/x-page>\s*<\/div>/
+        /<div x-elseif="state\.open == 'embed' && state\.outlet == 'self'">\s*<x-page\s+x-attr:src="state\.href"\s+layout="embed"\s+x-attr:loading="state\.loading"><\/x-page>\s*<\/div>/
     );
     assert.match(menuItemDefinition.template, /<x-anchor x-else/);
     assert.equal(Object.hasOwn(menuItemDefinition.contract.slots, "trigger"), false);

@@ -21,6 +21,7 @@ export default {
             open:        {type: "string", default: "auto", attribute: true, state: true, enum: ["auto", "top", "stack", "dialog", "dock", "embed"], description: "Determines how the target Page is presented."},
             scope:       {type: "string", attribute: true, state: true, enum: ["area", "global"], description: "Optional navigation scope used to resolve the link URL."},
             outlet:      {type: "string", default: "", attribute: true, state: true, description: "Names the destination outlet for embedded Page presentation; 'self' hosts the Page inside this item."},
+            loading:     {type:"string", default:"lazy", attribute:true, state:true, enum:["lazy", "eager"], description:"Loading strategy for embedded Pages."},
             badge:     {type:"string", default:"", attribute:true, state:true, description:""},
             badgeClass: {type:"string", default:"plain", attribute:true, state:true, description:""},
         },
@@ -46,6 +47,15 @@ export default {
                 template: `
                     <x-menuitem class="inline" label="Tools" expand-on="click">
                         <x-menuitem label="Tasks" href="page:x:/pages/tasks.js" open="stack"></x-menuitem>
+                    </x-menuitem>
+                `
+            },
+            {
+                name: "eager-embed",
+                description: "Load the embedded Profile selector while its parent menu is collapsed.",
+                template: `
+                    <x-menuitem label="Profiles" expand-on="click">
+                        <x-menuitem label="Profile selector" href="x:/pages/profile-selector.js" open="embed" outlet="self" loading="eager"></x-menuitem>
                     </x-menuitem>
                 `
             }
@@ -138,7 +148,7 @@ export default {
     template: `
         <hr x-if="state.label=='-'" />
         <div x-elseif="state.open == 'embed' && state.outlet == 'self'">
-            <x-page x-attr:src="state.href" layout="embed" loading="lazy"></x-page>
+            <x-page x-attr:src="state.href" layout="embed" x-attr:loading="state.loading"></x-page>
         </div>
         <x-button x-elseif="state.command" class="menuitem" x-attr:command="state.command" x-attr:label="state.label" x-attr:icon="state.icon" x-attr:disabled="state.disabled" x-attr:badge="state.badge" x-attr:badge-class="state.badgeClass" x-attr:tooltip="state.tooltip" x-attr:shortcut="state.shortcut">
         </x-button>

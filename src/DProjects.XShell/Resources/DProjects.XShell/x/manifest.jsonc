@@ -47,7 +47,7 @@
                                     {"label": "Background Tasks", "href": "/pages/tasks.js", "open": "embed", "outlet": "self"}
                                 ]},
                                 {"id": "profile", "order": 950, "label": "Profile", "icon": "x-profile", "class": "top right", "children": [
-                                    {"label": "Profile selector", "href": "/pages/profile-selector.js", "open":"embed", "outlet": "self", "order":-10},
+                                    {"label": "Profile selector", "href": "/pages/profile-selector.js", "open":"embed", "outlet": "self", "loading": "eager", "order":-10},
                                     {"label": "-", "order": 0},
                                     {"label": "Manage preferences", "href": "/pages/workspace.js?menu-name=preferences", "icon":"x-settings", "open":"stack"},
                                     {"label": "-", "order": 100},

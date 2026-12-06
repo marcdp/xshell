@@ -59,6 +59,7 @@ export default class Menus {
                     target: {type: ["string", "null"], description: "Optional browser target for the menu item's navigation link."},
                     open: {type: ["string", "null"], description: "Optional Page presentation mode for the menu item.", enum: ["auto", "top", "stack", "dialog", "dock", "embed", null]},
                     outlet: {type: ["string", "null"], description: "Optional named Page outlet. The reserved 'self' value is interpreted locally by x-menuitem when open is 'embed'."},
+                    loading: {type: "string", enum: ["lazy", "eager"], description: "Loading strategy for a Page embedded in the item itself. Defaults to lazy."},
                     class: {type: "string", description: "CSS class to apply to the menu item."},
                     children: {type: "array", items: {$ref: "#/$defs/menuItem"}, description: "Nested menu items."},
                     childrenSource: {type: "string", description: "Name of a registered runtime source for child items.", minLength: 1},
@@ -319,7 +320,7 @@ export default class Menus {
     #projectItems(items, area, name, resolveSource, activeSources = new Set()) {
         // Use stable numeric sorting, with zero for items that omit an explicit order.
         return Object.freeze([...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(item => {
-            const { id, description, disabled, target, childrenSource, order = 0 } = item;
+            const { id, description, disabled, target, loading, childrenSource, order = 0 } = item;
             let { label } = item;
             let children = item.children || [];
             if (!area && childrenSource !== undefined) {
@@ -345,6 +346,7 @@ export default class Menus {
                 ...(shortcut !== undefined ? { shortcut } : {}),
                 ...(disabled !== undefined ? { disabled } : {}),
                 ...(target !== undefined ? { target } : {}),
+                ...(loading !== undefined ? { loading } : {}),
                 icon: item.icon ?? null, open: item.open ?? null, outlet: item.outlet ?? null, tooltip: item.tooltip ?? null,
                 default: item.default ?? false, class: item.class ?? "", module,
                 ...(area ? { area: area.id } : {}),

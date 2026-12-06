@@ -23,7 +23,11 @@ function context(definitions, selections = {}, defaultArea = Object.keys(selecti
 test("Menus is constructed and validated by Services with its declarative options", async () => {
     const { config, bus, areas } = context({});
     const implementation = "/services/menus.js";
-    const options = { definitions: { global: { scope: "global", items: [{ label: "Help" }] } } };
+    const options = { definitions: { global: { scope: "global", items: [
+        { label: "Help" },
+        { label: "Profiles", href: "/profiles.js", open: "embed", outlet: "self", loading: "eager" },
+        { label: "Search", href: "/search.js", open: "embed", outlet: "self", loading: "lazy" }
+    ] } } };
     config.xshell.services = { menus: { contract: "menus", implementation, lifetime: "singleton", options } };
     const setup = async (Implementation, contract = MenusContract) => {
         const services = new Services({
@@ -42,6 +46,7 @@ test("Menus is constructed and validated by Services with its declarative option
     const services = await setup(Menus);
     const instance = services.resolve("menus");
     assert.equal(instance.getMenu("global").items[0].label, "Help");
+    assert.deepEqual(instance.getMenu("global").items.map(item => item.loading), [undefined, "eager", "lazy"]);
     assert.deepEqual(instance.getMenus(), [instance.getMenu("global")]);
     assert.equal(await services.initialize("menus"), instance);
     assert.equal(services.resolve("menus"), instance);
@@ -51,6 +56,10 @@ test("Menus is constructed and validated by Services with its declarative option
     options.definitions.global.items[0].shortcut = [];
     const invalidOptions = await setup(Menus);
     assert.throws(() => invalidOptions.resolve("menus"), /Invalid options for service 'menus'/);
+    delete options.definitions.global.items[0].shortcut;
+    options.definitions.global.items[1].loading = "auto";
+    const invalidLoading = await setup(Menus);
+    assert.throws(() => invalidLoading.resolve("menus"), /loading/);
 });
 
 test("module controller startup can read global menus and register a source before Area homes are derived", async () => {
@@ -105,7 +114,7 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     };
     const base = contribution("base", {
         tools: { label: "Tools", items: [{ id: "settings", label: "Settings", icon: "settings", children: [
-            { id: "about", label: "About", path: "about", href: "/pages/about.js" }
+            { id: "about", label: "About", path: "about", href: "/pages/about.js", open: "embed", outlet: "self", loading: "eager" }
         ] }] },
         shortcuts: { scope: "global", label: "Shortcuts", items: [{ label: "Help", href: "/pages/help.js" }] }
     });
@@ -138,6 +147,8 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     assert.equal(main.label, "Tools");
     assert.equal(main.items[0].module, null);
     assert.deepEqual([about.module, about.description, about.href], ["base", "Updated", "/main/_assets/base/pages/about.js"]);
+    assert.equal(about.loading, "eager");
+    assert.equal(lab.items[0].children[0].loading, "eager");
     assert.equal(diagnostics.module, "app");
     assert.equal(diagnostics.path, "/main/diagnostics");
     assert.equal(lab.items[0].children[1].path, "/lab/diagnostics");
@@ -380,13 +391,15 @@ test("Menus orders equal entries stably and derives a fallback Area home", () =>
 test("root and child sources refresh read-only projections and emit only on effective changes", () => {
     const definitions = { local: {
         sources: [{ id: "primary", source: "roots" }, { id: "secondary", source: "extra" }],
-        items: [{ id: "group", label: "Group", childrenSource: "children", children: [{ id: "static", label: "Static", href: "/static.js" }] }]
+        items: [{ id: "group", label: "Group", childrenSource: "children", children: [
+            { id: "static", label: "Static", href: "/static.js", open: "embed", outlet: "self", loading: "lazy" }
+        ] }]
     } };
     const { menus, bus } = context(definitions, {
         main: { prefix: "main", menus: { navigation: "local" } },
         lab: { prefix: "lab", menus: { navigation: "local" } }
     });
-    let children = [{ id: "static", label: "Live" }, { label: "Nested", childrenSource: "nested", order: -1 }];
+    let children = [{ id: "static", label: "Live", loading: "eager" }, { label: "Nested", childrenSource: "nested", order: -1 }];
     let roots = [{ label: "Root", href: "/root.js" }];
     const childSource = { resolve: () => children, dependsOn: ["test:update"] };
     const rootSource = { resolve: () => roots };
@@ -404,6 +417,7 @@ test("root and child sources refresh read-only projections and emit only on effe
     const [group, root, extra] = menu.items;
     assert.deepEqual([root.label, extra.label], ["Root", "Extra"]);
     assert.deepEqual(group.children.map(item => item.label), ["Nested", "Live"]);
+    assert.equal(group.children[1].loading, "eager");
     assert.equal(group.children[0].children[0].label, "Nested child");
     assert.equal(rootSource.refresh(), false);
     assert.throws(() => group.children.pop(), TypeError);
@@ -413,6 +427,7 @@ test("root and child sources refresh read-only projections and emit only on effe
     assert.equal(changes, 1);
     assert.equal(menus.getMenu("navigation"), menu);
     assert.equal(menu.items[0].children[0].label, "Static");
+    assert.equal(menu.items[0].children[0].loading, "lazy");
     assert.equal(menus.getMenu("navigation", "lab").items[0].children[0].href, "/lab/static.js");
     assert.equal(group.children[1].label, "Live");
     assert.equal(nested.refresh(), false);
