@@ -19,7 +19,7 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.editing"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield x-if="!state.editing" type="select" label="Algorithm" description="ML-DSA provides post-quantum signatures." x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Hash algorithm" x-prop:domain="state.hashes" x-model="state.hash" required x-attr:disabled="state.busy || state.editing"></x-datafield>
@@ -60,7 +60,12 @@ export default {
         namedCurve: "P-256",
         modulusLength: "3072",
         hash: "SHA-256",
-        algorithms: ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"].map(value => ({value, label:value})),
+        algorithms: [
+            ...["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"].map(value => ({value, label:value})),
+            {value:"ML-DSA-44", label:"ML-DSA-44 · Category 2, smaller signatures"},
+            {value:"ML-DSA-65", label:"ML-DSA-65 · Category 3, recommended for general-purpose signing"},
+            {value:"ML-DSA-87", label:"ML-DSA-87 · Category 5, highest ML-DSA security category"}
+        ],
         curves: ["P-256", "P-384", "P-521"].map(value => ({value, label:value})),
         modulusLengths: ["2048", "3072", "4096"].map(value => ({value, label:`${value} bits`})),
         hashes: ["SHA-256", "SHA-384", "SHA-512"].map(value => ({value, label:value})),
@@ -145,7 +150,7 @@ export default {
                     if (!state.curves.some(option => option.value === namedCurve)) throw new Error("Select a named curve.");
                     return {algorithm, namedCurve};
                 }
-                if (algorithm === "Ed25519") return {algorithm};
+                if (algorithm !== "RSA-PSS" && algorithm !== "RSASSA-PKCS1-v1_5") return {algorithm};
                 if (!state.modulusLengths.some(option => option.value === String(modulusLength))) throw new Error("Select a key size.");
                 if (!state.hashes.some(option => option.value === hash)) throw new Error("Select a hash algorithm.");
                 return {algorithm, modulusLength:Number(modulusLength), hash};

@@ -1,3 +1,5 @@
+import {ML_DSA_HTTP, runMlDsaOperation} from "./ml-dsa.js";
+
 const MAX_SIGNED_BODY_SIZE = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 const algorithms = new Map([
@@ -8,7 +10,10 @@ const algorithms = new Map([
     ["hmac-sha256", {
         operation:{name:"HMAC"}, signatureLength:32,
         matchesKey:key => key.type === "secret" && key.algorithm.name === "HMAC" && key.algorithm.hash.name === "SHA-256"
-    }]
+    }],
+    ...Object.entries(ML_DSA_HTTP).map(([id, {name, signatureLength}]) => [id, {
+        operation:{name}, signatureLength, matchesKey:key => key.type === "private" && key.algorithm.name === name, mlDsa:true
+    }])
 ]);
 const unstableHeaders = new Set([
     "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method", "connection",
@@ -105,7 +110,9 @@ export async function signRequest(request, key, keyId, check = () => request.sig
     const base = [...components, ["@signature-params", parameters]].map(([name, value]) => `${sfString(name)}: ${value}`).join("\n");
 
     // Sign the base directly and require the complete algorithm-specific output.
-    const signature = await crypto.subtle.sign(profile.operation, key, encoder.encode(base));
+    const message = encoder.encode(base);
+    const signature = profile.mlDsa ? await runMlDsaOperation(profile.operation.name, () => crypto.subtle.sign(profile.operation, key, message))
+        : await crypto.subtle.sign(profile.operation, key, message);
     check();
     if (signature.byteLength !== profile.signatureLength) throw new Error(`Unexpected ${algorithm} signature length.`);
     prepared.headers.set("Signature-Input", `xshell=${parameters}`);

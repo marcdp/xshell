@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import {once} from "node:events";
+import {createHash, verify, X509Certificate} from "node:crypto";
 import {mkdtemp, readFile, rm} from "node:fs/promises";
 import {createServer} from "node:http";
+import {createServer as createHttpsServer} from "node:https";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
 import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.mjs";
 import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
+import {mlDsaPublicKey, mlDsaVectors, verifySignature} from "./fixtures/vault-http.mjs";
 
 async function verifyXShellWorkflow() {
     const load = path => import("/resources/" + path);
@@ -520,10 +523,11 @@ test("Chromium backs up and restores only this application's configuration datab
     await runInChromium(storageRoundTrip, ["storage"], {realTime: true});
 });
 
-async function withBackupOrigin(run) {
+async function withBackupOrigin(run, {tls, serve} = {}) {
     // Serve only the native modules; transfer ciphertext between profiles over the test debugger, not HTTP.
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-    const server = createServer(async (request, response) => {
+    const server = (tls ? createHttpsServer(tls) : createServer()).on("request", async (request, response) => {
+        if (await serve?.(request, response)) return;
         if (request.url === "/") return response.writeHead(200, {"Content-Type": "text/html"}).end("<!doctype html><main>Backup test</main>");
         if (request.url === "/owned-test/") {
             const headers = {"Access-Control-Allow-Origin":request.headers.origin, "Access-Control-Allow-Headers":"Authorization"};
@@ -539,7 +543,7 @@ async function withBackupOrigin(run) {
     try {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
-        const origin = "http://127.0.0.1:" + server.address().port;
+        const origin = (tls ? "https" : "http") + "://127.0.0.1:" + server.address().port;
         const navigate = async page => {
             const loaded = page.send("Page.navigate", {url: origin + "/"});
             await loaded;
@@ -555,6 +559,169 @@ async function withBackupOrigin(run) {
         await rm(temp, {recursive: true, force: true, maxRetries: 3});
     }
 }
+
+test("Chromium restores ML-DSA Keys and owned HTTP Signature Connections into a clean profile", {...chromiumOnly, timeout:45_000}, async t => {
+    const password = "synthetic ML-DSA master password";
+    const backupPassword = "synthetic ML-DSA backup password";
+    const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
+    const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
+    const certificateSpki = new X509Certificate(cert).publicKey.export({format:"der", type:"spki"});
+    const flags = ["--ignore-certificate-errors-spki-list=" + createHash("sha256").update(certificateSpki).digest("base64")];
+    const received = [], serverErrors = [];
+    let disableMlDsa = false;
+    const serve = async (request, response) => {
+        if (disableMlDsa && request.url === "/resources/xshell/services/vault/worker.js") {
+            // Simulate an older browser in the real worker, keeping native AES-GCM and IndexedDB.
+            const worker = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js", import.meta.url));
+            response.writeHead(200, {"Content-Type":"text/javascript", "Cache-Control":"no-store"}).end(worker.toString() + `
+                const nativeImport = crypto.subtle.importKey.bind(crypto.subtle);
+                crypto.subtle.importKey = (format, data, algorithm, ...args) => {
+                    if (algorithm?.name?.startsWith("ML-DSA-")) throw new DOMException("Unsupported", "NotSupportedError");
+                    return nativeImport(format, data, algorithm, ...args);
+                };
+            `);
+            return true;
+        }
+        const vector = mlDsaVectors.find(({data}) => request.url === "/" + data.algorithm + "/");
+        if (!vector) return false;
+        try {
+            const chunks = [];
+            for await (const chunk of request) chunks.push(chunk);
+            verifySignature({method:request.method, url:"https://" + request.headers.host + request.url,
+                headers:new Headers(request.headers), body:Buffer.concat(chunks)}, mlDsaPublicKey(vector.spki),
+            vector.data.keyId, [], vector.data.algorithm);
+            received.push([vector.name, request.method]);
+            response.writeHead(200).end("verified by OpenSSL");
+        } catch (error) {
+            serverErrors.push(error);
+            response.writeHead(403).end();
+        }
+        return true;
+    };
+    const setup = `
+        const {default: Vault} = await import("/resources/xshell/services/vault.js");
+        const {default: Backup} = await import("/resources/x-backup/services/backup.js");
+        const config = {app:{basePath:""}, xshell:{assets:{path:"/resources/xshell"}}};
+        const backup = new Backup({config, resolver:{resolve:resource => ({url:resource.slice(4)})}});
+        const vault = new Vault({config});
+        const read = async store => new Promise((resolve, reject) => {
+            const open = indexedDB.open("xshell-vault");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const db = open.result;
+                const request = db.transaction(store).objectStore(store).getAll();
+                request.onsuccess = () => { db.close(); resolve(request.result); };
+                request.onerror = () => { db.close(); reject(request.error); };
+            };
+        });
+        const encrypted = async (store, field) => (await read(store)).map(record =>
+            [record.id, Array.from(new Uint8Array(record[field].ciphertext)), Array.from(record[field].iv)]);
+    `;
+    const restore = `
+        const report = await backup.restore(new Blob([Uint8Array.from(source.archive)]),
+            {resources:["vault"], password:${JSON.stringify(backupPassword)}, authorizeReplacement:true});
+        if (report.resources[0].status !== "completed" || await vault.ready() !== "locked") throw new Error("Vault restore failed");
+        await vault.unlock({password:${JSON.stringify(password)}});
+    `;
+    await withBackupOrigin(async (temp, navigate) => {
+        let transfer;
+        await withChromiumPage(join(temp, "ml-dsa-source"), async page => {
+            await navigate(page);
+            transfer = await page.evaluate(`(async () => {
+                ${setup}
+                await vault.initialize({password:${JSON.stringify(password)}});
+                const identity = await vault.identities.create({realm:"test-account", subject:"ML-DSA backup"});
+                const keys = [], connections = [], skipped = [];
+                const message = new TextEncoder().encode("backup interoperability");
+                for (const {name, data} of ${JSON.stringify(mlDsaVectors.map(({name, data}) => ({name, data})))}) {
+                    try {
+                        const info = await vault.keys.create(name, {algorithm:name});
+                        const signature = new Uint8Array(await vault.keys.sign(name, message));
+                        if (!await vault.keys.verify(name, message, signature)) throw new Error("Vault verification failed");
+                        const options = {authType:"httpSignature", realm:location.origin + "/" + data.algorithm + "/", authInfo:data};
+                        const connection = await identity.connections.create(name, options);
+                        const test = await identity.connections.test(options);
+                        if (test.status !== 200) throw new Error("Remote draft verification failed");
+                        keys.push({info, signature:Array.from(signature)});
+                        connections.push(connection);
+                    } catch (error) {
+                        if (!/does not support.*(?:generating|Web Crypto)/.test(error.message)) throw error;
+                        skipped.push(error.message);
+                    }
+                }
+                const ciphertext = [await encrypted("keys", "privateKey"), await encrypted("connections", "authInfo")];
+                await vault.lock();
+                const {file} = await backup.export({resources:["vault"], password:${JSON.stringify(backupPassword)}});
+                return {archive:Array.from(new Uint8Array(await file.arrayBuffer())), keys, connections, ciphertext, id:identity.id, skipped};
+            })()`);
+        }, flags);
+        assert.deepEqual(serverErrors, []);
+        if (!transfer.keys.length) return t.skip(transfer.skipped.join(" "));
+        for (const error of transfer.skipped) t.diagnostic(error);
+        for (const {info, signature} of transfer.keys) {
+            assert.equal(verify(null, Buffer.from("backup interoperability"), mlDsaPublicKey(Buffer.from(info.publicKey, "base64")),
+                Buffer.from(signature)), true);
+        }
+
+        let result;
+        await withChromiumPage(join(temp, "ml-dsa-destination"), async page => {
+            await navigate(page);
+            result = await page.evaluate(`(async () => {
+                ${setup}
+                const source = ${JSON.stringify(transfer)};
+                ${restore}
+                const ciphertext = [await encrypted("keys", "privateKey"), await encrypted("connections", "authInfo")];
+                const identity = await vault.identities.get(source.id);
+                const message = new TextEncoder().encode("backup interoperability");
+                for (const {info, signature} of source.keys) {
+                    const restored = await vault.keys.getInfo(info.name);
+                    if (restored.id !== info.id || restored.algorithm !== info.algorithm || restored.publicKey !== info.publicKey ||
+                        restored.fingerprint !== info.fingerprint || !await vault.keys.verify(info.name, message, Uint8Array.from(signature))) {
+                        throw new Error("Restored Key identity or signature differs");
+                    }
+                }
+                const responses = [];
+                for (const connection of source.connections) {
+                    const restored = await identity.connections.getInfo(connection.name);
+                    if (restored.id !== connection.id || restored.identityId !== identity.id) throw new Error("Connection owner changed");
+                    const response = await identity.connections.fetch(restored.realm, {method:"POST", body:message});
+                    responses.push(await response.text());
+                }
+                return {ciphertext, responses};
+            })()`);
+        }, flags);
+        assert.deepEqual(result.ciphertext, transfer.ciphertext);
+        assert.deepEqual(result.responses, transfer.connections.map(() => "verified by OpenSSL"));
+        assert.deepEqual(received, ["GET", "POST"].flatMap(method => transfer.keys.map(({info}) => [info.name, method])));
+        assert.deepEqual(serverErrors, []);
+
+        disableMlDsa = true;
+        await withChromiumPage(join(temp, "ml-dsa-unavailable"), async page => {
+            await navigate(page);
+            const result = await page.evaluate(`(async () => {
+                ${setup}
+                const source = ${JSON.stringify(transfer)};
+                ${restore}
+                const identity = await vault.identities.get(source.id);
+                const keyNames = (await vault.keys.list()).map(({name}) => name);
+                const connectionNames = (await identity.connections.list()).map(({name}) => name);
+                const [name] = keyNames;
+                await vault.keys.update(name, {label:"Managed without ML-DSA"});
+                await identity.connections.update(name, {label:"Managed without ML-DSA"});
+                const signError = await vault.keys.sign(name, new Uint8Array()).then(() => "", error => error.message);
+                const fetchError = await identity.connections.test({name}).then(() => "", error => error.message);
+                await vault.keys.rename(name, "renamed");
+                await vault.keys.remove("renamed");
+                await identity.connections.remove(name);
+                return {keyNames, connectionNames, signError, fetchError};
+            })()`);
+            assert.deepEqual(result.keyNames, transfer.keys.map(({info}) => info.name));
+            assert.deepEqual(result.connectionNames, transfer.connections.map(({name}) => name));
+            for (const error of [result.signError, result.fetchError]) assert.match(error, /does not support.*Web Crypto.*ML-DSA/);
+        }, flags);
+        assert.equal(received.length, transfer.keys.length * 2);
+    }, {tls:{cert, key}, serve});
+});
 
 test("Vault master-password recovery works in a clean Chromium profile and in a live mapped replacement", chromiumOnly, async () => {
     const vaultPassword = "source vault password, never the backup password";

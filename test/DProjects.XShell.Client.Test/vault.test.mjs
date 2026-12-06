@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHash, createPrivateKey, sign as nativeSign, verify as nativeVerify} from "node:crypto";
 import {readFileSync} from "node:fs";
 import { afterEach, test } from "node:test";
 
@@ -11,6 +12,7 @@ import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
 import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
@@ -1346,6 +1348,209 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
     assert.deepEqual(listed, infos.sort((left, right) => left.name.localeCompare(right.name)));
     assert.equal(validator.validate(listed, contract.types.keysApi.methods.list.returns.schema).valid, true);
     assert.deepEqual(contract.types.keysApi.methods.list.returns.schema.items, contract.types.keyInfo.schema);
+});
+
+for (const {name, signatureLength} of mlDsaVectors) test(`${name} Keys persist RFC 9881 keys and interoperate`, async t => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const password = "synthetic master passphrase";
+    let vault = makeCore({logger});
+    await vault.initialize({password});
+    const dek = await unwrapTestDek(database, password);
+    let info, signature, second;
+    const data = Uint8Array.of(0, 127, 255);
+    try {
+        info = await vault.keys.create(name, {algorithm:name, label:"Original"});
+        const importKey = crypto.subtle.importKey;
+        const imports = [];
+        const observed = t.mock.method(crypto.subtle, "importKey", async function (format, bytes, algorithm, extractable, usages) {
+            const key = await importKey.call(this, format, bytes, algorithm, extractable, usages);
+            if (algorithm.name === name) imports.push({format, bytes, key});
+            return key;
+        });
+        signature = await vault.keys.sign(name, data);
+        assert.equal(await vault.keys.verify(name, data, signature), true);
+        observed.mock.restore();
+        assert.deepEqual(imports.map(({format, key}) => [format, key.type, key.extractable, [...key.usages]]),
+            [["pkcs8", "private", false, ["sign"]], ["spki", "public", false, ["verify"]]]);
+        assert.ok(imports[0].bytes.every(byte => byte === 0));
+        second = await vault.keys.create(name + "-other", {algorithm:name});
+    } catch (error) {
+        if (/does not support.*(?:generating|Web Crypto)/.test(error.message)) return t.skip(error.message);
+        throw error;
+    }
+    assert.equal(signature.byteLength, signatureLength);
+    const validator = new JsonValidator();
+    assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
+    assert.deepEqual(Object.keys(info).sort(), contract.types.keyInfo.schema.required.slice().sort());
+    assert.deepEqual(info.usages, ["sign", "verify"]);
+    const spki = Buffer.from(info.publicKey, "base64");
+    assert.equal(createHash("sha256").update(spki).digest("hex"), info.fingerprint);
+    const publicKey = mlDsaPublicKey(spki);
+    assert.deepEqual(publicKey.export({format:"der", type:"spki"}), spki);
+    assert.equal(nativeVerify(null, data, publicKey, Buffer.from(signature)), true);
+    const record = database.records("keys").find(record => record.id === info.id);
+    const purpose = `key-private:${record.id}:${name}:${record.publicKey}:${record.fingerprint}`;
+    const plain = Buffer.from(await crypto.subtle.decrypt(vaultCipher(record.privateKey, purpose), dek, record.privateKey.ciphertext));
+    try {
+        const privateKey = createPrivateKey({key:plain, type:"pkcs8", format:"der"});
+        const externallySigned = nativeSign(null, data, privateKey);
+        assert.equal(await vault.keys.verify(name, data, externallySigned), true);
+        assert.equal(await vault.keys.verify(second.name, data, externallySigned), false);
+        const otherVariant = mlDsaVectors.find(vector => vector.name !== name);
+        assert.equal(await vault.keys.verify(name, otherVariant.message, otherVariant.signature), false);
+        assert.equal(record.privateKey.ciphertext.byteLength, plain.byteLength + 16);
+        assert.equal(Buffer.from(record.privateKey.ciphertext).includes(plain), false);
+    } finally { plain.fill(0); }
+
+    assert.equal(await vault.keys.verify(name, Uint8Array.of(1, 127, 255), signature), false);
+    const flipped = Buffer.from(signature.slice(0));
+    flipped[0] ^= 1;
+    for (const bad of [flipped, flipped.subarray(1), Buffer.concat([flipped, Buffer.alloc(1)])]) {
+        assert.equal(await vault.keys.verify(name, data, bad), false);
+    }
+
+    // Even a valid-looking replacement of an authenticated field must fail before cryptographic use.
+    for (const field of [{algorithm:name === "ML-DSA-44" ? "ML-DSA-65" : "ML-DSA-44"}, {algorithm:"Ed25519"},
+        {id:crypto.randomUUID()}, {name:"tampered"}, {publicKey:second.publicKey}, {fingerprint:second.fingerprint}]) {
+        const tampered = {...record, ...field};
+        database.deleteRecord("keys", record.id);
+        database.putRecord("keys", tampered);
+        try {
+            await assert.rejects(vault.keys.getInfo(tampered.name), /cannot be decrypted|damaged/);
+            await assert.rejects(vault.keys.sign(tampered.name, data), /cannot be decrypted|damaged/);
+            await assert.rejects(vault.keys.verify(tampered.name, data, signature), /cannot be decrypted|damaged/);
+            await assert.rejects(vault.keys.update(tampered.name, {label:"Tampered"}), /cannot be decrypted|damaged/);
+        } finally {
+            database.deleteRecord("keys", tampered.id);
+            database.putRecord("keys", record);
+        }
+    }
+    await vault.keys.update(name, {label:"Edited"});
+    await vault.keys.rename(name, name + "-renamed");
+    const renamed = await vault.keys.getInfo(name + "-renamed");
+    assert.equal(renamed.label, "Edited");
+    assert.equal(renamed.id, info.id);
+    assert.equal(renamed.fingerprint, info.fingerprint);
+    await vault.keys.remove(second.name);
+    assert.equal(await vault.keys.has(second.name), false);
+
+    await vault.lock();
+    vault = makeCore({logger});
+    await vault.ready();
+    await vault.unlock({password});
+    const newPassword = "replacement synthetic master passphrase";
+    await vault.changePassword({currentPassword:password, newPassword});
+    await vault.unlock({password:newPassword});
+    assert.equal((await vault.keys.getInfo(renamed.name)).fingerprint, renamed.fingerprint);
+    assert.equal(await vault.keys.verify(renamed.name, data, signature), true);
+});
+
+test("unsupported ML-DSA operations leave authenticated Keys manageable", async () => {
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const password = "synthetic master passphrase";
+    const vault = makeCore({logger});
+    await vault.initialize({password});
+    await vault.keys.create("classical");
+    const dek = await unwrapTestDek(database, password);
+    const original = database.records("keys")[0];
+    const validator = new JsonValidator();
+    const {name:algorithm, spki} = mlDsaVectors[0];
+    const record = {...original, id:crypto.randomUUID(), name:"pq", algorithm,
+        publicKey:spki.toString("base64"), fingerprint:createHash("sha256").update(spki).digest("hex")};
+    delete record.namedCurve;
+    const identity = `${record.id}:${algorithm}:${record.publicKey}:${record.fingerprint}`;
+    for (const [field, stored, data] of [["name", "authenticatedName", JSON.stringify(record.name)], ["label", "label", ""],
+        ["description", "description", ""], ["private", "privateKey", "opaque fixture"]]) {
+        const payload = {iv:crypto.getRandomValues(new Uint8Array(12))};
+        payload.ciphertext = await crypto.subtle.encrypt(vaultCipher(payload, `key-${field}:${identity}`), dek, new TextEncoder().encode(data));
+        record[stored] = payload;
+    }
+    database.putRecord("keys", record);
+    const unsupported = (execute, format, keyBytes, algorithm, ...args) => {
+        if (algorithm?.name === record.algorithm) throw new DOMException("native diagnostic", "NotSupportedError");
+        return execute(format, keyBytes, algorithm, ...args);
+    };
+    interceptCrypto({
+        generateKey(generate, algorithm, ...args) {
+            if (algorithm.name === record.algorithm) throw new DOMException("native diagnostic", "NotSupportedError");
+            return generate(algorithm, ...args);
+        },
+        importKey:unsupported
+    });
+    await vault.lock();
+    await vault.unlock({password});
+    assert.deepEqual((await vault.keys.list()).map(({algorithm}) => algorithm), ["ECDSA", record.algorithm]);
+    for (const bad of [{algorithm:"ml-dsa-44"}, {algorithm:"ML-DSA-99"}, {algorithm:"Dilithium2"}, {algorithm, namedCurve:"P-256"},
+        {algorithm, modulusLength:3072}, {algorithm, hash:"SHA-256"}, {algorithm, publicExponent:65537}, {algorithm, saltLength:32}]) {
+        assert.equal(validator.validate(bad, contract.types.keyCreation.schema).valid, false);
+        await assert.rejects(vault.keys.create("invalid", bad), TypeError);
+    }
+    const data = Uint8Array.of(1);
+    await assert.rejects(vault.keys.create("unsupported", {algorithm}), /does not support generating ML-DSA/);
+    await assert.rejects(vault.keys.sign("pq", data), /does not support.*Web Crypto.*ML-DSA/);
+    await assert.rejects(vault.keys.verify("pq", data, data), /does not support.*Web Crypto.*ML-DSA/);
+    await vault.keys.update("pq", {description:"Edited"});
+    await vault.keys.rename("pq", "renamed");
+    assert.equal((await vault.keys.getInfo("renamed")).description, "Edited");
+    assert.equal((await vault.keys.getInfo("renamed")).id, record.id);
+    await vault.keys.remove("renamed");
+    const signature = await vault.keys.sign("classical", data);
+    assert.equal(await vault.keys.verify("classical", data, signature), true);
+});
+
+test("ML-DSA Key operations cannot complete after cancellation, removal, lock, or expiration", {timeout:10_000}, async t => {
+    const clock = installClock(Date.parse("2026-01-01T00:00:00Z"));
+    const database = createIndexedDB();
+    installEnvironment(database);
+    const vault = makeCore({logger});
+    const password = "synthetic master passphrase";
+    const options = {algorithm:"ML-DSA-65"};
+    const native = crypto;
+    const data = Uint8Array.of(1, 2);
+    await vault.initialize({password});
+    let signature;
+    try {
+        await vault.keys.create("native", options);
+        signature = await vault.keys.sign("native", data);
+        assert.equal(await vault.keys.verify("native", data, signature), true);
+    } catch (error) {
+        if (/does not support.*(?:generating|Web Crypto)/.test(error.message)) return t.skip(error.message);
+        throw error;
+    }
+
+    // Suspend each native operation after success and change its admission state while it is in flight.
+    for (const [operation, interrupt, failure] of [
+        ["generateKey", () => vault.lock(), /locked/],
+        ["verify", signal => signal.abort(), /abort|cancel/i],
+        ["verify", () => clock.advance(60 * 60_000, {runTimers:false}), /locked/],
+        ["sign", () => vault.lock(), /locked/],
+        ["sign", () => vault.keys.remove("native"), /changed during/]
+    ]) {
+        setGlobal("crypto", native);
+        if (vault.status === "locked") await vault.unlock({password});
+        const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+        interceptCrypto({
+            async [operation](execute, ...args) {
+                const result = await execute(...args);
+                entered.resolve();
+                await proceed.promise;
+                return result;
+            }
+        });
+        const controller = new AbortController();
+        const pending = operation === "generateKey" ? vault.keys.create("too-late", options)
+            : operation === "verify" ? vault.keys.verify("native", data, signature, {epoch:vault.sessionEpoch(), signal:controller.signal})
+            : vault.keys.sign("native", data);
+        const rejected = assert.rejects(pending, failure);
+        try {
+            await entered.promise;
+            await interrupt(controller);
+        } finally { proceed.resolve(); }
+        await rejected;
+    }
+    assert.deepEqual(database.records("keys"), []);
 });
 
 test("Key signing and verification snapshot exact input ranges and change only usage metadata", async () => {

@@ -329,7 +329,7 @@ export default {
             formatKeyAlgorithm({algorithm, namedCurve, modulusLength}) {
                 // Display the parameters that help identify the key in the list.
                 if (algorithm === "ECDSA") return `${algorithm} ${namedCurve}`;
-                if (algorithm === "Ed25519") return algorithm;
+                if (algorithm !== "RSA-PSS" && algorithm !== "RSASSA-PKCS1-v1_5") return algorithm;
                 const label = algorithm === "RSASSA-PKCS1-v1_5" ? "RSA PKCS#1 v1.5" : algorithm;
                 return `${label} · ${modulusLength} bits`;
             },

@@ -50,7 +50,8 @@ test("Key editor generates a Key only on valid submission and closes without a r
     assert.deepEqual(calls.create, []);
     assert.equal(state.algorithm, "ECDSA");
     assert.equal(state.namedCurve, "P-256");
-    assert.deepEqual(state.algorithms.map(option => option.value), ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5"]);
+    assert.deepEqual(state.algorithms.map(option => option.value),
+        ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
     assert.deepEqual(state.curves.map(option => option.value), ["P-256", "P-384", "P-521"]);
     assert.equal(state.modulusLength, "3072");
     assert.equal(state.hash, "SHA-256");
@@ -82,7 +83,8 @@ test("Key editor submits only the selected algorithm and applicable parameters",
         ["ECDSA", {namedCurve:"P-521"}],
         ["Ed25519", {}],
         ["RSA-PSS", {modulusLength:4096, hash:"SHA-384"}],
-        ["RSASSA-PKCS1-v1_5", {modulusLength:4096, hash:"SHA-384"}]
+        ["RSASSA-PKCS1-v1_5", {modulusLength:4096, hash:"SHA-384"}],
+        ["ML-DSA-44", {}], ["ML-DSA-65", {}], ["ML-DSA-87", {}]
     ]) {
         const {state, calls, controller} = createPage();
         await controller.load();
@@ -104,11 +106,14 @@ test("Key editor validates applicable selectors and preserves the form when a br
     assert.match(state.error, /hash algorithm/u);
     assert.deepEqual(calls.create, []);
 
-    state.algorithm = "Ed25519";
-    vault.keys.create = async () => { throw new Error("This browser does not support generating Ed25519 keys."); };
-    await controller.save();
-    assert.match(state.error, /does not support generating Ed25519/u);
-    assert.equal(state.algorithm, "Ed25519");
+    for (const algorithm of ["Ed25519", "ML-DSA-65"]) {
+        state.algorithm = algorithm;
+        const message = `This browser does not support generating ${algorithm} keys.`;
+        vault.keys.create = async () => { throw new Error(message); };
+        await controller.save();
+        assert.equal(state.error, message);
+        assert.equal(state.algorithm, algorithm);
+    }
     assert.equal(state.ready, true);
     assert.equal(state.busy, false);
     assert.deepEqual(calls.close, []);
@@ -120,7 +125,8 @@ test("Key editor loads the stored algorithm and shows only its immutable paramet
         [{algorithm:"ECDSA", namedCurve:"P-384"}, ["P-384", null, ""]],
         [{algorithm:"Ed25519"}, ["", null, ""]],
         [{algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-512"}, ["", 3072, "SHA-512"]],
-        [{algorithm:"RSASSA-PKCS1-v1_5", modulusLength:2048, hash:"SHA-384"}, ["", 2048, "SHA-384"]]
+        [{algorithm:"RSASSA-PKCS1-v1_5", modulusLength:2048, hash:"SHA-384"}, ["", 2048, "SHA-384"]],
+        [{algorithm:"ML-DSA-44"}, ["", null, ""]], [{algorithm:"ML-DSA-65"}, ["", null, ""]], [{algorithm:"ML-DSA-87"}, ["", null, ""]]
     ]) {
         const {state, calls, controller} = createPage({keyName:key.name, keyInfo:{...base, ...parameters}});
         await controller.load();

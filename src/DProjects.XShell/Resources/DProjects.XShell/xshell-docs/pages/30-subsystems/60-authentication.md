@@ -43,6 +43,31 @@ the provider uses it, and allow `Content-Digest`, `Signature-Input`, and `Signat
 the Connection credential; the server must handle preflight before checking request authentication. For signatures, the server also establishes
 key trust, verifies the digest and required coverage, enforces replay protection, and authorizes the operation.
 
+## Post-quantum HTTP Message Signatures
+
+Select the exact identifier `ml-dsa-44`, `ml-dsa-65`, or `ml-dsa-87` when the service supports it. For general-purpose post-quantum signing,
+choose `ml-dsa-65`. Provision a private seed externally and enroll the corresponding public key and key ID through the server's existing
+trust mechanism. The server must bind the enrolled key ID to the selected algorithm and verify the RFC 9421 signature base using pure ML-DSA
+with an empty context. Check the header limits of the server and its intermediaries, especially for ML-DSA-87.
+
+```js
+try {
+    await work.connections.create("documents", {
+        realm:"https://api.example.com/documents/",
+        authType:"httpSignature",
+        authInfo:{algorithm:"ml-dsa-65", keyId:"documents-signing-key", key:privateSeedBase64}
+    });
+    const response = await authenticatedFetch("https://api.example.com/documents/latest", {identity:work.id});
+    showDocumentResponse(response);
+} catch (error) {
+    showAuthenticationError(error.message);
+}
+```
+
+Here `privateSeedBase64` is the canonical standard Base64 encoding of a 32-byte seed. Keep it confidential. The worker uses native Web Crypto
+and reports an explicit error if the required ML-DSA operation is unavailable. Each Connection stores its own credential. See
+[Vault HTTP Message Signature configuration](100-vault.md#http-message-signature).
+
 ## Related documentation
 
 - [Identity](70-identity.md)

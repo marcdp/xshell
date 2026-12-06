@@ -2,7 +2,7 @@
 
 import {
     bytes, sameBytes, base64Encode, base64urlEncode, base64urlDecode, ENCODER, DECODER, KEY_USAGES,
-    copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, importSigningKey, importVerificationKey, sign, verify,
+    copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, exportSigningKey, importSigningKey, importVerificationKey, sign, verify,
     sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
 } from "./crypto.js";
 import {CERTIFICATE_STORE, CONNECTION_STORE, IDENTITY_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX, OWNER_INDEX} from "./storage.js";
@@ -11,6 +11,7 @@ import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionM
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
+import {ML_DSA_KEYS, MlDsaUnsupportedError} from "../../utils/ml-dsa.js";
 
 const FORMAT_VERSION = 2;
 const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
@@ -120,7 +121,8 @@ function newRecordId() {
 
 function keyPurpose(record, field) {
     // Keep the original ECDSA purpose and bind the effective parameters for each algorithm.
-    const parameters = record.algorithm === "ECDSA" ? [record.namedCurve] : record.algorithm === "Ed25519" ? [] : [record.modulusLength, record.hash];
+    const parameters = record.algorithm === "ECDSA" ? [record.namedCurve]
+        : record.algorithm === "Ed25519" || ML_DSA_KEYS.includes(record.algorithm) ? [] : [record.modulusLength, record.hash];
     return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
 }
 
@@ -831,12 +833,12 @@ export default class VaultCore {
         try {
             ({ publicKey, privateKey } = await generateSigningKey(parameters));
             this.assertSession(session);
-            const spki = await crypto.subtle.exportKey("spki", publicKey);
+            const spki = await exportSigningKey("spki", publicKey);
             this.assertSession(session);
             record.publicKey = base64Encode(spki);
             record.fingerprint = await sha256Hex(spki);
             this.assertSession(session);
-            privateBytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
+            privateBytes = new Uint8Array(await exportSigningKey("pkcs8", privateKey));
             privateKey = null;
             this.assertSession(session);
             record.privateKey = await encrypt(session.key, privateBytes, keyPurpose(record, "private"));
@@ -1592,6 +1594,7 @@ export default class VaultCore {
                 data = await validateData(provider, JSON.parse(serialized), check);
             } catch (error) {
                 check();
+                if (error instanceof MlDsaUnsupportedError) throw error;
                 throw new Error("Connection configuration cannot be validated or is damaged.", {cause:error});
             }
             let usedRecord, usedAt, outboundResponse;
@@ -1659,13 +1662,18 @@ export default class VaultCore {
                 const text = await decryptText(session.key, record.authInfo, connectionPurpose(record, "authInfo"));
                 check();
                 data = await validateData(provider, JSON.parse(text), check);
-            } catch {
+            } catch (error) {
                 check();
+                if (error instanceof MlDsaUnsupportedError) throw error;
                 throw new Error("Connection configuration cannot be validated or is damaged.");
             }
         } else {
             try { data = await validateData(provider, options.authInfo, check); }
-            catch { check(); throw new TypeError("Check the provider configuration."); }
+            catch (error) {
+                check();
+                if (error instanceof MlDsaUnsupportedError) throw error;
+                throw new TypeError("Check the provider configuration.");
+            }
         }
 
         // Recheck the selected record at the network boundary, without routing to another Connection.
@@ -1690,7 +1698,7 @@ export default class VaultCore {
                 }}));
         } catch (error) {
             check();
-            if (error instanceof ConnectionDiagnosticError) throw error;
+            if (error instanceof ConnectionDiagnosticError || error instanceof MlDsaUnsupportedError) throw error;
             throw preflightError ?? new TypeError("Unable to complete the connection test.");
         } finally {
             data = undefined;

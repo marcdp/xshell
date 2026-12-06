@@ -645,12 +645,14 @@ test("management displays Keys only while unlocked and refreshes after Key mutat
         {id:"ecdsa521", name:"ECDSA 521", algorithm:"ECDSA", namedCurve:"P-521"},
         {id:"ed", name:"Ed", algorithm:"Ed25519"},
         {id:"pss", name:"RSA PSS", algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"},
-        {id:"pkcs", name:"RSA PKCS", algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"}
+        {id:"pkcs", name:"RSA PKCS", algorithm:"RSASSA-PKCS1-v1_5", modulusLength:4096, hash:"SHA-512"},
+        ...["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"].map(algorithm => ({id:algorithm, name:algorithm, algorithm}))
     ];
     await change("key", "saved");
     assert.equal(state.keys[0].label, "Updated label");
     assert.deepEqual(state.keys.map(item => item.algorithmDisplay), [
-        "ECDSA P-256", "ECDSA P-384", "ECDSA P-521", "Ed25519", "RSA-PSS · 3072 bits", "RSA PKCS#1 v1.5 · 4096 bits"
+        "ECDSA P-256", "ECDSA P-384", "ECDSA P-521", "Ed25519", "RSA-PSS · 3072 bits", "RSA PKCS#1 v1.5 · 4096 bits",
+        "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"
     ]);
 
     await changeStatus("locked");

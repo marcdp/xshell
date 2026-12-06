@@ -736,7 +736,8 @@ async function verifyConnectionPreferences(page) {
             `The ${id} schema did not render blank provider fields`);
         if (selectorLabel) {
             const selector = control(selectorLabel);
-            assert.deepEqual(await page.evaluate(`[...${selector}.options].map(option => option.value)`), ["", "ecdsa-p256-sha256", "hmac-sha256"]);
+            assert.deepEqual(await page.evaluate(`[...${selector}.options].map(option => option.value)`),
+                ["", "ecdsa-p256-sha256", "hmac-sha256", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"]);
             assert.equal(await page.evaluate(`${selector}.value`), "");
         }
     }

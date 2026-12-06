@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import {createHash, verify} from "node:crypto";
 import {afterEach, test} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
 import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
-import {signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
+import {mlDsaPublicKey, mlDsaVectors, signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {encryptText} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/crypto.js";
@@ -1368,6 +1369,210 @@ test("HTTP Message Signature validates PKCS#8 before writes and signs the exact 
     assert.equal(pkcs8.length - importCount, 4);
     assert.ok(pkcs8.every(({arguments:[, bytes, algorithm, extractable, usages]}) => bytes.every(byte => byte === 0) &&
         algorithm.namedCurve === "P-256" && !extractable && usages.join() === "sign"));
+});
+
+test("HTTP Message Signature accepts C2SP v1.0.1 vectors and rejects changes to the signed bytes", async t => {
+    for (const {name, data, spki, message, digest, signature} of mlDsaVectors) await t.test(name, async t => {
+        let publicKey;
+        try { publicKey = await crypto.subtle.importKey("spki", spki, name, false, ["verify"]); }
+        catch (error) {
+            if (error.name === "NotSupportedError") return t.skip(`Native Web Crypto cannot import ${name} SPKI`);
+            throw error;
+        }
+        const check = (body, bytes = signature, key = publicKey, operation = {name}) => crypto.subtle.verify(operation, key, bytes, body);
+        assert.equal(createHash("sha256").update(message).digest("hex"), digest);
+        try { assert.equal(await check(message), true); }
+        catch (error) {
+            if (error.name === "NotSupportedError") return t.skip(`Native Web Crypto cannot verify ${name} signatures`);
+            throw error;
+        }
+        const base = message.toString("ascii");
+        for (const changed of [base.replace("GET", "POST"), base.replace(data.algorithm, "ml-dsa-unknown"),
+            base.replaceAll("\n", "\r\n"), base + "\n", "\0\0" + base]) {
+            assert.equal(await check(Buffer.from(changed)), false);
+        }
+        assert.equal(await check(createHash("sha256").update(message).digest()), false);
+        assert.equal(await check(message, signature, publicKey, {name, context:Uint8Array.of(1)}), false);
+        const otherSpki = Buffer.from(spki);
+        otherSpki[otherSpki.length - 1] ^= 1;
+        const otherKey = await crypto.subtle.importKey("spki", otherSpki, name, false, ["verify"]);
+        assert.equal(await check(message, signature, otherKey), false);
+        const modified = Buffer.from(signature);
+        modified[0] ^= 1;
+        for (const changed of [modified, signature.subarray(1), Buffer.concat([signature, Uint8Array.of(0)])]) {
+            assert.equal(await check(message, changed), false);
+        }
+    });
+});
+
+for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name} Connections validate seeds and send interoperable signatures`,
+    {timeout:10_000}, async t => {
+    const {make, database} = fixture();
+    const vault = make();
+    const providers = await vault.identities.listConnectionProviders();
+    const schema = providers.find(({id}) => id === "httpSignature").optionsSchema;
+    assert.deepEqual(schema.properties.algorithm.enum, ["ecdsa-p256-sha256", "hmac-sha256", ...mlDsaVectors.map(({data}) => data.algorithm)]);
+    assert.equal(schema.properties.key.writeOnly, true);
+    await vault.initialize({password});
+    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    let requests = 0;
+    setGlobal("fetch", async request => {
+        const body = Buffer.from(await request.arrayBuffer());
+        verifySignature({url:request.url, method:request.method, headers:request.headers, body},
+            mlDsaPublicKey(spki), data.keyId, request.headers.has("x-document") ? ["x-document"] : [], data.algorithm);
+        requests++;
+        return new Response(null, {status:200});
+    });
+    const realm = root + data.algorithm + "/";
+    const options = {authType:"httpSignature", realm, authInfo:data};
+    const importKey = crypto.subtle.importKey;
+    let lastImport;
+    const seedImport = t.mock.method(crypto.subtle, "importKey", async function (format, bytes, algorithm, extractable, usages) {
+        const imported = await importKey.call(this, format, bytes, algorithm, extractable, usages);
+        if (format === "raw-seed") lastImport = {bytes, imported};
+        return imported;
+    });
+    for (const key of [data.key + "\n", "-----BEGIN PRIVATE KEY-----", "%", "AA==", "---_", "A".repeat(43) + "B",
+        "A".repeat(42) + "B=", Buffer.alloc(33).toString("base64"), Buffer.alloc(2560).toString("base64"),
+        signingCredentials().data.key]) {
+        await assert.rejects(identity.connections.create(name, {...options, authInfo:{...data, key}}), /Base64|32-byte|schema/);
+    }
+    await assert.rejects(identity.connections.create(name, {...options, authInfo:{...data, algorithm:name}}), /schema/);
+    await assert.rejects(identity.connections.create(name, {...options, realm:"http://example.test/"}), /HTTPS realm/);
+
+    const before = requests;
+    let saved;
+    try { saved = await identity.connections.create(name, options); }
+    catch (error) {
+        if (/does not support.*Web Crypto/.test(error.message)) return t.skip(`Native Web Crypto cannot import ${name} raw-seed keys`);
+        throw error;
+    }
+    const {imported, bytes} = lastImport;
+    assert.equal(bytes.length, 32);
+    assert.ok(bytes.every(byte => byte === 0));
+    assert.deepEqual([imported.type, imported.algorithm.name, imported.extractable, [...imported.usages]], ["private", name, false, ["sign"]]);
+    assert.equal(Object.hasOwn(saved, "authInfo"), false);
+    const stored = database.records("connections").find(({id}) => id === saved.id);
+    assert.deepEqual(Object.keys(stored.authInfo).sort(), ["ciphertext", "iv"]);
+    assert.equal(verify(null, message, mlDsaPublicKey(spki), signature), true);
+
+    await assert.rejects(identity.connections.fetch(realm, {headers:{signature:"conflict"}}), /authentication/);
+    await assert.rejects(identity.connections.test({...options, url:root}), /within the Connection/);
+    try {
+        assert.equal((await identity.connections.fetch(realm, {method:"POST", body:Uint8Array.of(0, 255), headers:{"x-document":"signed"}})).status, 200);
+    } catch (error) {
+        if (/does not support.*Web Crypto/.test(error.message)) return t.skip(`Native Web Crypto cannot sign with ${name}`);
+        throw error;
+    }
+    assert.equal((await identity.connections.test({name, ...expectRecord(saved)})).status, 200);
+    assert.equal((await identity.connections.test(options)).status, 200);
+    assert.equal(requests - before, 3);
+
+    // Partial native support must fail after admission checks without dispatch or generic corruption errors.
+    const sign = crypto.subtle.sign;
+    const unsupported = /does not support.*Web Crypto.*ML-DSA/;
+    const nativeUnsupported = t.mock.method(crypto.subtle, "sign", function (algorithm, ...args) {
+        if (algorithm.name === name) throw new DOMException("Native diagnostic", "NotSupportedError");
+        return sign.call(this, algorithm, ...args);
+    });
+    await assert.rejects(identity.connections.fetch(realm), unsupported);
+    await assert.rejects(identity.connections.test({name}), unsupported);
+    await assert.rejects(identity.connections.test(options), unsupported);
+    nativeUnsupported.mock.restore();
+
+    const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const pending = t.mock.method(crypto.subtle, "sign", async function (algorithm, ...args) {
+        if (algorithm.name === name) { entered.resolve(); await proceed.promise; }
+        return sign.call(this, algorithm, ...args);
+    });
+    const signing = identity.connections.fetch(realm);
+    const rejected = assert.rejects(signing, /cancel|changed|interrupted/i);
+    try {
+        await entered.promise;
+        await identity.connections.update(name, {authInfo:{...data, keyId:"replacement"}}, expectRecord(saved));
+    } finally { proceed.resolve(); }
+    await rejected;
+    pending.mock.restore();
+    assert.equal(requests - before, 3);
+
+    // Older runtimes can reject the key format itself. Other Connections still route normally.
+    await identity.connections.create("bearer", bearer(root + "other/"));
+    seedImport.mock.restore();
+    const unavailable = t.mock.method(crypto.subtle, "importKey", function (format, ...args) {
+        if (format === "raw-seed") throw new TypeError("Unknown format.");
+        return importKey.call(this, format, ...args);
+    });
+    await vault.lock();
+    await vault.unlock({password});
+    assert.equal((await identity.connections.getInfo(name)).id, saved.id);
+    await identity.connections.update(name, {description:"Edited without ML-DSA"});
+    await assert.rejects(identity.connections.create("unsupported", options), unsupported);
+    await assert.rejects(identity.connections.update(name, {authInfo:data}), unsupported);
+    await assert.rejects(identity.connections.fetch(realm), unsupported);
+    await assert.rejects(identity.connections.test({name}), unsupported);
+    await assert.rejects(identity.connections.test(options), unsupported);
+    assert.equal(requests - before, 3);
+    setGlobal("fetch", async request => {
+        assert.equal(request.headers.get("authorization"), "Bearer synthetic-token");
+        return new Response(null, {status:204});
+    });
+    assert.equal((await vault.identities.fetch(root + "other/")).status, 204);
+    await identity.connections.remove(name);
+    unavailable.mock.restore();
+});
+
+test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on owner removal", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make(), peer = make();
+    await vault.initialize({password});
+    const owner = await vault.identities.create({realm:"test-account", subject:"first"});
+    const competitor = await peer.identities.create({realm:"test-account", subject:"second"});
+    const vector = mlDsaVectors.find(({name}) => name === "ML-DSA-65");
+    const draft = {authType:"httpSignature", realm:root, authInfo:vector.data};
+    setGlobal("fetch", async () => new Response(null, {status:200}));
+    try {
+        await owner.connections.create("signer", draft);
+        assert.equal((await owner.connections.test(draft)).status, 200);
+    } catch (error) {
+        if (/does not support.*Web Crypto/.test(error.message)) return t.skip(error.message);
+        throw error;
+    }
+
+    // Introduce another eligible owner while native signing is in flight.
+    const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const sign = crypto.subtle.sign;
+    const suspended = t.mock.method(crypto.subtle, "sign", async function (...args) {
+        entered.resolve();
+        await proceed.promise;
+        return sign.apply(this, args);
+    });
+    let dispatched = false;
+    setGlobal("fetch", async () => { dispatched = true; return new Response(); });
+    const ambiguous = assert.rejects(vault.identities.fetch(root), {code:"connection-ambiguous"});
+    try {
+        await entered.promise;
+        await competitor.connections.create("other", bearer());
+    } finally { proceed.resolve(); }
+    await ambiguous;
+    suspended.mock.restore();
+    assert.equal(dispatched, false);
+
+    // An explicit owner can still dispatch, and owner removal cancels its already streaming response.
+    let targetSignal;
+    setGlobal("fetch", async request => {
+        targetSignal = request.signal;
+        verifySignature({method:request.method, url:request.url, headers:request.headers, body:Buffer.alloc(0)},
+            mlDsaPublicKey(vector.spki), vector.data.keyId, [], vector.data.algorithm);
+        return new Response(new ReadableStream({start(controller) {
+            controller.enqueue(Uint8Array.of(42));
+        }}));
+    });
+    const handle = await peer.identities.get(owner.id);
+    const reader = (await handle.connections.fetch(root)).body.getReader();
+    assert.deepEqual((await reader.read()).value, Uint8Array.of(42));
+    await vault.identities.remove(owner.id);
+    await assert.rejects(reader.read(), {name:"AbortError"});
+    assert.equal(targetSignal.aborted, true);
 });
 
 test("HTTP Message Signature cannot persist a key after its Vault session ends during validation", {timeout:10_000}, async t => {

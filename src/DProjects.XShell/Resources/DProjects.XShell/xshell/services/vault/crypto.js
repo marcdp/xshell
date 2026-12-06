@@ -1,5 +1,7 @@
 // Cryptography and binary conversions for the browser-local Vault.
 
+import {ML_DSA_KEYS, runMlDsaOperation} from "../../utils/ml-dsa.js";
+
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });
 const RSA_KEY_ALGORITHMS = ["RSA-PSS", "RSASSA-PKCS1-v1_5"];
@@ -10,8 +12,8 @@ function keyParameters(source, creating = false) {
     // Apply defaults only to omitted fields on creation. Persisted parameters must be explicit.
     const parameter = (name, fallback) => Object.hasOwn(source, name) ? source[name] : creating ? fallback : undefined;
     const algorithm = parameter("algorithm", "ECDSA");
-    if (algorithm !== "ECDSA" && algorithm !== "Ed25519" && !RSA_KEY_ALGORITHMS.includes(algorithm)) {
-        throw new TypeError("Key algorithm must be ECDSA, Ed25519, RSA-PSS, or RSASSA-PKCS1-v1_5.");
+    if (algorithm !== "ECDSA" && algorithm !== "Ed25519" && !RSA_KEY_ALGORITHMS.includes(algorithm) && !ML_DSA_KEYS.includes(algorithm)) {
+        throw new TypeError("Key algorithm must be ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, ML-DSA-44, ML-DSA-65, or ML-DSA-87.");
     }
 
     // Reject fields that do not belong to this algorithm before constructing its effective parameters.
@@ -32,6 +34,15 @@ function keyParameters(source, creating = false) {
         return { algorithm, modulusLength, hash };
     }
     return { algorithm };
+}
+
+function runKeyOperation(algorithm, execute) {
+    // Keep classical operations on their existing native error path.
+    return ML_DSA_KEYS.includes(algorithm) ? runMlDsaOperation(algorithm, execute) : execute();
+}
+
+function exportSigningKey(format, key) {
+    return runKeyOperation(key.algorithm.name, () => crypto.subtle.exportKey(format, key));
 }
 
 async function generateSigningKey({algorithm, ...parameters}) {
@@ -220,7 +231,7 @@ async function importSigningKey(key, record, purpose, algorithm, checkCurrent) {
     try {
         plaintext = await decrypt(key, record, purpose);
         checkCurrent();
-        return await crypto.subtle.importKey("pkcs8", plaintext, algorithm, false, ["sign"]);
+        return await runKeyOperation(algorithm.name, () => crypto.subtle.importKey("pkcs8", plaintext, algorithm, false, ["sign"]));
     } finally {
         plaintext?.fill(0);
     }
@@ -229,19 +240,19 @@ async function importSigningKey(key, record, purpose, algorithm, checkCurrent) {
 function importVerificationKey(encoded, algorithm) {
     // Import only the authenticated public key.
     const spki = Uint8Array.from(atob(encoded), character => character.charCodeAt(0));
-    return crypto.subtle.importKey("spki", spki, algorithm, false, ["verify"]);
+    return runKeyOperation(algorithm.name, () => crypto.subtle.importKey("spki", spki, algorithm, false, ["verify"]));
 }
 
 function sign(operation, key, message) {
-    return crypto.subtle.sign(operation, key, message);
+    return runKeyOperation(operation.name, () => crypto.subtle.sign(operation, key, message));
 }
 
 function verify(operation, key, signature, message) {
-    return crypto.subtle.verify(operation, key, signature, message);
+    return runKeyOperation(operation.name, () => crypto.subtle.verify(operation, key, signature, message));
 }
 
 export {
     bytes, sameBytes, base64Encode, base64urlEncode, base64urlDecode, ENCODER, DECODER, KEY_USAGES,
-    copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, importSigningKey, importVerificationKey, sign, verify,
+    copySigningBytes, keyParameters, generateSigningKey, keySigningAlgorithms, exportSigningKey, importSigningKey, importVerificationKey, sign, verify,
     sha256Hex, encryptText, decryptText, randomBytes, derivePasswordKey, derivePasskeyKey, importDek, encrypt, decrypt
 };
