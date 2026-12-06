@@ -31,13 +31,14 @@ function createListController({ value = [], itemDefault = null } = {}) {
     };
 }
 
-function createLifecycleController({ value, defaultValue } = {}) {
+function createLifecycleController({ value, defaultValue, type = "", domain, loader = {load() { throw new Error("Unexpected loader call"); }} } = {}) {
     const listeners = new Map();
     const dispatched = [];
     const target = {
         value,
         default: defaultValue,
-        type: "",
+        type,
+        domain,
         domainNormalized: [],
         langs: [],
         langIndex: 0,
@@ -84,7 +85,7 @@ function createLifecycleController({ value, defaultValue } = {}) {
         events,
         host,
         timer: { setTimeout() {} },
-        loader: { load() { throw new Error("Unexpected loader call"); } },
+        loader,
         i18n: {
             getLangLabel(lang) { return lang; },
             formatText(text) { return text; },
@@ -96,6 +97,20 @@ function createLifecycleController({ value, defaultValue } = {}) {
 
     return { controller, dispatched, host, state };
 }
+
+test("A replaced picker domain ignores the earlier lookup and keeps the selected item", async () => {
+    const pending = Promise.withResolvers();
+    const {controller, state} = createLifecycleController({type:"picker", value:false, domain:"dataset:test",
+        loader:{load() { return pending.promise; }}});
+    const previous = controller.refreshDomain();
+    state.domain = {tables:[{name:"current", rows:[{label:"Current", value:false, icon:"x-check"}]}]};
+    await controller.refreshDomain();
+    pending.resolve({tables:[{name:"previous", rows:[{label:"Previous", value:false}]}]});
+    await previous;
+    assert.deepEqual(state.pickerItem, {value:false, label:"Current", icon:"x-check"});
+    await controller.refreshDomain();
+    assert.deepEqual(state.pickerItem, {value:false, label:"Current", icon:"x-check"});
+});
 
 function listEvent(items, index, detail = {}) {
     const children = items.map(() => ({}));

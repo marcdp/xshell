@@ -1,5 +1,5 @@
 import { getRatingMax, getRatingStep, toRatingNumber } from "../utils/rating.js";
-import {hasDomainValue, loadDomainItems, normalizeDomainItems} from "../utils/domain.js";
+import {hasDomainValue, loadDomainItems, resolveDomainItem} from "../utils/domain.js";
 import {isDescendantOfElement} from "../utils/dom.js";
 
 // utils
@@ -83,7 +83,6 @@ export default {
             autoselect:     {type:"boolean", default:false, attribute:true, state:true, description:""},
             autocomplete:   {type:"any", default:null, attribute:true, state:true, description:""},
             domain:         {type:"any", default:null, attribute:true, state:true, description:"Selectable items from an array, key/value text, a DataSet, or a searchable Query."},
-            pickerIndicator:{type:"boolean", default:true, attribute:true, state:true, description:"Shows the picker dropdown button."},
             value:          {type:"any", attribute:true, state:true, description:""},
             accept:         {type:"any", default:null, attribute:true, state:true, description:""},
             lang:           {type:"any", default:null, attribute:true, state:true, description:""},
@@ -163,6 +162,11 @@ export default {
                 template: `<x-datafield type="picker" label="Icon" domain="query:x.icons" x-model="state.icon"></x-datafield>`
             },
             {
+                name: "dataset-picker",
+                description: "Search a DataSet using the named value and label columns.",
+                template: `<x-datafield type="picker" label="Status" domain="dataset:static:A=Active|I=Inactive?select=value+as+label,key+as+value"></x-datafield>`
+            },
+            {
                 name: "file-dropzone",
                 description: "Drop files or browse for multiple attachments.",
                 state: {files: []},
@@ -181,8 +185,10 @@ export default {
         .label-container > div:first-child {flex:1;}
         .label-container.error {}
         .label-container.error ~ .input,
+        .label-container.error ~ .input-dropdown > .input,
         .label-container.error ~ .native-input > .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
         .label-container.error ~ .input::placeholder,
+        .label-container.error ~ .input-dropdown > .input input::placeholder,
         .label-container.error ~ .native-input > .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
         .label-container.error ~ .container div label {color:var(--x-datafield-error-color)}
         .label-container.error ~ select.input {color:var(--x-color-text);}
@@ -359,7 +365,7 @@ export default {
         :host .object ::slotted(x-datafields:last-child) {margin-bottom:.5em; }
 
         x-dropdown {width:100%;}
-        x-dropdown .picker-icon {transform: translateY(-.1em); margin-top:-.1em;}
+        x-dropdown .picker-icon {transform: translateY(-.05em); margin-top:-.1em;}
         .picker {display:flex; align-items:center; gap:.35em; color:var(--x-datafield-color);}
         .picker input {flex:1; min-width:0; border:0; outline:0; background:transparent; color:inherit; font:inherit; padding:0;}
         .picker input::-webkit-search-cancel-button {display:none;}
@@ -393,6 +399,7 @@ export default {
         :host(.menuitem) > .label-container label span {font-weight:normal;}
         :host(.menuitem) > .label-container label span.label::after {content:":";}
         :host(.menuitem) > .input, :host(.menuitem) > .native-input, :host(.menuitem) > .native-input > .input {flex:1; min-width:0;}
+        :host(.menuitem) > .input-dropdown {flex:1; width:auto; min-width:0;}
         :host(.menuitem) .error:is(.error-label, .error-inline) {flex-wrap:wrap; overflow-wrap:anywhere;}
         :host(.menuitem) .error-label {width:100%;}
         :host(.menuitem) > .error-inline {flex-basis:100%;}
@@ -433,6 +440,8 @@ export default {
 
         /* collapsible */
         .label-container:has(label.collapsed) ~ .input,
+        .label-container:has(label.collapsed) ~ .input-dropdown,
+        .input-dropdown[hidden],
         :host .label-container:has(label.collapsed) ~ .native-input {display:none;}
         label.collapsible span.caption {cursor:pointer;}
         label.collapsible .icon-collapsible { display:inline-block; transition:transform var(--x-transition-duration) ease; margin-bottom:-.25em;}
@@ -523,12 +532,12 @@ export default {
             x-attr:disabled="state.disabled"
             >
             <option x-if="!state.multiple" x-text="state.placeholder" class="placeholder" value=""></option>
-            <option x-for="option in state.domainNormalized" x-attr:value="option.value" x-text="option.label" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]"></option>
+            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify" x-text="option.label" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]"></option>
         </select>
 
         <div x-elseif="state.type=='radios'" class="input container radios">
             <div x-for="(option,index) in state.domainNormalized">
-                <input type="radio" x-attr:value="option.value" name="radio" x-attr:id="'radio' + index" x-model="state.value" x-attr:disabled="state.disabled || option.disabled"/>
+                <input type="radio" x-attr:value="option.value | stringify" name="radio" x-attr:id="'radio' + index" x-model="state.value" x-attr:disabled="state.disabled || option.disabled"/>
                 <x-icon x-if="option.icon" x-attr:icon="option.icon"></x-icon>
                 <label x-attr:for="'radio' + index">
                     <span x-text="option.label" class="label"></span>
@@ -548,7 +557,7 @@ export default {
 
         <div x-elseif="state.type=='checkboxes'" class="input container">
             <div x-for="(option,index) in state.domainNormalized">
-                <input type="checkbox" x-attr:value="option.value" x-attr:id="'radio' + index" name="checkbox" x-attr:checked="state.selectedOptions[option.value]" x-on:change="checkboxChanged" x-attr:disabled="state.disabled || option.disabled"/>
+                <input type="checkbox" x-attr:value="option.value | stringify" x-attr:id="'radio' + index" name="checkbox" x-attr:checked="state.selectedOptions[option.value]" x-on:change="checkboxChanged" x-attr:disabled="state.disabled || option.disabled"/>
                 <label x-text="option.label" x-attr:for="'radio' + index"></label>
             </div>
         </div>
@@ -566,7 +575,7 @@ export default {
             x-attr:readonly="state.readonly" 
         ></textarea>
 
-        <x-dropdown x-elseif="state.type=='picker'" class="input-dropdown" x-prop:expanded="state.pickerKeyword != null" x-on:focusout="closePicker">
+        <x-dropdown x-elseif="state.type=='picker'" class="input-dropdown" x-attr:hidden="state.collapsed" x-prop:expanded="state.pickerKeyword != null" x-on:focusout="closePicker">
             <div class="input picker">
                 <x-icon x-if="state.pickerItem && state.pickerItem.icon" x-attr:icon="state.pickerItem.icon" aria-hidden="true" class="picker-icon"></x-icon>
                 <input type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off"
@@ -579,11 +588,11 @@ export default {
                     x-prop:value="state.pickerKeyword ?? (state.pickerItem ? state.pickerItem.label : state.value ?? '')"
                     x-on:focus="pickerInput" x-on:input.stop="pickerInput" x-on:keydown="pickerKeydown"
                     x-on:compositionstart="pickerInput" x-on:compositionend="pickerInput" />
-                <button x-if="state.value != null && state.value != '' && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
+                <button x-if="state.hasSelection && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
                     aria-label="Clear selection" data-clear x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
                     <x-icon icon="x-close" aria-hidden="true"></x-icon>
                 </button>
-                <button x-if="state.pickerIndicator && !state.disabled && !state.readonly" type="button" tabindex="-1"
+                <button x-if="!state.disabled && !state.readonly" type="button" tabindex="-1"
                     aria-label="Show options" x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
                     <x-icon icon="x-keyboard-arrow-down" aria-hidden="true"></x-icon>
                 </button>
@@ -861,6 +870,7 @@ export default {
         emptyTranslations: {},
         localizedValues: {},
         domainNormalized: [],
+        hasSelection: false,
         pickerContext: {deferSearch: true},
         pickerStarted: false,
         pickerKeyword: null,
@@ -921,12 +931,14 @@ export default {
             const selectedOptions = {};
             const values = state.multiple ? ("," + value + ",") : null;
 
+            state.hasSelection = hasDomainValue(state.value);
             state.isI18n = typeof state.type == "string" && state.type.endsWith("_i18n");
             state.langLabels = Object.fromEntries(languages.map(lang => [lang, i18n.getLangLabel(lang)]));
             state.emptyTranslations = Object.fromEntries(languages.map(lang => [lang, value.indexOf("i18n:" + lang + "=") == -1]));
             state.localizedValues = Object.fromEntries(languages.map(lang => [lang, i18n.formatText(value, lang)]));
             for (const option of state.domainNormalized || []) {
-                selectedOptions[option.value] = state.multiple ? values.indexOf("," + option.value + ",") != -1 : option.value == value;
+                selectedOptions[option.value] = state.multiple ? values.indexOf("," + option.value + ",") != -1
+                    : state.hasSelection && String(option.value) === String(state.value);
             }
             state.selectedOptions = selectedOptions;
             if (typeof state.type == "string" && state.type.startsWith("file")) {
@@ -1411,7 +1423,7 @@ export default {
                 }
             },
 
-            refreshDomain() {
+            async refreshDomain() {
                 // Load the domain for selection fields or resolve the picker’s current value.
                 const current = ++domainRevision;
                 const {domain, value, type} = state;
@@ -1420,33 +1432,27 @@ export default {
                     if (!Object.is(state.pickerItem?.value, value)) state.pickerItem = null;
                     if (state.pickerItem || !hasDomainValue(value)) return;
                 }
-                const apply = items => {
+                try {
+                    if (picker) {
+                        const item = await resolveDomainItem(domain, value, {loader, queries});
+                        if (current === domainRevision) state.pickerItem ??= item;
+                        return;
+                    }
+                    const items = await loadDomainItems(domain, {loader, queries});
                     if (current !== domainRevision) return;
-                    if (picker) state.pickerItem ??= items.find(item => Object.is(item.value, value)) ?? null;
-                    else {
-                        state.domainNormalized = items;
-                        updateTemplateState();
-                    }
-                };
-                const fail = error => {
+                    state.domainNormalized = items;
+                    updateTemplateState();
+                } catch (error) {
                     if (current !== domainRevision || picker) return;
-                    apply([]);
+                    state.domainNormalized = [];
+                    updateTemplateState();
                     console.error("x-datafield: unable to load domain", error);
-                };
-                if (typeof domain === "string" && /^(dataset|query):/u.test(domain)) {
-                    loadDomainItems(domain, {loader, queries}).then(apply, fail);
-                } else {
-                    try {
-                        apply(normalizeDomainItems(domain));
-                    } catch (error) {
-                        fail(error);
-                    }
                 }
             },
 
             searchPicker({event, keyword = "", restart = false} = {}) {
                 // Keep the draft and open state together, and search again once the Page loads.
-                if (state.disabled || state.readonly) return;
+                if (state.disabled || state.readonly || state.collapsed) return;
                 const opening = state.pickerKeyword === null;
                 const ready = event?.type === "load";
                 if (ready) {
@@ -1489,7 +1495,7 @@ export default {
 
             pickerButton({event}) {
                 // Mouse down preserves input focus. The click clears or toggles the picker.
-                if (event.type !== "click" || state.disabled || state.readonly) return;
+                if (event.type !== "click" || state.disabled || state.readonly || state.collapsed) return;
                 this.focus();
                 if (event.currentTarget.hasAttribute("data-clear")) this.commitPicker();
                 else if (state.pickerKeyword === null) this.searchPicker();
@@ -1498,7 +1504,7 @@ export default {
 
             pickerKeydown({event}) {
                 // Consume selection keys only while the editable combobox handles them.
-                if (state.readonly || state.disabled || composingPicker || event.isComposing || event.keyCode === 229) return;
+                if (state.readonly || state.disabled || state.collapsed || composingPicker || event.isComposing || event.keyCode === 229) return;
                 const key = event.key;
                 const open = state.pickerKeyword !== null;
                 if (key === "Tab") {
@@ -1535,9 +1541,9 @@ export default {
 
             commitPicker({event} = {}) {
                 // Commit a Page result or clear an optional field through its normal value binding.
-                if (state.disabled || state.readonly) return;
+                if (state.disabled || state.readonly || state.collapsed) return;
                 const item = event?.currentTarget.result;
-                if (event ? state.pickerKeyword === null || !item || item.disabled : state.required) return;
+                if (event ? state.pickerKeyword === null || !hasDomainValue(item?.value) || item.disabled : state.required) return;
                 state.pickerItem = item ?? null;
                 state.value = item ? item.value : null;
                 this.closePicker();
@@ -1565,7 +1571,8 @@ export default {
                 if (state.type == "daterange") {
                     const message = this.validateDateRange();
                     if (message) result.push({type:"error", label:host.label, message});
-                } else if (state.required && (state.type === "picker" ? !hasDomainValue(state.value) : !state.value)) {
+                } else if (state.required && (["picker", "select", "radios", "checkboxes"].includes(state.type)
+                    ? !hasDomainValue(state.value) : !state.value)) {
                     result.push({type:"error", label: host.label, message:"Required"});
                 } else if (state.type == "slug" && state.value != null && (typeof state.value != "string" || /[^a-z0-9-]|^-|--|-$/.test(state.value))) {
                     result.push({type:"error", label: host.label, message:"Invalid slug"});

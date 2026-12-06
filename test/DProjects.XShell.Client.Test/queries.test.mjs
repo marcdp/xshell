@@ -111,12 +111,12 @@ test("DataSet options work end to end for static, URL and module locators", asyn
     ]);
     assert.deepEqual((await loader.load(staticSrc + "?search=active&orderby=value+desc&offset=1&limit=1&select=value")).tables[0].rows,
         [{value: "Active"}]);
-    const options = "?select=label,code&orderby=label+desc&search=active&limit=1#ignored";
+    const options = "?select=label,code+as+value&orderby=label+desc&search=active&limit=1#ignored";
     const moduleDataset = await loader.load("dataset:x-demo:statuses" + options);
     const urlDataset = await loader.load("dataset:url:x-demo/datasets/statuses.json" + options);
     assert.deepEqual(urlDataset, moduleDataset);
     assert.equal(fetched.filter(url => url === new URL("x-demo/datasets/statuses.json", resources).href).length, 2);
-    assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", code: "I"}]);
+    assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", value: "I"}]);
     await assert.rejects(loader.load("dataset:query:demo.inventory.list"), {code: "RESOURCE_NOT_FOUND"});
     assert.equal(resolver.resolve("schema:dataset-options").path, "/xshell/schemas/dataset-options.schema.json");
     assert.equal((await loader.load("schema:dataset-options")).title, "XShell DataSet Options");
@@ -133,12 +133,12 @@ test("DataSet explorer applies equivalent processing and pages through static an
     const explorer = datasetsPage.controller({state, dependencies, loader});
     await explorer.load();
     const first = state.result;
-    assert.deepEqual(first.tables[0].rows, [{value: "Active", key: "E"}, {value: "Active", key: "A"}]);
+    assert.deepEqual(first.tables[0].rows, [{label: "Active", value: "E"}, {label: "Active", value: "A"}]);
     assert.equal(state.hasMore, true);
     await explorer.changePage({event: {detail: {index: 1}}});
     const second = state.result;
     assert.match(state.resource, /offset=2&limit=2$/);
-    assert.deepEqual(second.tables[0].rows, [{value: "Inactive", key: "I"}, {value: "Réactive", key: "R"}]);
+    assert.deepEqual(second.tables[0].rows, [{label: "Inactive", value: "I"}, {label: "Réactive", value: "R"}]);
     assert.equal(state.hasMore, false);
     state.source = "module";
     await explorer.applyProcessing();

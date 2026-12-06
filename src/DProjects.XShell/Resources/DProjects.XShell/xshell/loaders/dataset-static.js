@@ -1,4 +1,4 @@
-import {applyDatasetOptions, parseDatasetResource} from "../utils/dataset.js";
+import {applyDatasetOptions, parseDatasetOptions} from "../utils/dataset.js";
 
 // class
 export default class LoaderDatasetStatic {
@@ -22,7 +22,7 @@ export default class LoaderDatasetStatic {
             };
         });
         // Process the materialized table using the logical resource's options.
-        const {options} = parseDatasetResource(context?.resource);
+        const options = parseDatasetOptions(context?.resource);
         return applyDatasetOptions({tables: [{name: "items", columns, rows}]}, options);
     }
 }

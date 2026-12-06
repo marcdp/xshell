@@ -25,7 +25,25 @@
     },
     "offset": {"$ref": "#/$defs/rowCount"},
     "limit": {"$ref": "#/$defs/rowCount"},
-    "select": {"$ref": "#/$defs/columnList"}
+    "select": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/columnName"},
+          {
+            "type": "object",
+            "required": ["name", "alias"],
+            "properties": {
+              "name": {"$ref": "#/$defs/columnName"},
+              "alias": {"$ref": "#/$defs/columnName"}
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
   },
   "$defs": {
     "columnName": {"type": "string", "minLength": 1, "pattern": "\\S"},

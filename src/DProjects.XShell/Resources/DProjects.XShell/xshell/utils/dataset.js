@@ -14,7 +14,7 @@ export async function validateDataset(dataset, source, loader) {
     }
 }
 
-export function parseDatasetResource(resource = "") {
+export function parseDatasetOptions(resource = "") {
     // Read the logical suffix that the Resolver deliberately leaves out of the resolved URL.
     const locator = resource.split("#", 1)[0];
     const index = locator.indexOf("?");
@@ -32,6 +32,8 @@ export function parseDatasetResource(resource = "") {
                 options.search = value.trim();
                 break;
             case "select":
+                options.select = parseColumns(name, value, parseProjection);
+                break;
             case "searchin":
                 options[name] = parseColumns(name, value, column => column);
                 break;
@@ -49,7 +51,7 @@ export function parseDatasetResource(resource = "") {
         }
     }
     validateDatasetOptions(options);
-    return {options};
+    return options;
 }
 
 export function validateDatasetOptions(options) {
@@ -74,6 +76,16 @@ export function validateDatasetOptions(options) {
         const names = new Set();
         for (const {name} of options.orderby) {
             if (names.has(name)) throw new Error(`Duplicate column '${name}' in DataSet parameter 'orderby'.`);
+            names.add(name);
+        }
+    }
+
+    // Projection output names must be distinct, even across strings and alias descriptors.
+    if (options.select) {
+        const names = new Set();
+        for (const entry of options.select) {
+            const name = typeof entry === "string" ? entry : entry.alias;
+            if (names.has(name)) throw new Error(`Duplicate column '${name}' in DataSet parameter 'select'.`);
             names.add(name);
         }
     }
@@ -110,17 +122,32 @@ function parseColumns(parameter, value, parse) {
     });
 }
 
+function parseProjection(token) {
+    // Keep literal column names and reserve the whitespace-delimited alias operator.
+    const parts = token.split(/(?<=\s)as(?=\s|$)|^as(?=\s)/iu).map(part => part.trim());
+    if (parts.length === 1) return token;
+    const [name, alias] = parts;
+    if (parts.length !== 2 || !name || !/^\S+$/u.test(alias)) {
+        throw new Error(`Invalid DataSet select clause '${token}': expected a column and optional AS alias.`);
+    }
+    return {name, alias};
+}
+
+function getDatasetColumns(table) {
+    // Match the UI's column discovery across the independently versioned packages.
+    if (table.columns?.length) return table.columns;
+    const names = new Set();
+    for (const row of table.rows ?? []) {
+        for (const name of Object.keys(row ?? {})) names.add(name);
+    }
+    return Array.from(names, name => ({name}));
+}
+
 function processTable(table, {search, searchin, orderby, offset = 0, limit, select}) {
     // Resolve all references against the original table, including fields that projection will remove.
     const columns = new Map();
     if (searchin || orderby || select) {
-        if (table.columns?.length) {
-            for (const column of table.columns) columns.set(column.name, columns.has(column.name) ? null : column);
-        } else {
-            for (const row of table.rows) {
-                for (const name of Object.keys(row)) if (!columns.has(name)) columns.set(name, {name});
-            }
-        }
+        for (const column of getDatasetColumns(table)) columns.set(column.name, columns.has(column.name) ? null : column);
     }
     const resolve = (name, parameter) => {
         if (!columns.has(name)) throw new Error(`Unknown column '${name}' in DataSet parameter '${parameter}' for table '${table.name}'.`);
@@ -130,7 +157,11 @@ function processTable(table, {search, searchin, orderby, offset = 0, limit, sele
     };
     if (searchin) for (const name of searchin) resolve(name, "searchin");
     const sort = orderby?.map(({name, descending}) => ({...resolve(name, "orderby"), descending}));
-    const projection = select?.map(name => resolve(name, "select"));
+    const projection = select?.map(entry => {
+        const {name, alias} = typeof entry === "string" ? {name: entry} : entry;
+        const column = resolve(name, "select");
+        return {name, output: alias === undefined ? column : {...column, name: alias}};
+    });
 
     // Search, stably sort and slice before projecting without mutating source arrays or objects.
     let rows = table.rows;
@@ -140,8 +171,9 @@ function processTable(table, {search, searchin, orderby, offset = 0, limit, sele
     if (sort) rows = sortRows(rows, sort);
     if (offset || limit !== undefined) rows = rows.slice(offset, limit === undefined ? undefined : offset + limit);
     if (!projection) return rows === table.rows ? table : {...table, rows};
-    rows = rows.map(row => Object.fromEntries(select.filter(name => Object.hasOwn(row, name)).map(name => [name, row[name]])));
-    return {...table, columns: projection, rows};
+    rows = rows.map(row => Object.fromEntries(projection.filter(({name}) => Object.hasOwn(row, name))
+        .map(({name, output}) => [output.name, row[name]])));
+    return {...table, columns: projection.map(({output}) => output), rows};
 }
 
 function readColumn(row, name) {

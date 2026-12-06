@@ -411,6 +411,9 @@ host.addEventListener("close", async () => {
 container.append(host);
 ```
 
+The Page searches arrays, key/value text, and materialized DataSets locally. DataSet resource searches carry the current keyword and limit
+to the configured loader. Query domains run through the Queries Service. Typed searches wait for a 200 ms pause before loading results.
+
 For a custom search control, set `context.deferSearch` to `true`. When the host loads, call `host.page.search({keyword})`,
 `host.page.moveSelection({direction: 1})` (or `-1`), and `host.page.acceptSelection()`. Call `cancelSearch()` when hiding a retained
 Page. The `pickerhighlight` event carries the rendered listbox and highlighted option IDs. A control in the same DOM root can use them

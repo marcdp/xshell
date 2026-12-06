@@ -3,7 +3,7 @@ import test from "node:test";
 import datasetDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dataset.js";
 import LoaderDatasetUrl from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/dataset-url.js";
 import datasetSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/dataset.schema.json" with { type: "json" };
-import {applyDatasetOptions, parseDatasetResource} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/dataset.js";
+import {applyDatasetOptions, parseDatasetOptions} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/dataset.js";
 import {deepFreeze} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/object.js";
 
 function deferred() {
@@ -156,7 +156,7 @@ const products = deepFreeze({$schema: "./dataset.schema.json", tables: [
 ]});
 
 function process(dataset, query) {
-    const {options} = parseDatasetResource(`dataset:test?${query}`);
+    const options = parseDatasetOptions(`dataset:test?${query}`);
     return applyDatasetOptions(dataset, options);
 }
 
@@ -192,6 +192,38 @@ test("DataSet infers columns across all original rows, including rows removed by
     assert.deepEqual(projected, {name: "archivé", columns: [{name: "étiquette"}, {name: "id"}], rows: [{"étiquette": "été & +", id: "h"}]});
     assert.deepEqual(process(products, "table=archiv%C3%A9&limit=1&select=stock,id").tables[0].rows, [{id: "g"}]);
     assert.throws(() => process(products, "select=note"), /Unknown column 'note'.*table 'archivé'/);
+});
+
+test("x-dataset renders the ordered union of own row columns when metadata is absent", async () => {
+    const component = setup(createLoader());
+    const rows = [{id: 1}, Object.assign(Object.create({inherited: true}), {label: "Later", id: 2})];
+    component.state.value = {tables: [{name:"items", rows}, {name:"empty", rows: []}]};
+    await component.flush();
+    assert.deepEqual(component.state.tables.map(table => table.columns), [[{name:"id"}, {name:"label"}], []]);
+    component.state.value = products;
+    await component.flush();
+    assert.equal(component.state.tables[0].columns, products.tables[0].columns);
+});
+
+test("DataSet projection aliases preserve metadata, values and processing order", () => {
+    const select = [{name:"id", alias:"value"}, "note", {name:"label", alias:"label"}, {name:"id", alias:"copy"}];
+    const query = new URLSearchParams({table:"catalog", search:"the", searchin:"label", orderby:"stock desc", select:"id AS value,note,label as label,id as copy"});
+    const options = parseDatasetOptions(`dataset:test?${query}#ignored`);
+    assert.deepEqual(options.select, select);
+    assert.deepEqual(parseDatasetOptions("dataset:test"), {});
+    const table = applyDatasetOptions(products, options).tables[0];
+    assert.deepEqual(table.columns, [{name:"value", label:"Product ID", type:"string"}, {name:"note"},
+        {name:"label", label:"Product", type:"string"}, {name:"copy", label:"Product ID", type:"string"}]);
+    assert.deepEqual(Object.keys(table.rows[0]), ["value", "note", "label", "copy"]);
+    assert.deepEqual(table.rows[0], {value:"c", note:true, label:"Thé noir", copy:"c"});
+    assert.deepEqual(table.rows.at(-1), {value:"f", label:"Thé blanc", copy:"f"});
+    assert.deepEqual(applyDatasetOptions(products, {...options, select:["id", {name:"label", alias:"display"}]}).tables[0].rows[0],
+        {id:"c", display:"Thé noir"});
+    assert.throws(() => process(products, "table=catalog&searchin=value&select=id+as+value"), /Unknown column 'value'.*searchin/);
+    assert.throws(() => process(products, "table=catalog&orderby=value&select=id+as+value"), /Unknown column 'value'.*orderby/);
+    assert.throws(() => process(products, "table=catalog&select=missing+as+value"), /Unknown column 'missing'.*select/);
+    const duplicates = {tables: [{name:"ambiguous", columns:[{name:"id"}, {name:"id"}], rows: []}]};
+    assert.throws(() => process(duplicates, "select=id+as+value"), /Ambiguous column 'id'/);
 });
 
 test("DataSet search uses scalar row values by default and validates searchin even without a search", () => {
@@ -236,6 +268,11 @@ test("DataSet rejects invalid column lists, sort clauses and pagination values",
     }
     assert.throws(() => process(products, "orderby=id+asc,id+desc"), /Duplicate column 'id'/);
     assert.throws(() => process(products, "select=id&select=label"), /Duplicate DataSet parameter 'select'/);
+    for (const expression of ["id as", "as value", "id as value as other", "id as value extra"]) {
+        assert.throws(() => process(products, new URLSearchParams({select: expression})), /Invalid DataSet select clause/);
+    }
+    assert.throws(() => process(products, "select=id+as+label,label"), /Duplicate column 'label'/);
+    assert.throws(() => applyDatasetOptions(products, {select:[{name:"id", alias:"a"}, {name:"label", alias:"a"}]}), /Duplicate column 'a'/);
     for (const value of ["", "-1", "2.5", "0x10", "10abc", "9007199254740992"]) {
         assert.throws(() => process(products, `offset=${value}`), /non-negative safe integer/);
     }
@@ -248,7 +285,8 @@ test("DataSet applies and validates the canonical options object directly", () =
     assert.deepEqual(applyDatasetOptions(products, options).tables[0].rows, [{id: "d"}]);
     assert.strictEqual(applyDatasetOptions(products, {}), products);
     for (const invalid of [null, [], new Date(), {extra: 1}, {table: ""}, {search: true}, {select: []}, {select: [" "]},
-        {select: ["id", "id"]}, {searchin: "label"}, {orderby: []}, {orderby: [{name: "id"}]}, {orderby: [{name: "id", descending: "asc"}]},
+        {select: ["id", "id"]}, {select: [{name:"id"}]}, {select: [{name:"id", alias:" "}]},
+        {searchin: "label"}, {orderby: []}, {orderby: [{name: "id"}]}, {orderby: [{name: "id", descending: "asc"}]},
         {offset: -1}, {limit: "1"}, {limit: 1.5}, {limit: undefined}, {limit: Number.MAX_SAFE_INTEGER + 1}]) {
         assert.throws(() => applyDatasetOptions(products, invalid), /Invalid DataSet options/);
     }

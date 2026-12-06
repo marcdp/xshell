@@ -52,16 +52,33 @@ Use `type="picker"` to search a domain and commit a selection through the field'
 |---|---|---|
 | Array | `x-prop:domain="state.options"` | Local substring matching on value, label, description, and category. |
 | Key/value text | `domain="A=Active\|I=Inactive"` | Local substring matching. |
-| DataSet | `domain="dataset:x-demo:statuses?orderby=label"` | Loads the DataSet with the current `search` and `limit`, preserving other parameters. |
+| Materialized DataSet | `x-prop:domain="state.statuses"` | Searches locally without loading another resource. |
+| DataSet resource | `domain="dataset:x-demo:statuses?select=label,code+as+value"` | Loads the DataSet with the current `search` and `limit`, preserving other parameters. |
 | Query | `domain="query:x.icons"` | Runs the Query with the current `search` and `limit`. |
 
 Domain items have a `value` and `label`. Optional properties are `icon`, `description`, `category`, and the boolean `disabled`.
-DataSet domains use the first table and its first two columns for value and label. When column metadata is absent, the first row's keys supply
-the order. The optional properties come from same-named DataSet columns. Local matching ignores case and accents. The field requests up to
-50 results per search.
+Both kinds of DataSet domain use the first table. When both `value` and `label` columns exist, the field uses them regardless of order.
+Otherwise it uses the first two columns. Declared columns take precedence over names inferred from all rows in first-seen order.
+Use [column aliases](../50-specifications/dataset.md#resource-parameters) to name the columns in a projection. Optional metadata comes from
+same-named row properties.
+
+Local matching ignores case and accents. The field requests up to 50 results per search. Local domains omit empty values, and Query results
+with missing, null, or empty-string values are invalid. Zero and false are valid selectable values.
 
 ```html
 <x-datafield type="picker" label="Icon" domain="query:x.icons" x-model="state.icon" required></x-datafield>
+```
+
+Load a DataSet once and bind it to a picker, a native selection field, and a table. Replacing the bound DataSet refreshes each consumer.
+
+```js
+state.statuses = await loader.load("dataset:x-demo:statuses?select=label,code+as+value");
+```
+
+```html
+<x-datafield type="picker" x-prop:domain="state.statuses" x-model="state.status"></x-datafield>
+<x-datafield type="select" x-prop:domain="state.statuses" x-model="state.status"></x-datafield>
+<x-dataset x-prop:value="state.statuses"></x-dataset>
 ```
 
 A searchable Query declares `search` as a string and `limit` as an integer, and returns an array of domain items with string labels.
@@ -69,14 +86,16 @@ The Query handles matching and limiting. Any additional required arguments need 
 The built-in `x.icons` Query searches icon IDs and module metadata from the effective inventory.
 
 Typing changes the search text. Selecting an enabled item commits its value with the normal change events. The field keeps the committed
-label and icon through subsequent searches. For an assigned value, it looks for an exact match in the domain or the first 50 unfiltered
-Query results. If the item cannot be found, it displays the assigned value as text. A later search containing that item can resolve its label.
-Optional fields can clear their value to `null`. Required fields accept values such as `0` and `false`.
+label and icon through subsequent searches. For an assigned value, it looks for an exact match. A Query lookup checks its first 50 results
+and then tries the selected value as search text. A match must have the same value and type. Unresolved values display as text, and a later
+search can resolve their labels. Optional fields can clear their value to `null`. Pickers commit the item's original value type.
+Native select, radio, and checkbox controls continue to use HTML string values.
 
 Type to open and search, or open with the dropdown button, Arrow Down, Arrow Up, or Enter. Arrow keys move the highlight among enabled
 items and Enter selects the highlighted item. Escape closes and restores the committed label. Tab closes and advances focus.
 Delete clears an optional field while the popup is closed. Readonly fields display the selection. Disabled fields are unavailable for interaction.
-Set the `pickerIndicator` property to `false` to hide the dropdown button.
+A collapsed picker closes and hides its input. The popup uses CSS anchor positioning and the browser's top layer where supported.
+Browsers without those features may clip options inside a confined container.
 
 See the [picker Page API](../10-architecture/70-pages.md#domain-picker-page) for embedding the option list or presenting it on its own.
 

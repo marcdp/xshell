@@ -1,4 +1,6 @@
 
+import {getDatasetColumns} from "../utils/dataset.js";
+
 export default {
     contract: {
         description: "Displays the tables of a DataSet using a tabbed interface.",
@@ -147,7 +149,7 @@ export default {
                 }
                 state.tables = dataset.tables.map(table => {
                     const rows = Array.isArray(table.rows) ? table.rows : [];
-                    const columns = table.columns?.length ? table.columns : Object.keys(rows[0] || {}).map(name => ({name}));
+                    const columns = getDatasetColumns({...table, rows});
                     return { name: table.name, columns, rows };
                 });
             }

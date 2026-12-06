@@ -1,4 +1,4 @@
-const normalize = value => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+import {normalizeSearchText} from "../utils/text.js";
 
 export default {
     contract: {
@@ -18,7 +18,7 @@ export default {
         return {
             query(search = "", limit = 50) {
                 // Match inventory metadata and include only identifiers that resolve to the inventoried SVG.
-                const term = normalize(search.trim());
+                const term = normalizeSearchText(search.trim());
                 const items = new Map();
                 for (const [moduleId, module] of [["xshell", config.xshell], ...Object.entries(config.modules)]) {
                     if (!module?.assets?.path) continue;
@@ -32,7 +32,7 @@ export default {
                             const resource = `icon:${candidate}`;
                             return resolver.has(resource) && resolver.resolve(resource)?.path === path;
                         });
-                        if (value && !items.has(value) && [name, value, ...moduleText].some(text => normalize(text).includes(term))) {
+                        if (value && !items.has(value) && [name, value, ...moduleText].some(text => normalizeSearchText(text).includes(term))) {
                             items.set(value, {value, label: name, icon: value, category: moduleId, description: module.label || moduleId});
                         }
                     }

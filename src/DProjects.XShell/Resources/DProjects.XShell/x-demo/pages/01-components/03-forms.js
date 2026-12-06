@@ -4,6 +4,9 @@ export default {
         title: "Form Inputs",
         description: "Demonstrates the different x-datafield types, validation properties, and reactive form values."
     },
+    dependencies: {
+        statuses: "dataset:x-demo:statuses?select=label,code+as+value"
+    },
 
     template: `
         <p>The <code>x-datafield</code> Component provides a common interface for text inputs, selections, editors, files, and structured values. Use <code>x-datafields</code> to organize related fields.</p>
@@ -107,15 +110,27 @@ export default {
         <x-datafields columns="2">
             <x-datafield type="picker" label="Priority" x-prop:domain="state.priorities" x-model="state.pickerPriority"></x-datafield>
             <x-datafield type="picker" label="Required status" domain="A=Active|I=Inactive" required x-model="state.pickerStatus"></x-datafield>
-            <x-datafield type="picker" label="Status from a DataSet" domain="dataset:x-demo:statuses" x-model="state.pickerDatasetStatus"></x-datafield>
+            <x-datafield type="picker" label="Status from a DataSet resource" domain="dataset:x-demo:statuses?select=label,code+as+value"></x-datafield>
             <x-datafield type="picker" label="Search icons" domain="query:x.icons" x-model="state.pickerIcon"></x-datafield>
             <x-datafield type="picker" label="Readonly icon" domain="query:x.icons" readonly x-prop:value="state.pickerIcon"></x-datafield>
         </x-datafields>
         <x-code language="html" x-pre>&lt;x-datafield type="picker" label="Priority" x-prop:domain="state.priorities" x-model="state.pickerPriority"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="picker" label="Required status" domain="A=Active|I=Inactive" required x-model="state.pickerStatus"&gt;&lt;/x-datafield&gt;
-&lt;x-datafield type="picker" label="Status from a DataSet" domain="dataset:x-demo:statuses" x-model="state.pickerDatasetStatus"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="picker" label="Status" domain="dataset:x-demo:statuses?select=label,code+as+value"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="picker" label="Icon" domain="query:x.icons" x-model="state.pickerIcon"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="picker" label="Readonly icon" domain="query:x.icons" readonly x-prop:value="state.pickerIcon"&gt;&lt;/x-datafield&gt;</x-code>
+
+        <h3>Shared DataSet domain</h3>
+        <p>These controls share one loaded DataSet. The picker searches locally, and both fields recognize the named <code>value</code> and <code>label</code> columns.</p>
+        <x-datafields columns="2">
+            <x-datafield type="picker" label="Shared status picker" x-prop:domain="state.statuses" x-model="state.pickerDatasetStatus"></x-datafield>
+            <x-datafield type="select" label="Shared status select" x-prop:domain="state.statuses" x-model="state.pickerDatasetStatus"></x-datafield>
+        </x-datafields>
+        <x-dataset x-prop:value="state.statuses"></x-dataset>
+        <x-code language="javascript" x-pre>state.statuses = await loader.load("dataset:x-demo:statuses?select=label,code+as+value");</x-code>
+        <x-code language="html" x-pre>&lt;x-datafield type="picker" x-prop:domain="state.statuses" x-model="state.status"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="select" x-prop:domain="state.statuses" x-model="state.status"&gt;&lt;/x-datafield&gt;
+&lt;x-dataset x-prop:value="state.statuses"&gt;&lt;/x-dataset&gt;</x-code>
 
         <h2>Files</h2>
         <x-datafields columns="2">
@@ -290,6 +305,7 @@ controller({state}) {
         pickerPriority: "high",
         pickerStatus: "A",
         pickerDatasetStatus: "I",
+        statuses: null,
         pickerIcon: "x-add",
         name: "Ada",
         age: 36,
@@ -357,8 +373,11 @@ controller({state}) {
         addressDefault: { street: "", city: "", file:null },
     },
 
-    controller({state}) {
+    controller({state, dependencies}) {
         return {
+            load() {
+                state.statuses = dependencies.statuses;
+            },
             clearValidationResult() {
                 state.validationSubmitted = false;
                 state.validationResult = null;

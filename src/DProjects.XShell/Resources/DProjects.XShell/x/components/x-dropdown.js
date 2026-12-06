@@ -120,6 +120,13 @@ export default {
                 width:anchor-size(width);
             }
         }
+        :host(.input-dropdown) .body[popover] {
+            inset:auto;
+            margin:.25em 0 0;
+            padding:0;
+            color:inherit;
+        }
+        :host(.input-dropdown) .body[popover]:not(:popover-open) {display:none;}
         :host(.input-dropdown) .body > div {
             padding:.1em; 
             max-height:min(45dvh, 20rem);
@@ -138,6 +145,7 @@ export default {
             <slot></slot>
         </div>
         <div class="body" x-class:expanded="state.expanded" x-on:collapse.stop="collapse" x-on:mousedown.stop="mousedown-body" x-on:click="clickBody" x-attr:fixed="state.fixed"
+            x-attr:popover="state.useTopLayer ? 'manual' : null"
             x-attr:tabindex="state.inputDropdown ? -1 : null">
             <div x-attr:tabindex="state.inputDropdown ? -1 : null">
                 <slot name="dropdown"></slot>
@@ -165,11 +173,22 @@ export default {
                 events.on(bus, "xshell:navigation:start", () => {
                     if (state.expanded && !state.inputDropdown && !state.collapseOnClick) this.collapse();
                 });
+                events.on(state, "change:expanded", () => {
+                    if (state.useTopLayer) postRender("syncInputPanel");
+                });
             },
 
             mount() {
                 // Read the trigger class after the caller sets attributes.
                 state.inputDropdown = host.classList.contains("input-dropdown");
+                state.useTopLayer = state.inputDropdown && typeof host.togglePopover === "function" && CSS.supports("position-area", "block-end");
+                if (state.useTopLayer && state.expanded) postRender("syncInputPanel");
+            },
+
+            syncInputPanel() {
+                // Escape clipping ancestors while leaving placement and focus to CSS and the caller.
+                const panel = host.shadowRoot.querySelector(".body");
+                if (panel?.isConnected && panel.hasAttribute("popover")) panel.togglePopover(state.expanded);
             },
 
             focusHead() {

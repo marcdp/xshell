@@ -1,11 +1,11 @@
-import {applyDatasetOptions, parseDatasetResource, validateDataset} from "../utils/dataset.js";
+import {applyDatasetOptions, parseDatasetOptions, validateDataset} from "../utils/dataset.js";
 
 // class
 export default class LoaderDatasetUrl {
 
     // methods
     async load(url, context) {
-        const {options} = parseDatasetResource(context.resource);
+        const options = parseDatasetOptions(context.resource);
         // fetch the dataset from the given URL
         const response = await fetch(url);
         if (!response.ok) {

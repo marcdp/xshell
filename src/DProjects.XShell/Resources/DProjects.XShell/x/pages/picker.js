@@ -40,15 +40,16 @@ export default {
     `,
     template: `
         <x-datafield x-if="!state.embedded" type="search" label="Search options" placeholder="Search options" x-model="state.keyword" x-on:change="searchStandalone"></x-datafield>
-        <x-loading x-if="state.loading" role="status" aria-label="Loading options"></x-loading>
         <x-notice x-if="state.error" type="error" role="alert" label="Options could not be loaded" x-attr:message="state.error"></x-notice>
+
         <x-empty x-if="state.searched && !state.error && !state.items.length" icon="x-file" label="No matching options" message="No options match your search." role="status"></x-empty>
+
         <x-listview ref="options" role="listbox" aria-label="Options" activate-on-click x-attr:id="state.listId" x-prop:tab-stop="!state.embedded"
             x-attr:aria-busy="state.loading ? 'true' : null" x-on:mousedown="preserveFocus" x-on:select="reportHighlight" x-on:activate="acceptItem" view="details">
             <x-listview-body role="presentation">
                 <x-listview-item 
-                    x-for="(item,index) in state.items" 
-                    role="option" 
+                    x-for="(item,index) in state.items"
+                    role="option"
                     aria-selected="false"
                     x-attr:id="state.listId + '-' + index" 
                     x-attr:path="state.listId + '-' + index" 
@@ -119,7 +120,7 @@ export default {
                 state.loading = false;
                 state.searched = false;
                 state.error = "";
-                state.items = [];
+                //state.items = [];
             },
             async fetchOptions(keyword, current) {
                 try {

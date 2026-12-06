@@ -69,17 +69,20 @@ table → search / searchin → orderby → offset → limit → select
 | `orderby` | `orderby=name asc,created desc` | Apply each criterion in order. `asc` is the default; direction is case-insensitive. |
 | `offset` | `offset=20` | Non-negative safe decimal integer, default zero. Skip this many filtered and sorted rows per table. |
 | `limit` | `limit=20` | Non-negative safe decimal integer, omitted for no limit. Zero keeps the table with no rows. |
-| `select` | `select=name,id` | Keep only the named row properties and return the corresponding column metadata in that order. Missing row properties stay missing. |
+| `select` | `select=id as value,name as label,icon` | Keep the requested row properties and column metadata in order. Aliases rename both. Missing row properties stay missing. |
 
 For column lists, surrounding whitespace is ignored on each comma-separated entry. Column names are case-sensitive. `orderby` uses whitespace
 to separate a single column token from its optional direction, so sorting does not support names that contain whitespace. Commas always
-separate entries after decoding; there are no quotes, escapes, wildcards, aliases, or expressions in list syntax.
+separate entries after decoding. The optional `as` operator in `select` is case-insensitive and takes a single output name without spaces.
+List syntax has no quotes, escapes, wildcards, or expressions. Search and sort always use the source names.
 
 All explicit column references must be known in every table being processed. A non-empty `columns` array supplies the available names; with
-no declared columns, the loader derives names from the union of own row properties before any rows are removed. A table with no declared
+no declared columns, names are derived from the union of own row properties in first-seen order before any rows are removed. This is also the
+display and domain inference rule. A table with no declared
 columns and no rows cannot resolve a column reference. Unknown or ambiguous columns, empty or repeated list entries, invalid sort syntax,
 invalid page counts, and repeated standardized parameters reject the load. Projection preserves the original metadata for declared columns
-and emits only `{ "name": … }` metadata for inferred columns. The `columns` array is authoritative for display order.
+and emits only `{ "name": … }` metadata for inferred columns. An alias changes the metadata name while preserving labels and types.
+Output names must be distinct. A source may appear under several distinct names. The `columns` array is authoritative for display order.
 
 Build the suffix with `URLSearchParams`. It decodes percent escapes, treats `+` as a space, and accepts a literal plus encoded as `%2B`.
 Encode literal `&`, `#`, and other reserved characters inside values. The parser ignores fragments. Static, URL, and module-owned DataSets
@@ -106,15 +109,17 @@ const options = {
     orderby: [{name: "created", descending: true}, {name: "name", descending: false}],
     offset: 10,
     limit: 20,
-    select: ["id", "name"]
+    select: [{name:"id", alias:"value"}, {name:"name", alias:"label"}, "description"]
 };
 const page = applyDatasetOptions(dataset, options);
 ```
 
-The schema requires string values for `table` and `search`, non-empty arrays of unique non-blank column names for `searchin` and `select`,
-and non-negative safe integers for `offset` and `limit`. Each `orderby` entry contains a non-blank `name` and a boolean `descending`.
+The schema requires string values for `table` and `search`, a non-empty array of unique non-blank column names for `searchin`,
+and non-negative safe integers for `offset` and `limit`. Each `select` entry is a non-blank name or an object with non-blank
+`name` and `alias` strings. Each `orderby` entry contains a non-blank `name` and a boolean `descending`.
 The array must contain at least one entry when present. Unknown properties are invalid. The shared validator also rejects repeated sorting
-columns, including a column repeated with a different direction. The parser and `applyDatasetOptions()` both use this validation.
+columns and duplicate projection output names. `parseDatasetOptions(resource)` returns the options object directly.
+It shares `validateDatasetOptions(options)` with `applyDatasetOptions()`.
 
 Programmatic callers can pass the object directly to `applyDatasetOptions()`. The shared
 pipeline resolves table and column names against the DataSet and trims surrounding search whitespace.

@@ -191,9 +191,11 @@ async function verifyDatasets(page, base) {
             for (const child of root.querySelectorAll("*")) if (child.shadowRoot) roots.push(child.shadowRoot);
         }
     })(${JSON.stringify(selector)})`;
-    const keys = `(${component("x-dataset")})?.value?.tables[0]?.rows.map(row => row.key).join(",")`;
+    const table = `(${component("x-dataset")})?.value?.tables[0]`;
+    const keys = `${table}?.rows.map(row => row.value).join(",")`;
     const pager = `(${component("x-pager")})`;
     await waitFor(page, `${keys} === "E,A" && ${pager}?.hasMore === true`, "The static first page did not render");
+    assert.deepEqual(await page.evaluate(`${table}.columns.map(column => column.name)`), ["label", "value"]);
     const next = `${pager}?.shadowRoot?.querySelector("x-button.next")?.shadowRoot?.querySelector("button")`;
     await waitFor(page, `${next}?.disabled === false`, "Missing or disabled DataSet Next button");
     await page.evaluate(`${next}.click()`);
@@ -230,6 +232,19 @@ async function verifyDomainPicker(page, base) {
     })(${JSON.stringify(label)})`;
     const formIcon = formField("Search icons");
     const readonly = formField("Readonly icon");
+    const sharedPicker = formField("Shared status picker");
+    const sharedSelect = `(${formField("Shared status select")})?.shadowRoot?.querySelector("select")`;
+    await waitFor(page, `(${sharedPicker})?.shadowRoot?.querySelector("[role=combobox]")?.value === "Inactive" &&
+        ${sharedSelect}?.value === "I" && ${sharedSelect}?.options[2]?.textContent === "Inactive"`,
+        "The shared materialized DataSet did not map named columns in both fields");
+    await page.evaluate(`(() => {
+        const select = ${sharedSelect};
+        select.value = "A";
+        select.dispatchEvent(new Event("change", {bubbles:true}));
+    })()`);
+    await waitFor(page, `(${sharedPicker})?.value === "A" &&
+        (${sharedPicker})?.shadowRoot?.querySelector("[role=combobox]")?.value === "Active"`,
+        "The shared DataSet selection did not update x-model");
     await waitFor(page, `(${formIcon})?.shadowRoot?.querySelector('[role=combobox]')?.value === "x-add"`, "The icon picker did not initialize");
     await page.evaluate(`globalThis.pickerSpec = {
         field: ${formIcon}, readonly: ${readonly}, changes: [],
@@ -277,7 +292,7 @@ async function verifyDomainPicker(page, base) {
     await page.evaluate(`pickerSpec.field.shadowRoot.querySelector('[aria-label="Clear selection"]').click(); true`);
     await waitFor(page, `pickerSpec.field.value === null && pickerSpec.readonly.value === null`, "Clearing did not update x-model");
 
-    // Exercise a native modal and a clipped container using typed values and disabled options.
+    // Exercise a native modal and a clipped container using a materialized DataSet.
     await page.evaluate(`(() => {
         const dialog = document.createElement("dialog");
         dialog.style.cssText = "position:fixed; inset:auto 12px 12px auto; margin:0; width:260px; overflow:hidden";
@@ -285,7 +300,9 @@ async function verifyDomainPicker(page, base) {
         wrapper.style.cssText = "height:72px; overflow:hidden";
         const field = document.createElement("x-datafield");
         field.type = "picker"; field.required = true; field.label = "Modal choice"; field.autofocus = true;
-        field.domain = [{value:0,label:"Café"},{value:1,label:"Disabled",disabled:true},{value:false,label:"Off"}];
+        field.domain = {tables:[{name:"choices", rows:[
+            {label:"Café",value:0}, {label:"Disabled",value:1,disabled:true}, {label:"Off",value:false}
+        ]}]};
         field.value = 0;
         const next = document.createElement("button"); next.textContent = "Next";
         wrapper.append(field, next); dialog.append(wrapper); document.body.append(dialog); dialog.showModal();
@@ -303,14 +320,19 @@ async function verifyDomainPicker(page, base) {
     assert.equal(await page.evaluate("pickerSpec.field.validate().length"), 0);
     await page.evaluate(`pickerSpec.key("ArrowDown"); true`);
     await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The modal dropdown did not open");
-    const geometry = await page.evaluate(`(() => {
+    const optionGeometry = `(() => {
         const option = pickerSpec.options()[2], rect = option.getBoundingClientRect();
         const hit = pickerSpec.field.shadowRoot.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
         return {rect:rect.toJSON(), panel:pickerSpec.popup().getBoundingClientRect().toJSON(),
-            field:pickerSpec.field.getBoundingClientRect().toJSON(), viewport:innerHeight, hit:hit?.localName};
-    })()`);
-    assert.ok(geometry.rect.top >= 0 && geometry.rect.bottom <= geometry.viewport && geometry.hit,
-        "The dropdown option is outside the viewport or clipped by the modal " + JSON.stringify(geometry));
+            field:pickerSpec.field.getBoundingClientRect().toJSON(), width:innerWidth, height:innerHeight,
+            hit:hit?.closest("[role=option]") === option || hit === option};
+    })()`;
+    const checkGeometry = async scenario => {
+        const {rect, width, height, hit, ...details} = await page.evaluate(optionGeometry);
+        assert.ok(rect.top >= 0 && rect.bottom <= height && rect.left >= 0 && rect.right <= width && hit,
+            `The dropdown option is clipped in ${scenario} ${JSON.stringify({rect, width, height, hit, ...details})}`);
+    };
+    await checkGeometry("a native dialog");
     assert.equal(await page.evaluate(`pickerSpec.key("ArrowDown") && pickerSpec.key("Enter")`), true);
     await waitFor(page, `pickerSpec.field.value === false && pickerSpec.input().value === "Off"`, "The disabled option was not skipped");
 
@@ -351,7 +373,47 @@ async function verifyDomainPicker(page, base) {
     await page.send("Input.dispatchKeyEvent", {type:"keyDown", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
     await page.send("Input.dispatchKeyEvent", {type:"keyUp", key:"Tab", code:"Tab", windowsVirtualKeyCode:9});
     await waitFor(page, `document.activeElement === pickerSpec.next && !pickerSpec.isOpen()`, "Tab did not exit the popup");
+
+    // Keep options reachable when a narrow dialog contains the dropdown's fixed positioning.
+    await page.send("Emulation.setDeviceMetricsOverride", {width: 320, height: 480, deviceScaleFactor: 1, mobile: false});
+    for (const style of ["overflow:auto", "overflow:hidden; transform:translateZ(0)", "contain:paint"]) {
+        await page.evaluate(`pickerSpec.field.parentElement.style.cssText = "height:72px;" + ${JSON.stringify(style)};
+            pickerSpec.field.focus(); pickerSpec.key("ArrowDown"); true`);
+        await waitFor(page, `pickerSpec.options().length === 3 && pickerSpec.isOpen()`, "The narrow modal dropdown did not open");
+        await checkGeometry(style);
+        if (style === "overflow:auto") {
+            await page.evaluate(`pickerSpec.field.parentElement.scrollTop = 5; true`);
+            await waitFor(page, `Math.abs(pickerSpec.popup().getBoundingClientRect().left -
+                pickerSpec.field.getBoundingClientRect().left) < 1`, "The popup lost alignment as its container scrolled");
+            await checkGeometry("a scrolled container");
+        }
+        await page.evaluate(`pickerSpec.key("Escape"); true`);
+        await waitFor(page, `!pickerSpec.isOpen()`, "The narrow modal dropdown did not close");
+    }
+    await page.send("Emulation.clearDeviceMetricsOverride");
+
+    // Optional falsy values clear normally, then collapse and validate in the horizontal layout.
+    for (const value of [false, 0]) {
+        await page.evaluate(`pickerSpec.field.required = false; pickerSpec.field.value = ${value}; true`);
+        await waitFor(page, `pickerSpec.field.shadowRoot.querySelector("[data-clear]")?.checkVisibility()`, "The typed value could not be cleared");
+        await page.evaluate(`pickerSpec.field.shadowRoot.querySelector("[data-clear]").click(); true`);
+        await waitFor(page, `pickerSpec.field.value === null && pickerSpec.input().value === ""`, "Clearing did not reset the typed value");
+    }
+    await page.evaluate(`pickerSpec.field.required = true; pickerSpec.field.collapsible = true;
+        pickerSpec.field.classList.add("menuitem"); pickerSpec.field.focus(); pickerSpec.key("ArrowDown"); true`);
+    await waitFor(page, `pickerSpec.isOpen() && !!pickerSpec.field.shadowRoot.querySelector(".error-inline")`, "The required picker did not show its error");
     assert.equal(await page.evaluate(`(() => {
+        const root = pickerSpec.field.shadowRoot;
+        const input = root.querySelector(".picker");
+        const error = root.querySelector(".error-inline");
+        return getComputedStyle(input).borderTopColor === getComputedStyle(error).color &&
+            input.getBoundingClientRect().left >= root.querySelector(".label-container").getBoundingClientRect().right - 1;
+    })()`), true, "The picker did not use the error border or horizontal menuitem layout");
+    await page.evaluate(`pickerSpec.field.collapsed = true; pickerSpec.field.focus(); true`);
+    await waitFor(page, `!pickerSpec.input().checkVisibility() && !pickerSpec.isOpen()`, "Collapsing the field left an interactive picker visible");
+    assert.equal(await page.evaluate(`!pickerSpec.key("ArrowDown") && pickerSpec.field.shadowRoot.activeElement !== pickerSpec.input()`), true);
+    assert.equal(await page.evaluate(`(() => {
+        pickerSpec.field.collapsed = false;
         pickerSpec.field.disabled = true;
         return !pickerSpec.key("ArrowDown");
     })()`), true);

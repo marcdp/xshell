@@ -20,13 +20,14 @@ export default {
         <h2>DataSet explorer</h2>
         <p>Apply the same options to the static and module-owned <code>items</code> tables. Clear <code>table</code> on the module-owned source to see its archived statuses as well.</p>
         <p>Try <code>value asc,key desc</code> or <code>value desc,key asc</code> to change how equal values are ordered. Enter just <code>key</code> in <code>select</code> to keep searching and sorting by <code>value</code> without displaying it.</p>
+        <p>Enter <code>value as label,key as value</code> to rename the output columns. Search and sort still use the original names.</p>
         <x-datafields columns="2">
             <x-datafield type="select" label="Source" x-prop:domain="state.sources" x-model="state.source"></x-datafield>
             <x-datafield type="text" label="table" placeholder="All tables" x-model="state.table"></x-datafield>
             <x-datafield type="search" label="search" x-model="state.search"></x-datafield>
             <x-datafield type="text" label="searchin" placeholder="key,value" x-model="state.searchin"></x-datafield>
             <x-datafield type="text" label="orderby" placeholder="value asc,key desc" x-model="state.orderby"></x-datafield>
-            <x-datafield type="text" label="select" placeholder="value,key" x-model="state.select"></x-datafield>
+            <x-datafield type="text" label="select" placeholder="value as label,key as value" x-model="state.select"></x-datafield>
             <x-datafield type="number" label="Page size (limit)" min="1" x-model="state.size"></x-datafield>
         </x-datafields>
         <p><x-button label="Apply options" command="applyProcessing"></x-button></p>
@@ -161,7 +162,7 @@ const rows = table.rows;</x-code>
         search: "active",
         searchin: "value",
         orderby: "value asc,key desc",
-        select: "value,key",
+        select: "value as label,key as value",
         size: 2,
         appliedSize: 2,
         index: 0,

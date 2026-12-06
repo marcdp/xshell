@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {loadDomainItems, normalizeDomainItems} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/domain.js";
+import {loadDomainItems, normalizeDomainItems, resolveDomainItem} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/domain.js";
 import dropdown from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dropdown.js";
 import picker from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/picker.js";
 import icons from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/queries/x.icons.js";
@@ -31,6 +31,32 @@ test("Domains copy array items, parse key/value text and search local text and m
     assert.deepEqual(await loadDomainItems(source, {}, {keyword: "ete"}), [source[0]]);
     assert.deepEqual(await loadDomainItems("A=Active|ignored|B=Two=parts", {}, {keyword: "parts"}), [{value: "B", label: "Two=parts"}]);
     assert.deepEqual(await loadDomainItems("A=Active", {}, {keyword: "", limit: 0}), []);
+    assert.deepEqual(normalizeDomainItems("=Empty|A=Active"), [{value:"A", label:"Active"}]);
+    assert.deepEqual(normalizeDomainItems([{value:null}, {value:""}, {value:0}, {value:false}]),
+        [{value:0, label:"0"}, {value:false, label:"false"}]);
+});
+
+test("Materialized domains search locally using named columns and preserve positional fallback", async () => {
+    const rows = Object.freeze([
+        Object.freeze({description:"Drink", label:"Café", value:0, icon:"x-file"}),
+        {description:"Switch", value:false, label:"Off"}, {value:null, label:"Null"}, {value:"", label:"Empty"}, {label:"Missing"}
+    ]);
+    const dataset = {tables:[{name:"items", rows}, {name:"ignored", rows: [{value:1, label:"Ignored"}]}]};
+    const services = {loader: {load() { throw new Error("A materialized DataSet must not use the loader"); }}};
+    assert.deepEqual(await loadDomainItems(dataset, services), [{value:0, label:"Café", description:"Drink", icon:"x-file"},
+        {value:false, label:"Off", description:"Switch"}]);
+    assert.deepEqual(await loadDomainItems(dataset, services, {keyword:"cafe", limit:1}), [
+        {value:0, label:"Café", description:"Drink", icon:"x-file"}
+    ]);
+    assert.deepEqual(await resolveDomainItem(dataset, false, services), {value:false, label:"Off", description:"Switch"});
+    assert.equal(await resolveDomainItem(dataset, "false", services), null);
+    const positional = {tables:[{name:"items", rows:[{id:7}, {id:8, title:"Later"}]}]};
+    assert.deepEqual(normalizeDomainItems(positional), [{value:7, label:"7"}, {value:8, label:"Later"}]);
+    assert.deepEqual(normalizeDomainItems({tables:[{name:"empty", rows:[]}]}), []);
+    await assert.rejects(loadDomainItems({tables:[]}, services), /first table/);
+    await assert.rejects(loadDomainItems({tables:[{rows:[null]}]}, services), /object rows/);
+    await assert.rejects(loadDomainItems({tables:[{rows, columns:[{name:"label"}, {name:"value"}, {name:"label"}]}]}, services),
+        /ambiguous value or label/);
 });
 
 test("DataSet domains preserve existing parameters and map the first table with optional metadata", async () => {
@@ -76,10 +102,26 @@ test("Query domains bind search and limit and reject incompatible contracts and 
     await assert.rejects(loadDomainItems(source, services), /must return an array/);
     items = result;
     await assert.rejects(loadDomainItems(source, services, {limit:0}), /returned more than 0 items/);
-    for (const invalid of [{label:"Missing value"}, {value:"a"}, {value:"a", label:"A", disabled:"yes"}]) {
+    for (const invalid of [{label:"Missing value"}, {value:null, label:"Null"}, {value:"", label:"Empty"},
+        {value:"a"}, {value:"a", label:"A", disabled:"yes"}]) {
         items = [invalid];
         await assert.rejects(loadDomainItems(source, services), /Query 'crm.customers' item 1/);
     }
+});
+
+test("Selected-value resolution checks the initial Query batch and searches for an exact match", async () => {
+    const searches = [];
+    const services = {loader: {async load() { return {contract:queryContract}; }}, queries: {async run({args}) {
+        searches.push(args.search);
+        if (args.search === "") return [{value:0, label:"Zero"}];
+        return [{value:"false", label:"Text"}, {value:false, label:"Off"}];
+    }}};
+    assert.deepEqual(await resolveDomainItem("query:example", 0, services), {value:0, label:"Zero"});
+    assert.deepEqual(await resolveDomainItem("query:example", false, services), {value:false, label:"Off"});
+    assert.equal(await resolveDomainItem("query:example", 1, services), null);
+    assert.equal(await resolveDomainItem("query:example", "", services), null);
+    assert.deepEqual(await resolveDomainItem("A=Active", "A", services), {value:"A", label:"Active"});
+    assert.deepEqual(searches, ["", "", "false", "", "1"]);
 });
 
 test("Picker Page debounces searches, suppresses stale work and delegates selection to the list", async t => {

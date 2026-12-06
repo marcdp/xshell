@@ -28,21 +28,14 @@ export default {
                     <x-chip x-for="tag in state.details.tags" x-attr:label="tag"></x-chip>
                     <span x-if="!state.details.tags.length">—</span>
                 </x-datafield>
-                <x-datafield label="Module Manifest" x-if="state.details.configUrl" columns="2" class="no-padding no-border">
+                <x-datafield label="Module Manifest" x-if="state.details.configUrl" columns="2">
                     <x-anchor x-attr:href="state.details.configUrl" target="_blank" class="plain">
                         Open manifest
                         <x-icon icon="x-open-in-new"></x-icon>
                     </x-anchor>
                 </x-datafield>
-                <x-datafield label="Repository index" columns="2" class="no-padding no-border">
-                    <x-anchor x-if="state.details.repositoryUrl" x-attr:href="state.details.repositoryUrl" target="_blank" class="plain">
-                        {{ state.details.repositoryLabel }}
-                         <x-icon icon="x-open-in-new"></x-icon>
-                    </x-anchor>
-                    <span x-else x-text="state.details.repositoryLabel"></span>
-                    <x-anchor x-if="state.details.repositoryPosition != null"
-                        x-attr:href="'page:x:/pages/preferences/modules-repository.js?position=' + state.details.repositoryPosition"
-                        open="stack">Repository details</x-anchor>
+                <x-datafield label="Repository" columns="2">
+                    <span x-text="state.details.repositoryLabel"></span>
                 </x-datafield>
                 <x-datafield label="Package type">{{ state.details.packageType }}</x-datafield>
                 <x-datafield label="File count">{{ state.details.fileCount }}</x-datafield>

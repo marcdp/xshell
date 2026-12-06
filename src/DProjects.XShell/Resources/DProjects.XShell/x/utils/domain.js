@@ -1,28 +1,28 @@
+import {getDatasetColumns} from "./dataset.js";
+import {normalizeSearchText} from "./text.js";
+
 export const domainLimit = 50;
 const metadata = ["icon", "description", "category", "disabled"];
-
-function normalizeDomainText(value) {
-    return String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
 
 export function hasDomainValue(value) {
     return value != null && value !== "";
 }
 
 export function normalizeDomainItems(domain) {
-    // Keep the existing key/value syntax and copy selectable fields from arrays.
+    // Keep the existing key/value syntax and omit local entries with empty values.
     if (domain == null || domain === "") return [];
     if (typeof domain === "string") {
         return domain.split("|").flatMap(entry => {
             const index = entry.indexOf("=");
-            return index < 0 ? [] : [{value: entry.slice(0, index), label: entry.slice(index + 1)}];
+            return index <= 0 ? [] : [{value: entry.slice(0, index), label: entry.slice(index + 1)}];
         });
     }
-    if (!Array.isArray(domain)) throw new TypeError("Expected an array or key/value domain.");
-    return domain.map(item => copyItem(item, "Domain"));
+    if (Array.isArray(domain)) return domain.map(item => copyItem(item, "Domain")).filter(item => hasDomainValue(item.value));
+    if (typeof domain === "object" && Object.hasOwn(domain, "tables")) return normalizeDataset(domain);
+    throw new TypeError("Expected an array, key/value text, or a materialized DataSet domain.");
 }
 
-export async function loadDomainItems(domain, {loader, queries}, {keyword, limit = domainLimit} = {}) {
+export async function loadDomainItems(domain, {loader, queries} = {}, {keyword, limit = domainLimit} = {}) {
     // Leave complete DataSet requests available to ordinary selection fields and label lookup.
     if (typeof domain === "string" && domain.startsWith("dataset:")) {
         const resource = keyword === undefined ? domain : datasetSearchResource(domain, keyword, limit);
@@ -43,15 +43,25 @@ export async function loadDomainItems(domain, {loader, queries}, {keyword, limit
     // Search local options using their text and presentation metadata.
     const items = normalizeDomainItems(domain);
     if (keyword === undefined) return items;
-    const term = normalizeDomainText(keyword.trim());
+    const term = normalizeSearchText(keyword.trim());
     return items.filter(item => [item.value, item.label, item.description, item.category].some(value =>
-        normalizeDomainText(value).includes(term))).slice(0, limit);
+        normalizeSearchText(value).includes(term))).slice(0, limit);
+}
+
+export async function resolveDomainItem(domain, value, services) {
+    // A searchable Query may omit the selected item from its first result batch.
+    if (!hasDomainValue(value)) return null;
+    const match = item => Object.is(item.value, value);
+    const item = (await loadDomainItems(domain, services)).find(match);
+    if (item || typeof domain !== "string" || !domain.startsWith("query:")) return item ?? null;
+    const keyword = String(value).trim();
+    return keyword ? (await loadDomainItems(domain, services, {keyword})).find(match) ?? null : null;
 }
 
 function copyItem(item, source, strict = false) {
     // Preserve the actual value while validating the Query presentation contract.
     if (!item || typeof item !== "object" || Array.isArray(item) || !Object.hasOwn(item, "value") ||
-        (strict && (item.value == null || typeof item.label !== "string"))) {
+        (strict && (!hasDomainValue(item.value) || typeof item.label !== "string"))) {
         throw new TypeError(`${source} must have a value and a label string.`);
     }
     const result = {value: item.value, label: String(item.label ?? item.value ?? "")};
@@ -69,18 +79,30 @@ function copyItem(item, source, strict = false) {
 }
 
 function normalizeDataset(dataset) {
-    // Use the first two columns, including inferred row keys when metadata is absent.
-    const table = dataset?.tables?.[0];
+    // Prefer the standard names within the first table, then fall back to column order.
+    const table = Array.isArray(dataset?.tables) ? dataset.tables[0] : null;
     if (!table || !Array.isArray(table.rows)) throw new TypeError("A DataSet domain must have a first table with rows.");
+    if (table.rows.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
+        throw new TypeError("A DataSet domain must have object rows.");
+    }
+    if (table.columns !== undefined && (!Array.isArray(table.columns) ||
+        table.columns.some(column => typeof column?.name !== "string" || !column.name))) {
+        throw new TypeError("A DataSet domain must have valid column metadata.");
+    }
     if (!table.rows.length) return [];
-    const [value, label] = table.columns?.length ? table.columns.map(column => column.name) : Object.keys(table.rows[0]);
+    const names = getDatasetColumns(table).map(column => column.name);
+    const [value, label] = names.includes("value") && names.includes("label") ? ["value", "label"] : names;
     if (label === undefined) throw new TypeError("A DataSet domain needs a value column and a label column.");
-    return table.rows.map(row => {
-        const item = {value: row[value], label: row[label]};
+    if (names.indexOf(value) !== names.lastIndexOf(value) || names.indexOf(label) !== names.lastIndexOf(label)) {
+        throw new TypeError("A DataSet domain has ambiguous value or label columns.");
+    }
+    return table.rows.flatMap(row => {
+        if (!Object.hasOwn(row, value) || !hasDomainValue(row[value])) return [];
+        const item = {value: row[value], label: Object.hasOwn(row, label) ? row[label] : undefined};
         for (const name of metadata) {
             if (Object.hasOwn(row, name)) item[name] = row[name];
         }
-        return copyItem(item, "DataSet domain item");
+        return [copyItem(item, "DataSet domain item")];
     });
 }
 

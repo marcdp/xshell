@@ -193,20 +193,20 @@ Static, URL, and module-owned DataSets use the same seven resource options:
 | `orderby` | `orderby=name asc,created desc` | Sort stably by columns in the listed order. An omitted direction means ascending. |
 | `offset` | `offset=20` | Skip matching, sorted rows in each table. |
 | `limit` | `limit=20` | Return at most this many rows from each table. |
-| `select` | `select=id,name,icon` | Return only these columns, in the requested metadata order. |
+| `select` | `select=id as value,name as label,icon` | Return columns in the requested order, with optional output names. |
 
 The processing order is `table → search/searchin → orderby → offset → limit → select`. Without `table`, processing keeps all tables in
 their original order and processes each independently. Search and sorting can use fields outside the final projection.
 
 ```text
 dataset:static:A=Active|I=Inactive?search=active
-dataset:x-demo:statuses?select=label,code&orderby=label
+dataset:x-demo:statuses?select=label,code+as+value&orderby=label
 dataset:myapp:inventory?table=products&select=id,name,price
 dataset:x-demo:status-explorer?table=items&search=active&searchin=value&orderby=value+asc,key+desc&offset=2&limit=2&select=value
 ```
 
 Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. Static, URL, and module-owned DataSets reject
-unknown parameters. The shared parser converts resource parameters to the [normalized DataSet options](../50-specifications/dataset.md#normalized-dataset-options)
+unknown parameters. `parseDatasetOptions(resource)` returns the [normalized DataSet options](../50-specifications/dataset.md#normalized-dataset-options)
 described by `schema:dataset-options`. The **Advanced / DataSets** explorer compares static and module-owned sources.
 
 ## Migrating Query resources
