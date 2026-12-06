@@ -16,6 +16,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md) — Admitting core storage consumers around backup restore.
 - [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md) — UUID-backed Identity metadata and authenticated destination routing.
 - [ADR-0011: Application Profiles](0011-profiles.md) — Immutable startup identity, legacy-compatible storage namespaces, and cooperative removal.
+- [ADR-0012: Declarative charts with native SVG](0012-native-svg-charts.md) — Plot composition, shared scales, and distributed SVG drawing.
 
 ## Conventions
 

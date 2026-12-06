@@ -12,6 +12,9 @@ namespace DProjects.XShell.Test {
         public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() => RunProductionRuntimeAsync("cookbook");
 
         [Fact]
+        public Task PackedChartsRenderInTheCookbook() => RunProductionRuntimeAsync("charts");
+
+        [Fact]
         public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() => RunProductionRuntimeAsync("profiles");
 
         private static async Task RunProductionRuntimeAsync(string scenario) {
@@ -78,7 +81,11 @@ namespace DProjects.XShell.Test {
                     var errors = await stderr;
                     await process.WaitForExitAsync(token);
                     Assert.True(process.ExitCode == 0, output + errors);
-                    Assert.Contains(scenario == "profiles" ? "Verified concurrent packed profile compositions" : "Verified production browser scenarios", output);
+                    Assert.Contains(scenario switch {
+                        "charts" => "Verified packed Cookbook charts",
+                        "profiles" => "Verified concurrent packed profile compositions",
+                        _ => "Verified production browser scenarios"
+                    }, output);
                     Console.Write(output);
                 } finally {
                     if (!process.HasExited) {

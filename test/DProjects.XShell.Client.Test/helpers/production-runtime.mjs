@@ -888,6 +888,55 @@ function countDownloads(url) {
     return requests.filter(request => request.url === url && request.status === 200).length;
 }
 
+async function verifyPackedCharts(packages, name, prefix) {
+    // Load the Cookbook through the generated bootstrap and inspect its chart SVGs.
+    site = {name, prefix};
+    requests.length = 0;
+    const app = localhostOrigin(appServer), base = app + prefix;
+    const chart = packages.get("x-charts");
+    const assets = base + "/_assets/x-charts/" + chart.version + "." + chart.entry.hash;
+    await withChromiumPage(join(workspace, "charts-" + name), async page => {
+        await page.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+            window.chartCspViolations = [];
+            document.addEventListener("securitypolicyviolation", event => chartCspViolations.push(event.effectiveDirective));
+        `});
+        await page.send("Page.navigate", {url: base + "/"});
+        await waitForPage(page, home);
+        function chartsReady(scenario) {
+            const charts = [];
+            const visit = root => {
+                for (const element of root.querySelectorAll("*")) {
+                    if (element.localName === "x-chart") charts.push(element.shadowRoot);
+                    else if (element.shadowRoot) visit(element.shadowRoot);
+                }
+            };
+            visit(document);
+            const ready = chart => chart?.querySelector(".serie > rect, .serie > path");
+            if (scenario === "bars") return charts.filter(ready).length === 5;
+            if (scenario === "lines") return charts.filter(ready).length === 2;
+            if (scenario === "reactivity") return charts.filter(ready).length === 1
+                && charts.some(chart => chart?.querySelector("[role=status]:not([hidden])")?.textContent.includes("Unknown chart scale"));
+            const [timeline, sideBySide] = charts;
+            const bar = timeline?.querySelector(".bars rect"), marker = timeline?.querySelector(".lines circle");
+            return Boolean(bar && marker && Math.abs(+bar.getAttribute("x") + +bar.getAttribute("width") / 2 - +marker.getAttribute("cx")) < 1e-8
+                && timeline.querySelectorAll(".plot").length === 2 && timeline.querySelectorAll(".shared-axis").length === 1
+                && sideBySide?.querySelectorAll(".plot .bars rect").length === 10);
+        }
+        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity"] : ["plots"]) {
+            await page.send("Page.navigate", {url: base + "/cookbook/charts/" + pageName});
+            await waitFor(page, `(${chartsReady})(${JSON.stringify(pageName)})`, "The production Cookbook chart did not render: " + pageName);
+            assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
+        }
+        const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
+        for (const path of ["/components/x-chart.js", "/components/x-chart-serie-bars.js", "/styles/charts.css"]) {
+            assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
+        }
+        const zip = app + "/repository/x-charts/" + chart.version + "." + chart.entry.hash + "/module.zip";
+        assert.equal(countDownloads(zip), 1);
+        assertBrowserHealthy(page);
+    });
+}
+
 async function runSite(packages, name, prefix) {
     site = {name, prefix};
     requests.length = 0;
@@ -1121,7 +1170,11 @@ try {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
-    if (scenario === "profiles") {
+    if (scenario === "charts") {
+        await verifyPackedCharts(packages, "root", "");
+        await verifyPackedCharts(packages, "prefix", "/apps/demo");
+        console.log("Verified packed Cookbook charts");
+    } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
     } else {
         // Exercise packaged startup and Profiles before the separate development hosting checks.
