@@ -1,6 +1,7 @@
 import {checkProfileId, DEFAULT_PROFILE} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {historicalProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../utils/storage-names.js";
+import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../utils/storage-names.js";
+import {profileDatabaseNames} from "../utils/profile-storage.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
@@ -122,7 +123,7 @@ export default class Profiles {
         checkProfileId(id);
         signal?.throwIfAborted();
         const record = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
-        const databases = await estimateIndexedDBSize(this.#ownedDatabases(record), {signal});
+        const databases = await estimateIndexedDBSize(profileDatabaseNames(this.#basePath, record), {signal});
         const opfs = await estimateOpfsSize(this.#basePath, id, {signal});
         requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         signal?.throwIfAborted();
@@ -206,7 +207,7 @@ export default class Profiles {
             }
 
             // Reconstruct exact owned names, including custom log stores used under a previous configuration.
-            const names = this.#ownedDatabases(record);
+            const names = profileDatabaseNames(this.#basePath, record);
             // Include the retired Identity key database only in explicit profile removal and retries.
             names.push(indexedDBName("x-identity", this.#basePath, id));
             await maintainStorage(names, undefined, async () => {
@@ -232,14 +233,6 @@ export default class Profiles {
     }
 
     // methods private
-    #ownedDatabases({id, logNames = []}) {
-        // Only previously registered non-default log stores are owned in addition to the standard stores.
-        return [
-            ...["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id)),
-            ...logNames.map(name => historicalProfileLogName(this.#basePath, id, name))
-        ];
-    }
-
     async #initialize() {
         // A host startup context already holds admission. Never select again from persisted hints.
         const startup = this.#profileStartup ?? await initializeProfile(this.#basePath);

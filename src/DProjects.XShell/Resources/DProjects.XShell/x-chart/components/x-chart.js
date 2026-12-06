@@ -1,62 +1,84 @@
 import {chartController, prop} from "../utils/chart-context.js";
-import {chartModel} from "../utils/chart-model.js";
-import {chartLayout, horizontalAxis} from "../utils/chart-layout.js";
+import {chartModel, documentOrder} from "../utils/chart-model.js";
+import {chartLayout, horizontalAxis, participantRect} from "../utils/chart-layout.js";
 import {project} from "../utils/chart-scales.js";
-import {clipPlot, color, opacity, svgElement, textMeasurer} from "../utils/svg.js";
+import {clipPlot, svgElement, textMeasurer} from "../utils/svg.js";
 
 const paletteSize = 8;
 
-function drawChart(svg, model, layout) {
-    // Draw data in light DOM order, then paint plot axes and shared axes above the data.
+function projections(rect) {
+    // Cache one final projection for each scale and direction in a plotting range.
+    const x = new Map(), y = new Map();
+    return (scale, horizontal) => {
+        const map = horizontal ? x : y;
+        if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, scale.barRanges?.x)
+            : project(scale, rect.y + rect.height, rect.y, scale.barRanges?.y));
+        return map.get(scale);
+    };
+}
+
+function drawChart(svg, model, layout, context) {
+    // Allocate SVG layers centrally. Each drawing Component owns the contents of its own group.
     const defs = svgElement("defs", {}, svg);
-    const axisLayer = svgElement("g", {class: "axes"});
-    const projections = rect => {
-        const x = new Map(), y = new Map();
-        return (scale, horizontal) => {
-            const map = horizontal ? x : y;
-            if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, scale.barRanges?.x)
-                : project(scale, rect.y + rect.height, rect.y, scale.barRanges?.y));
-            return map.get(scale);
-        };
-    };
-    const drawAxis = (axis, rect, resolve, shared) => {
-        const group = svgElement("g", {class: shared ? "axis shared-axis" : "axis", "data-position": axis.position}, axisLayer);
-        axis.draw(axis, {group, rect, projection: resolve(axis.scale, horizontalAxis(axis.position))});
-    };
-    model.plots.forEach((plot, index) => {
-        const rect = layout.rectangles[index], resolve = projections(rect);
-        const plotGroup = svgElement("g", {class: "plot", "data-name": plot.element?.name || null}, svg);
-        const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clipPlot(defs, rect) : null}, plotGroup);
-        plot.series.forEach(serie => {
-            const style = getComputedStyle(serie.element);
-            const group = svgElement("g", {class: `serie ${serie.className ?? ""}`, "data-palette": serie.palette, "aria-label": serie.label || null,
-                color: color(style, "--x-chart-serie-color"), opacity: opacity(style)}, series);
-            serie.draw(serie, {group, rect, project: resolve, style});
-        });
-        plot.axes.forEach(axis => drawAxis(axis, rect, resolve, false));
+    const names = ["background", "grid", "series", "foreground", "axes", "annotations", "layout"];
+    const layers = Object.fromEntries(names.map(name => [name, svgElement("g", {"data-layer": name}, svg)]));
+    const plots = model.plots.map((plot, index) => {
+        const rect = layout.rectangles[index], project = projections(rect);
+        const clip = plot.clip || plot.graphics.length ? clipPlot(defs, rect) : null;
+        return {plot, rect, project, clip};
     });
-    // Reuse the exact endpoints of an aligned plot to avoid even floating-point differences between ticks and series.
-    const anchor = layout.rectangles[0], outerResolve = projections(layout.outer), anchorResolve = projections(anchor);
-    model.sharedAxes.forEach(axis => {
+
+    // Keep series inside their plot groups and give all other graphics an independent plot clip.
+    for (const {plot, rect, project, clip} of plots) {
+        const plotGroup = svgElement("g", {class: "plot", "data-name": plot.element?.name || null}, layers.series);
+        const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clip : null}, plotGroup);
+        for (const serie of plot.series) {
+            const group = svgElement("g", {class: `serie series-paint ${serie.className ?? ""}`, ...serie.paint, "aria-label": serie.label || null}, series);
+            serie.draw(serie, {group, rect, project, style: serie.style});
+        }
+    }
+    const graphics = plots.flatMap(plot => plot.plot.graphics.map(graphic => ({...plot, graphic, element: graphic.element}))).sort(documentOrder);
+    for (const {graphic, rect, project, clip} of graphics) {
+        const group = svgElement("g", {class: graphic.className, "clip-path": clip});
+        graphic.draw(graphic, {...context, group, rect, project, style: getComputedStyle(graphic.element), values: graphic.values});
+        if (group.hasChildNodes()) layers[graphic.layer].append(group);
+    }
+
+    // Reuse exact aligned plot endpoints for chart-level axes to avoid floating-point differences.
+    const anchor = plots[0], outerResolve = projections(layout.outer);
+    const axes = plots.flatMap(({plot, rect, project}) => plot.axes.map(axis => ({axis, rect, project, element: axis.element})));
+    for (const axis of anchor ? model.sharedAxes : []) {
         const horizontal = horizontalAxis(axis.position);
-        const aligned = layout.rectangles.every(rect => horizontal ? rect.x === anchor.x && rect.width === anchor.width
-            : rect.y === anchor.y && rect.height === anchor.height);
-        drawAxis(axis, layout.outer, aligned ? anchorResolve : outerResolve, true);
-    });
-    svg.append(axisLayer);
+        const aligned = layout.rectangles.every(rect => horizontal ? rect.x === anchor.rect.x && rect.width === anchor.rect.width
+            : rect.y === anchor.rect.y && rect.height === anchor.rect.height);
+        axes.push({axis, rect: layout.outer, project: aligned ? anchor.project : outerResolve, shared: true, element: axis.element});
+    }
+    for (const {axis, rect, project, shared} of axes.sort(documentOrder)) {
+        const group = svgElement("g", {class: shared ? "axis shared-axis" : "axis", "data-position": axis.position}, layers.axes);
+        axis.draw(axis, {group, rect, projection: project(axis.scale, horizontalAxis(axis.position))});
+    }
+
+    // Titles and legends occupy measured strips outside the plot clip.
+    for (const [parts, rect] of [[model.decorations, layout.outer], ...plots.map(({plot, rect}) => [plot.decorations, rect])]) {
+        for (const part of parts) {
+            if (!part.measurement.size) continue;
+            const group = svgElement("g", {class: `chart-${part.kind}`, "data-position": part.position}, layers.layout);
+            part.draw(part, {group, rect: participantRect(rect, part)});
+        }
+    }
 }
 
 export default {
     contract: {
-        description: "Renders a DataSet using declarative plots, scales, axes and series.",
+        description: "Renders a DataSet using declarative plots, scales and graphics.",
         properties: {
             value: prop("object", null, {attribute: false}), src: prop("string", ""),
             layout: prop("string", "vertical"), gap: prop("number", 12)
         },
         methods: { refresh: {description: "Schedules a redraw of the current data and composition."} },
-        slots: { "": {description: "Plots, shared scales and axes, or the scales, axes and series of an implicit plot."} }
+        slots: { "": {description: "Plots, layout participants and graphics, with shared scales and axes or the series of an implicit plot."} }
     },
-    dependencies: { datasetSchema: "schema:dataset", chartStyles: "style:x-charts:/styles/charts.css" },
+    dependencies: { datasetSchema: "schema:dataset", chartStyles: "style:x-chart:/styles/charts.css" },
 
     controller({host, state, events, loader, bus, i18n, jsonValidator, dependencies}) {
         let svg, status, resize, observer, scheme, frame = null, width = 0, height = 0;
@@ -96,7 +118,7 @@ export default {
 
                 // Observe composition, local CSS attributes, ancestor theme attributes, and content-box changes.
                 observer = new MutationObserver(changed);
-                observer.observe(host, {childList: true, attributes: true, subtree: true});
+                observer.observe(host, {childList: true, attributes: true, characterData: true, subtree: true});
                 for (let ancestor = host.parentNode; ancestor; ancestor = ancestor.parentNode ?? ancestor.host) {
                     if (ancestor.nodeType === 1) observer.observe(ancestor, {attributes: true});
                 }
@@ -188,8 +210,8 @@ export default {
                     const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element));
                     const context = {measureText: textMeasurer(host), locale: i18n.config.lang};
                     for (const axis of [...model.sharedAxes, ...model.plots.flatMap(plot => plot.axes)]) axis.measurement = axis.measure(axis, context);
-                    const geometry = chartLayout(model, width, height, vertical, gap);
-                    if (geometry) drawChart(svg, model, geometry);
+                    const geometry = chartLayout(model, width, height, vertical, gap, context);
+                    if (geometry) drawChart(svg, model, geometry, context);
                     if (sourcePending && dataset == null) this.showStatus(i18n.translate("Loading chart data…"));
                     else if (!svg.querySelector(".serie > *")) this.showStatus(i18n.translate("No chart observations."));
                 } catch (error) {

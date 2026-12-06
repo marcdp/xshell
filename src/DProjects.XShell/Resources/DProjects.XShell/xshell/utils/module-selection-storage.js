@@ -1,4 +1,4 @@
-import {checkProfileId, DEFAULT_PROFILE} from "./profile-id.js";
+import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "./profile-id.js";
 import {normalizeUrlPrefix} from "./urls.js";
 
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
@@ -14,6 +14,15 @@ export function moduleSelectionKey(basePath, rootId, profileId = DEFAULT_PROFILE
     return mountPrefix(basePath) + rootId + (profileId === DEFAULT_PROFILE ? "" : `@${profileId}`);
 }
 
+export function parseModuleSelectionKey(basePath, key) {
+    // Accept only keys that round-trip through the writer for this mount.
+    const prefix = mountPrefix(basePath);
+    if (!key.startsWith(prefix)) return null;
+    const [rootId, profileId = DEFAULT_PROFILE] = key.slice(prefix.length).split("@", 2);
+    if (!moduleIdPattern.test(rootId) || !validProfileId(profileId) || key !== moduleSelectionKey(basePath, rootId, profileId)) return null;
+    return {rootId, profileId};
+}
+
 export function withModuleSelectionLock(key, operation) {
     // Serialize the compare-and-write across tabs. Read-only startup needs no lock.
     const locks = globalThis.navigator?.locks;
@@ -26,12 +35,9 @@ export function removeProfileModuleSelections(basePath, profileId) {
     checkProfileId(profileId);
     if (profileId === DEFAULT_PROFILE) throw new Error("Default module selections cannot be removed with a profile.");
     const storage = globalThis.localStorage;
-    const prefix = mountPrefix(basePath);
     const keys = [];
     for (const key of Object.keys(storage)) {
-        if (!key.startsWith(prefix)) continue;
-        const [rootId] = key.slice(prefix.length).split("@", 1);
-        if (moduleIdPattern.test(rootId) && key === moduleSelectionKey(basePath, rootId, profileId)) keys.push(key);
+        if (parseModuleSelectionKey(basePath, key)?.profileId === profileId) keys.push(key);
     }
     for (const key of keys) storage.removeItem(key);
 }

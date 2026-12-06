@@ -1,8 +1,10 @@
 # Charts
 
-Add `"x-charts": "module:x-charts:latest"` to the consuming module's dependencies. Cookbook examples are under **Charts** in `x-demo`.
+Add `"x-chart": "module:x-chart:latest"` to the consuming module's dependencies. Cookbook examples are under **Charts** in `x-demo`.
+XShell resolves `x-chart` and `x-chart-*` Components from the `x-chart` module's `components/` directory using the standard module rules.
 The chart's direct Light DOM children define the composition. The chart owns its data, plot layout and one native SVG in its Shadow DOM. Plots
-provide graphical regions, scales map values, axes show those mappings, and series draw the observations.
+provide graphical regions, scales map values, axes show those mappings, and series draw the observations. Titles and legends reserve layout space.
+Grids, references and annotations use plot projections.
 
 ## DataSet and composition
 
@@ -32,9 +34,9 @@ Place all series inside `x-chart-plot` children when using explicit plots. Scale
 plot is private to that plot. Local axes and series can reference local or shared scales. Chart-level axes reference shared scales. Names are unique
 within each scope and a local scale may not shadow a shared scale. Different plots may reuse local names.
 
-Visible series contribute to the domain of each referenced scale. Every plot projects the resulting domain into its own range. Vertical layouts
-align left and right plot boundaries, reserving room for the widest Y axes. Horizontal layouts align top and bottom boundaries, reserving room for
-X axes. A chart-level axis along the aligned dimension can sit outside the plots and represent the common range. Across multiple plots, a chart-level
+Visible series contribute observations to the referenced scale domains. Every plot projects the resulting domain into its own range. Vertical layouts
+align left and right plot boundaries, using the largest local reservation on each side. Horizontal layouts align top and bottom boundaries the
+same way. A chart-level axis along the aligned dimension can sit outside the plots and represent the common range. Across multiple plots, a chart-level
 axis in the other dimension needs exactly one participating plot. In that case it draws with that plot's axes. A plot can use any compatible set of
 available scales. Hidden plots consume no space and contribute no observations.
 
@@ -44,7 +46,9 @@ Use the same `scale-x`, `scale-y`, `field-x`, and `field-y` attributes in HTML a
 `series.fieldY = "profit"`, or bind a reactive field in an X Template with `x-prop:field-y="state.field"`.
 Use presence, `true`, `false` or `0` for boolean attributes.
 An omitted boolean starts at its declared default. Removing an observed boolean attribute sets the property to `false` under XShell's Component
-conventions. `domain` and `format` accept JSON attribute values or object/array property bindings. `value` is a property binding.
+conventions. `domain` and `format` accept JSON attribute values or object/array property bindings.
+The chart's DataSet `value` is property-only. Reference and annotation values accept JSON primitives or plain strings in attributes, as with scale
+bounds. For a string category that looks like a number or boolean, use a quoted JSON string, such as `value='"42"'`, or assign the string property.
 
 | Component | Properties and defaults |
 | --- | --- |
@@ -55,6 +59,15 @@ conventions. `domain` and `format` accept JSON attribute values or object/array 
 | Both series | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
 | `x-chart-serie-bars` | `orientation` `vertical`, `stack` `""`. For horizontal bars X is the value and Y is the position. |
 | `x-chart-serie-lines` | `markers` false. Points are joined with straight segments in row order. |
+| `x-chart-title` | `subtitle` string `""`, `position` string `top` (`top`, `bottom`), `align` string `center`, `visible` boolean true. |
+| `x-chart-legend` | `position` string `bottom` (`top`, `bottom`, `left`, `right`), `align` string `center`, `direction` string `auto` (`auto`, `horizontal`, `vertical`), `visible` and `showHidden` booleans true. |
+| `x-chart-grid` | `scale` string required, `dimension` string required (`x`, `y`), `tickCount` integer null, `tickInterval` number null, `visible` boolean true. |
+| `x-chart-reference-line` | `scale` string required, `dimension` string required (`x`, `y`), `value` any required, `label` string `""`, `labelAlign` string `end`, `layer` string `foreground`, `visible` boolean true. |
+| `x-chart-reference-area` | `scale` string required, `dimension` string required (`x`, `y`), `from` and `to` any required, `label` string `""`, `labelAlign` string `center`, `layer` string `background`, `visible` boolean true. |
+| `x-chart-annotation` | `scaleX` and `scaleY` strings required, `valueX` and `valueY` any required, `offsetX` number 8, `offsetY` number -8, `align` string `start`, `leader`, `marker` and `visible` booleans true. |
+
+`align` and `labelAlign` accept `start`, `center`, and `end`. Reference layers accept `background` and `foreground`. The six presentation Components
+expose properties and attributes through their inline contracts.
 
 ## Scale domains and axes
 
@@ -86,7 +99,9 @@ requests producing more than 200 ticks are rejected. Automatic time ticks select
 They align to millisecond or clock boundaries for short spans, to midnight or Mondays for days and weeks, and to the first day of calendar
 months, quarters, or years for longer spans. Calendar steps follow actual month lengths and leap years. The time domain represents instants.
 `format` takes `Intl.NumberFormat` or `Intl.DateTimeFormat` options for labels. The app supplies the language. The `timeZone` option changes
-the display of labels, while the tick positions continue to follow the UTC calendar. Axis labels and titles are inserted as text.
+the display of labels, while the tick positions continue to follow the UTC calendar. By default, numerical axes choose precision from the tick spacing
+and increase it when labels would repeat. Extremely large or small ticks and very fine spacing use locale-aware scientific notation. Explicit
+`Intl.NumberFormat` options take precedence, including when rounding yields repeated labels. Axis labels and titles are inserted as text.
 
 ## Grouping and stacking
 
@@ -95,9 +110,14 @@ sharing a position scale and orientation. Lanes follow first appearance in the D
 one lane. Other stacks have separate lanes, even if they reuse an identifier with incompatible scales.
 
 Stacks align by category or normalized timestamp. Positive and negative totals accumulate separately, and the final endpoints contribute to the value
-scale. Missing keys or observations leave empty space in their existing lanes. Each bar series must have at most one row per non-null key, including
-rows with null amounts. Multiple series can use the same key. Lines retain source order and repeated rows. A null or unmapped observation ends
+scale. Missing keys or observations leave empty space in their existing lanes. Each bar series must have at most one row per non-null key,
+including rows with null amounts. Multiple series can use the same key. Lines retain source order and repeated rows. A null or unmapped observation ends
 the current segment. A segment with one projectable observation draws a normal point marker even when `markers` is off.
+
+An observation excluded by either explicit categorical domain contributes to neither scale. An incomplete observation can contribute an available
+category, preserving its position. Numerical and temporal coordinates contribute only from paired observations. Complete observations beyond explicit
+continuous bounds still participate in the other scale's automatic domain. Those points can define a line segment that crosses into the plot.
+The mathematical domains are independent of graphical clipping, and observations remain in their original DataSet and row order.
 
 Time bars use 80% of the smallest positive spacing between keys in the group, capped at 80% of the usable range. A lone time key starts with
 20% of that range. Point bars use 80% of the space between category positions, or 80% of the range for a single category. Band bars use the
@@ -108,15 +128,96 @@ participating plots for each direction of a shared scale. Aligned plots use the 
 use different tables or groups. Explicit time boundaries remain at the plot edge. The default plot clip can cut through a bar at that edge.
 Set `clip="false"` on an explicit plot to let geometry extend beyond it.
 
+## Titles, legends and layout
+
+A direct chart child applies to the whole chart. A title or legend inside a plot applies to that plot. Titles read descendant Light DOM text, collapse
+whitespace runs to single spaces and trim the result. Subtitles use the same normalization. For reactive text, use
+`<x-chart-title x-text="state.chartTitle"></x-chart-title>`.
+
+Legends follow series Light DOM order. Each series supplies its label and symbol, with explicit labels taking precedence over the value column's label
+and name. Bars show a filled rectangle and lines show a stroke. Legend symbols use the same resolved CSS paint and chart-local palette identity as the
+series. Hidden series in visible plots are muted by default. Set `show-hidden="false"` to omit them. Chart legends include series from visible plots.
+
+On each side, axes sit closest to the plot, followed by legends and then titles. Participants of the same kind stack in Light DOM order within their
+scope. Chart reservations surround plot reservations. Chart titles remain available when all explicit plots are hidden. Hidden and empty participants
+reserve zero space. With `direction="auto"`, top and bottom
+legends wrap horizontally and side legends arrange entries vertically. Alignment runs left to right on horizontal sides and top to bottom on
+vertical sides. Local reservations in the aligned dimension use the largest inset across plots, so shared scales keep identical pixel mappings.
+
+The layout measures axes, then side legends, then horizontal participants with the remaining width. Plot weights divide the plotting space left
+after reservations and gaps. Long title and legend text uses an ellipsis where it fits. A side legend can use up to 40% of its available width.
+A top or bottom legend measures within 40% of its available height. Trailing legend rows that exceed available height are omitted. A container
+with insufficient plotting space leaves the SVG geometry empty. Axis labels and dense annotations may still need shorter text or more space.
+
+## Grids, references and annotations
+
+These graphics consume finalized scale domains and projections. Only visible series and scale configuration set domains. Grid and reference
+dimensions describe the scale, so `x` draws a vertical guide and `y` a horizontal guide. Plot-level graphics can use scales local to their plot
+or shared by the chart. Chart-level grids and references must use chart-level scales. In a chart with explicit plots, they render wherever a visible
+series or axis uses that scale in the requested dimension. When a single plot is visible, a matching chart axis can also establish participation.
+An implicit plot already owns its chart-level graphics. Each copy uses the plot's actual projection and clip, including when the series clip is
+disabled. Shared graphics leave gaps clear and shared reference labels repeat in each applicable plot.
+
+- **Grid.** Explicit tick settings take precedence and use the same rules as axis ticks, including calendar-aware defaults for time. Otherwise the grid
+  reuses the calculated tick values of a matching visible plot axis, then a matching visible chart axis. Without a match it uses default scale ticks.
+  Matching axes use the same scale and dimension. Conflicting tick settings at the selected scope require explicit grid settings.
+- **Reference line.** The value follows the named scale's numerical, time or categorical rules. A valid value outside its mathematical domain or
+  an absent category draws nothing, even when the projection has extra room for bars. Labels align along the line from left to right or top to bottom.
+- **Reference area.** Linear, time and logarithmic intervals use the intersection with the mathematical domain. Either endpoint order is supported.
+  Categories must both exist in the domain. Band intervals extend to the outer padded edges of the two bands and include intervening positions.
+  Equal band endpoints highlight one band. Point intervals run between category centers. Empty and zero-width intervals draw nothing.
+- **Annotation.** An annotation uses two scale values as an anchor. It can be a child of a plot or of a chart with an implicit plot. The Light DOM
+  text uses the same whitespace normalization as titles. Positive offsets move right or down in CSS pixels. The leader joins the anchor to the
+  text alignment point, and the marker indicates the anchor. An anchor outside either domain draws nothing. Annotation text can be clipped at a plot edge.
+
+Invalid scale references, scale values and enumeration settings produce descriptive configuration errors. Reference line and area labels use plain
+text and are kept within the plot when they fit. Layers draw from back to front as background references, grids, series, foreground references,
+axes and annotations. Within a layer, drawings follow Light DOM order, including shared and plot-local graphics. Titles and legends draw outside
+the plot clips.
+
+### Financial dashboard
+
+```html
+<x-chart src="dataset:x-demo:chart-financials">
+    <x-chart-title subtitle="Fiscal year 2026">Financial dashboard</x-chart-title>
+    <x-chart-scale name="timeline" type="time"></x-chart-scale>
+    <x-chart-plot name="sales" weight="2">
+        <x-chart-title align="start">Revenue</x-chart-title>
+        <x-chart-scale name="amount" zero></x-chart-scale>
+        <x-chart-axis scale="amount" label="EUR"></x-chart-axis>
+        <x-chart-grid scale="amount" dimension="y"></x-chart-grid>
+        <x-chart-reference-area scale="amount" dimension="y" from="100" to="150"></x-chart-reference-area>
+        <x-chart-serie-bars scale-x="timeline" scale-y="amount" field-x="date" field-y="hardware" stack="sales"></x-chart-serie-bars>
+        <x-chart-serie-bars scale-x="timeline" scale-y="amount" field-x="date" field-y="software" stack="sales"></x-chart-serie-bars>
+        <x-chart-reference-line scale="amount" dimension="y" value="180" label="Target"></x-chart-reference-line>
+    </x-chart-plot>
+    <x-chart-plot name="profit">
+        <x-chart-title align="start">Profit</x-chart-title>
+        <x-chart-scale name="amount" zero></x-chart-scale>
+        <x-chart-axis scale="amount"></x-chart-axis>
+        <x-chart-grid scale="amount" dimension="y"></x-chart-grid>
+        <x-chart-serie-lines scale-x="timeline" scale-y="amount" field-x="date" field-y="profit" markers></x-chart-serie-lines>
+        <x-chart-annotation scale-x="timeline" scale-y="amount" value-x="2026-04-04" value-y="52"
+            offset-x="-20" offset-y="14" align="end">New product</x-chart-annotation>
+    </x-chart-plot>
+    <x-chart-axis scale="timeline" position="bottom" tick-count="4" format='{"month":"short","day":"numeric"}'></x-chart-axis>
+    <x-chart-grid scale="timeline" dimension="x"></x-chart-grid>
+    <x-chart-legend></x-chart-legend>
+</x-chart>
+```
+
+In the Cookbook the chart uses a responsive CSS height to give both plots room. **Chart presentation** adds categorical and temporal reference
+intervals, local legends, reactive labels and narrow numerical domains.
+
 ## CSS, responsiveness and CSP
 
 Use CSS for the chart dimensions. Each chart defaults to full available width and a height of `20rem`. The `gap` separates successive plots,
 and their weights divide the available plotting space after margins and gaps. Size changes schedule a redraw. Containers with zero area draw no
-geometry, and containers too small for the measured axes and gaps leave the plotting area empty. Axis labels are measured using the chart font
+geometry, and containers too small for the measured participants and gaps leave the plotting area empty. Axis labels are measured using the chart font
 and their configured rotation. Parallel axes stack outward and cross-axis label overhang can share the space already reserved at a chart edge.
 Long titles and densely spaced labels can still need more room, a shorter format, or fewer ticks.
 
-Variables on the chart inherit through Light DOM. Set them on individual axes or series for local overrides.
+Variables on the chart inherit through Light DOM. Set them on individual chart Components for local overrides.
 
 ```css
 .financial-chart {
@@ -131,17 +232,30 @@ Variables on the chart inherit through Light DOM. Set them on individual axes or
 ```
 
 Other variables are `--x-chart-serie-opacity` (0 to 1), `--x-chart-bar-radius`, `--x-chart-bar-stroke`, and `--x-chart-bar-stroke-width`.
-Length overrides accept nonnegative numbers or `px`. The label size is capped at 64px and other lengths at 100px. The SVG uses XShell theme
-colors by default. The chart reads computed custom properties from the configuration elements and copies allowlisted colors and finite values
-as SVG presentation attributes. This works under XShell's enforced CSP using the existing stylesheet loader and native SVG DOM methods. Paint
-server URLs, executable formatters, and markup input are outside the contract.
+Presentation Components support the following CSS custom properties.
+
+| Component | Custom properties |
+| --- | --- |
+| Title | `--x-chart-title-color`, `--x-chart-title-font-size`, `--x-chart-title-font-weight`, `--x-chart-subtitle-color`, `--x-chart-subtitle-font-size`, `--x-chart-title-gap`, `--x-chart-title-padding` |
+| Legend | `--x-chart-legend-color`, `--x-chart-legend-font-size`, `--x-chart-legend-symbol-size`, `--x-chart-legend-item-gap`, `--x-chart-legend-symbol-gap`, `--x-chart-legend-padding`, `--x-chart-legend-hidden-opacity` |
+| Grid | `--x-chart-grid-color`, `--x-chart-grid-width`, `--x-chart-grid-opacity`, `--x-chart-grid-dasharray` |
+| Reference line | `--x-chart-reference-line-color`, `--x-chart-reference-line-width`, `--x-chart-reference-line-opacity`, `--x-chart-reference-line-dasharray`, `--x-chart-reference-line-label-color`, `--x-chart-reference-line-label-font-size` |
+| Reference area | `--x-chart-reference-area-color`, `--x-chart-reference-area-opacity`, `--x-chart-reference-area-border-color`, `--x-chart-reference-area-border-width`, `--x-chart-reference-area-label-color`, `--x-chart-reference-area-label-font-size` |
+| Annotation | `--x-chart-annotation-color`, `--x-chart-annotation-font-size`, `--x-chart-annotation-font-weight`, `--x-chart-annotation-marker-size` (radius), `--x-chart-annotation-marker-color`, `--x-chart-annotation-leader-color`, `--x-chart-annotation-leader-width` |
+
+Length overrides accept nonnegative numbers or `px`. Label sizes are capped at 64px, title and subtitle sizes at 96px, and most other lengths
+at 100px. Font weights accept `normal`, `bold`, or integers from 1 to 1000. Opacity ranges from 0 to 1. Dash arrays accept `none` or comma- or
+space-separated sequences of up to 32 lengths, each at most 1000px, with up to 256 input characters. An invalid override falls back to the default.
+SVG uses XShell theme colors and the chart font. The CSS bridge copies validated presentation values as SVG attributes. All authored labels are
+inserted using `textContent`, and clip references use generated IDs. The stylesheet and SVG DOM methods work under XShell's enforced CSP.
 
 Each chart assigns eight theme-aware palette slots in discovery order and repeats the palette for additional series. The same Component keeps
 its slot when hidden, reordered, moved to another plot in the same chart, or removed and reinserted. A new Component gets a new assignment,
 even if it reuses a name. Moving a series to another chart uses that chart's assignments. The registry uses weak element references.
 `--x-chart-serie-color` overrides the default slot color.
 
-Property assignment, `src` changes, composition edits, resizing, ancestor attribute changes, the XShell theme event and system color-scheme changes
+Property assignment, `src` changes, composition edits, Light DOM text changes, resizing, font loads, ancestor attribute changes, the XShell theme
+event and system color-scheme changes
 schedule a redraw. Use `refresh()` after mutating a DataSet or an options object in place, or after a stylesheet edit without a corresponding
 DOM or theme change. The chart disposes observers, scheduled work and SVG on disconnect.
 
@@ -149,12 +263,14 @@ DOM or theme change. The chart disposes observers, scheduled work and SVG on dis
 
 The chart discovers mounted Components among the direct children of the chart and its plots, validates their placement and resolves table and
 scale scope. It runs series preparation and coordination, finalizes domains and bar range accommodation, then measures axes and allocates plot
-rectangles. The chart owns the SVG, clip rectangles and layer order. Series draw in composition order, with axes above them.
+rectangles. The chart owns the SVG, clip rectangles and layer order. Each Component draws into its own group.
 
 Graphical Components register internally with `configuration()` in `chart-context.js`. A series can implement `prepare(serie, context)` to bind
 columns, validate its mapping and contribute scale values or request bar coordination. The standard Cartesian binding is reusable. The bars
 coordinator owns the lanes, stack totals and positional extents. A series draws into its own group via `draw(serie, context)`, with access to
-its plot rectangle, projections and computed styles. Axes provide their own `measure` and `draw` implementations. The public Component contract
+its plot rectangle, projections and computed styles. Its optional `legend` function supplies an array of labels and symbol callbacks. Axes, titles
+and legends provide their own measurement and drawing implementations. Decorative graphics resolve named scales and select a private layer.
+The public Component contract
 controls properties and bindings. The drawing protocol is internal. Mount schedules rediscovery, and unmount removes the registration. An
 unregistered or misplaced child produces a composition message until the child mounts correctly or is removed. Each draw rebuilds the SVG groups.
 

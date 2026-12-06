@@ -138,8 +138,8 @@ not at bootstrap, profile creation, or listing. Read-only access never creates i
 scanned for migration, or removed, and are no longer visible through the normal provider.
 
 Existing standard databases remain accessible in place. Historical custom log databases are not renamed, merged, or deleted on update.
-Private registry metadata identifies previously registered non-default stores by their exact `:logs:` names for estimates and explicit removal
-only. A formerly shared Default custom store, or any unregistered store, is not owned by a profile. No new custom names are registered.
+Private registry metadata identifies previously registered non-default stores by their exact `:logs:` names for estimates, diagnostics, and
+explicit removal. A formerly shared Default custom store, or any unregistered store, is not owned by a profile. No new custom names are registered.
 See [Persistent logging](150-logging.md) for logging and how to inspect historical records.
 
 | Resource | Scope |
@@ -197,8 +197,27 @@ The scan waits for pending IndexedDB opens, including temporarily blocked opens,
 It scans all records in batches, yields between short transactions, and closes database
 connections on cancellation or when removal or a schema change asks for them to close. Different batches and databases may reflect
 different moments if records change. Logical bytes omit indexes, engine overhead, and compression and cannot predict disk usage, quota
-consumption, or space recovered by deleting a profile. **Preferences → Storage** shows origin-wide IndexedDB estimates and OPFS
-file totals (including unrelated files) alongside separate browser-reported origin usage and quota.
+consumption, or space recovered by deleting a profile.
+
+## Storage diagnostics
+
+**Preferences → Storage** inventories the whole origin. Each profile of the current application mount has its own list under its label and
+immutable ID, with the active profile first. A profile pending removal is marked **Removal incomplete**. The Page attributes IndexedDB
+databases and OPFS root directories using exact names, including registered historical logs. Optional module selections are grouped by their
+mount, root module ID, and profile ID. Each profile's logical subtotal reuses its measured rows, including module selections. A subtotal
+is marked partial if sizes are missing or an owned resource catalog could not be fully read.
+
+The Profiles registry and last active profile are shared within the application mount. The current tab's remembered profile is also
+application-scoped. Session Storage diagnostics cover only this tab. Shared application storage, shared origin storage, and unclassified
+storage each have their own list. Shared origin storage shows cache names and visible cookie totals. The cache API can create a missing cache
+when opening it, so read-only inventory reports cache names with size and entry count
+unavailable. Cookie totals exclude HttpOnly or otherwise inaccessible cookies. Unrelated databases, unrecognized root entries and Web Storage,
+and resources from other mounts or retired profiles remain visible under **Other or unclassified storage**.
+
+Browser-reported usage, quota, and persistence describe the entire origin. Logical subtotals measure approximate IndexedDB payloads,
+OPFS file sizes, and UTF-16 Web Storage payloads. Browser overhead and different storage representations account for differences from
+the browser's usage figure. The Page uses read-only scans, leaves Vault locked, and displays no record contents or stored values.
+Refreshing or leaving the Page cancels the previous scan.
 
 ## Removing a profile
 

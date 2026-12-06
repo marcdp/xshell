@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
@@ -606,6 +606,51 @@ test("generated Markdown Page rules preserve document URLs and cache classes by 
         assert.equal(result.definition.cache, true);
         assert.equal(result.definition.cacheMode, "path");
         assert.equal(result.definition.cacheMode, config.xshell.resolver.page[`/_assets/${moduleId}/{path}.js`].cacheMode);
+    }
+});
+
+test("the Cookbook chart dependency resolves all chart Components through automatic module rules", async () => {
+    // Load the authored dependency and manifest through the ordinary repository bootstrap.
+    const dependency = readManifest("x-demo").modules["x-demo"].dependencies["x-chart"];
+    const manifest = readManifest("x-chart");
+    const chart = manifest.modules["x-chart"], core = readManifest("x").modules.x;
+    assert.equal(dependency, "module:x-chart:latest");
+    assert.equal(manifest.xshell?.resolver?.component, undefined);
+    const docs = application({dependencies: {"x-chart": dependency}}, {
+        x: {[core.version]: entry("x", core.version)},
+        "x-chart": {[chart.version]: {manifest, dependencies: chart.dependencies, hash: "chart-hash"}}
+    });
+    const {config, errors} = await start(docs);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(plain(config.app.requiredModules), ["x", "x-chart"]);
+    assert.deepEqual(plain(config.modules["x-chart"].defaults.component), {renderEngine: "none", stateEngine: "proxy"});
+
+    // Exercise the exact root rule and every prefixed Component against the competing core rules.
+    const resolver = new Resolver({config});
+    const chartPath = config.modules["x-chart"].assets.path, corePath = config.modules.x.assets.path;
+    const files = readdirSync(new URL("x-chart/components/", resources)).filter(file => file.endsWith(".js"));
+    assert.ok(files.includes("x-chart.js"));
+    for (const file of files) {
+        const name = file.slice(0, -3);
+        const result = resolver.resolve(`component:${name}`);
+        assert.equal(result.definition.resource, name === "x-chart" ? "component:x-chart" : "component:x-chart-{name}");
+        assert.equal(result.definition.moduleId, "x-chart");
+        assert.equal(result.definition.modulePath, chartPath);
+        assert.equal(result.definition.loader, "component-js");
+        assert.equal(result.path, `${chartPath}/components/${file}`);
+        assert.equal(result.url, `${origin}/app${result.path}`);
+    }
+
+    // Components continue to resolve their module's style through the ordinary style loader.
+    const style = resolver.resolve("style:x-chart:/styles/charts.css");
+    assert.equal(style.definition.moduleId, "x-chart");
+    assert.equal(style.definition.modulePath, chartPath);
+    assert.equal(style.definition.loader, "style-css");
+    assert.equal(style.path, `${chartPath}/styles/charts.css`);
+    for (const resource of ["component:x-button", "component:x:x-button"]) {
+        const button = resolver.resolve(resource);
+        assert.equal(button.definition.moduleId, "x");
+        assert.equal(button.path, `${corePath}/components/x-button.js`);
     }
 });
 

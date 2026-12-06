@@ -137,12 +137,12 @@ export function project(scale, start, end, accommodation) {
     };
 }
 
-export function tickValues(scale, count, interval) {
+export function tickValues(scale, count, interval, consumer = "Axis") {
     // Tick intervals use raw units on linear scales and milliseconds on time scales.
     const {type, domain, base} = scale;
-    if (count != null && (!Number.isInteger(count) || count < 1 || count > 100)) throw new Error("Axis tick-count must be an integer from 1 to 100.");
+    if (count != null && (!Number.isInteger(count) || count < 1 || count > 100)) throw new Error(`${consumer} tick-count must be an integer from 1 to 100.`);
     if (interval != null && (!["linear", "time"].includes(type) || !Number.isFinite(interval) || interval <= 0 || (type === "time" && !Number.isInteger(interval)))) {
-        throw new Error("Axis tick-interval needs a positive linear interval or a whole number of milliseconds on a time scale.");
+        throw new Error(`${consumer} tick-interval needs a positive linear interval or a whole number of milliseconds on a time scale.`);
     }
     const density = count ?? 6;
     if (scale.categorical) return domain.filter((_, i) => i % Math.max(1, Math.ceil(domain.length / density)) === 0);
@@ -159,16 +159,16 @@ export function tickValues(scale, count, interval) {
     if (type === "time" && interval == null) return calendarTicks(min, max, density);
     const span = max - min;
     const step = interval ?? (Number.isFinite(span) ? niceStep(span, density) : max / Math.max(2, density) - min / Math.max(2, density));
-    return intervalTicks(min, max, step, 0, type === "linear", interval == null ? [min, max] : []);
+    return intervalTicks(min, max, step, 0, type === "linear", interval == null ? [min, max] : [], consumer);
 }
 
-function intervalTicks(min, max, step, origin, approximate, fallback) {
+function intervalTicks(min, max, step, origin, approximate, fallback, consumer = "Axis") {
     // Work in interval units to avoid overflowing the distance between finite endpoints.
     const tolerance = approximate ? 1e-10 : 0;
     const first = Math.ceil((min - origin) / step - tolerance);
     const last = Math.floor((max - origin) / step + tolerance);
     const size = last - first + 1;
-    if (size > 200 || (Number.isNaN(size) && (max - min) / step >= 201)) throw new Error("Axis interval produces more than 200 ticks.");
+    if (size > 200 || (Number.isNaN(size) && (max - min) / step >= 201)) throw new Error(`${consumer} interval produces more than 200 ticks.`);
     if (!(size >= 1)) return fallback;
     const ticks = Array.from({length: size}, (_, i) => (first + i) * step + origin)
         .filter(value => value >= min - step * tolerance && value <= max + step * tolerance && Number.isFinite(value))

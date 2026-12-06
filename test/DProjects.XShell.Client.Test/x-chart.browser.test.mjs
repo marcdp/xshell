@@ -29,7 +29,7 @@ async function verifyCharts() {
     }
 
     // Exercise real Component lifecycle, property conversion, DataSet loading and stylesheet processing.
-    const moduleId = "x-charts", modulePath = "/_assets/x-charts/current";
+    const moduleId = "x-chart", modulePath = "/_assets/x-chart/current";
     const delayed = new Map(), jsonValidator = new JsonValidator(), components = new ComponentLoader(), schemas = new SchemaLoader();
     const services = {config: {modules: {[moduleId]: {defaults: {component: {renderEngine: "none", stateEngine: "proxy"}}}}},
         logger: console, modules: {}, navigation: {}, bus: new EventTarget(), jsonValidator,
@@ -37,7 +37,7 @@ async function verifyCharts() {
             if (typeof resource === "object") return Object.fromEntries(await Promise.all(Object.entries(resource).map(async ([name, id]) => [name, await this.load(id)])));
             if (resource === "state-engine:proxy") return proxy;
             if (resource === "render-engine:none") return renderer;
-            if (resource === "style:x-charts:/styles/charts.css") {
+            if (resource === "style:x-chart:/styles/charts.css") {
                 return new StyleLoader().load(modulePath + "/styles/charts.css", {resourceDefinition: {modulePath}});
             }
             if (resource.startsWith("schema:")) {
@@ -60,7 +60,7 @@ async function verifyCharts() {
     }};
     const register = (name, source) => {
         const file = `/components/${name}.js`;
-        return components.load(source ?? `/resources/x-charts${file}`, {resourceName: name, resourcePath: modulePath + file, resourceDefinition: {moduleId, modulePath},
+        return components.load(source ?? `/resources/x-chart${file}`, {resourceName: name, resourcePath: modulePath + file, resourceDefinition: {moduleId, modulePath},
             appBasePath: "", services});
     };
     await register("x-chart");
@@ -284,7 +284,7 @@ async function verifyCharts() {
     const extra = add(isolated, "x-chart-test-marker");
     await until(() => isolatedRoot.querySelector("[role=status]").textContent.includes("Unexpected <x-chart-test-marker>"), "Pending registration was not reported");
     await register("x-chart-test-marker", "/x-chart-test-marker.js");
-    const {configurations} = await import("/resources/x-charts/utils/chart-context.js");
+    const {configurations} = await import("/resources/x-chart/utils/chart-context.js");
     await until(() => isolatedRoot.querySelector(".test-marker circle"), "Late registration did not trigger a render");
     check(configurations.has(extra), "The test drawing was not registered");
     extra.remove();
@@ -293,6 +293,199 @@ async function verifyCharts() {
     isolated.append(extra);
     await until(() => isolatedRoot.querySelector(".test-marker circle"), "A reconnected drawing did not register");
     isolated.remove();
+
+    // Verify presentation against real SVG geometry under the same enforced CSP as series rendering.
+    const dashboard = add(document.body, "x-chart", {class: "sized"});
+    const presentation = dashboard.shadowRoot, get = selector => presentation.querySelector(selector);
+    const getAll = selector => [...presentation.querySelectorAll(selector)];
+    const title = add(dashboard, "x-chart-title", {subtitle: "FY 2026"});
+    title.textContent = "  Financial\n  results  ";
+    const globalLegend = add(dashboard, "x-chart-legend");
+    dashboard.value = original;
+    const shared = add(dashboard, "x-chart-scale", {name: "timeline", type: "time"});
+    const sales = add(dashboard, "x-chart-plot", {name: "sales", weight: "2", clip: "false"});
+    const profit = add(dashboard, "x-chart-plot", {name: "profit"});
+    await until(() => get("[role=status]").textContent.includes("Unexpected <x-chart-title>"), "Late title registration fixture was not pending");
+    await Promise.all(["title", "legend", "grid", "reference-line", "reference-area", "annotation"].map(part => register("x-chart-" + part)));
+    const localTitle = add(sales, "x-chart-title", {align: "start"});
+    localTitle.textContent = "Sales";
+    plotParts(sales, "Revenue");
+    plotParts(profit, "Profit");
+    const yGrid = add(sales, "x-chart-grid", {scale: "amount", dimension: "y", class: "valid-dashes"});
+    const referenceArea = add(sales, "x-chart-reference-area", {scale: "amount", dimension: "y", from: "7", to: "-1000", label: "Range"});
+    const revenue = add(sales, "x-chart-serie-bars", {...mapping, label: "Revenue"});
+    const margin = add(profit, "x-chart-serie-lines", {...mapping, label: "Margin", markers: "true", class: "colored"});
+    const opposite = add(profit, "x-chart-legend", {position: "right", align: "start"});
+    const threshold = add(sales, "x-chart-reference-line", {scale: "amount", dimension: "y", value: "7", label: "Target"});
+    const annotation = add(profit, "x-chart-annotation", {"scale-x": "timeline", "scale-y": "amount", "value-x": "2026-01-08", "value-y": "9",
+        "offset-x": "-22", "offset-y": "20", align: "end", class: "bad-graphic"});
+    annotation.textContent = unsafe;
+    const commonAxis = add(dashboard, "x-chart-axis", {scale: "timeline", position: "bottom", "tick-interval": "345600000"});
+    const xGrid = add(dashboard, "x-chart-grid", {scale: "timeline", dimension: "x", class: "bad-graphic"});
+    const sharedLine = add(dashboard, "x-chart-reference-line", {scale: "timeline", dimension: "x", value: "2026-01-08", label: "Release", layer: "background"});
+    await until(() => getAll(".legend-item").length === 3 && get(".annotation text"), "Phase 2 chart did not compose: " + get("[role=status]").textContent);
+    check(title.visible === true && title.position === "top" && globalLegend.position === "bottom" && globalLegend.direction === "auto"
+        && globalLegend.showHidden === true && yGrid.tickCount === null && threshold.value === 7 && referenceArea.layer === "background"
+        && annotation.marker === true && annotation.leader === true, "Wrong defaults or attribute conversion");
+    check(get(".chart-title .title").textContent === "Financial results" && get(".chart-title .subtitle").textContent === "FY 2026", "Title text normalization failed");
+    check(get(".annotation text").textContent === unsafe && !get("script,image"), "Annotation markup was interpreted");
+    const markerAtAnchor = getAll(".lines circle")[1], anchor = get(".annotation circle"), leader = get(".annotation line");
+    check(near(attr(anchor, "cx"), attr(markerAtAnchor, "cx")) && near(attr(anchor, "cy"), attr(markerAtAnchor, "cy"))
+        && near(attr(leader, "x2") - attr(anchor, "cx"), -22) && near(attr(leader, "y2") - attr(anchor, "cy"), 20)
+        && get(".annotation text").getAttribute("text-anchor") === "end", "Annotation projection or offsets were wrong");
+    const gridPoints = (group, dimension) => [...group.querySelectorAll("line")].map(line => attr(line, dimension + "1"));
+    const [upperClip, lowerClip] = getAll("clipPath rect");
+    const [localGrid, sharedGrid1, sharedGrid2] = getAll(".grid");
+    const [localAxis] = getAll(".axis:not(.shared-axis)");
+    const compareTicks = (axis, grid, dimension) => {
+        const axisTicks = gridPoints(axis, dimension).slice(1), gridTicks = gridPoints(grid, dimension);
+        return axisTicks.length === gridTicks.length && axisTicks.every((point, i) => near(point, gridTicks[i]));
+    };
+    check(compareTicks(localAxis, localGrid, "y") && [sharedGrid1, sharedGrid2].every(grid => compareTicks(get(".shared-axis"), grid, "x")),
+        "Grids did not reuse local and shared tick coordinates");
+    check(attr(upperClip, "x") === attr(lowerClip, "x") && attr(upperClip, "width") === attr(lowerClip, "width")
+        && near(attr(upperClip, "height"), 2 * attr(lowerClip, "height")), "A local legend broke shared alignment or plot weights");
+    check([sharedGrid1, sharedGrid2].every((grid, i) => {
+        const rect = [upperClip, lowerClip][i];
+        return [...grid.children].every(line => near(attr(line, "y1"), attr(rect, "y"))
+            && near(attr(line, "y2"), attr(rect, "y") + attr(rect, "height")));
+    }), "Shared grid lines crossed the plot gap");
+    check(!get(".series").hasAttribute("clip-path") && [localGrid, get(".annotation"), get(".reference-area"), get(".reference-line")]
+        .every(group => group.getAttribute("clip-path")?.startsWith("url(#x-chart-clip-")), "Decorative graphics did not preserve independent clipping");
+    check(getAll("svg > [data-layer]").map(group => group.dataset.layer).join() === "background,grid,series,foreground,axes,annotations,layout"
+        && getAll('[data-layer="background"] .reference-label').map(label => label.textContent).join() === "Range,Release,Release"
+        && !get(".chart-title").closest("[clip-path]") && !get(".chart-legend").closest("[clip-path]"), "Layer or light DOM ordering failed");
+    check(near(attr(get(".reference-area rect"), "y") + attr(get(".reference-area rect"), "height"), attr(upperClip, "y") + attr(upperClip, "height")),
+        "A continuous interval was not intersected with the plot domain");
+    check(get(".grid line").getAttribute("stroke-dasharray") === "2 4" && !sharedGrid1.firstChild.hasAttribute("stroke-dasharray")
+        && !leader.hasAttribute("stroke") && getComputedStyle(get(".legend-symbol line")).stroke === getComputedStyle(get(".lines path")).stroke,
+        "Presentation values were unsafe or the legend paint diverged");
+    const lightLegendFill = getComputedStyle(get(".legend-symbol rect")).fill;
+    document.body.classList.add("dark");
+    services.bus.dispatchEvent(new Event("x:theme:changed"));
+    await until(() => getComputedStyle(get(".legend-symbol rect")).fill !== lightLegendFill && get(".chart-title .title").getAttribute("font-size") === "20",
+        "Legend palette or title font did not change with the theme");
+    check(getComputedStyle(get(".legend-symbol rect")).fill === getComputedStyle(get(".bars rect")).fill, "Legend and series colors differed after a theme change");
+    document.body.classList.remove("dark");
+    threshold.label = "<image href='/unexpected'>";
+    await until(() => get('[data-layer="foreground"] .reference-label')?.textContent === threshold.label, "Reference label was not drawn as text");
+    check(!get("image"), "A reference label loaded markup");
+    const initialBarColor = get(".bars").dataset.palette, initialBarY = attr(get(".bars rect"), "y");
+    threshold.value = 1e100;
+    referenceArea.from = -20;
+    referenceArea.to = -100;
+    await until(() => !get('[data-layer="foreground"] .reference-line') && !get(".reference-area"), "Out-of-domain references rendered");
+    check(near(initialBarY, attr(get(".bars rect"), "y")), "References changed the automatic domain");
+    threshold.value = "bad";
+    await until(() => /reference-line.*Invalid linear value/.test(get("[role=status]").textContent), "Invalid reference value was accepted");
+    threshold.value = 7;
+    annotation.valueY = 500;
+    await until(() => get(".grid") && !get(".annotation"), "An out-of-domain annotation rendered");
+    annotation.valueY = 9;
+    annotation.marker = false;
+    annotation.leader = false;
+    annotation.firstChild.data = "Updated anchor";
+    title.firstChild.data = unsafe;
+    title.position = "bottom";
+    title.subtitle = "";
+    await until(() => get(".annotation text")?.textContent === "Updated anchor" && get('.chart-title[data-position="bottom"] text')?.textContent === unsafe,
+        "Title or annotation character data did not refresh");
+    check(!get(".annotation circle, .annotation line, .chart-title .subtitle, script, image"), "Optional decoration or SVG text safety failed");
+    const global = () => get(`.chart-legend[data-position="${globalLegend.position}"]`);
+    const labelOrder = () => [...global().querySelectorAll(".legend-item")].map(item => item.getAttribute("aria-label"));
+    const firstAxis = get(".shared-axis line");
+    check(attr(firstAxis, "y1") < attr(global().querySelector("text"), "y")
+        && attr(global().querySelector("text"), "y") < attr(get('.chart-title[data-position="bottom"] text'), "y"), "Axis, legend and title were not ordered outward");
+    revenue.visible = false;
+    await until(() => global()?.querySelector('.legend-item[opacity]'), "Hidden series did not receive a muted legend entry");
+    check(global().querySelector(".legend-symbol").dataset.palette === initialBarColor, "Hidden series lost its color");
+    globalLegend.showHidden = false;
+    await until(() => labelOrder().join() === "Margin", "showHidden=false did not omit hidden entries");
+    revenue.visible = true;
+    const added = add(sales, "x-chart-serie-lines", {...mapping, label: "Forecast"});
+    sales.prepend(added);
+    await until(() => labelOrder().join() === "Forecast,Revenue,Margin", "Added and reordered series did not update the legend");
+    added.remove();
+    revenue.label = unsafe;
+    margin.label = "Margin from a deliberately long source label";
+    dashboard.className = "narrow";
+    await until(() => labelOrder().length === 2 && labelOrder()[0] === unsafe && get("svg").getAttribute("viewBox").startsWith("0 0 480 "),
+        "Legend did not refresh after label, structure or width changes");
+    const legendText = [...global().querySelectorAll("text")];
+    check(attr(legendText[0], "y") !== attr(legendText[1], "y") && !get("script,image"), "Legend did not wrap or interpreted a label as markup");
+    opposite.position = "left";
+    globalLegend.position = "top";
+    globalLegend.direction = "vertical";
+    await until(() => get('.chart-legend[data-position="left"]') && global(), "Legend position or direction did not update");
+    profit.visible = false;
+    await until(() => getAll(".plot").length === 1 && labelOrder().length === 1, "Hidden plot still affected the legend or layout");
+    sales.visible = false;
+    await until(() => !get(".plot, .chart-legend, .grid") && get('.chart-title[data-position="bottom"]'), "All hidden plots suppressed a chart-level title");
+    sales.visible = true;
+    profit.visible = true;
+    const extraAxis = add(sales, "x-chart-axis", {scale: "timeline", position: "bottom", "tick-count": "3"});
+    const alternateAxis = add(sales, "x-chart-axis", {scale: "timeline", position: "top", "tick-count": "7"});
+    await until(() => /incompatible tick settings/.test(get("[role=status]").textContent), "Ambiguous tick inheritance was accepted");
+    xGrid.tickCount = 4;
+    await until(() => getAll(".grid").length === 3, "Explicit grid ticks did not override ambiguous axes");
+    alternateAxis.remove();
+    xGrid.tickCount = null;
+    await until(() => compareTicks(get('.axis[data-position="bottom"]:not(.shared-axis)'), getAll(".grid")[1], "x"),
+        "Plot-local axis ticks did not take precedence");
+    extraAxis.remove();
+    shared.reverse = true;
+    await until(() => attr(getAll(".bars rect")[0], "x") > attr(getAll(".bars rect").at(-1), "x"), "Projected graphics did not reverse with the shared scale");
+    check(compareTicks(get(".shared-axis"), getAll(".grid")[1], "x"), "Reverse changed the shared grid mapping");
+    const beforeHide = attr(get("clipPath rect"), "height");
+    title.visible = false;
+    localTitle.textContent = "  ";
+    await until(() => !get(".chart-title") && attr(get("clipPath rect"), "height") > beforeHide, "Hidden or empty titles reserved space");
+    const invalid = add(dashboard, "x-chart-annotation", {"scale-x": "timeline", "scale-y": "unknown"});
+    await until(() => /annotations inside a plot/.test(get("[role=status]").textContent), "Explicit chart accepted a root annotation");
+    invalid.remove();
+    globalLegend.direction = "diagonal";
+    await until(() => /Invalid direction/.test(get("[role=status]").textContent), "Invalid legend enumeration was accepted");
+    globalLegend.direction = "auto";
+    sharedLine.value = "2026-01-04";
+    await until(() => getAll('[data-layer="background"] .reference-line').length === 2, "Shared reference update did not reach both plots");
+    check(commonAxis.tickInterval === 345600000 && !performance.getEntriesByType("resource").some(entry => entry.name.includes("/unexpected")),
+        "Unexpected resource request from graphical input");
+    dashboard.remove();
+
+    // Exercise implicit categorical layout and scale validation without axes for tick inheritance.
+    const categoryChart = add(document.body, "x-chart", {class: "sized"}), categorySvg = categoryChart.shadowRoot;
+    const cat = add(categoryChart, "x-chart-scale", {name: "category", type: "band", domain: '["A","B","C"]', reverse: "true", padding: "0.2"});
+    add(categoryChart, "x-chart-scale", {name: "amount", type: "logarithmic", domain: "[1,100]"});
+    const fallbackGrid = add(categoryChart, "x-chart-grid", {scale: "category", dimension: "x"});
+    const logGrid = add(categoryChart, "x-chart-grid", {scale: "amount", dimension: "y"});
+    const band = add(categoryChart, "x-chart-reference-area", {scale: "category", dimension: "x", from: "B", to: "B"});
+    const categoryLine = add(categoryChart, "x-chart-reference-line", {scale: "category", dimension: "x", value: "B"});
+    const categoryAnnotation = add(categoryChart, "x-chart-annotation", {"scale-x": "category", "scale-y": "amount", "value-x": "B", "value-y": "10"});
+    await until(() => categorySvg.querySelector(".annotation circle"), "Implicit categorical/logarithmic annotation failed");
+    const categoryClip = categorySvg.querySelector("clipPath rect"), bandRect = categorySvg.querySelector(".reference-area rect");
+    check(near(attr(bandRect, "width"), attr(categoryClip, "width") * 0.8 / 3)
+        && near(center(bandRect), attr(categorySvg.querySelector(".reference-line line"), "x1")), "Single band interval lost its bandwidth or category center");
+    check(categorySvg.querySelectorAll(".grid line").length === 6
+        && near(attr(categorySvg.querySelector(".annotation circle"), "cy"), attr(categoryClip, "y") + attr(categoryClip, "height") / 2),
+        "Default categorical or log ticks and anchor were wrong");
+    cat.type = "point";
+    await until(() => !categorySvg.querySelector(".reference-area"), "Degenerate point interval produced geometry");
+    band.from = "A";
+    band.to = "C";
+    await until(() => near(attr(categorySvg.querySelector(".reference-area rect") ?? categoryClip, "width"), attr(categoryClip, "width"))
+        && categorySvg.querySelector(".reference-area rect"), "Reversed point interval did not span category positions");
+    categoryLine.value = "missing";
+    categoryAnnotation.valueX = "missing";
+    await until(() => !categorySvg.querySelector(".reference-line, .annotation"), "Missing category was drawn");
+    fallbackGrid.dimension = "diagonal";
+    await until(() => /Invalid dimension/.test(categorySvg.querySelector("[role=status]").textContent), "Grid accepted a bad dimension");
+    fallbackGrid.dimension = "x";
+    logGrid.tickInterval = 2;
+    await until(() => /Grid tick-interval/.test(categorySvg.querySelector("[role=status]").textContent), "Log grid accepted an interval");
+    logGrid.tickInterval = null;
+    logGrid.scale = "";
+    await until(() => /Unknown chart scale '\(missing\)'/.test(categorySvg.querySelector("[role=status]").textContent), "Grid accepted a missing scale");
+    categoryChart.remove();
 
     // Load through src, then supersede delayed results with the latest source and direct data.
     chart.src = "dataset:financials";
@@ -325,15 +518,17 @@ test("XShell charts render and react under enforced strict CSP", chromiumOnly, (
     csp, realTime: true, handleRequest(request, response) {
         if (request.url === "/chart-fixture.css") {
             response.writeHead(200, {"Content-Type": "text/css"}).end(`.sized {width: 660px} .narrow {width: 480px} .zero {width: 0; height: 0}
-                .tiny {width: 8px; height: 8px} .dark {color-scheme: dark}
+                .tiny {width: 8px; height: 8px} .dark {color-scheme: dark; --x-font-size-subtitle: 20px}
                 .colored {--x-chart-serie-color: rebeccapurple; --x-chart-marker-radius: 5px} .updated {--x-chart-serie-color: teal}
-                .bad-paint {--x-chart-serie-color: url(/unexpected); --x-chart-bar-radius: -7px}`);
+                .bad-paint {--x-chart-serie-color: url(/unexpected); --x-chart-bar-radius: -7px}
+                .bad-graphic {--x-chart-annotation-leader-color: url(/unexpected); --x-chart-grid-dasharray: 2, url(/unexpected); --x-chart-grid-color: url(/unexpected)}
+                .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
             return true;
         }
         if (request.url === "/x-chart-test-marker.js") {
             response.writeHead(200, {"Content-Type": "text/javascript"}).end(`
-                import {configuration} from "/resources/x-charts/utils/chart-context.js";
-                import {svgElement} from "/resources/x-charts/utils/svg.js";
+                import {configuration} from "/resources/x-chart/utils/chart-context.js";
+                import {svgElement} from "/resources/x-chart/utils/svg.js";
                 export default {controller: configuration("series", {className: "test-marker", draw(serie, {group, rect}) {
                     svgElement("circle", {cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2, r: 2}, group);
                 }})};`);

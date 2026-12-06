@@ -1,0 +1,39 @@
+:host {
+    display: block;
+    inline-size: 100%;
+    block-size: 20rem;
+    min-inline-size: 0;
+    position: relative;
+}
+
+slot, [hidden] {display: none;}
+svg {display: block; inline-size: 100%; block-size: 100%;}
+
+.axis:not([color]) {color: var(--x-color-text-gray, #596370);}
+.axis line {stroke: currentColor;}
+.axis text {fill: currentColor; text-anchor: middle; dominant-baseline: central;}
+
+.series-paint:not([color]) {color: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.series-paint:not([color])[data-palette="1"] {color: light-dark(#a95226, #f3a277);}
+.series-paint:not([color])[data-palette="2"] {color: light-dark(#23785e, #62cba8);}
+.series-paint:not([color])[data-palette="3"] {color: light-dark(#8050a1, #c59ae1);}
+.series-paint:not([color])[data-palette="4"] {color: light-dark(#9a6800, #eac364);}
+.series-paint:not([color])[data-palette="5"] {color: light-dark(#147782, #69c9d6);}
+.series-paint:not([color])[data-palette="6"] {color: light-dark(#af4165, #ef90b0);}
+.series-paint:not([color])[data-palette="7"] {color: light-dark(#5f7122, #bbcb6c);}
+.series-paint rect, .serie circle {fill: currentColor;}
+.serie path {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+.legend-symbol line {stroke-linecap: round;}
+
+.chart-title text, .chart-legend text, .reference-label, .annotation text {dominant-baseline: central;}
+.chart-title text:not([fill]), .chart-legend text:not([fill]), .reference-label:not([fill]), .annotation text:not([fill]) {fill: currentColor;}
+.chart-title .subtitle:not([fill]) {fill: var(--x-color-text-gray, #596370);}
+.grid line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
+.grid line:not([opacity]) {opacity: .25;}
+.reference-line line:not([stroke]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.reference-line line:not([stroke-dasharray]) {stroke-dasharray: 4 3;}
+.reference-area rect:not([fill]), .annotation circle:not([fill]) {fill: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.reference-area rect:not([fill-opacity]) {fill-opacity: .16;}
+.annotation line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
+
+[role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; color: var(--x-color-text-gray, #596370);}

@@ -249,8 +249,9 @@ entry metadata. Named registrations continue to use the same provider. Deleting 
 
 The provider resolves and caches its physical directory on first use, not at bootstrap. A read-only provider presents an empty logical
 root if its physical directory is missing and does not create it. The provider never falls back to the origin root. Files previously
-written directly there are left untouched and no longer appear in the normal `opfs:` explorer. **Preferences → Storage** diagnostics
-still report OPFS across the origin, not just the active profile.
+written directly there are left untouched and no longer appear in the normal `opfs:` explorer. [**Preferences → Storage** diagnostics](170-profiles.md#storage-diagnostics)
+show each OPFS root entry across the origin. Exact profile directories contribute their recursive file payload sizes to that profile's subtotal.
+Legacy root files and directories without established ownership appear under **Other or unclassified storage**.
 
 `url` is always derived and is not part of `Implementation.optionsDefinition.schema`, authored `options`, or constructor options. Runtime-only constructor values such as a
 directly supplied `FileSystemDirectoryHandle` also remain outside declarative JSON configuration. Configuration UIs can therefore consume

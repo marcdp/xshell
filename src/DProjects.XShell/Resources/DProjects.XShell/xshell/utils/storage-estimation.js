@@ -95,12 +95,13 @@ function openExistingDatabase(name, signal) {
     });
 }
 
-function scanBatch(database, storeName, after, signal) {
+function scanBatch(database, storeName, after, signal, onRecord) {
     // Keep each readonly transaction short and resume using the last primary key.
     signal.throwIfAborted();
     const range = after === undefined ? undefined : IDBKeyRange.lowerBound(after, true);
     const transaction = database.transaction(storeName, "readonly");
-    const request = transaction.objectStore(storeName).openCursor(range);
+    const store = transaction.objectStore(storeName);
+    const request = store.openCursor(range);
     const started = performance.now();
     return new Promise((resolve, reject) => {
         let bytes = 0, records = 0, complete = true, next, failure;
@@ -120,8 +121,9 @@ function scanBatch(database, storeName, after, signal) {
             try {
                 const cursor = request.result;
                 if (!cursor) return;
-                const key = cursor.primaryKey;
-                const keySize = estimateLogicalSize(key, {signal}), valueSize = estimateLogicalSize(cursor.value, {signal});
+                const key = cursor.primaryKey, value = cursor.value;
+                const keySize = estimateLogicalSize(key, {signal}), valueSize = estimateLogicalSize(value, {signal});
+                onRecord?.(store, key, value);
                 bytes += keySize.bytes + valueSize.bytes;
                 complete &&= keySize.complete && valueSize.complete;
                 records++;
@@ -135,7 +137,7 @@ function scanBatch(database, storeName, after, signal) {
     });
 }
 
-export async function inspectIndexedDB(name, {signal} = {}) {
+export async function inspectIndexedDB(name, {signal, onRecord} = {}) {
     // Vault holds its database lock for the worker generation. Readers yield through maintenance hints and native version changes.
     const stop = new AbortController();
     const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
@@ -155,7 +157,7 @@ export async function inspectIndexedDB(name, {signal} = {}) {
         for (const store of names) {
             let after;
             do {
-                const batch = await scanBatch(database, store, after, scanSignal);
+                const batch = await scanBatch(database, store, after, scanSignal, onRecord);
                 scanSignal.throwIfAborted();
                 bytes += batch.bytes;
                 records += batch.records;
@@ -198,42 +200,50 @@ export async function estimateIndexedDBSize(databaseNames, {signal} = {}) {
     return {bytes:complete || bytes > 0 ? bytes : null, complete};
 }
 
+export async function inspectOpfsEntry(entry, {signal} = {}) {
+    // Measure one root entry, counting descendants and retaining readable siblings after an error.
+    let bytes = 0, files = 0, directories = 0, complete = true, measured = false;
+    const visit = async handle => {
+        signal?.throwIfAborted();
+        try {
+            if (handle.kind === "directory") {
+                for await (const [, child] of handle.entries()) {
+                    if (child.kind === "directory") directories++;
+                    await visit(child);
+                    signal?.throwIfAborted();
+                }
+            } else {
+                files++;
+                bytes += (await handle.getFile()).size;
+                measured = true;
+            }
+        } catch {
+            signal?.throwIfAborted();
+            complete = false;
+        }
+    };
+    await visit(entry);
+    signal?.throwIfAborted();
+    return {bytes:complete || measured ? bytes : null, complete, files, directories};
+}
+
 export async function estimateOpfsSize(basePath, profileId, {signal} = {}) {
     // Find only the owned directory and never create it during inspection.
     const name = opfsDirectoryName(basePath, profileId);
     signal?.throwIfAborted();
-    let bytes = 0, complete = true;
-    try {
-        const origin = await globalThis.navigator.storage.getDirectory();
+    let origin, directory;
+    try { origin = await globalThis.navigator.storage.getDirectory(); }
+    catch {
         signal?.throwIfAborted();
-        let directory;
-        try { directory = await origin.getDirectoryHandle(name); }
-        catch (error) {
-            if (error?.name !== "NotFoundError") throw error;
-            signal?.throwIfAborted();
-            return {bytes:0, complete:true};
-        }
-
-        // Walk one entry at a time and keep scanning siblings if an entry cannot be read.
-        const visit = async directory => {
-            try {
-                signal?.throwIfAborted();
-                for await (const [, handle] of directory.entries()) {
-                    signal?.throwIfAborted();
-                    if (handle.kind === "directory") await visit(handle);
-                    else {
-                        try { bytes += (await handle.getFile()).size; }
-                        catch { complete = false; }
-                    }
-                    signal?.throwIfAborted();
-                }
-            } catch {
-                signal?.throwIfAborted();
-                complete = false;
-            }
-        };
-        await visit(directory);
-    } catch { complete = false; }
+        return {bytes:null, complete:false};
+    }
     signal?.throwIfAborted();
-    return {bytes:complete || bytes > 0 ? bytes : null, complete};
+    try {
+        directory = await origin.getDirectoryHandle(name);
+    } catch (error) {
+        signal?.throwIfAborted();
+        return error?.name === "NotFoundError" ? {bytes:0, complete:true} : {bytes:null, complete:false};
+    }
+    const {bytes, complete} = await inspectOpfsEntry(directory, {signal});
+    return {bytes, complete};
 }

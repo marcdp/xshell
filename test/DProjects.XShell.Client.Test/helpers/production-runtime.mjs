@@ -92,6 +92,13 @@ async function verifyRepository() {
     assert.ok(catalog.modules.xshell);
     assert.equal(catalog.modules.bootstrap, undefined);
     assert.ok(!Object.hasOwn(catalog.modules, "x-identity"));
+    if (scenario === "charts") {
+        // Check the canonical identity in the development catalog and clean production publication.
+        const previousId = "x-charts";
+        assert.deepEqual(catalog.modules["x-chart"], {url: "x-chart/index.json"});
+        assert.ok(!Object.hasOwn(catalog.modules, previousId));
+        assert.ok(!(await readdir(repository)).includes(previousId));
+    }
     const files = [catalogPath];
     const packages = new Map();
     for (const [id, module] of expected) {
@@ -130,6 +137,14 @@ async function verifyRepository() {
             const compiled = owner.files.find(file => file.path === "/pages/02-pages/02-html-page.js");
             assert.deepEqual(compiled.resource, developmentPage);
             assert.equal(owner.files.some(file => file.path === "/pages/02-pages/02-html-page.html"), false);
+        }
+        if (id === "x-chart" && scenario === "charts") {
+            // Compare the generated Component inventory to the authored directory.
+            const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
+            const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
+            assert.deepEqual(packaged.sort(), authored.sort());
+            assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
+            assert.equal(manifest.xshell?.resolver?.component, undefined);
         }
         packages.set(id, {entry, manifestPath, archivePath, version: module.Version});
     }
@@ -851,6 +866,11 @@ async function runDevelopment() {
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, "Development");
             assert.match(config.xshell.assets.path, /\.dev$/);
+            if (scenario === "charts") {
+                await verifyDevelopmentCharts(page, address, config);
+                assertBrowserHealthy(page);
+                return;
+            }
             await verifyDatasets(page, address);
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url.endsWith(config.xshell.assets.path + "/schemas/dataset-options.schema.json") && params.response.fromServiceWorker));
@@ -868,7 +888,31 @@ async function runDevelopment() {
         if (host.exitCode === null) host.kill();
         await stopped;
     }
-    console.log("Verified development browser hosting with Vault SharedWorker");
+    if (scenario !== "charts") console.log("Verified development browser hosting with Vault SharedWorker");
+}
+
+async function observeChartCsp(page) {
+    // Collect CSP violations from the next document before any Components have loaded.
+    await page.send("Page.addScriptToEvaluateOnNewDocument", {source: `
+        window.chartCspViolations = [];
+        document.addEventListener("securitypolicyviolation", event => chartCspViolations.push(event.effectiveDirective));
+    `});
+}
+
+async function verifyDevelopmentCharts(page, address, config) {
+    // Exercise automatic resolution from live sources through the Development Service Worker mapping.
+    const assets = config.modules["x-chart"].assets.path;
+    assert.match(assets, /^\/_assets\/x-chart\/[^/]+\.dev$/);
+    await observeChartCsp(page);
+    await page.send("Page.navigate", {url: address + "/cookbook/charts/dashboard"});
+    await waitFor(page, `(${domMatches})("svg .annotation text", "New product") && (${domMatches})("svg .legend-item", "Hardware")`,
+        "The development Cookbook chart did not render");
+    for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css"]) {
+        assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+            params.response.url === address + assets + path && params.response.fromServiceWorker), path);
+    }
+    assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
+    console.log("Verified development Cookbook charts");
 }
 
 function assertBrowserHealthy(page) {
@@ -894,13 +938,10 @@ async function verifyPackedCharts(packages, name, prefix) {
     site = {name, prefix};
     requests.length = 0;
     const app = localhostOrigin(appServer), base = app + prefix;
-    const chart = packages.get("x-charts");
-    const assets = base + "/_assets/x-charts/" + chart.version + "." + chart.entry.hash;
+    const chart = packages.get("x-chart");
+    const assets = base + "/_assets/x-chart/" + chart.version + "." + chart.entry.hash;
     await withChromiumPage(join(workspace, "charts-" + name), async page => {
-        await page.send("Page.addScriptToEvaluateOnNewDocument", {source: `
-            window.chartCspViolations = [];
-            document.addEventListener("securitypolicyviolation", event => chartCspViolations.push(event.effectiveDirective));
-        `});
+        await observeChartCsp(page);
         await page.send("Page.navigate", {url: base + "/"});
         await waitForPage(page, home);
         function chartsReady(scenario, binding) {
@@ -917,6 +958,44 @@ async function verifyPackedCharts(packages, name, prefix) {
             const ready = chart => chart?.querySelector(".serie > rect, .serie > path");
             if (scenario === "bars") return charts.filter(ready).length === 5;
             if (scenario === "lines") return charts.filter(ready).length === 3 && charts[1]?.querySelectorAll(".lines circle").length === 3;
+            if (scenario === "dashboard") {
+                const [dashboard] = charts;
+                const clips = dashboard?.querySelectorAll("clipPath rect");
+                const bars = dashboard?.querySelectorAll('.plot[data-name="sales"] .bars rect');
+                const marker = dashboard?.querySelector(".plot .lines circle");
+                if (bars?.length !== 10 || clips?.length !== 2 || !marker) return false;
+                const x = name => +name.getAttribute("x");
+                const width = name => +name.getAttribute("width");
+                const grids = [...dashboard.querySelectorAll(".grid")].filter(group => {
+                    const line = group.querySelector("line");
+                    return line && line.getAttribute("x1") === line.getAttribute("x2");
+                });
+                const axisTicks = [...dashboard.querySelectorAll(".shared-axis line")].slice(1).map(line => +line.getAttribute("x1"));
+                return dashboard.querySelectorAll("svg").length === 1 && x(clips[0]) === x(clips[1]) && width(clips[0]) === width(clips[1])
+                    && Math.abs(x(bars[0]) + width(bars[0]) / 2 - +marker.getAttribute("cx")) < 1e-8
+                    && dashboard.querySelectorAll(".chart-title .title").length === 3 && dashboard.querySelector(".subtitle")?.textContent === "Fiscal year 2026"
+                    && dashboard.querySelectorAll(".legend-item").length === 3
+                    && dashboard.querySelector('[data-layer="background"] .reference-area rect')
+                    && dashboard.querySelector('[data-layer="foreground"] .reference-line text')?.textContent === "Target"
+                    && dashboard.querySelector(".annotation text")?.textContent === "New product" && grids.length === 2 && axisTicks.length > 0
+                    && grids.every(grid => grid.children.length === axisTicks.length
+                        && [...grid.children].every((line, i) => +line.getAttribute("x1") === axisTicks[i]));
+            }
+            if (scenario === "presentation") {
+                const [reactive, temporal, precision] = charts;
+                if (!ready(reactive) || !ready(temporal) || !ready(precision)) return false;
+                if (binding === "change") return buttons.find(button => button.textContent.trim() === "Change target and title").click();
+                if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle Software").click();
+                const title = reactive.querySelector(".chart-title .title")?.textContent;
+                const reference = reactive.host.querySelector("x-chart-reference-line");
+                if (binding === "updated") return title === "Revenue by month · target 165" && reference.value === 165
+                    && reactive.querySelector(".reference-line line");
+                if (binding === "hidden") return reactive.querySelectorAll(".plot .bars").length === 1
+                    && reactive.querySelector('[aria-label="Software subscriptions"][opacity] .legend-symbol')?.dataset.palette === "1";
+                const labels = [...precision.querySelectorAll('.axis[data-position="left"] text')].map(text => text.textContent);
+                return title === "Revenue by month" && reference.value === 140 && reactive.querySelector(".reference-area rect")
+                    && temporal.querySelectorAll(".reference-area rect").length === 2 && labels.length > 1 && new Set(labels).size === labels.length;
+            }
             if (scenario === "reactivity") {
                 const comparison = charts[0]?.querySelector('[aria-label="Comparison"]');
                 if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle actual orders").click();
@@ -942,7 +1021,7 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && timeline.querySelectorAll(".plot").length === 2 && timeline.querySelectorAll(".shared-axis").length === 1
                 && sideBySide?.querySelectorAll(".plot .bars rect").length === 10);
         }
-        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity"] : ["plots"]) {
+        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity", "dashboard", "presentation"] : ["plots", "dashboard"]) {
             await page.send("Page.navigate", {url: base + "/cookbook/charts/" + pageName});
             await waitFor(page, `(${chartsReady})(${JSON.stringify(pageName)})`, "The production Cookbook chart did not render: " + pageName);
             if (pageName === "reactivity") {
@@ -951,13 +1030,20 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await page.evaluate(`(${chartsReady})("reactivity", "switch")`);
                 await waitFor(page, `(${chartsReady})("reactivity", "total")`, "The field binding did not update fieldY");
             }
+            if (pageName === "presentation") {
+                await page.evaluate(`(${chartsReady})("presentation", "change")`);
+                await waitFor(page, `(${chartsReady})("presentation", "updated")`, "The production chart title or reference binding did not update");
+                await page.evaluate(`(${chartsReady})("presentation", "toggle")`);
+                await waitFor(page, `(${chartsReady})("presentation", "hidden")`, "The production legend lost the hidden series color");
+            }
             assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
         }
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
-        for (const path of ["/components/x-chart.js", "/components/x-chart-serie-bars.js", "/utils/chart-data.js", "/styles/charts.css"]) {
+        const components = ["x-chart", "x-chart-serie-bars", ...["title", "legend", "grid", "reference-line", "reference-area", "annotation"].map(part => "x-chart-" + part)];
+        for (const path of [...components.map(component => "/components/" + component + ".js"), "/utils/chart-data.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
-        const zip = app + "/repository/x-charts/" + chart.version + "." + chart.entry.hash + "/module.zip";
+        const zip = app + "/repository/x-chart/" + chart.version + "." + chart.entry.hash + "/module.zip";
         assert.equal(countDownloads(zip), 1);
         assertBrowserHealthy(page);
     });
@@ -1202,6 +1288,7 @@ try {
     if (scenario === "charts") {
         await verifyPackedCharts(packages, "root", "");
         await verifyPackedCharts(packages, "prefix", "/apps/demo");
+        await runDevelopment();
         console.log("Verified packed Cookbook charts");
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);

@@ -22,9 +22,7 @@ function draw(serie, {group, project, style}) {
     const key = project(serie.scales[keyAxis], !horizontal), value = project(serie.scales[valueAxis], horizontal);
     const width = key.bandwidth ?? coordination.relativeWidth * key.span;
     const laneWidth = width / coordination.lanes.size;
-    const radius = length(style, "--x-chart-bar-radius", 0);
-    const stroke = color(style, "--x-chart-bar-stroke");
-    const strokeWidth = length(style, "--x-chart-bar-stroke-width", 1);
+    const paint = barPaint(style);
     for (const segment of segments) {
         const center = key.map(segment.position), from = value.map(segment.from), to = value.map(segment.to);
         const start = center - width / 2 + lane * laneWidth;
@@ -32,8 +30,22 @@ function draw(serie, {group, project, style}) {
         if (!Number.isFinite(extent)) throw new Error(`Series '${serie.element.name || serie.label}' has a bar too large to draw.`);
         if (!Number.isFinite(start)) continue;
         const rect = horizontal ? {x: low, y: start, width: extent, height: laneWidth} : {x: start, y: low, width: laneWidth, height: extent};
-        svgElement("rect", {...rect, rx: radius, stroke, "stroke-width": strokeWidth}, group);
+        svgElement("rect", {...rect, ...paint}, group);
     }
+}
+
+function barPaint(style) {
+    return {rx: length(style, "--x-chart-bar-radius", 0), stroke: color(style, "--x-chart-bar-stroke"),
+        "stroke-width": length(style, "--x-chart-bar-stroke-width", 1)};
+}
+
+function legend({element, label, columnLabel, style}) {
+    // Use the plotted value column and the same bar presentation for the symbol.
+    const field = element.orientation === "horizontal" ? element.fieldX : element.fieldY;
+    const paint = barPaint(style);
+    return [{label: label || columnLabel(field), symbol(group, x, y, size) {
+        svgElement("rect", {x, y: y - size / 3, width: size, height: size * 2 / 3, ...paint}, group);
+    }}];
 }
 
 export default {
@@ -41,5 +53,5 @@ export default {
         description: "Draws grouped or stacked bars in a Cartesian plot.",
         properties: {...seriesProperties, orientation: prop("string", "vertical"), stack: prop("string", "")}
     },
-    controller: configuration("series", {className: "bars", prepare, draw})
+    controller: configuration("series", {className: "bars", prepare, draw, legend})
 };

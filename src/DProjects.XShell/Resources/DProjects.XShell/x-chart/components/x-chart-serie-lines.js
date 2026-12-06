@@ -1,14 +1,13 @@
 import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
-import {prepareCartesian} from "../utils/chart-data.js";
+import {contributeCoordinates, prepareCartesian} from "../utils/chart-data.js";
 import {length, svgElement} from "../utils/svg.js";
 
+const lineWidth = style => length(style, "--x-chart-line-width", 2);
+
 function prepare(serie, context) {
-    // Lines contribute their observed coordinates directly, including categories with missing values.
+    // Bind paired observations and retain categorical positions at gaps.
     prepareCartesian(serie, context);
-    for (const point of serie.points) {
-        if (point.x != null) serie.scales.x.values.add(point.x);
-        if (point.y != null) serie.scales.y.values.add(point.y);
-    }
+    contributeCoordinates(serie);
 }
 
 function draw(serie, {group, project, style}) {
@@ -17,8 +16,8 @@ function draw(serie, {group, project, style}) {
     const path = [], markers = [];
     let segmentSize = 0, first;
     for (const point of serie.points) {
-        const px = point.x == null ? NaN : x.map(point.x), py = point.y == null ? NaN : y.map(point.y);
-        if (Number.isFinite(px) && Number.isFinite(py)) {
+        if (!point.excluded && point.x != null && point.y != null) {
+            const px = x.map(point.x), py = y.map(point.y);
             const marker = {cx: px, cy: py};
             path.push(`${segmentSize ? "L" : "M"}${px},${py}`);
             if (segmentSize++ === 0) first = marker;
@@ -29,9 +28,17 @@ function draw(serie, {group, project, style}) {
         }
     }
     if (segmentSize === 1 && !serie.element.markers) markers.push(first);
-    if (path.length) svgElement("path", {d: path.join(" "), "stroke-width": length(style, "--x-chart-line-width", 2)}, group);
+    if (path.length) svgElement("path", {d: path.join(" "), "stroke-width": lineWidth(style)}, group);
     const r = length(style, "--x-chart-marker-radius", 3);
     for (const marker of markers) svgElement("circle", {...marker, r}, group);
+}
+
+function legend({element, label, columnLabel, style}) {
+    // Match the stroke of the plotted series.
+    const width = lineWidth(style);
+    return [{label: label || columnLabel(element.fieldY), symbol(group, x, y, size) {
+        svgElement("line", {x1: x, x2: x + size, y1: y, y2: y, stroke: "currentColor", "stroke-width": width}, group);
+    }}];
 }
 
 export default {
@@ -39,5 +46,5 @@ export default {
         description: "Draws a line in source row order, with optional point markers.",
         properties: {...seriesProperties, markers: prop("boolean", false)}
     },
-    controller: configuration("series", {className: "lines", prepare, draw})
+    controller: configuration("series", {className: "lines", prepare, draw, legend})
 };

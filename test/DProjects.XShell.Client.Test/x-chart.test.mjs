@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-scales.js";
-import {coordinateBarRanges, coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-coordinator.js";
-import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-charts/utils/chart-layout.js";
+import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-scales.js";
+import {coordinateBarRanges, coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-coordinator.js";
+import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-layout.js";
+import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-data.js";
+import {numberFormatter} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
+import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -166,4 +169,105 @@ test("shared label overhang and local axes can use the same outer margin", () =>
     assert.deepEqual(sharedAxes.map(axis => axis.offset), [12, 22]);
     assert.equal(chartLayout({plots, sharedAxes}, 85, 80, true, 0), null);
     assert.equal(chartLayout({plots: [], sharedAxes}, 100, 80, true, 0), null);
+});
+
+test("default numerical labels adapt to tick spacing, magnitude and locale", () => {
+    for (const domain of [[1e9, 1e9 + 1], [1, 1.000000001], [-1.000000001, -1], [0, 4e-9],
+        [1e-305, 1.1e-305], [Number.MIN_VALUE, 2 * Number.MIN_VALUE], [1e300, 1e300 + 2e284]]) {
+        const values = tickValues(scale("linear", [], {domain}));
+        const labels = values.map(numberFormatter(values, "en"));
+        assert.ok(values.length > 1, domain);
+        assert.equal(new Set(labels).size, values.length, domain);
+        assert.ok(labels.every(label => label.length < 26), labels);
+    }
+    const narrow = [1000000000, 1000000000.2, 1000000001];
+    assert.deepEqual(narrow.map(numberFormatter(narrow, "de")), ["1.000.000.000", "1.000.000.000,2", "1.000.000.001"]);
+    assert.deepEqual([-0, -0.1, 0.1].map(numberFormatter([-0.1, 0, 0.1], "en")), ["0", "-0.1", "0.1"]);
+    assert.deepEqual([1e-9, 2e-9].map(numberFormatter([1e-9, 2e-9], "en")), ["1E-9", "2E-9"]);
+    const options = {maximumFractionDigits: 0, useGrouping: false};
+    assert.deepEqual([1, 1.000000001].map(numberFormatter([1, 1.000000001], "en", options)), ["1", "1"]);
+});
+
+test("series retain categorical gaps and ignore unrelated quantitative extrema", () => {
+    const rows = Object.freeze([
+        {a: "Jan", b: 10}, {a: "Feb", b: null}, {a: "Other", b: 1e6}, {a: null, b: -1e6}, {a: "Mar", b: 20}
+    ].map(Object.freeze));
+    const binding = {scaleX: "x", scaleY: "y", fieldX: "a", fieldY: "b"};
+    const prepare = (x, y, observations = rows) => {
+        const serie = {element: binding};
+        prepareCartesian(serie, {rows: observations, scale: name => ({x, y})[name], bind: (field, scale) => bindField(null, field, scale)});
+        return serie;
+    };
+    const x = scale("band", [], {domain: ["Jan", "Feb", "Mar"]}), y = scale("linear", [], {nice: false});
+    const line = prepare(x, y);
+    contributeCoordinates(line);
+    assert.deepEqual(line.points.map(({x, y, excluded}) => [x, y, excluded]),
+        [["Jan", 10, false], ["Feb", null, false], ["Other", 1e6, true], [null, -1e6, false], ["Mar", 20, false]]);
+    assert.deepEqual(calculateDomain(y), [10, 20]);
+    y.values.clear();
+    const bar = prepare(x, y);
+    bar.bars = {key: "x", value: "y", horizontal: false};
+    coordinateSeries([bar]);
+    assert.deepEqual(calculateDomain(y), [0, 20]);
+    assert.deepEqual(bar.bars.segments.map(segment => segment.position), ["Jan", "Mar"]);
+    assert.equal(rows[2].b, 1e6);
+
+    const categories = scale("point"), amounts = scale("linear", [], {nice: false});
+    contributeCoordinates(prepare(categories, amounts, rows.slice(0, 2)));
+    assert.deepEqual(calculateDomain(categories), ["Jan", "Feb"]);
+    assert.deepEqual([...amounts.values], [10]);
+    const continuous = scale("linear", [], {domain: [0, 1]}), automatic = scale("linear", [], {nice: false});
+    const clipped = prepare(continuous, automatic, [{a: -1, b: 50}, {a: 1, b: 20}, {a: null, b: 1e6}, {a: 500, b: null}]);
+    contributeCoordinates(clipped);
+    assert.deepEqual(calculateDomain(automatic), [20, 50]);
+    assert.equal(project(continuous, 0, 20).map(clipped.points[0].x), -20);
+    assert.deepEqual([...continuous.values], [-1, 1]);
+
+    const time = scale("time"), timedAmounts = scale("linear", [], {nice: false});
+    const temporalBars = prepare(time, timedAmounts, [{a: 1, b: 3}, {a: 2, b: 5}, {a: 10, b: null}, {a: null, b: 1e6}]);
+    temporalBars.bars = {key: "x", value: "y", horizontal: false};
+    coordinateSeries([temporalBars]);
+    assert.deepEqual(calculateDomain(time), [1, 2]);
+    assert.deepEqual(calculateDomain(timedAmounts), [0, 5]);
+    assert.deepEqual([...temporalBars.bars.group.keys], [1, 2, 10]);
+});
+
+test("reference geometry intersects continuous intervals and respects categorical bandwidth", () => {
+    const continuous = scale("linear", [], {domain: [0, 10], reverse: true});
+    const time = scale("time", [], {domain: [0, 10]});
+    for (const s of [continuous, time]) {
+        const projection = project(s, 0, 100);
+        assert.deepEqual(referenceInterval(s, projection, 5, -Number.MAX_VALUE), s.reverse ? [50, 100] : [0, 50]);
+        assert.equal(referenceInterval(s, projection, 10, 50), null);
+        assert.equal(inDomain(s, -1), false);
+    }
+    const logarithmic = scale("logarithmic", [], {domain: [1, 100]});
+    assert.deepEqual(referenceInterval(logarithmic, project(logarithmic, 0, 100), 0.01, 10), [0, 50]);
+    const band = scale("band", ["A", "B", "C"], {padding: 0.2, reverse: true}), bandProjection = project(band, 0, 300);
+    assert.deepEqual(referenceInterval(band, bandProjection, "C", "A"), [10, 290]);
+    assert.deepEqual(referenceInterval(band, bandProjection, "B", "B"), [110, 190]);
+    assert.equal(referenceInterval(band, bandProjection, "A", "missing"), null);
+    const point = scale("point", ["A", "B", "C"], {reverse: true}), pointProjection = project(point, 0, 100);
+    assert.deepEqual(referenceInterval(point, pointProjection, "B", "C"), [0, 50]);
+    assert.equal(referenceInterval(point, pointProjection, "A", "A"), null);
+});
+
+test("layout orders multiple decorations after axes and shares the largest cross inset", () => {
+    const participant = (position, size) => ({position, measure: () => ({size})});
+    const axis = position => ({position, measurement: {size: 12, start: 0, end: 0}});
+    const first = {weight: 2, axes: [axis("left")], decorations: [participant("left", 60), participant("top", 20)]};
+    const second = {weight: 1, axes: [axis("left")], decorations: [participant("left", 24)]};
+    const shared = axis("bottom");
+    const decorations = [participant("bottom", 19), participant("bottom", 15), participant("bottom", 16)];
+    const model = {plots: [first, second], sharedAxes: [shared], decorations};
+    const {rectangles: [top, bottom]} = chartLayout(model, 430, 330, true, 12, {});
+    assert.deepEqual([top.x, top.width], [bottom.x, bottom.width]);
+    assert.equal(top.height, bottom.height * 2);
+    assert.equal(bottom.y - (top.y + top.height), 12);
+    assert.deepEqual(first.decorations.map(part => part.offset), [12, 0]);
+    assert.deepEqual(decorations.map(part => part.offset), [12, 31, 46]);
+    const horizontal = chartLayout(model, 430, 330, false, 14, {});
+    assert.equal(horizontal.rectangles[0].y, horizontal.rectangles[1].y);
+    assert.equal(horizontal.rectangles[0].height, horizontal.rectangles[1].height);
+    assert.equal(chartLayout(model, 40, 30, true, 12, {}), null);
 });

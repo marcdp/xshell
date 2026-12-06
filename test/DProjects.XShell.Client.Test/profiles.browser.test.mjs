@@ -600,12 +600,13 @@ async function mountProfilePages() {
     const assets = "/resources/x";
     const defaults = {renderEngine:"x-client", stateEngine:"proxy"};
     const config = {
-        app:{baseUrl:location.origin + "/"}, modules:{x:{defaults:{page:defaults, component:defaults}}},
-        xshell:{resolver:{icon:{"x-{name}":{src:assets + "/icons/x-{name}.svg", loader:"icon-svg", cache:true}}}}
+        app:{...fixture.config.app, baseUrl:location.origin + "/"}, modules:{x:{defaults:{page:defaults, component:defaults}}},
+        xshell:{...fixture.config.xshell, resolver:{icon:{"x-{name}":{src:assets + "/icons/x-{name}.svg", loader:"icon-svg", cache:true}}}}
     };
     const {bus, profiles} = fixture;
     const navigation = {buildUrlAbsolute:({href}) => "/" + href, navigate:options => { fixture.navigated = options.href; }};
-    const services = {config, bus, profiles, logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async options => fixture.confirmProfileAction ? fixture.confirmProfileAction(options) : "yes"},
+    const services = {config, bus, profiles, resolver:{resolve:key => ({url:key.slice("esm:".length)})},
+        logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async options => fixture.confirmProfileAction ? fixture.confirmProfileAction(options) : "yes"},
         tasks:{list:() => []}, areas:{getCurrentArea:() => null}};
     const icons = new Loader({bus, resolver:new Resolver({config}), services}, {appBasePath:"", xshellAssetsPath:"/resources/xshell"});
     services.loader = {async load(resource) {
@@ -623,7 +624,7 @@ async function mountProfilePages() {
     const context = (name, file) => ({
         resourceName:name, resourcePath:assets + file, resourceDefinition:{moduleId:"x", modulePath:assets}, appBasePath:"", services
     });
-    for (const name of ["x-icon", "x-datafield", "x-form", "x-button", "x-listview-item", "x-anchor", "x-contextmenu", "x-menuitem", "x-app-menu"]) {
+    for (const name of ["x-icon", "x-datafield", "x-form", "x-button", "x-listview", "x-listview-item", "x-anchor", "x-contextmenu", "x-menuitem", "x-app-menu"]) {
         const file = "/components/" + name + ".js";
         const {default:definition} = await load("x" + file);
         await createComponentClassFromJsDefinition(assets + file, context(name, file), {...definition, meta:{id:name}});
@@ -1176,9 +1177,10 @@ test("Chromium scopes logical OPFS paths to the admitted mount and profile acros
         assert.equal(await peer.evaluate(`(async () => ${read})()`), "work");
         assert.deepEqual(await root.evaluate(`(async () => {
             const {default:storage} = await import("/resources/x/pages/preferences/storage.js");
-            const [row] = await storage.controller({state:{}}).opfs();
-            return [row.name, row.countLabel];
-        })()`), ["Origin-wide files", "4"]);
+            const {inspectOpfsEntry} = await import("/resources/xshell/utils/storage-estimation.js");
+            const {items} = await storage.controller({state:{}, config:fixture.config}).opfs(inspectOpfsEntry, new Map(), new AbortController().signal);
+            return items.map(row => [row.name, row.countLabel]).sort();
+        })()`), [["%2Fapps%2Fdemo:xshell-opfs", "1"], ["legacy.txt", "1"], ["xshell-opfs", "1"], ["xshell-opfs@work", "1"]]);
 
         assert.deepEqual(await switching.evaluate(`(async () => {
             const {fs} = fixture;
@@ -1337,6 +1339,129 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
     });
 });
 
+test("Chromium groups Storage Preferences by exact ownership and refreshes partial measurements", chromiumOnly, async () => {
+    await withFixture(async ({root, open}) => {
+        await open(root, "?mount=/sizes");
+        const seeded = await root.evaluate(`(async () => {
+            const {profiles, lastKey, key, storageNames} = fixture;
+            const {moduleSelectionKey} = await import("/resources/xshell/utils/module-selection-storage.js");
+            const {default:Registry} = await import("/resources/xshell/services/profiles-registry.js");
+            const registry = new Registry("/sizes");
+            await profiles.create({id:"work", label:"Default", icon:"x-settings", color:"#cc3300"});
+            await profiles.create({id:"pending", label:"Pending"});
+            await registry.edit("pending", (value, store) => store.put({...value, status:"deleting"}));
+            await profiles.create({id:"retired", label:"Retired"});
+            await profiles.remove("retired");
+            await fixture.preferences.set("theme", "private record payload");
+            await fixture.vault.initialize({password:"storage diagnostics passphrase"});
+            await fixture.vault.lock();
+            const work = "/sizes:xshell-preferences@work";
+            const pending = "/sizes:xshell-logs@pending";
+            const historical = storageNames.historicalProfileLogName("/sizes", "work", "custom");
+            const unrelated = ["other@work", "/other:xshell-vault@work", "/sizes:xshell-vault@retired"];
+            for (const name of [work, pending, ...unrelated]) await fixture.seedHistoricalLog(name, "private record payload");
+            await fixture.seedHistoricalLog(historical, "private record payload", {id:"work", name:"custom"});
+            const keys = [moduleSelectionKey("/sizes", "catalog"), moduleSelectionKey("/sizes", "app", "work"),
+                moduleSelectionKey("/sizes", "catalog", "work"), moduleSelectionKey("/other", "app", "work"),
+                moduleSelectionKey("/sizes", "app", "retired"), "unrecognized"];
+            for (const storageKey of keys) localStorage.setItem(storageKey, "private web storage payload");
+            localStorage.setItem(lastKey, "work");
+            sessionStorage.setItem(key, "default");
+            sessionStorage.setItem("other", "private tab payload");
+            document.cookie = "privateCookie=privateCookieValue";
+            await (await caches.open("shared-packages")).put("/package", new Response("private cached payload"));
+            const opfs = await navigator.storage.getDirectory();
+            const ownedDir = storageNames.opfsDirectoryName("/sizes", "work");
+            const otherDir = storageNames.opfsDirectoryName("/other", "work");
+            const directory = await opfs.getDirectoryHandle(ownedDir, {create:true});
+            const nested = await directory.getDirectoryHandle("nested", {create:true});
+            for (const [parent, name, data] of [[opfs, "legacy.txt", "legacy"], [directory, "top", "12345"], [nested, "nested.txt", "é"]]) {
+                const stream = await (await parent.getFileHandle(name, {create:true})).createWritable();
+                await stream.write(data);
+                await stream.close();
+            }
+            await opfs.getDirectoryHandle(otherDir, {create:true});
+            const original = {
+                databases:(await indexedDB.databases()).map(({name}) => name).sort(),
+                local:{...localStorage}, session:{...sessionStorage}, dirs:(await Array.fromAsync(opfs.keys())).sort()
+            };
+            const opens = [], reads = [];
+            const open = indexedDB.open, getFile = FileSystemFileHandle.prototype.getFile;
+            indexedDB.open = function(name, ...args) { opens.push(name); return open.call(this, name, ...args); };
+            FileSystemFileHandle.prototype.getFile = function() {
+                reads.push(this.name);
+                if (fixture.failFile && this.name === "nested.txt") throw new Error("private diagnostic detail");
+                return getFile.call(this);
+            };
+            caches.open = () => { throw new Error("Diagnostics must not open caches"); };
+            navigator.storage.estimate = async () => ({usage:1024, quota:4096});
+            navigator.storage.persisted = async () => { throw new Error("Persistence unavailable"); };
+            profiles.estimateStorage = () => { throw new Error("Diagnostics must reuse resource measurements"); };
+            fixture.storageObserved = {opens, reads, original};
+            return {work, pending, historical, unrelated, ownedDir, otherDir, original};
+        })()`);
+        await root.evaluate(`(${mountProfilePages})()`);
+        await root.evaluate('fixture.mountPage("storage")');
+        await eventually(root, 'document.querySelector("#storage x-listview-item")');
+        const getRows = `[...document.querySelectorAll("#storage x-listview-item")].map(item => ({
+            name:item.getAttribute("label"), category:item.closest("x-listview").getAttribute("aria-label"),
+            icon:item.getAttribute("icon"), cells:[...item.children].map(cell => cell.textContent.trim())
+        }))`;
+        const rows = await root.evaluate(getRows);
+        const find = name => rows.find(row => row.name === name);
+        const defaultCategory = "Default — Active (default)", workCategory = "Default (work)", otherCategory = "Other or unclassified storage";
+        const groupLabels = [defaultCategory, workCategory, "Pending — Removal incomplete (pending)",
+            "Shared application storage", "Shared origin storage", otherCategory];
+        assert.deepEqual(await root.evaluate(`[...document.querySelectorAll("#storage x-listview")].map(list => [
+            list.getAttribute("aria-label"), list.closest("x-datafield").getAttribute("label"),
+            [...list.querySelectorAll("x-listview-column")].map(column => column.getAttribute("label"))
+        ])`), groupLabels.map(label => [label, label, ["Resource", "Technology", "Size", "Count", "Notes"]]));
+        assert.equal(find("/sizes:xshell-preferences").category, defaultCategory);
+        assert.equal(find("/sizes:xshell-vault").category, defaultCategory);
+        assert.equal(find(seeded.work).category, workCategory);
+        assert.equal(find(seeded.historical).category, workCategory);
+        assert.match(find(seeded.historical).cells[3], /Version 1 · 1 stores/);
+        assert.equal(find(seeded.historical).cells[2], "1");
+        assert.equal(find(seeded.pending).category, "Pending — Removal incomplete (pending)");
+        for (const name of [...seeded.unrelated, seeded.otherDir, "legacy.txt"]) assert.equal(find(name).category, otherCategory);
+        for (const name of ["/sizes:xshell-profiles", "Last active profile", "Current tab profile"]) {
+            assert.equal(find(name).category, "Shared application storage");
+        }
+        assert.match(find("Current tab profile").cells[3], /current tab/);
+        for (const name of ["shared-packages", "Visible cookies"]) assert.equal(find(name).category, "Shared origin storage");
+        assert.deepEqual(rows.filter(row => row.name === "Installed module selections").map(row => row.category), [defaultCategory, workCategory, workCategory]);
+        const subtotal = rows.find(row => row.category === workCategory && row.name === "Logical subtotal");
+        const workBytes = rows.filter(row => row.category === workCategory && row !== subtotal).reduce((sum, row) => sum + parseInt(row.cells[1]), 0);
+        assert.equal(subtotal.cells[1], workBytes + " B");
+        assert.deepEqual(find(seeded.ownedDir).cells.slice(0, 3), ["OPFS", "7 B", "2"]);
+        assert.match(find(seeded.ownedDir).cells[3], /1 nested directories/);
+        await eventually(root, 'document.querySelector(\'#storage x-listview[aria-label="Default (work)"] x-listview-item[icon="x-settings"]\')');
+        assert.deepEqual(await root.evaluate(`(() => {
+            const {opens, reads} = fixture.storageObserved;
+            return [opens.sort(), reads.sort(), document.querySelector('#storage x-datafield[label="Browser-reported origin usage"]').textContent.trim(),
+                document.querySelector('#storage x-datafield[label="Browser-reported origin quota"]').textContent.trim()];
+        })()`), [seeded.original.databases, ["legacy.txt", "nested.txt", "top"], "1.00 KiB", "4.00 KiB"]);
+        assert.equal(await root.evaluate("fixture.vault.ready()"), "locked");
+        assert.doesNotMatch(JSON.stringify(rows), /private|unrecognized/);
+
+        // Refresh through the Page command and render other resources when a file's metadata fails.
+        await root.evaluate(`(() => {
+            fixture.failFile = true;
+            document.querySelector('#storage x-button[command="refresh"]').shadowRoot.querySelector("button").click();
+        })()`);
+        await eventually(root, 'document.querySelector("#storage").textContent.includes("Partial subtotal")');
+        const partial = await root.evaluate(getRows);
+        assert.equal(partial.find(row => row.name === seeded.ownedDir).cells[1], "5 B");
+        assert.equal(partial.find(row => row.name === "Logical subtotal" && row.category === workCategory).cells[1], workBytes - 2 + " B");
+        assert.equal(partial.find(row => row.name === "Logical subtotal" && row.category === defaultCategory).cells[3], "Estimated logical payload");
+        assert.doesNotMatch(JSON.stringify(partial), /private diagnostic detail/);
+        assert.deepEqual(await root.evaluate(`(async () => ({
+            databases:(await indexedDB.databases()).map(({name}) => name).sort(),
+            local:{...localStorage}, session:{...sessionStorage}, dirs:(await Array.fromAsync((await navigator.storage.getDirectory()).keys())).sort()
+        }))()`), seeded.original);
+    });
+});
+
 test("Chromium handles missing, unavailable and canceled scans and releases connections for writes and removal", chromiumOnly, async () => {
     await withFixture(async ({root, open}) => {
         await open(root);
@@ -1431,12 +1556,11 @@ test("Chromium handles missing, unavailable and canceled scans and releases conn
 
         const diagnostics = await root.evaluate(`(async () => {
             const {default:page} = await import("/resources/x/pages/preferences/storage.js");
-            const controller = page.controller({state:{}, config:fixture.config, resolver:{resolve(resource) {
-                if (resource !== "esm:/resources/xshell/utils/storage-estimation.js") throw new Error("Unexpected resource");
-                return {url:"/resources/xshell/utils/storage-estimation.js"};
-            }}});
-            const rows = await controller.indexedDBs(new AbortController().signal);
-            return rows.filter(row => ["readable", "empty"].includes(row.name)).map(row => [row.name, row.sizeLabel]).sort();
+            const state = {};
+            const controller = page.controller({state, ...fixture, resolver:{resolve:key => ({url:key.slice(4)})}});
+            await controller.refresh();
+            return state.groups.flatMap(group => group.items).filter(row => ["readable", "empty"].includes(row.name))
+                .map(row => [row.name, row.sizeLabel]).sort();
         })()`);
         assert.deepEqual(diagnostics, [["empty", "0 B"], ["readable", "9 B"]]);
 

@@ -1,0 +1,17 @@
+{
+    // module
+    "modules": {
+        "x-chart": {
+            "label": "x-chart",
+            "description": "Composable DataSet charts rendered with native SVG.",
+            "version": "0.9.0",
+            "copyright": "",
+            "icon": "",
+            "dependencies": { "x": "module:x:latest" },
+            "defaults": {
+                "component": { "renderEngine": "none", "stateEngine": "proxy" },
+                "page": { "renderEngine": "x", "stateEngine": "proxy" }
+            }
+        }
+    }
+}

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {estimateLogicalSize, estimateOpfsSize, inspectIndexedDB} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-estimation.js";
+import {estimateLogicalSize, estimateOpfsSize, inspectIndexedDB, inspectOpfsEntry} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-estimation.js";
+import storagePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/storage.js";
 
 test("logical size uses UTF-8 names and strings, fixed primitives and decimal BigInt", () => {
     assert.deepEqual(estimateLogicalSize({}), {bytes:0, complete:true});
@@ -13,6 +14,60 @@ test("logical size uses UTF-8 names and strings, fixed primitives and decimal Bi
     const sparse = [];
     sparse[1000000] = false;
     assert.deepEqual(estimateLogicalSize(sparse), {bytes:8, complete:true});
+});
+
+test("Storage Preferences cancels overlapping and unloaded scans and discards late results", async t => {
+    // Hold each open of the same catalogued database until the next scan or the Page cancels it.
+    const opens = [], notifications = [];
+    let closed = 0;
+    for (const [name, value] of Object.entries({
+        location:{origin:"http://inventory.test"},
+        indexedDB:{async databases() { return [{name:"unrelated", version:1}]; }, open() {
+            const request = {result:{objectStoreNames:[], close() { closed++; }}};
+            opens.push(request);
+            notifications.shift()?.();
+            return request;
+        }}
+    })) {
+        const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+        Object.defineProperty(globalThis, name, {configurable:true, value});
+        t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+    }
+    const opened = () => new Promise(resolve => notifications.push(resolve));
+    const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
+    const state = {};
+    const controller = storagePage.controller({
+        state, config:{app:{}, xshell:{assets:{path:"/xshell"}}},
+        profiles:{current:{id:"default", label:"Default"}},
+        resolver:{resolve(key) { return {url:new URL(key.slice("esm:/xshell/".length), framework).href}; }}
+    });
+
+    // Refresh aborts the first open and publishes only the second scan.
+    const firstOpen = opened(), first = controller.refresh();
+    await firstOpen;
+    const secondOpen = opened(), second = controller.refresh();
+    await secondOpen;
+    await first;
+    opens[0].onsuccess();
+    assert.equal(state.busy, true);
+    assert.deepEqual(state.groups, []);
+    opens[1].onsuccess();
+    await second;
+    const groups = state.groups;
+    assert.deepEqual(groups.map(group => group.label), ["Default — Active (default)", "Shared application storage", "Shared origin storage", "Other or unclassified storage"]);
+    assert.equal(groups[1].items.length, 0);
+    assert.equal(groups[3].items.find(item => item.name === "unrelated").sizeLabel, "0 B");
+    assert.equal(groups[0].items[0].sizeLabel, "Unavailable");
+    assert.match(groups[0].items[0].note, /Partial/);
+
+    // Unloading aborts the in-flight scan and still closes a late native connection.
+    const thirdOpen = opened(), third = controller.refresh();
+    await thirdOpen;
+    controller.unload();
+    await third;
+    opens[2].onsuccess();
+    assert.deepEqual(state.groups, []);
+    assert.equal(closed, 3);
 });
 
 test("logical size counts common structured-clone graphs and shared backing buffers once", () => {
@@ -88,8 +143,11 @@ test("OPFS estimation opens only the owned directory without creation and uses f
     const estimate = options => estimateOpfsSize("/apps/demo/", "work", options);
     assert.deepEqual(await estimate(), {bytes:42, complete:true});
     assert.deepEqual(calls, [["%2Fapps%2Fdemo:xshell-opfs@work"]]);
+    assert.deepEqual(await inspectOpfsEntry(owned), {bytes:42, complete:true, files:2, directories:2});
+    assert.deepEqual(await inspectOpfsEntry(file(3)), {bytes:3, complete:true, files:1, directories:0});
     owned = directory({unreadable, top:file(10)});
     assert.deepEqual(await estimate(), {bytes:10, complete:false});
+    assert.deepEqual(await inspectOpfsEntry(owned), {bytes:10, complete:false, files:1, directories:1});
     owned = unreadable;
     assert.deepEqual(await estimate(), {bytes:null, complete:false});
     owned = null;
@@ -98,7 +156,7 @@ test("OPFS estimation opens only the owned directory without creation and uses f
     // Abort during native metadata lookup, and confirm the iterator stops before the next file.
     const controller = new AbortController();
     let visited = 0;
-    owned = {async *entries() {
+    owned = {kind:"directory", async *entries() {
         yield ["first", {kind:"file", async getFile() { controller.abort(new Error("stop")); return {size:1}; }}];
         visited++;
         yield ["second", file(200)];
@@ -109,7 +167,7 @@ test("OPFS estimation opens only the owned directory without creation and uses f
     // Include files beyond the former entry and depth limits.
     let deep = directory({payload:file(32)});
     for (let i = 0; i < 160; i++) deep = directory({deep});
-    owned = {async *entries() {
+    owned = {kind:"directory", async *entries() {
         for (let i = 0; i < 4000; i++) yield [String(i), file(1)];
         yield ["nested", deep];
     }};

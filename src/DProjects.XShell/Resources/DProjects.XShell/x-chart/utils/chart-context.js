@@ -38,6 +38,25 @@ export function prop(type, value, options = {}) {
     return {type, default: value, state: true, attribute: true, ...options};
 }
 
+export const alignments = ["start", "center", "end"];
+export const positions = ["top", "bottom", "left", "right"];
+export const directions = ["auto", "horizontal", "vertical"];
+export const referenceLayers = ["background", "foreground"];
+export const dimensions = ["x", "y"];
+export const scaleName = prop("string", "", {required: true});
+export const scaleValue = prop("any", null, {required: true, attributeParser: "json"});
+
+export function choice(element, name, values, fallback) {
+    // Validate public settings where the chart consumes the composition.
+    const value = element[name] ?? fallback;
+    if (!values.includes(value)) throw new Error(`Invalid ${name} '${value ?? "(missing)"}' on <${element.localName}>. Expected ${values.join(", ")}.`);
+    return value;
+}
+
+export function graphicalText(element) {
+    return element.textContent.replace(/\s+/gu, " ").trim();
+}
+
 export const seriesProperties = {
     name: prop("string", ""), label: prop("string", ""), table: prop("string", ""),
     scaleX: prop("string", "", {required: true}), scaleY: prop("string", "", {required: true}),

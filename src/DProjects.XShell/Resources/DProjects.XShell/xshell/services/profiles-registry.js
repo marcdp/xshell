@@ -25,7 +25,7 @@ function validTimestamp(value) {
     return value === null || (typeof value === "string" && Number.isFinite(Date.parse(value)));
 }
 
-function validate(value) {
+function validateProfileRecord(value) {
     // A damaged record is not equivalent to a missing profile. Never open a different environment on that assumption.
     if (value === undefined) return value;
     // Expose the former built-in color as absent. Ordinary writes persist the normalized record.
@@ -46,6 +46,13 @@ function validate(value) {
     return value;
 }
 
+export function readProfileRecord(store, key, value) {
+    // Diagnostics use the same schema and record validation as registry operations.
+    if (store.name !== STORE) return null;
+    if (store.keyPath !== "id" || store.autoIncrement || value?.id !== key) throw new Error(registryError);
+    return validateProfileRecord(value);
+}
+
 // class
 export default class ProfilesRegistry {
     // fields
@@ -64,9 +71,9 @@ export default class ProfilesRegistry {
         });
     }
 
-    get(id, {existingOnly = false} = {}) { return this.#run("readonly", store => store.get(id), validate, existingOnly); }
-    list() { return this.#run("readonly", store => store.getAll(), records => records.map(validate)); }
-    edit(id, operation) { return this.#run("readwrite", store => store.get(id), (value, store) => operation(validate(value), store)); }
+    get(id, {existingOnly = false} = {}) { return this.#run("readonly", store => store.get(id), validateProfileRecord, existingOnly); }
+    list() { return this.#run("readonly", store => store.getAll(), records => records.map(validateProfileRecord)); }
+    edit(id, operation) { return this.#run("readwrite", store => store.get(id), (value, store) => operation(validateProfileRecord(value), store)); }
 
     // methods private
     #open(existingOnly) {

@@ -11,13 +11,15 @@ DataSets and compose XShell Components in Light DOM. The rendering path must wor
 
 ## Decision
 
-Use definition-based Light DOM Components for chart composition. An explicit plot owns a local Cartesian range and may declare its own scales.
+Use definition-based Light DOM Components from the `x-chart` module for chart composition. An explicit plot owns a local Cartesian range and may declare its own scales.
 A shared chart scale supplies a single domain across the participating plots. Each axis uses a named scale and can draw at a local edge or across an
 aligned chart range. Axes have no domain of their own.
 
 Use the existing DataSet contract and resource loading path. Coordinate grouping, stacking and domain contributions before layout. Build one SVG
-per chart with native DOM APIs. The chart owns layout and clipping, axes draw their own ticks and labels, and each series draws into its own group.
-Keep coordination and drawing inputs private. Resolve styles through XShell CSS and bridge selected computed values to SVG attributes.
+per chart with native DOM APIs. The chart owns layout, clipping and SVG layer order. Axes, titles and legends share layout reservations. Decorative
+graphics consume finalized projections and can use the same tick values as axes. Each drawing Component owns the contents of its own group.
+Series provide legend symbols with the same resolved presentation as their plot. Keep coordination and drawing inputs private. Resolve styles
+through XShell CSS and bridge selected computed values to SVG attributes.
 
 ## Consequences
 

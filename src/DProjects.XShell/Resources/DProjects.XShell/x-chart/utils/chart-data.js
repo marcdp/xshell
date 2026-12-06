@@ -15,9 +15,25 @@ export function prepareCartesian(serie, {rows, scale, bind}) {
     const x = scale(element.scaleX), y = scale(element.scaleY);
     const columns = {x: bind(element.fieldX, x), y: bind(element.fieldY, y)};
     serie.scales = {x, y};
-    serie.points = rows.map(row => ({x: readField(row, columns.x, x), y: readField(row, columns.y, y)}));
+    serie.points = rows.map(row => {
+        const px = readField(row, columns.x, x), py = readField(row, columns.y, y);
+        return {x: px, y: py, excluded: excludedCategory(x, px) || excludedCategory(y, py)};
+    });
     serie.label = element.label || columns.y.label || columns.y.name;
     return columns;
+}
+
+export function excludedCategory(scale, value) {
+    return value != null && scale.categorical && scale.explicit != null && !scale.explicit.includes(value);
+}
+
+export function contributeCoordinates({scales, points}) {
+    // Keep categories for incomplete observations and skip both coordinates of an excluded observation.
+    for (const {x, y, excluded} of points) {
+        if (excluded) continue;
+        if (x != null && (y != null || scales.x.categorical)) scales.x.values.add(x);
+        if (y != null && (x != null || scales.y.categorical)) scales.y.values.add(y);
+    }
 }
 
 export function bindField(table, name, scale) {

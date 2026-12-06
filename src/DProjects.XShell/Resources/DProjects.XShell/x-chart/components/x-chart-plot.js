@@ -7,7 +7,7 @@ export default {
             name: prop("string", ""), weight: prop("number", 1), table: prop("string", ""), coordinate: prop("string", "cartesian"),
             clip: prop("boolean", true), visible: prop("boolean", true)
         },
-        slots: { "": {description: "Local scales, axes and series."} }
+        slots: { "": {description: "Local scales, axes, series, layout participants and reference graphics."} }
     },
     controller: configuration("plot")
 };

@@ -1,4 +1,5 @@
 import {project} from "./chart-scales.js";
+import {excludedCategory} from "./chart-data.js";
 
 export function coordinateSeries(series) {
     // Allocate one lane per unstacked series or compatible stack, in light DOM order.
@@ -25,8 +26,8 @@ export function coordinateSeries(series) {
             if (position == null) continue;
             if (seen.has(position)) throw new Error(`Duplicate bar key in '${serie.element.name || serie.label}'.`);
             seen.add(position);
-            keyScale.values.add(position);
-            if (keyScale.explicit && keyScale.categorical && !keyScale.explicit.includes(position)) continue;
+            if (point.excluded ?? excludedCategory(keyScale, position)) continue;
+            if (amount != null || keyScale.categorical) keyScale.values.add(position);
             group.keys.add(position);
             if (amount == null) continue;
             if (!lane.totals.has(position)) lane.totals.set(position, [0, 0]);
