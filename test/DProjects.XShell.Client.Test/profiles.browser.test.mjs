@@ -14,11 +14,17 @@ const fixture = `<!doctype html><script type="module">
     import Profiles from "/resources/xshell/services/profiles.js";
     import Preferences from "/resources/xshell/services/preferences.js";
     import Vault from "/resources/xshell/services/vault.js";
-    import KeyDatabase from "/resources/x-identity/utils/key-database.js";
     import Writer from "/resources/x-logs/providers/logger-indexeddb.js";
     import Reader from "/resources/x-logs/providers/log-reader-indexeddb.js";
     import * as urls from "/resources/xshell/utils/urls.js";
     import {VERSION} from "/resources/xshell/services/vault/protocol.js";
+    // Detect even an open of a legacy database that already exists.
+    const openedLegacy = [];
+    const nativeOpen = indexedDB.open;
+    indexedDB.open = function(name, ...args) {
+        if (name.includes("xshell-x-identity")) openedLegacy.push(name);
+        return nativeOpen.call(this, name, ...args);
+    };
     const params = new URLSearchParams(location.search);
     const config = {app:{basePath:params.get("mount") ?? ""}, xshell:{assets:{path:"/resources/xshell"}},
         modules:params.has("backup") ? {"x-backup":{}} : {}};
@@ -39,7 +45,7 @@ const fixture = `<!doctype html><script type="module">
     const capture = promise => promise.then(() => "unexpected success", error => error.message);
     const nativeRead = Storage.prototype.getItem;
     let vault;
-    window.fixture = {profiles, key, urls, config, bus, signals, request, capture, VERSION, get vault() { return vault ??= new Vault(dependencies); }};
+    window.fixture = {profiles, key, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
     try {
         if (params.has("legacy")) {
             // Write the original database names without an active Profiles context.
@@ -55,7 +61,7 @@ const fixture = `<!doctype html><script type="module">
             if (params.has("local-storage-error")) Storage.prototype.getItem = () => { throw new Error("storage disabled"); };
             await profiles.init();
             Object.assign(fixture, {activeAtBootstrap:profiles.current.id, preferences:new Preferences(dependencies),
-                keys:new KeyDatabase(dependencies.services), writer:new Writer(dependencies), reader:new Reader(dependencies),
+                writer:new Writer(dependencies), reader:new Reader(dependencies),
                 customWriter:new Writer(dependencies, {databaseName:"custom logs"}), customReader:new Reader(dependencies, {databaseName:"custom logs"})});
         }
     } catch (error) { fixture.startupError = error.message; }
@@ -153,6 +159,14 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         })()`);
         await eventually(otherWork, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "other custom log")');
 
+        // Seed historical databases directly, without running any retired module code.
+        assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
+        const workLegacy = "/apps/demo:xshell-x-identity@work";
+        const legacyNames = [workLegacy, "/apps/demo:xshell-x-identity@development", "/apps-demo:xshell-x-identity@work", "xshell-x-identity@work"];
+        const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
+        assert.ok(!(await root.evaluate(databaseNames)).some(name => name.includes("xshell-x-identity")));
+        await root.evaluate(`Promise.all(${JSON.stringify(legacyNames)}.map(name => fixture.request(indexedDB.open(name)).then(db => db.close())))`);
+
         const preSwitch = await sibling.evaluate("performance.timeOrigin");
         // A failed persistence attempt must not trigger browser navigation.
         assert.match(await sibling.evaluate(`(async () => {
@@ -169,6 +183,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate("fixture.profiles.preferred"), "work");
         assert.equal(await sibling.evaluate('fixture.preferences.get("theme", null)'), null);
         assert.equal(await sibling.evaluate("fixture.vault.ready()"), "uninitialized");
+        assert.deepEqual(await sibling.evaluate("fixture.openedLegacy"), []);
+        assert.ok((await sibling.evaluate(databaseNames)).includes(workLegacy));
         assert.match(await sibling.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /active/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /another XShell tab/);
         await sibling.evaluate(`(async () => {
@@ -177,8 +193,6 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await fixture.vault.initialize(${JSON.stringify(workPassword)});
             await fixture.vault.secrets.set("token", "work secret");
             await fixture.vault.setSessionMinutes(1);
-            const pair = await crypto.subtle.generateKey({name:"ECDSA", namedCurve:"P-256"}, false, ["sign", "verify"]);
-            await fixture.keys.add("work-key", pair);
             fixture.writer.log("info", "profiles-test", "work log");
             fixture.customWriter.log("info", "profiles-test", "work custom log");
         })()`);
@@ -189,8 +203,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");
         assert.equal(await root.evaluate('fixture.preferences.get("theme")'), "default value");
         assert.equal(await root.evaluate('fixture.preferences.get("work-only", null)'), null);
-        assert.equal(await workPeer.evaluate('fixture.keys.get("work-key").then(pair => pair.privateKey.type)'), "private");
-        assert.equal(await root.evaluate('fixture.keys.get("work-key").then(Boolean)'), false);
+        assert.deepEqual(await workPeer.evaluate("fixture.openedLegacy"), []);
         await workPeer.evaluate('fixture.preferences.delete("theme")');
         assert.equal(await sibling.evaluate('fixture.preferences.get("theme", null)'), null);
         assert.equal(await root.evaluate('fixture.preferences.get("theme")'), "default value");
@@ -208,13 +221,12 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
 
         // Check the physical names before exercising removal, including unrelated storage that shares the suffix.
         const workVault = "/apps/demo:xshell-vault@work";
-        const owned = ["/apps/demo:xshell-preferences@work", workVault, "/apps/demo:xshell-logs@work", "/apps/demo:xshell-x-identity@work",
+        const owned = ["/apps/demo:xshell-preferences@work", workVault, "/apps/demo:xshell-logs@work", workLegacy,
             ":logs:/apps/demo:xshell-logs:custom logs@work"];
         const unrelated = ["/apps/demo:xshell-vault@development", "xshell-vault@work", "unrelated@work"];
         const preserved = ["/apps/demo:xshell-profiles", "/apps-demo:xshell-profiles", "/apps/demo:xshell-preferences", "/apps/demo:xshell-vault",
             "/apps/demo:xshell-logs", "custom logs", "/apps-demo:xshell-preferences@work", "/apps-demo:xshell-vault@work",
-            ":logs:/apps-demo:xshell-logs:custom logs@work", ...unrelated];
-        const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
+            ":logs:/apps-demo:xshell-logs:custom logs@work", ...legacyNames.slice(1), ...unrelated];
         await root.evaluate(`Promise.all(${JSON.stringify(unrelated)}.map(name =>
             fixture.request(indexedDB.open(name)).then(db => db.close())))`);
         const before = await root.evaluate(databaseNames);

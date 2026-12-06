@@ -4,7 +4,6 @@ import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-mai
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./profiles-registry.js";
 
 const changed = "profiles:changed";
-const ownedServices = ["preferences", "vault", "logs", "x-identity"];
 const selectionError = "Unable to access the preferred profile. Allow this site to use Local Storage and try again.";
 const coordinationError = "Profile removal requires Web Locks and BroadcastChannel in a supported browser and secure context.";
 
@@ -159,7 +158,9 @@ export default class Profiles {
             await this.#repairPreferred(id);
 
             // Reconstruct exact owned names, including custom log stores used under a previous configuration.
-            const names = ownedServices.map(service => indexedDBName(service, this.#basePath, id));
+            const names = ["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id));
+            // Include the retired Identity key database only in explicit profile removal and retries.
+            names.push(indexedDBName("x-identity", this.#basePath, id));
             for (const name of record.logNames ?? []) names.push(customProfileLogName(this.#basePath, id, name));
             await maintainStorage(names, undefined, async () => {
                 const blocked = () => outcome.reject(Object.assign(

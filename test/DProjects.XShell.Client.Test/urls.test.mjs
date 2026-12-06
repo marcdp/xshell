@@ -26,7 +26,6 @@ test("IndexedDB names preserve mount paths and append only non-default profile I
         ["vault", "/", "default", "xshell-vault"],
         ["vault", "/", "work", "xshell-vault@work"],
         ["logs", "/", "development", "xshell-logs@development"],
-        ["x-identity", "/", "customer-a", "xshell-x-identity@customer-a"],
         ["preferences", "/admin", undefined, "/admin:xshell-preferences"],
         ["preferences", "/admin/", "default", "/admin:xshell-preferences"],
         ["vault", "/admin", "work", "/admin:xshell-vault@work"],
@@ -36,7 +35,6 @@ test("IndexedDB names preserve mount paths and append only non-default profile I
         ["vault", "/apps-demo/", "work", "/apps-demo:xshell-vault@work"],
         ["vault", "/path/to/root/app/", "work", "/path/to/root/app:xshell-vault@work"],
         ["vault", "/apps//demo/", "work", "/apps//demo:xshell-vault@work"],
-        ["x-identity", "/admin/", "customer-a", "/admin:xshell-x-identity@customer-a"],
         ["profiles", "/", undefined, "xshell-profiles"],
         ["profiles", "/admin/", undefined, "/admin:xshell-profiles"],
         ["profiles", "/apps/demo/", undefined, "/apps/demo:xshell-profiles"]

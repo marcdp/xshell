@@ -2,9 +2,8 @@
 
 ## Status
 
-Implemented in the optional `x-identity` module.
-
-[ADR-0010](0010-vault-identities.md) records the separate Vault Identity model. This decision still describes Principal and its optional module.
+Superseded by [ADR-0010](0010-vault-identities.md). The optional `x-identity` module and its Principal Service have been retired.
+The following sections describe the historical implementation, not supported APIs.
 
 ## Context
 

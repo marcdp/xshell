@@ -127,10 +127,10 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const readManifest = id => JSON.parse(readFileSync(new URL(`${id}/manifest.jsonc`, resources), "utf8")
         .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
-    const ids = ["xshell", "x", "x-filesystem", "x-identity", "xshell-diagnostics", "xshell-docs", "x-demo"];
+    const ids = ["xshell", "x", "x-filesystem", "xshell-diagnostics", "xshell-docs", "x-demo"];
     const diagnostics = [
         ["application", "Application", ["app", "config", "modules"]],
-        ["browser", "Browser", ["storage", "service-worker"]],
+        ["browser", "Browser", ["service-worker"]],
         ["resources", "Resources", ["resolver", "loader", "schemas"]],
         ["runtime", "Runtime", ["runtime", "errors", "bus", "tasks"]],
         ["apis", "Services", ["services", "contracts", "commands", "queries"]],
@@ -144,6 +144,8 @@ test("bundled manifests select named Area navigation menus and compose global sh
         const module = { name, assetsPath, manifestUrl: "https://example.test/" + name + "/manifest.json" };
         const definition = manifest.modules?.[name];
         if (definition) definition.files = [{ path: name === "xshell-docs" ? "/pages/index.md" : "/pages/index.js" }];
+        if (name === "x") definition.files.push({ path: "/pages/preferences/vault.js", resource: { type: "page" } });
+        assert.ok(!Object.hasOwn(definition?.dependencies ?? {}, "x-identity"), `${name} depends on the retired module`);
         if (name === "xshell-diagnostics") {
             const pages = [...diagnosticPages, ...detailPages.map(id => `/pages/detail/${id}.js`)];
             definition.files.push(...pages.map(path => ({ path, resource: { type: "page" } })));
@@ -153,6 +155,8 @@ test("bundled manifests select named Area navigation menus and compose global sh
         return module;
     });
     const config = mergeManifests(modules, modules.at(-1));
+    assert.ok(!Object.hasOwn(config.xshell.services, "principal"));
+    assert.equal(config.xshell.services.authenticatedFetch.contract, "authenticated-fetch");
     config.app = { baseUrl: "https://example.test/" };
     config.xshell.assets.basePath = "/_assets";
     fillResolverRules(config);
@@ -178,15 +182,16 @@ test("bundled manifests select named Area navigation menus and compose global sh
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
     assert.equal(menu.items[0].href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     const preferenceIds = menu.items.filter(item => item.href).map(item => item.id);
-    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard-shortcuts", "modules", "vault"]) {
+    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "keyboard-shortcuts", "modules", "vault"]) {
         assert.ok(preferenceIds.includes(id), `Missing Preferences item: ${id}`);
     }
     assert.equal(createPage("preferences", "keyboard-shortcuts", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/keyboard-shortcuts.js");
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
-    const identityHref = "/_assets/x-identity/0.9.0.dev/pages/preferences/identities.js";
-    assert.equal(createPage("preferences", "identities", menus).navigations[0].href, identityHref);
-    assert.equal(resolver.resolve("page:" + identityHref).definition.moduleId, "x-identity");
+    assert.ok(!menu.items.some(item => item.id === "identities"));
+    const vaultHref = "/_assets/x/0.9.0.dev/pages/preferences/vault.js";
+    assert.equal(createPage("preferences", "vault", menus).navigations[0].href, vaultHref);
+    assert.equal(resolver.resolve("page:" + vaultHref).definition.moduleId, "x");
     const workspaceSrc = "/_assets/x/0.9.0.dev/pages/workspace.js?menu-name=preferences";
     assert.equal(config.xshell.services.preferences.options.page, workspaceSrc);
     const settings = menus.getMenu("global").items.filter(item => item.id === "root");
@@ -204,7 +209,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.equal(menus.resolvePath("/xshell-diagnostics/"), consoleItem);
     assert.deepEqual(consoleItem.children.map(group => [group.id, group.label, group.children.map(item => item.id)]), diagnostics);
     const tabs = consoleItem.children.flatMap(group => group.children);
-    assert.equal(new Set(tabs.map(item => item.href)).size, 21);
+    assert.equal(new Set(tabs.map(item => item.href)).size, diagnosticPages.length);
     const assetRoot = "/_assets/xshell-diagnostics/0.9.0.dev";
     for (const [index, tab] of tabs.entries()) {
         const path = diagnosticPages[index];

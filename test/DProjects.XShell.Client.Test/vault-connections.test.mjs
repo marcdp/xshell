@@ -966,9 +966,11 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     const http = "http://localhost:8080/";
     const https = "https://localhost:8080/";
     const basic = (realm, password) => ({authType:"httpBasic", realm, authInfo:{username:"test", password}});
-    const secure = await identity.connections.create("secure", basic(https + "docs", "secure"));
+    // Verify that the wire credentials use NFC and preserve a colon in the password.
+    const secure = await identity.connections.create("secure", {authType:"httpBasic", realm:https + "docs",
+        authInfo:{username:"Cafe\u0301", password:"pin:e\u0301"}});
     assert.equal(secure.realm, https + "docs/");
-    await assert.rejects(identity.connections.fetch(http + "docs"), /No Vault Connection/);
+    await assert.rejects(identity.connections.fetch(http + "docs"), {code:"connection-not-found"});
     await assert.rejects(identity.connections.create("bearer-http", bearer(http)), /requires an HTTPS realm/);
     await assert.rejects(identity.connections.create("api-http", {authType:"httpApiKey", realm:http,
         authInfo:{headerName:"X-API-Key", apiKey:"test"}}), /requires an HTTPS realm/);
@@ -978,11 +980,14 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     // Both realms use the same host, port and path. Only the scheme selects the credentials.
     const outbound = [];
     setGlobal("fetch", async request => { outbound.push(request); return new Response(null, {status:204}); });
+    await assert.rejects(vault.identities.fetch("https://other.example/docs"), {code:"connection-not-found"});
+    await assert.rejects(identity.connections.fetch(http + "docs-other/file"), {code:"connection-not-found"});
+    assert.equal(outbound.length, 0);
     await identity.connections.fetch(http + "docs/file");
     await identity.connections.fetch(https + "docs/file");
     assert.deepEqual(outbound.map(request => [request.url, request.headers.get("authorization"), request.redirect]), [
         [http + "docs/file", "Basic " + Buffer.from("test:plain").toString("base64"), "error"],
-        [https + "docs/file", "Basic " + Buffer.from("test:secure").toString("base64"), "error"]
+        [https + "docs/file", "Basic " + Buffer.from("Café:pin:é").toString("base64"), "error"]
     ]);
 
     // Both saved and draft testing admit HTTP Basic and keep the exact saved or supplied scope.
@@ -992,7 +997,7 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     assert.deepEqual(outbound.slice(2).map(request => [request.url, request.method, request.body, request.headers.get("authorization")]), [
         [http + "docs/test", "GET", null, "Basic " + Buffer.from("test:plain").toString("base64")],
         [http + "docs/", "GET", null, "Basic " + Buffer.from("test:draft").toString("base64")],
-        [https + "docs/test", "GET", null, "Basic " + Buffer.from("test:secure").toString("base64")]
+        [https + "docs/test", "GET", null, "Basic " + Buffer.from("Café:pin:é").toString("base64")]
     ]);
     for (const url of [https + "docs/test", http + "docs-other/test", "http://localhost:8081/docs/test", "http://other.example:8080/docs/test"]) {
         await assert.rejects(identity.connections.test({name:"plain", url}), /within the Connection's realm/);

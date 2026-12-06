@@ -327,7 +327,7 @@ Certificate processing and cryptographic operations may be added separately in t
 
 ### Identities
 
-An Identity represents who is authenticating. A Connection represents where and how that Identity authenticates. An Identity can exist without
+Vault is the supported local Identity store. An Identity represents who is authenticating. A Connection represents where and how that Identity authenticates. An Identity can exist without
 Connections. Secrets, Keys, and Certificates are independent Vault collections.
 
 | Field | Meaning |

@@ -2,13 +2,13 @@
 
 ## Status
 
-Implemented in the core Vault.
+Implemented in the core Vault. Supersedes [ADR-0007](0007-client-realm-identity.md).
 
 ## Context
 
 One account can authenticate to several destinations through different mechanisms. Several accounts can also authenticate to the same destination.
-The [optional Principal module](0007-client-realm-identity.md) registers one provider-backed Identity per normalized realm and returns a prepared
-Request to the caller. Vault already executes authenticated Fetch and manages its authentication lifecycle in a SharedWorker.
+The former [optional Principal module](0007-client-realm-identity.md) registered one provider-backed Identity per normalized realm and returned
+a prepared Request to the caller. Vault already executed authenticated Fetch and managed its authentication lifecycle in a SharedWorker.
 
 ## Decision
 
@@ -28,12 +28,14 @@ owner for writes and delete an Identity and its Connections together. All Identi
 The previous Vault storage and backup layouts remain preserved and require a separate migration. A supported backup can restore the new layout
 with the original Vault master password.
 
-Principal remains available through `x-identity`. Its Preferences screens and the demo's module dependency still use that model. Retirement
-requires migrating stored realm registrations with user-supplied identity definitions, deciding how to transfer owned and shared Vault secret
-references and the signature provider's non-extractable keys, and moving any application consumers of Principal's prepared Request and
-provider or Identity contracts to supported replacements. The Vault Connection signature provider uses imported key material, so existing
-non-extractable browser keys need a signing or re-enrollment strategy. Removing the old module also requires a plan for its cleanup journal,
-registered credentials, optional Preferences contributions, and compatibility tests.
+The optional `x-identity` module, Principal Service, and standalone Identities Preferences contribution are retired. Vault Identities and owned
+Connections are the single supported local Identity model. Authenticated execution stays in the worker; there is no prepared Request API or
+automatic anonymous fallback.
+
+There is intentionally no automatic migration or cleanup of legacy registrations, Secrets, journals, or key databases. Supported backups can
+still carry old records without reactivating their runtime. Users recreate their Identities and Connections in Vault and re-enroll or revoke
+old remote signing credentials as appropriate; the non-extractable private keys cannot be transferred. Explicit profile removal retains the
+historical database in its exact storage inventory. See [Legacy registrations](../30-subsystems/70-identity.md#legacy-registrations).
 
 ## Related documentation
 

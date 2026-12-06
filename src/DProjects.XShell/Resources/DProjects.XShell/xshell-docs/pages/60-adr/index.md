@@ -11,7 +11,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0005: Area and Menu Composition](0005-area-menu-composition.md) — Application-owned Areas and reusable module menu slots.
 - [ADR-0006: Repository Resolution and Host-Owned Bootstrap](0006-repository-resolution-and-host-bootstrap.md) — Repository version selection,
   host-owned startup, and the root-module/application distinction.
-- [ADR-0007: Client-side Realm Identity](0007-client-realm-identity.md) — Optional request authentication with browser-local credentials.
+- [ADR-0007: Client-side Realm Identity](0007-client-realm-identity.md) — Superseded by ADR-0010; historical browser-local Principal architecture.
 - [ADR-0008: User-installed Modules](0008-user-installed-modules.md) — Browser-local selections, bootstrap composition, and recovery.
 - [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md) — Admitting core storage consumers around backup restore.
 - [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md) — UUID-backed Identity metadata and authenticated destination routing.

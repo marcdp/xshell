@@ -559,6 +559,9 @@ async function withBackupOrigin(run) {
 test("Vault master-password recovery works in a clean Chromium profile and in a live mapped replacement", chromiumOnly, async () => {
     const vaultPassword = "source vault password, never the backup password";
     const backupPassword = "separate test backup password 💾";
+    const legacyRealm = "https://retired.example/";
+    const registration = "x-identity:" + legacyRealm;
+    const secret = "x-identity:credentials:httpBearer:synthetic";
     await withBackupOrigin(async (temp, navigate) => {
         let transfer;
         await withChromiumPage(join(temp, "source"), async page => {
@@ -575,12 +578,18 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                     claims:[{type:"role", value:"tester"}]});
                 await identity.connections.create("backup-connection", {authType:"httpBasic", realm:"http://localhost:" + location.port + "/owned-test/",
                     authInfo:{username:"backup-user", password:"synthetic-restored-password"}});
-                await vault.lock();
                 const config = {app: {basePath: ""}, xshell: {assets: {path: "/resources/xshell"}}};
+                // Treat former registrations and Secrets as stored data, not as authentication configuration.
+                const {default: Preferences} = await import("/resources/xshell/services/preferences.js");
+                const preferences = new Preferences({config});
+                await preferences.set(${JSON.stringify(registration)}, {realm:${JSON.stringify(legacyRealm)}, authType:"httpBearer",
+                    config:{secret:${JSON.stringify(secret)}}});
+                await vault.secrets.set(${JSON.stringify(secret)}, "retired synthetic token");
+                await vault.lock();
                 const backup = new Backup({config, resolver: {resolve: resource => ({url: resource.slice(4)})}});
-                const resources = (await backup.list()).resources.filter(item => item.available);
-                if (resources.length !== 1) throw new Error("Expected one ordinary IndexedDB database");
-                const {file} = await backup.export({resources: [resources[0].id], password: ${JSON.stringify(backupPassword)}});
+                const resources = (await backup.list()).resources.filter(item => item.available).map(item => item.id);
+                if (resources.join() !== "preferences,vault") throw new Error("Unexpected backup resource inventory");
+                const {file} = await backup.export({resources, password: ${JSON.stringify(backupPassword)}});
                 // Simulate an invalid external archive with the same schema and one orphan.
                 await new Promise((resolve, reject) => {
                     const open = indexedDB.open("xshell-vault");
@@ -593,8 +602,8 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                         tx.onabort = () => { db.close(); reject(tx.error); };
                     };
                 });
-                const orphan = await backup.export({resources:[resources[0].id], password:${JSON.stringify(backupPassword)}});
-                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:resources[0].id, identityId:identity.id,
+                const orphan = await backup.export({resources:["vault"], password:${JSON.stringify(backupPassword)}});
+                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:"vault", identityId:identity.id,
                     orphan:Array.from(new Uint8Array(await orphan.file.arrayBuffer()))};
             })()`);
         });
@@ -609,8 +618,8 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                 const settings = {resources:[source.id], password:${JSON.stringify(backupPassword)}, authorizeReplacement:true};
                 const invalid = await backup.restore(new Blob([Uint8Array.from(source.orphan)]), settings);
                 if (invalid.resources[0].status !== "skipped" || (await indexedDB.databases()).length) throw new Error("Orphan restore wrote to Vault");
-                const report = await backup.restore(file, settings);
-                if (report.resources[0].status !== "completed") throw new Error(JSON.stringify(report));
+                const report = await backup.restore(file, {...settings, resources:["preferences", "vault"]});
+                if (report.resources.length !== 2 || report.resources.some(item => item.status !== "completed")) throw new Error(JSON.stringify(report));
                 // Start the real Vault worker only after the database has committed.
                 const {default: Vault} = await import("/resources/xshell/services/vault.js");
                 const vault = new Vault();
@@ -620,11 +629,18 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                 const info = await vault.identities.getInfo(source.identityId);
                 const connection = await identity.connections.getInfo("backup-connection");
                 const response = await identity.connections.fetch(connection.realm, {interactive:false});
+                // The original records survive restoration, but they cannot supply a Connection for the old realm.
+                const {default: Preferences} = await import("/resources/xshell/services/preferences.js");
+                const saved = await new Preferences({config}).get(${JSON.stringify(registration)});
+                const retired = await vault.identities.fetch(${JSON.stringify(legacyRealm)}, {interactive:false})
+                    .then(() => "unexpected success", error => error.code);
                 return [await vault.secrets.get("token", {interactive:false}), await vault.secrets.get("settings", {interactive:false}),
-                    info.subject, info.issuer, info.claims, connection.identityId === identity.id, response.status];
+                    info.subject, info.issuer, info.claims, connection.identityId === identity.id, response.status, saved,
+                    await vault.secrets.get(${JSON.stringify(secret)}, {interactive:false}), retired];
             })()`);
             assert.deepEqual(result, ["portable encrypted token", {nested: [1, true, "🔒"]}, "backup-subject",
-                "Local issuer", [{type:"role", value:"tester"}], true, 204]);
+                "Local issuer", [{type:"role", value:"tester"}], true, 204,
+                {realm:legacyRealm, authType:"httpBearer", config:{secret}}, "retired synthetic token", "connection-not-found"]);
         });
         await withChromiumPage(join(temp, "replacement"), async page => {
             await navigate(page);
@@ -660,7 +676,7 @@ test("Vault master-password recovery works in a clean Chromium profile and in a 
                 const backup = new Backup({config:{app:{basePath}, xshell:{assets:{path:"/resources/xshell"}}},
                     resolver:{resolve: resource => ({url:resource.slice(4)})}});
                 const file = new Blob([Uint8Array.from(source.bytes)]);
-                const item = (await backup.inspect(file, {password:${JSON.stringify(backupPassword)}})).resources[0];
+                const item = (await backup.inspect(file, {password:${JSON.stringify(backupPassword)}})).resources.find(item => item.id === "vault");
                 if (item.id !== "vault" || item.mode !== "replace" || "destination" in item) throw new Error(JSON.stringify(item));
                 const report = await backup.restore(file, {resources:[source.id],
                     password:${JSON.stringify(backupPassword)}, authorizeReplacement:true});

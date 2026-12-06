@@ -77,7 +77,7 @@ application-wide registry shared by all profiles at the mount.
 | Preferences | `xshell-preferences` | `xshell-preferences@work` | `/admin:xshell-preferences` | `/admin:xshell-preferences@work` |
 | Vault | `xshell-vault` | `xshell-vault@work` | `/admin:xshell-vault` | `/admin:xshell-vault@work` |
 | Logs | `xshell-logs` | `xshell-logs@work` | `/admin:xshell-logs` | `/admin:xshell-logs@work` |
-| Identity keys | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
+| Historical Identity keys (removal only) | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
 
 Only the pathname of a full application URL participates in the name. Origins, query strings, and fragments are ignored.
 Mount paths retain their slashes and hyphens, so `/apps/demo` and `/apps-demo` remain distinct. The path escapes percent signs as `%25`,
@@ -89,7 +89,7 @@ Non-default custom logs use `:logs:<application-scoped standard log name>:<custo
 Default uses literal custom names and rejects names in the reserved `:logs:` and standard database namespaces.
 See [Persistent logging](150-logging.md) for configuration guidance.
 
-Existing root databases with these names remain accessible. XShell does not migrate databases or preferred-profile keys from earlier
+Existing root databases for active resources remain accessible. XShell does not migrate databases or preferred-profile keys from earlier
 naming conventions. Non-root applications open databases and read their preferred profile under the new names. Profile removal targets
 only databases owned under the current naming convention.
 
@@ -100,7 +100,7 @@ only databases owned under the current naming convention.
 | Preferences, appearance, layout state | Active profile |
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
 | Vault data, authentication, session, worker, and generation lock | Active profile |
-| Legacy `x-identity` registrations and provider credentials/keys | Active profile |
+| Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
 | Filesystem registrations and stored provider credentials | Active profile through Preferences and Vault |
 | Persistent IndexedDB logs and matching notifications | Active profile; existing Default custom names retain their legacy sharing semantics |
 | OPFS file contents, remote and external files, server-managed temporary files | Shared or externally owned; unaffected by Profiles |
@@ -129,7 +129,8 @@ a history entry that still holds a lock. Removal also requires the capabilities 
 After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
 maintenance. It obtains exclusive database locks and stops a retained Vault worker using the existing maintenance handshake.
 Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously configured custom log
-stores), and the legacy Identity `keypairs` database. Shared data, browser credentials and the registry itself are not deleted.
+stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
+that legacy database. Shared data, other profiles' databases, browser credentials, and the registry itself are not deleted.
 The preferred ID is cleared if it still points at the profile.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while

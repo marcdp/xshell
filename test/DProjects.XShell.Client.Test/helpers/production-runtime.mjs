@@ -91,6 +91,7 @@ async function verifyRepository() {
     assert.deepEqual(Object.keys(catalog.modules), [...expected.keys()].sort());
     assert.ok(catalog.modules.xshell);
     assert.equal(catalog.modules.bootstrap, undefined);
+    assert.ok(!Object.hasOwn(catalog.modules, "x-identity"));
     const files = [catalogPath];
     const packages = new Map();
     for (const [id, module] of expected) {
@@ -897,6 +898,9 @@ async function runSite(packages, name, prefix) {
         await waitForPage(page, home);
         const config = await effectiveConfig(page);
         assert.equal(config.app.id, "x-demo");
+        assert.ok(!Object.hasOwn(config.modules, "x-identity"));
+        assert.ok(!Object.hasOwn(config.xshell.services, "principal"));
+        assert.equal(config.xshell.services.authenticatedFetch.contract, "authenticated-fetch");
         assert.equal(config.app.environment, "Production");
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");

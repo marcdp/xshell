@@ -15,7 +15,6 @@ import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/s
 import Markdown from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/markdown-default.js";
 import Theme from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/theme-default.js";
 import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast-default.js";
-import Principal from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-identity/services/principal.js";
 import XVault from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vault/services/xvault.js";
 
 function createServices(implementation, options, name = "example") {
@@ -51,7 +50,6 @@ test("every repository-configured service implementation declares an optionsSche
     for (const implementation of [
         Areas, Commands, Dialog, JsonValidator, Navigation, Preferences, Vault, Search, Tasks, Temp,
         Markdown, Theme, Toast,
-        Principal,
         XVault
     ]) {
         assert.equal(Object.hasOwn(implementation, "optionsSchema"), true, implementation.name);

@@ -1,7 +1,7 @@
 # Backup & Restore
 
 `x-backup` provides **encrypted backup and restoration of XShell application configuration**. It covers **Preferences** (application settings)
-and **Vault** (encrypted records such as secrets, keys, certificates, and connections). Application databases, logs, Local Storage,
+and **Vault** (encrypted records such as Secrets, Keys, Certificates, Identities, and Connections). Application databases, logs, Local Storage,
 Session Storage, Cache Storage, OPFS, and Storage Buckets are outside its scope. The module is optional: include it in the root module's repository
 dependencies.
 
@@ -119,6 +119,10 @@ Vault backups use the schema-version 2 layout with encrypted Identity metadata a
 store and compound index definitions, supported Identity and Connection record versions, and the presence of a parent Identity for each Connection
 before it modifies destination storage. The Vault worker authenticates encrypted ownership when the restored records are used. Use the original
 Vault master password after restoration. Backups with the former root-level Connections layout are preserved as archives and rejected for restore.
+
+A supported archive can contain Preferences entries or Vault Secrets from the retired Identity module. Restoring those records does not reactivate
+the old authentication runtime, migrate registrations, or clean up legacy data. The separate historical key database is not a supported export
+or restore resource. See [Legacy registrations](70-identity.md#legacy-registrations).
 
 The core [Vault](100-vault.md) stores encrypted records and key material in IndexedDB and uses a SharedWorker that can keep the database
 open while an application is active. The backup module does not interpret or re-encrypt its records. Chromium integration verifies
