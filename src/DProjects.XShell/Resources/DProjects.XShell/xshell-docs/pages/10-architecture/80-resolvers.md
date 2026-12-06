@@ -47,7 +47,7 @@ Path, for example `/_assets/x-demo/<generation>`.
 | --- | --- | --- | --- |
 | `icon` | `icon:<module-id>`; `icon:<module-id>-{name}` | `icon:<module-id>:<module-id>-{name}` | `icon-svg` |
 | `layout` | `layout:<module-id>-layout-{name}` | `layout:<module-id>:<module-id>-layout-{name}` | `component-js` |
-| `component` | `component:<module-id>-{name}` | `component:<module-id>:<module-id>-{name}` | `component-js` |
+| `component` | `component:<module-id>`; `component:<module-id>-{name}` | `component:<module-id>:<module-id>-{name}` | `component-js` |
 | `page` | `page:<assets-path>/{path}.js`; `.html`; `.md` | `page:<module-id>:/{path}.js`; `.html`; `.md` | `.js` and `.html`: `page-js`; `.md`: `page-md` |
 | `esm` | `esm:<module-id>-{name}`; `esm:<assets-path>/{path}.js` | `esm:<module-id>:<module-id>-{name}`; `esm:<module-id>:/{path}.js` | `esm-js` |
 | `style` | `style:<assets-path>/{path}.css` | `style:<module-id>:/{path}.css` | `style-css` |
@@ -58,6 +58,8 @@ Path, for example `/_assets/x-demo/<generation>`.
 | `command` | exact `command:<id>` entries discovered under `/commands/` | `command:<module-id>:{name}` | `command-js` |
 | `query` | exact `query:<id>` entries discovered under `/queries/` | `query:<module-id>:{name}` | `query-js` |
 
+The exact Component form loads `/components/<module-id>.js`, for example `component:x-chart`. The suffixed form loads
+`/components/<module-id>-{name}.js`, for example `component:x-chart-tooltip`.
 The `.html` Page convention resolves to the corresponding `.js` source. Exact global contract ids can include nested inventory paths without the
 `.json` suffix. Bootstrap generates general rules without checking that each requested file exists; a missing resource fails during loading.
 Rules for a canonical module definition are generated once, regardless of repeated dependency references.

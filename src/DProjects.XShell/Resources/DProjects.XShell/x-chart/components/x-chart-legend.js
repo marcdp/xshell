@@ -1,5 +1,6 @@
 import {alignments, choice, configuration, directions, positions, prop} from "../utils/chart-context.js";
 import {horizontalAxis} from "../utils/chart-layout.js";
+import {legendEvent} from "../utils/chart-events.js";
 import {alignedOffset, color, fitText, fontSize, length, opacity, svgElement, svgText} from "../utils/svg.js";
 
 function measure({element, position, entries}, {measureText, width, height}) {
@@ -35,12 +36,14 @@ function measure({element, position, entries}, {measureText, width, height}) {
     const blockHeight = rows.length ? rows.length * (rowHeight + rowGap) - rowGap : 0;
     const size = rows.length ? 2 * padding + (horizontal ? blockHeight : Math.max(...rows.map(row => row.width))) : 0;
     return {size, rows, align, horizontal, font, symbol, symbolGap, rowHeight, rowGap, padding, paint: color(style, "--x-chart-legend-color"),
-        hiddenOpacity: opacity(style, "--x-chart-legend-hidden-opacity") ?? 0.45};
+        hiddenOpacity: opacity(style, "--x-chart-legend-hidden-opacity") ?? 0.45,
+        focus: color(style, "--x-chart-legend-focus-color")};
 }
 
-function draw({measurement}, {group, rect}) {
+function draw(part, {group, rect, registerLegend}) {
     // Align each horizontal row or align the entire block down the side of the plot.
-    const {rows, align, horizontal, font, symbol, symbolGap, rowHeight, rowGap, padding, paint, hiddenOpacity} = measurement;
+    const {rows, align, horizontal, font, symbol, symbolGap, rowHeight, rowGap, padding, paint, hiddenOpacity, focus} = part.measurement;
+    const interactive = part.element.interactive === true;
     const fit = Math.max(0, Math.floor((rect.height - 2 * padding + rowGap + 1e-8) / (rowHeight + rowGap)));
     const count = Math.min(rows.length, fit);
     const remaining = rect.height - 2 * padding - count * (rowHeight + rowGap) + rowGap;
@@ -48,8 +51,15 @@ function draw({measurement}, {group, rect}) {
     for (const [index, row] of rows.slice(0, count).entries()) {
         const y = top + index * (rowHeight + rowGap) + rowHeight / 2;
         const start = rect.x + padding + (horizontal ? alignedOffset(align, Math.max(0, rect.width - 2 * padding - row.width)) : 0);
-        for (const {entry, label, x} of row.items) {
-            const item = svgElement("g", {class: "legend-item", "aria-label": entry.label, opacity: entry.hidden ? hiddenOpacity : null}, group);
+        for (const [index, {entry, label, x}] of row.items.entries()) {
+            const item = svgElement("g", {class: "legend-item", "aria-label": entry.label, opacity: entry.hidden ? hiddenOpacity : null,
+                role: interactive ? "button" : null, tabindex: interactive ? 0 : null,
+                "aria-pressed": interactive ? String(!entry.hidden) : null, "data-hidden": interactive && entry.hidden ? "" : null}, group);
+            if (interactive) {
+                const width = (row.items[index + 1]?.x ?? row.width) - x;
+                svgElement("rect", {class: "legend-target", x: start + x, y: y - rowHeight / 2, width, height: rowHeight, color: focus}, item);
+                registerLegend(item, part.element, entry);
+            }
             const symbolGroup = svgElement("g", {class: "legend-symbol series-paint", ...entry.paint}, item);
             entry.symbol(symbolGroup, start + x, y, symbol);
             svgText(item, {x: start + x + symbol + symbolGap, y, "font-size": font, fill: paint}, label);
@@ -61,7 +71,9 @@ export default {
     contract: {
         description: "Lists the graphical series in its chart or plot.",
         properties: {position: prop("string", "bottom", {enum: positions}), align: prop("string", "center", {enum: alignments}),
-            direction: prop("string", "auto", {enum: directions}), visible: prop("boolean", true), showHidden: prop("boolean", true)}
+            direction: prop("string", "auto", {enum: directions}), visible: prop("boolean", true), showHidden: prop("boolean", true),
+            interactive: prop("boolean", false)},
+        events: {legendchange: legendEvent}
     },
     controller: configuration("legend", {positions, position: "bottom", measure, draw})
 };

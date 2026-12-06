@@ -2,9 +2,9 @@
 export const configurations = new WeakMap();
 const charts = new WeakMap();
 
-export function chartController(host, refresh) {
+export function chartController(host, controller) {
     // Register the chart only while it is mounted.
-    if (refresh) charts.set(host, refresh);
+    if (controller) charts.set(host, controller);
     else charts.delete(host);
 }
 
@@ -14,7 +14,7 @@ export function configuration(kind, drawing = {}) {
         let owner;
         const changed = () => {
             owner = host.closest("x-chart");
-            charts.get(owner)?.();
+            charts.get(owner)?.refresh();
         };
         return {
             mount() {
@@ -27,11 +27,16 @@ export function configuration(kind, drawing = {}) {
             unmount() {
                 configurations.delete(host);
                 host.shadowRoot.replaceChildren();
-                charts.get(owner)?.();
+                charts.get(owner)?.refresh();
                 owner = null;
             }
         };
     };
+}
+
+export function selectionChanged(host) {
+    // Selection values use the overlay lifecycle without scheduling layout.
+    charts.get(host.closest("x-chart"))?.selectionChanged(host);
 }
 
 export function prop(type, value, options = {}) {

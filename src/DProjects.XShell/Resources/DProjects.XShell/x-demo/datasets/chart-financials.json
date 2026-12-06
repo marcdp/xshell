@@ -17,5 +17,18 @@
             {"month": "Apr", "date": "2026-04-04", "hardware": 175, "software": 95, "cost": -81, "profit": 52, "margin": 0.19},
             {"month": "May", "date": "2026-05-04", "hardware": 160, "software": 110, "cost": -94, "profit": 47, "margin": 0.17}
         ]
+    }, {
+        "name": "profit",
+        "columns": [
+            {"name": "date", "type": "date", "label": "Date"},
+            {"name": "profit", "type": "number", "label": "Profit"}
+        ],
+        "rows": [
+            {"date": "2026-01-03", "profit": 30},
+            {"date": "2026-02-01", "profit": 45},
+            {"date": "2026-03-08", "profit": null},
+            {"date": "2026-04-04", "profit": 52},
+            {"date": "2026-05-04", "profit": 47}
+        ]
     }]
 }

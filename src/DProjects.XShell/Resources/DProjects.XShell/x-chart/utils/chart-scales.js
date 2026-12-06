@@ -102,12 +102,21 @@ export function project(scale, start, end, accommodation) {
                 if (!band && domain.length === 1) return start + span / 2;
                 return start + (indexes.get(value) + (band ? 0.5 : 0)) * step;
             },
+            invert(position) {
+                // Clamp to the nearest center, breaking midpoint ties in domain order.
+                if (!domain.length || !Number.isFinite(position)) return null;
+                if (domain.length === 1 || !step) return domain[0];
+                const boundary = (position - start) / step - (band ? 1 : 0.5);
+                const integer = Math.round(boundary);
+                const index = Math.abs(boundary - integer) <= Number.EPSILON * Math.max(2, Math.abs(boundary)) ? integer : Math.ceil(boundary);
+                return domain[Math.max(0, Math.min(domain.length - 1, index))];
+            },
             bandwidth: Math.abs(step) * (band ? 1 - scale.padding : 0.8)
         };
     }
     const [min, max] = domain;
     const distance = max - min;
-    let fraction;
+    let fraction, interpolate;
     if (type === "logarithmic") {
         // Use log1p when subtracting logs would collapse adjacent logarithmic values.
         const logMin = Math.log(min);
@@ -117,21 +126,35 @@ export function project(scale, start, end, accommodation) {
         };
         const logSpan = logDistance(max);
         fraction = value => logDistance(value) / logSpan;
+        interpolate = t => logSpan < 0.5 ? min + min * Math.expm1(t * logSpan)
+            : Math.exp((1 - t) * logMin + t * Math.log(max));
     } else if (Number.isFinite(distance)) {
         // Subtract in the original units unless an off-domain value overflows that subtraction.
         fraction = value => {
             const offset = value - min;
             return Number.isFinite(offset) ? offset / distance : (value / 2 - min / 2) / (distance / 2);
         };
+        interpolate = t => t <= 0.5 ? min + t * distance : max - (1 - t) * distance;
     } else {
         const halfDistance = max / 2 - min / 2;
         fraction = value => (value / 2 - min / 2) / halfDistance;
+        interpolate = t => (1 - t) * min + t * max;
     }
     return {
         map(value) {
             const point = start + fraction(value) * span;
             if (!Number.isFinite(point)) throw new Error(`Scale '${scale.name}' cannot project an observation into a finite position.`);
             return point;
+        },
+        invert(position) {
+            // Clamp graphical accommodation and outside positions to the mathematical boundaries.
+            if (!Number.isFinite(position)) return null;
+            if (!span) return min;
+            const t = (position - start) / span;
+            if (t <= 0) return min;
+            if (t >= 1) return max;
+            const value = Math.max(min, Math.min(max, interpolate(t)));
+            return type === "time" ? Math.round(value) : value;
         },
         span: Math.abs(span)
     };

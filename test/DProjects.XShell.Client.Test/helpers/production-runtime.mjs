@@ -143,6 +143,7 @@ async function verifyRepository() {
             const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
             const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
             assert.deepEqual(packaged.sort(), authored.sort());
+            for (const part of ["tooltip", "crosshair", "selection"]) assert.ok(packaged.includes(`x-chart-${part}.js`));
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
             assert.equal(manifest.xshell?.resolver?.component, undefined);
         }
@@ -907,7 +908,8 @@ async function verifyDevelopmentCharts(page, address, config) {
     await page.send("Page.navigate", {url: address + "/cookbook/charts/dashboard"});
     await waitFor(page, `(${domMatches})("svg .annotation text", "New product") && (${domMatches})("svg .legend-item", "Hardware")`,
         "The development Cookbook chart did not render");
-    for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css"]) {
+    for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
+        ...["tooltip", "crosshair", "selection"].map(part => "/components/x-chart-" + part + ".js")]) {
         assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url === address + assets + path && params.response.fromServiceWorker), path);
     }
@@ -962,8 +964,9 @@ async function verifyPackedCharts(packages, name, prefix) {
                 const [dashboard] = charts;
                 const clips = dashboard?.querySelectorAll("clipPath rect");
                 const bars = dashboard?.querySelectorAll('.plot[data-name="sales"] .bars rect');
-                const marker = dashboard?.querySelector(".plot .lines circle");
-                if (bars?.length !== 10 || clips?.length !== 2 || !marker) return false;
+                const line = dashboard?.querySelector(".plot .lines path");
+                if (bars?.length !== 10 || clips?.length !== 2 || !line || dashboard.querySelector(".lines circle")) return false;
+                const firstX = Number(line.getAttribute("d").match(/^M([^,]+)/)[1]);
                 const x = name => +name.getAttribute("x");
                 const width = name => +name.getAttribute("width");
                 const grids = [...dashboard.querySelectorAll(".grid")].filter(group => {
@@ -972,14 +975,23 @@ async function verifyPackedCharts(packages, name, prefix) {
                 });
                 const axisTicks = [...dashboard.querySelectorAll(".shared-axis line")].slice(1).map(line => +line.getAttribute("x1"));
                 return dashboard.querySelectorAll("svg").length === 1 && x(clips[0]) === x(clips[1]) && width(clips[0]) === width(clips[1])
-                    && Math.abs(x(bars[0]) + width(bars[0]) / 2 - +marker.getAttribute("cx")) < 1e-8
+                    && Math.abs(x(bars[0]) + width(bars[0]) / 2 - firstX) < 1e-8
                     && dashboard.querySelectorAll(".chart-title .title").length === 3 && dashboard.querySelector(".subtitle")?.textContent === "Fiscal year 2026"
-                    && dashboard.querySelectorAll(".legend-item").length === 3
+                    && dashboard.querySelectorAll('.legend-item[role="button"]').length === 3
+                    && dashboard.querySelector('[data-layer="tooltip"]')
                     && dashboard.querySelector('[data-layer="background"] .reference-area rect')
                     && dashboard.querySelector('[data-layer="foreground"] .reference-line text')?.textContent === "Target"
                     && dashboard.querySelector(".annotation text")?.textContent === "New product" && grids.length === 2 && axisTicks.length > 0
                     && grids.every(grid => grid.children.length === axisTicks.length
                         && [...grid.children].every((line, i) => +line.getAttribute("x1") === axisTicks[i]));
+            }
+            if (scenario === "interactions") {
+                if (binding === "select") return buttons.find(button => button.textContent.trim() === "Select February hardware").click();
+                if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle exact and nearest").click();
+                if (binding === "selected") return charts[0]?.host.querySelector("x-chart-selection")?.value[0]?.row?.month === "Feb"
+                    && charts[0].querySelector(".selection-indicator rect");
+                if (binding === "nearest") return charts[1]?.host.querySelector("x-chart-tooltip")?.match === "nearest";
+                return ready(charts[0]) && ready(charts[1]) && charts[1].querySelector('[data-layer="crosshair"]');
             }
             if (scenario === "presentation") {
                 const [reactive, temporal, precision] = charts;
@@ -1021,7 +1033,7 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && timeline.querySelectorAll(".plot").length === 2 && timeline.querySelectorAll(".shared-axis").length === 1
                 && sideBySide?.querySelectorAll(".plot .bars rect").length === 10);
         }
-        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity", "dashboard", "presentation"] : ["plots", "dashboard"]) {
+        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity", "dashboard", "presentation", "interactions"] : ["plots", "dashboard"]) {
             await page.send("Page.navigate", {url: base + "/cookbook/charts/" + pageName});
             await waitFor(page, `(${chartsReady})(${JSON.stringify(pageName)})`, "The production Cookbook chart did not render: " + pageName);
             if (pageName === "reactivity") {
@@ -1036,10 +1048,18 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await page.evaluate(`(${chartsReady})("presentation", "toggle")`);
                 await waitFor(page, `(${chartsReady})("presentation", "hidden")`, "The production legend lost the hidden series color");
             }
+            if (pageName === "dashboard") await verifyDashboardInteractions(page);
+            if (pageName === "interactions") {
+                await page.evaluate(`(${chartsReady})("interactions", "select")`);
+                await waitFor(page, `(${chartsReady})("interactions", "selected")`, "The programmatic selection binding did not resolve");
+                await page.evaluate(`(${chartsReady})("interactions", "toggle")`);
+                await waitFor(page, `(${chartsReady})("interactions", "nearest")`, "The matching binding did not update");
+            }
             assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
         }
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
-        const components = ["x-chart", "x-chart-serie-bars", ...["title", "legend", "grid", "reference-line", "reference-area", "annotation"].map(part => "x-chart-" + part)];
+        const components = ["x-chart", "x-chart-serie-bars",
+            ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection"].map(part => "x-chart-" + part)];
         for (const path of [...components.map(component => "/components/" + component + ".js"), "/utils/chart-data.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
@@ -1047,6 +1067,65 @@ async function verifyPackedCharts(packages, name, prefix) {
         assert.equal(countDownloads(zip), 1);
         assertBrowserHealthy(page);
     });
+}
+
+async function verifyDashboardInteractions(page) {
+    // Send trusted pointer and keyboard input to the packed chart in the real application.
+    const target = await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) {
+            const chart = root.querySelector("x-chart.dashboard");
+            if (chart) {
+                const svg = chart.shadowRoot, bar = svg.querySelectorAll(".bars")[1].querySelector("rect");
+                const staticParts = [".series", ".axis", ".chart-title", ".legend-item", "clipPath rect"];
+                window.chartCheck = {chart, svg, staticParts, nodes: staticParts.map(selector => svg.querySelector(selector)), events: []};
+                for (const name of ["pointclick", "pointhover", "selectionchange", "legendchange"]) {
+                    chart.addEventListener(name, event => chartCheck.events.push([name, event.detail]));
+                }
+                chart.scrollIntoView({block: "center"});
+                const box = bar.getBoundingClientRect();
+                return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+            }
+            for (const child of root.querySelectorAll("*")) if (child.shadowRoot) roots.push(child.shadowRoot);
+        }
+    })()`);
+    const hover = "chartCheck.svg.querySelectorAll('.crosshair').length === 2";
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...target});
+    await waitFor(page, hover + " && chartCheck.svg.querySelector('.chart-tooltip')?.textContent.includes('Profit')", "The packed chart failed to synchronize");
+    const retained = await page.evaluate("chartCheck.nodes.every((node, i) => node === chartCheck.svg.querySelector(chartCheck.staticParts[i]))");
+    assert.ok(retained, "Trusted hover rebuilt chart geometry");
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", {type, ...target, button: "left", clickCount: 1});
+    }
+    await waitFor(page, "chartCheck.svg.querySelector('.selection-indicator rect')", "Pointer activation failed to select the software segment");
+    const click = await page.evaluate("chartCheck.events.find(([name]) => name === 'pointclick')[1].observation");
+    assert.deepEqual([click.plot, click.series, click.table, click.rowIndex, click.values.y], ["sales", "software", "financials", 0, 80]);
+
+    await page.evaluate("chartCheck.svg.querySelector('svg').focus()");
+    const press = async (key, code, windowsVirtualKeyCode) => {
+        for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key, code, windowsVirtualKeyCode});
+    };
+    await press("End", "End", 35);
+    await press("Enter", "Enter", 13);
+    await waitFor(page, "chartCheck.svg.querySelector('.observation-focus') && chartCheck.svg.querySelector('.selection-indicator circle')",
+        "Keyboard activation did not select a markerless profit observation");
+    const keyboard = await page.evaluate("chartCheck.events.filter(([name]) => name === 'pointclick').at(-1)[1].observation");
+    assert.deepEqual([keyboard.plot, keyboard.series, keyboard.table, keyboard.rowIndex], ["profit", "profit", "profit", 4]);
+    await press("Escape", "Escape", 27);
+    await waitFor(page, "!chartCheck.svg.querySelector('.chart-tooltip, .selection-indicator')", "Escape did not clear the packed chart");
+    await page.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [target]});
+    await page.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+    await waitFor(page, "chartCheck.svg.querySelector('.selection-indicator rect')", "A touch tap did not activate a packed-chart observation");
+
+    const entry = "chartCheck.svg.querySelector('.legend-item[aria-label=Software]')";
+    const palette = await page.evaluate(`(${entry}).querySelector(".legend-symbol").dataset.palette`);
+    await page.evaluate(`(${entry}).focus()`);
+    await press(" ", "Space", 32);
+    await waitFor(page, `(${entry})?.getAttribute("aria-pressed") === "false" && chartCheck.svg.activeElement === (${entry})`,
+        "Legend activation failed to preserve focus after the series went hidden");
+    assert.equal(await page.evaluate(`(${entry}).querySelector(".legend-symbol").dataset.palette`), palette);
+    assert.deepEqual(await page.evaluate("chartCheck.events.filter(([name]) => name === 'legendchange')"),
+        [["legendchange", {plot: "sales", series: "software", visible: false}]]);
 }
 
 async function runSite(packages, name, prefix) {

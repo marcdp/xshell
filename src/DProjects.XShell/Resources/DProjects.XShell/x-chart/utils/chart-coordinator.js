@@ -39,7 +39,7 @@ export function coordinateSeries(series) {
             group.drawn.add(position);
             valueScale.values.add(from);
             valueScale.values.add(to);
-            bars.segments.push({position, from, to});
+            bars.segments.push({position, from, to, point});
         }
     }
 }

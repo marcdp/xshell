@@ -1,6 +1,7 @@
 import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
 import {prepareCartesian} from "../utils/chart-data.js";
 import {color, length, svgElement} from "../utils/svg.js";
+import {rectangleObservation} from "../utils/chart-observations.js";
 
 function prepare(serie, context) {
     // Bars use one positional scale and a linear value scale with a zero baseline.
@@ -16,7 +17,7 @@ function prepare(serie, context) {
     serie.bars = {horizontal, key, value, stack: serie.element.stack || ""};
 }
 
-function draw(serie, {group, project, style}) {
+function draw(serie, {group, rect: bounds, project, style, observe}) {
     // Use the lane and stack baselines computed for the whole plot.
     const {horizontal, key: keyAxis, value: valueAxis, lane, group: coordination, segments} = serie.bars;
     const key = project(serie.scales[keyAxis], !horizontal), value = project(serie.scales[valueAxis], horizontal);
@@ -31,6 +32,7 @@ function draw(serie, {group, project, style}) {
         if (!Number.isFinite(start)) continue;
         const rect = horizontal ? {x: low, y: start, width: extent, height: laneWidth} : {x: start, y: low, width: laneWidth, height: extent};
         svgElement("rect", {...rect, ...paint}, group);
+        if (observe) observe(segment.point, rectangleObservation(rect, bounds, paint.rx), {from: segment.from, to: segment.to});
     }
 }
 

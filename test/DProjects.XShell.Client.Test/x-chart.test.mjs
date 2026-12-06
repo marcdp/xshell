@@ -6,6 +6,7 @@ import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-data.js";
 import {numberFormatter} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
 import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
+import {graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -13,6 +14,80 @@ function scale(type, values = [], options = {}) {
     scale.domain = calculateDomain(scale);
     return scale;
 }
+
+test("scale inversion uses the mathematical domain inside accommodated and reversed ranges", () => {
+    const accommodation = {low: 0.1, high: 0.25};
+    for (const reverse of [false, true]) {
+        for (const [type, domain, middle] of [
+            ["linear", [-50, 150], 50], ["logarithmic", [1, 1000], 10], ["time", [-8.64e15, 8.64e15], 12345]
+        ]) {
+            const projection = project(scale(type, [], {domain, reverse}), 190, 10, accommodation);
+            assert.equal(projection.invert(reverse ? -50 : 250), domain[0]);
+            assert.equal(projection.invert(reverse ? 250 : -50), domain[1]);
+            assert.equal(projection.invert(Infinity), null);
+            const roundTrip = projection.invert(projection.map(middle));
+            assert.ok(type === "time" ? Math.abs(roundTrip - middle) <= 1 : Math.abs(roundTrip - middle) < 1e-10);
+        }
+    }
+    const wide = project(scale("linear", [-Number.MAX_VALUE, Number.MAX_VALUE]), 0, 100);
+    assert.deepEqual([0, 50, 100].map(wide.invert), [-Number.MAX_VALUE, 0, Number.MAX_VALUE]);
+    for (const x of [25, 75]) assert.ok(Math.abs(wide.map(wide.invert(x)) - x) < 1e-12);
+    for (const [type, domain] of [["logarithmic", [1e300, 1e300 + 2e284]], ["linear", [0, Number.MIN_VALUE]],
+        ["logarithmic", [Number.MIN_VALUE, Number.MAX_VALUE]]]) {
+        const projection = project(scale(type, [], {domain}), 10, 90);
+        assert.deepEqual([10, 90].map(projection.invert), domain);
+        assert.ok(Number.isFinite(projection.invert(50)));
+    }
+});
+
+test("categorical inversion clamps outside positions and breaks ties in domain order, including band padding", () => {
+    for (const type of ["point", "band"]) {
+        const projection = project(scale(type, [], {domain: ["A", "B", "C"], reverse: true}), 0, 100);
+        const midpoint = (projection.map("B") + projection.map("C")) / 2;
+        // Use an exactly representable boundary to avoid floating-point tie drift.
+        const exact = project(scale(type, [], {domain: ["A", "B", "C"], reverse: true}), 0, 120);
+        assert.equal(exact.invert((exact.map("B") + exact.map("C")) / 2), "B");
+        assert.equal(projection.invert(midpoint - 0.01), "C");
+        assert.equal(projection.invert(midpoint + 0.01), "B");
+        assert.deepEqual([1000, -1000].map(projection.invert), ["A", "C"]);
+        assert.equal(project(scale(type), 0, 100).invert(10), null);
+    }
+    assert.equal(project(scale("point", ["one"]), 0, 100, {low: 0.4}).invert(0), "one");
+});
+
+test("graphical hits prioritize exact marks, honor rounded and clipped boundaries and use CSS distances", () => {
+    const bounds = {x: 0, y: 0, width: 100, height: 100};
+    const first = {geometry: rectangleObservation({x: -5, y: 10, width: 30, height: 20}, bounds, 0)};
+    const last = {geometry: rectangleObservation({x: 5, y: 10, width: 35, height: 20}, bounds, 5)};
+    const pointer = (x, y) => ({x, y, matrix: {a: 2, d: 2, b: 0, c: 0}});
+    let dot;
+    pointObservation({cx: 15, cy: 15}, bounds, 0, (_, geometry) => dot = {geometry});
+    assert.equal(rectangleObservation({x: -5, y: 3, width: 4, height: 9}, bounds, 0), null);
+    assert.deepEqual(first.geometry.anchor, {x: 12.5, y: 20});
+    assert.equal(graphicalHit([first, last, dot], pointer(15, 15), 10), last);
+    assert.equal(graphicalHit([first, last], pointer(5, 10), 10), first);
+    assert.equal(graphicalHit([dot], pointer(20, 15), 10), dot);
+    assert.equal(graphicalHit([dot], pointer(20, 15), 9), null);
+    const later = {...dot};
+    assert.equal(graphicalHit([dot, later], pointer(15, 15), 0), later);
+});
+
+test("shared-scale lookups keep scale identity, direction, per-series coordinates and bounded nearest matches", () => {
+    const timeline = scale("time", [0, 100], {reverse: true}), local = scale("time", [0, 100]);
+    const serie = {scales: {y: timeline}}, other = {scales: {y: timeline}};
+    const item = (serie, y) => ({serie, normalizedValues: {y}});
+    const actual = item(serie, 70), near = item(other, 72), far = item(other, 78);
+    const region = {observations: [item(serie, 0), actual, far, near], project: scale => project(scale, 200, 0)};
+    region.indexes = indexObservations(region);
+    const policy = {scale: timeline, dimension: "y", match: "exact"};
+    assert.deepEqual(matchingObservations(region, policy, 70, 1), [actual]);
+    assert.deepEqual(matchingObservations(region, {...policy, match: "nearest", tolerance: 2}, 70, 1), [actual, near]);
+    assert.deepEqual(matchingObservations(region, {...policy, match: "nearest", tolerance: 1}, 70, 1), [actual]);
+    assert.deepEqual(matchingObservations(region, {...policy, match: "nearest"}, 70, 4), [actual]);
+    assert.deepEqual(matchingObservations(region, {...policy, scale: local}, 70, 1), []);
+    assert.deepEqual(matchingObservations(region, {...policy, dimension: "x"}, 70, 1), []);
+    assert.deepEqual(matchingObservations(region, {...policy, match: "nearest", tolerance: 4}, 75, 1), [near]);
+});
 
 test("linear scale preserves explicit boundaries and supports reverse, constant and empty domains", () => {
     const amount = scale("linear", [1.01, 9.91], {min: 0.19, reverse: true});
@@ -121,8 +196,9 @@ test("stack lanes are stable and totals follow normalized keys and sign", () => 
     coordinateSeries([first, second, third, fourth]);
     assert.deepEqual([first, second, third, fourth].map(serie => serie.bars.lane), [0, 0, 1, 2]);
     assert.equal(first.bars.group.lanes.size, 3);
-    assert.deepEqual(second.bars.segments, [{position: two, from: -2, to: -7}, {position: one, from: 10, to: 17}]);
-    assert.deepEqual(third.bars.segments, [{position: two, from: 0, to: 3}]);
+    assert.deepEqual(second.bars.segments, [{position: two, from: -2, to: -7, point: second.points[0]},
+        {position: one, from: 10, to: 17, point: second.points[1]}]);
+    assert.deepEqual(third.bars.segments, [{position: two, from: 0, to: 3, point: third.points[0]}]);
     assert.deepEqual(calculateDomain(y), [-7, 17]);
     assert.throws(() => coordinateSeries([bars([[one, 1], [one, null]])]), /Duplicate bar key/);
 });

@@ -3,6 +3,9 @@ import {chartModel, documentOrder} from "../utils/chart-model.js";
 import {chartLayout, horizontalAxis, participantRect} from "../utils/chart-layout.js";
 import {project} from "../utils/chart-scales.js";
 import {clipPlot, svgElement, textMeasurer} from "../utils/svg.js";
+import {ChartInteraction, prepareInteraction} from "../utils/chart-interaction.js";
+import {contributeObservation} from "../utils/chart-observations.js";
+import {legendEvent, pointEvents, selectionEvent} from "../utils/chart-events.js";
 
 const paletteSize = 8;
 
@@ -17,7 +20,7 @@ function projections(rect) {
     };
 }
 
-function drawChart(svg, model, layout, context) {
+function drawChart(host, svg, model, layout, context) {
     // Allocate SVG layers centrally. Each drawing Component owns the contents of its own group.
     const defs = svgElement("defs", {}, svg);
     const names = ["background", "grid", "series", "foreground", "axes", "annotations", "layout"];
@@ -27,14 +30,23 @@ function drawChart(svg, model, layout, context) {
         const clip = plot.clip || plot.graphics.length ? clipPlot(defs, rect) : null;
         return {plot, rect, project, clip};
     });
+    const focusPaint = prepareInteraction(model, plots, host);
+    if (focusPaint) {
+        for (const name of ["crosshair", "selection", "focus", "tooltip"]) {
+            layers[name] = svgElement("g", {"data-layer": name, class: "interaction-overlay", "aria-hidden": "true"}, svg);
+        }
+        for (const plot of plots.filter(plot => plot.interactive)) plot.interactionClip = plot.clip ?? clipPlot(defs, plot.rect);
+    }
 
     // Keep series inside their plot groups and give all other graphics an independent plot clip.
-    for (const {plot, rect, project, clip} of plots) {
+    for (const region of plots) {
+        const {plot, rect, project, clip} = region;
         const plotGroup = svgElement("g", {class: "plot", "data-name": plot.element?.name || null}, layers.series);
         const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clip : null}, plotGroup);
         for (const serie of plot.series) {
             const group = svgElement("g", {class: `serie series-paint ${serie.className ?? ""}`, ...serie.paint, "aria-label": serie.label || null}, series);
-            serie.draw(serie, {group, rect, project, style: serie.style});
+            const observe = region.observations ? (point, geometry, boundaries) => contributeObservation(region, serie, point, geometry, boundaries) : null;
+            serie.draw(serie, {group, rect, project, style: serie.style, observe});
         }
     }
     const graphics = plots.flatMap(plot => plot.plot.graphics.map(graphic => ({...plot, graphic, element: graphic.element}))).sort(documentOrder);
@@ -59,13 +71,15 @@ function drawChart(svg, model, layout, context) {
     }
 
     // Titles and legends occupy measured strips outside the plot clip.
+    const legends = [], registerLegend = (node, element, entry) => legends.push({node, element, entry});
     for (const [parts, rect] of [[model.decorations, layout.outer], ...plots.map(({plot, rect}) => [plot.decorations, rect])]) {
         for (const part of parts) {
             if (!part.measurement.size) continue;
             const group = svgElement("g", {class: `chart-${part.kind}`, "data-position": part.position}, layers.layout);
-            part.draw(part, {group, rect: participantRect(rect, part)});
+            part.draw(part, {group, rect: participantRect(rect, part), registerLegend});
         }
     }
+    return {regions: plots, layers, legends, focusPaint, selections: model.selections, context};
 }
 
 export default {
@@ -75,15 +89,22 @@ export default {
             value: prop("object", null, {attribute: false}), src: prop("string", ""),
             layout: prop("string", "vertical"), gap: prop("number", 12)
         },
+        events: {...pointEvents, selectionchange: selectionEvent, legendchange: legendEvent},
         methods: { refresh: {description: "Schedules a redraw of the current data and composition."} },
         slots: { "": {description: "Plots, layout participants and graphics, with shared scales and axes or the series of an implicit plot."} }
     },
     dependencies: { datasetSchema: "schema:dataset", chartStyles: "style:x-chart:/styles/charts.css" },
 
     controller({host, state, events, loader, bus, i18n, jsonValidator, dependencies}) {
-        let svg, status, resize, observer, scheme, frame = null, width = 0, height = 0;
+        let svg, status, resize, observer, scheme, interaction, frame = null, width = 0, height = 0, dataVersion = 0;
         let revision = 0, sourcePending = false, reloadSource = false, sourceWriting = false, sourceOwnsValue = false, sourceError = null;
         const palette = new WeakMap();
+        const identities = new WeakMap(), selections = new WeakMap();
+        let nextIdentity = 0;
+        const identityFor = element => {
+            if (!identities.has(element)) identities.set(element, ++nextIdentity);
+            return identities.get(element);
+        };
         let nextColor = 0;
         const changed = () => controller.refresh();
         const controller = {
@@ -92,10 +113,20 @@ export default {
                 host.shadowRoot.adoptedStyleSheets = [...host.shadowRoot.adoptedStyleSheets, dependencies.chartStyles];
                 // Subscribe synchronously so a new value can supersede an in-flight load before the next animation frame.
                 events.on(state, "change:value", () => {
+                    ++dataVersion;
                     if (!sourceWriting) {
                         ++revision;
                         sourcePending = reloadSource = sourceOwnsValue = false;
                         sourceError = null;
+                    }
+                    // Clear identities tied to the previous snapshot, even if the chart has no drawable area.
+                    interaction?.suspend();
+                    for (const element of host.querySelectorAll("x-chart-selection")) {
+                        const record = selections.get(element);
+                        if (element.closest("x-chart") === host && record?.items.length && element.value === record.value) {
+                            selections.delete(element);
+                            element.value = [];
+                        }
                     }
                     this.refresh();
                 });
@@ -111,10 +142,20 @@ export default {
                 status = document.createElement("div");
                 status.setAttribute("role", "status");
                 status.hidden = true;
+                const announcement = document.createElement("div");
+                announcement.className = "chart-announcement";
+                announcement.setAttribute("aria-live", "polite");
+                announcement.setAttribute("aria-atomic", "true");
+                const instructions = document.createElement("div");
+                instructions.className = "chart-announcement";
+                instructions.id = "x-chart-keyboard";
+                instructions.hidden = true;
+                instructions.textContent = i18n.translate("Use the arrow keys to browse observations. Press Enter or Space to activate and Escape to clear.");
                 const slot = document.createElement("slot");
                 slot.addEventListener("slotchange", changed);
-                host.shadowRoot.append(svg, status, slot);
-                chartController(host, changed);
+                host.shadowRoot.append(svg, status, announcement, instructions, slot);
+                interaction = new ChartInteraction(host, svg, announcement, instructions, selections);
+                chartController(host, {refresh: changed, selectionChanged: element => interaction.selectionChanged(element)});
 
                 // Observe composition, local CSS attributes, ancestor theme attributes, and content-box changes.
                 observer = new MutationObserver(changed);
@@ -140,6 +181,7 @@ export default {
                 reloadSource ||= sourcePending;
                 sourcePending = false;
                 chartController(host, null);
+                interaction.dispose();
                 observer.disconnect();
                 resize.disconnect();
                 scheme.removeEventListener("change", changed);
@@ -149,7 +191,7 @@ export default {
                 frame = null;
                 width = height = 0;
                 host.shadowRoot.replaceChildren();
-                svg = status = resize = observer = scheme = null;
+                svg = status = resize = observer = scheme = interaction = null;
             },
             async loadSource() {
                 // A disconnected chart defers I/O. Ignore late results after a new source or direct assignment.
@@ -190,9 +232,10 @@ export default {
             },
             draw() {
                 // Rebuild private geometry from the current configuration; never change the input DataSet.
+                const focusedLegend = interaction.captureFocus();
                 svg.replaceChildren();
                 status.hidden = true;
-                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return interaction.suspend();
                 svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
                 try {
                     const layout = state.layout ?? "vertical", gap = state.gap ?? 12;
@@ -207,14 +250,18 @@ export default {
                         }
                     }
                     if (dataset && new Set(dataset.tables.map(table => table.name)).size !== dataset.tables.length) throw new Error("Duplicate DataSet table name.");
-                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element));
-                    const context = {measureText: textMeasurer(host), locale: i18n.config.lang};
+                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element), identityFor);
+                    const context = {measureText: textMeasurer(host), locale: i18n.config.lang, width, height,
+                        translate: text => i18n.translate(text)};
                     for (const axis of [...model.sharedAxes, ...model.plots.flatMap(plot => plot.axes)]) axis.measurement = axis.measure(axis, context);
                     const geometry = chartLayout(model, width, height, vertical, gap, context);
-                    if (geometry) drawChart(svg, model, geometry, context);
+                    if (geometry) interaction.update({...drawChart(host, svg, model, geometry, context), dataset, dataVersion}, focusedLegend);
+                    else if (!model.plots.length) interaction.update({regions: [], layers: {}, legends: [], selections: model.selections, dataset, dataVersion});
+                    else interaction.suspend();
                     if (sourcePending && dataset == null) this.showStatus(i18n.translate("Loading chart data…"));
                     else if (!svg.querySelector(".serie > *")) this.showStatus(i18n.translate("No chart observations."));
                 } catch (error) {
+                    interaction.suspend();
                     svg.replaceChildren();
                     this.showStatus(error.message);
                 }

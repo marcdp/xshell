@@ -1,6 +1,7 @@
 import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
 import {contributeCoordinates, prepareCartesian} from "../utils/chart-data.js";
 import {length, svgElement} from "../utils/svg.js";
+import {pointObservation} from "../utils/chart-observations.js";
 
 const lineWidth = style => length(style, "--x-chart-line-width", 2);
 
@@ -10,26 +11,34 @@ function prepare(serie, context) {
     contributeCoordinates(serie);
 }
 
-function draw(serie, {group, project, style}) {
+function draw(serie, {group, rect, project, style, observe}) {
     // Restart at every gap and preserve the original order of valid points.
     const x = project(serie.scales.x, true), y = project(serie.scales.y, false);
     const path = [], markers = [];
+    const r = length(style, "--x-chart-marker-radius", 3);
     let segmentSize = 0, first;
+    const addMarker = (marker, point) => {
+        markers.push(marker);
+        pointObservation(marker, rect, r, observe, point);
+    };
     for (const point of serie.points) {
         if (!point.excluded && point.x != null && point.y != null) {
             const px = x.map(point.x), py = y.map(point.y);
             const marker = {cx: px, cy: py};
             path.push(`${segmentSize ? "L" : "M"}${px},${py}`);
-            if (segmentSize++ === 0) first = marker;
-            if (serie.element.markers) markers.push(marker);
+            if (segmentSize++ === 0) first = {marker, point};
+            if (serie.element.markers) addMarker(marker, point);
+            else if (segmentSize > 1) {
+                if (segmentSize === 2 && observe) pointObservation(first.marker, rect, 0, observe, first.point);
+                if (observe) pointObservation(marker, rect, 0, observe, point);
+            }
         } else {
-            if (segmentSize === 1 && !serie.element.markers) markers.push(first);
+            if (segmentSize === 1 && !serie.element.markers) addMarker(first.marker, first.point);
             segmentSize = 0;
         }
     }
-    if (segmentSize === 1 && !serie.element.markers) markers.push(first);
+    if (segmentSize === 1 && !serie.element.markers) addMarker(first.marker, first.point);
     if (path.length) svgElement("path", {d: path.join(" "), "stroke-width": lineWidth(style)}, group);
-    const r = length(style, "--x-chart-marker-radius", 3);
     for (const marker of markers) svgElement("circle", {...marker, r}, group);
 }
 

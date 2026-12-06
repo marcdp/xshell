@@ -15,9 +15,10 @@ export function prepareCartesian(serie, {rows, scale, bind}) {
     const x = scale(element.scaleX), y = scale(element.scaleY);
     const columns = {x: bind(element.fieldX, x), y: bind(element.fieldY, y)};
     serie.scales = {x, y};
-    serie.points = rows.map(row => {
+    serie.columns = columns;
+    serie.points = rows.map((row, rowIndex) => {
         const px = readField(row, columns.x, x), py = readField(row, columns.y, y);
-        return {x: px, y: py, excluded: excludedCategory(x, px) || excludedCategory(y, py)};
+        return {x: px, y: py, row, rowIndex, excluded: excludedCategory(x, px) || excludedCategory(y, py)};
     });
     serie.label = element.label || columns.y.label || columns.y.name;
     return columns;

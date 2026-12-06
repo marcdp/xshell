@@ -9,7 +9,7 @@ export function documentOrder(a, b) {
     return a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1;
 }
 
-export function chartModel(chart, dataset, vertical, paletteFor) {
+export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
     // Discover immediate children and reject nested or ambiguous composition.
     const root = discover(chart);
     if (root.plot.length && root.series.length) throw new Error("Put all series inside plots when using explicit plots.");
@@ -18,9 +18,10 @@ export function chartModel(chart, dataset, vertical, paletteFor) {
     }
     uniqueNames(root.plot, "plot");
     const shared = scales(root.scale);
-    const plots = [];
+    const rootInteraction = interactionParts(root, shared);
+    const plots = [], selections = rootInteraction.selection ? [rootInteraction.selection] : [];
     for (const element of root.plot.length ? root.plot : [null]) {
-        const parts = element ? discover(element) : {...root, scale: [], axis: [], title: [], legend: [], graphic: []};
+        const parts = element ? discover(element) : {...root, scale: [], axis: [], title: [], legend: [], graphic: [], tooltip: [], crosshair: [], selection: []};
         if (parts.plot.length) throw new Error("Plots must be direct children of the chart.");
         const local = scales(parts.scale, shared);
         uniqueNames(parts.series, "series");
@@ -29,14 +30,28 @@ export function chartModel(chart, dataset, vertical, paletteFor) {
         if (!Number.isFinite(weight) || weight <= 0) throw new Error("Plot weight must be a positive number.");
         // Give hidden series an identity in the same order as initially visible series.
         parts.series.forEach(paletteFor);
-        if (element?.visible === false) continue;
+        parts.series.forEach(identityFor);
         const scope = new Map([...shared, ...local]);
+        const interaction = interactionParts(parts, scope);
+        const identity = element ? identityFor(element) : 0;
+        const id = scopedId(element, root.plot, "plot", identity);
+        if (interaction.selection) {
+            if (rootInteraction.selection) throw new Error("Chart and plot selections cannot be combined.");
+            interaction.selection.owner = element;
+            selections.push(interaction.selection);
+        }
+        if (element?.visible === false) continue;
         const table = selectTable(dataset, element?.table);
         const axes = parts.axis.filter(axis => axis.visible).map(axis => prepareAxis(axis, scope));
-        const presentations = parts.series.map(serie => prepareSeries(serie, scope, dataset, table, paletteFor(serie)));
+        const presentations = parts.series.map(serie => {
+            const prepared = prepareSeries(serie, scope, dataset, table, paletteFor(serie));
+            prepared.identity = identityFor(serie);
+            prepared.id = scopedId(serie, parts.series, "series", prepared.identity);
+            return prepared;
+        });
         const series = presentations.filter(serie => !serie.hidden);
         coordinateSeries(series);
-        plots.push({element, weight, clip: element?.clip ?? true, local, scope, axes, localAxes: [...axes], series, presentations,
+        plots.push({element, id, interaction, weight, clip: element?.clip ?? true, local, scope, axes, localAxes: [...axes], series, presentations,
             decorations: layoutParts(parts), graphicElements: parts.graphic});
     }
 
@@ -65,18 +80,41 @@ export function chartModel(chart, dataset, vertical, paletteFor) {
         plot.graphics = [...prepareGraphics(plot.graphicElements, plot.scope), ...sharedGraphics].sort(documentOrder)
             .map(graphic => ({...graphic, values: graphic.ticks?.(graphic, plot.localAxes, chartAxes)}));
         plot.axes.sort(documentOrder);
-        plot.entries = legendEntries(plot.presentations);
+        plot.entries = legendEntries(plot);
     }
     const decorations = layoutParts(root);
     const entries = plots.flatMap(plot => plot.entries);
     for (const participant of decorations) participant.entries = entries;
     for (const plot of plots) for (const participant of plot.decorations) participant.entries = plot.entries;
-    return {plots, sharedAxes, decorations};
+    return {plots, sharedAxes, decorations, interaction: rootInteraction, selections};
 }
 
-function usesScale(plot, {scale, dimension}) {
+export function usesScale(plot, {scale, dimension}) {
     return plot.series.some(serie => serie.scales[dimension] === scale)
         || plot.axes.some(axis => axis.scale === scale && axis.dimension === dimension);
+}
+
+function interactionParts(parts, scope) {
+    // Visible tooltips compete for the overlay. Selection ownership applies to the whole scope.
+    const tooltips = parts.tooltip.filter(element => element.visible !== false);
+    if (tooltips.length > 1) throw new Error("Only one chart tooltip may be visible per scope.");
+    if (parts.selection.length > 1) throw new Error("Only one chart selection is allowed per scope.");
+    const prepare = element => {
+        const part = {element, ...configurations.get(element)};
+        part.prepare(part, name => scaleReference(scope, name, element));
+        return part;
+    };
+    return {tooltip: tooltips.length ? prepare(tooltips[0]) : null,
+        crosshairs: parts.crosshair.filter(element => element.visible !== false).map(prepare),
+        selection: parts.selection.length ? prepare(parts.selection[0]) : null};
+}
+
+function scopedId(element, siblings, kind, identity) {
+    // Preserve authored names and reserve a unique generated address for an unnamed Component.
+    if (element?.name) return element.name;
+    let id = "@" + kind + "-" + identity;
+    while (siblings.some(sibling => sibling.name === id)) id += "~";
+    return id;
 }
 
 function layoutParts(parts) {
@@ -96,15 +134,15 @@ function prepareGraphics(elements, scope) {
     });
 }
 
-function legendEntries(series) {
+function legendEntries(plot) {
     // Share each series' resolved paint with every symbol it provides.
-    return series.flatMap(serie => (serie.legend?.(serie) ?? []).filter(entry => entry.label?.trim())
-        .map(entry => ({...entry, hidden: serie.hidden, paint: serie.paint})));
+    return plot.presentations.flatMap(serie => (serie.legend?.(serie) ?? []).map((entry, index) => ({...entry, index,
+        plot, serie, hidden: serie.hidden, paint: serie.paint})).filter(entry => entry.label?.trim()));
 }
 
 function discover(parent) {
     // Report unregistered children now. Their eventual mount schedules a fresh discovery pass.
-    const parts = {plot: [], scale: [], axis: [], series: [], title: [], legend: [], graphic: []};
+    const parts = {plot: [], scale: [], axis: [], series: [], title: [], legend: [], graphic: [], tooltip: [], crosshair: [], selection: []};
     for (const child of parent.children) {
         const configuration = configurations.get(child);
         if (!configuration || !Object.hasOwn(parts, configuration.kind)) throw new Error(`Unexpected <${child.localName}> in <${parent.localName}>.`);
@@ -151,7 +189,7 @@ function prepareSeries(element, scope, dataset, defaultTable, palette) {
     const style = getComputedStyle(element);
     const paint = {"data-palette": palette, color: color(style, "--x-chart-serie-color"), opacity: opacity(style)};
     const columnLabel = field => table?.columns?.find(column => column.name === field)?.label || field || element.name;
-    const serie = {element, scales: {}, label: element.label || (hidden ? "" : element.name), hidden, style, paint, columnLabel, ...configurations.get(element)};
+    const serie = {element, table, scales: {}, label: element.label || (hidden ? "" : element.name), hidden, style, paint, columnLabel, ...configurations.get(element)};
     if (typeof serie.draw !== "function") throw new Error(`Chart series <${element.localName}> has no drawing implementation.`);
     if (!hidden) serie.prepare?.(serie, {rows: table?.rows ?? [], scale: name => scaleReference(scope, name), bind: (field, scale) => bindField(table, field, scale)});
     return serie;

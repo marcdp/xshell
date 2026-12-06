@@ -21,8 +21,13 @@ graphics consume finalized projections and can use the same tick values as axes.
 Series provide legend symbols with the same resolved presentation as their plot. Keep coordination and drawing inputs private. Resolve styles
 through XShell CSS and bridge selected computed values to SVG attributes.
 
+Series can contribute private observations with source row identity and hit geometry. A chart-local coordinator consumes the current drawing
+snapshot and synchronizes interaction through resolved scale identities and mathematical values. Declarative interaction Components draw into
+passive SVG overlay layers above the ordinary content. Legends use the existing series visibility property.
+
 ## Consequences
 
 A series can extend the rendered output by registering a private drawing implementation. Plot-local and shared scales support mixed charts and
-aligned timelines without a separate Chart Definition object. Composition size and label measurement determine layout, and each re-render rebuilds
-the SVG groups. See [Charts](../20-components/95-charts.md) for the supported contracts and policies.
+aligned timelines without a separate Chart Definition object. Composition size and label measurement determine layout. Chart redraws rebuild the
+SVG groups, while pointer and keyboard activity updates only the overlays. See [Charts](../20-components/95-charts.md) for the supported contracts
+and policies.

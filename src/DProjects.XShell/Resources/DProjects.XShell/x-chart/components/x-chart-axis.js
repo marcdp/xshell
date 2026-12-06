@@ -1,6 +1,6 @@
 import {configuration, prop} from "../utils/chart-context.js";
 import {horizontalAxis} from "../utils/chart-layout.js";
-import {numberFormatter} from "../utils/chart-format.js";
+import {numberFormatter, timeFormatter} from "../utils/chart-format.js";
 import {color, length, svgElement, svgText} from "../utils/svg.js";
 
 function measure(axis, {measureText, locale}) {
@@ -40,12 +40,7 @@ function formatLabels(scale, values, options, locale, interval) {
         return String;
     }
     if (scale.type !== "time") return numberFormatter(values, locale, options);
-    const span = scale.domain[1] - scale.domain[0];
-    const step = interval ?? span;
-    const defaults = step >= 86_400_000 ? {dateStyle: "medium"} : step < 1000
-        ? {hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3}
-        : {dateStyle: "short", timeStyle: "medium"};
-    return new Intl.DateTimeFormat(locale, {timeZone: "UTC", ...options ?? defaults}).format;
+    return timeFormatter(locale, options, interval ?? scale.domain[1] - scale.domain[0]);
 }
 
 function draw(axis, {group, rect, projection}) {

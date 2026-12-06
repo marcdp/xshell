@@ -39,7 +39,6 @@ export default {
             <x-button label="Refresh" icon="x-refresh" command="refresh"></x-button>
         </x-toolbar>
 
-        <x-notice x-if="state.busy" type="working" label="Scanning storage"></x-notice>
         <x-notice x-if="state.error" type="warning" label="Profile ownership" x-attr:message="state.error"></x-notice>
 
         <x-form>
@@ -56,6 +55,7 @@ export default {
                 <x-datafield label="Origin persistent storage">
                     <span>{{ state.persistent }}</span>
                 </x-datafield>
+                <x-notice x-if="state.busy" type="working" label="Scanning storage"></x-notice>
                 <x-datafield x-for="group in state.groups" x-key="id" x-attr:label="group.label" class="no-padding">
                     <x-listview view="details" x-attr:aria-label="group.label">
                         <x-listview-head>

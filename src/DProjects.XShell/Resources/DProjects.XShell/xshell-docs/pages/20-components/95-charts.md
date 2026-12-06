@@ -60,7 +60,7 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 | `x-chart-serie-bars` | `orientation` `vertical`, `stack` `""`. For horizontal bars X is the value and Y is the position. |
 | `x-chart-serie-lines` | `markers` false. Points are joined with straight segments in row order. |
 | `x-chart-title` | `subtitle` string `""`, `position` string `top` (`top`, `bottom`), `align` string `center`, `visible` boolean true. |
-| `x-chart-legend` | `position` string `bottom` (`top`, `bottom`, `left`, `right`), `align` string `center`, `direction` string `auto` (`auto`, `horizontal`, `vertical`), `visible` and `showHidden` booleans true. |
+| `x-chart-legend` | `position` string `bottom` (`top`, `bottom`, `left`, `right`), `align` string `center`, `direction` string `auto` (`auto`, `horizontal`, `vertical`), `visible` and `showHidden` booleans true, `interactive` boolean false. |
 | `x-chart-grid` | `scale` string required, `dimension` string required (`x`, `y`), `tickCount` integer null, `tickInterval` number null, `visible` boolean true. |
 | `x-chart-reference-line` | `scale` string required, `dimension` string required (`x`, `y`), `value` any required, `label` string `""`, `labelAlign` string `end`, `layer` string `foreground`, `visible` boolean true. |
 | `x-chart-reference-area` | `scale` string required, `dimension` string required (`x`, `y`), `from` and `to` any required, `label` string `""`, `labelAlign` string `center`, `layer` string `background`, `visible` boolean true. |
@@ -175,6 +175,123 @@ text and are kept within the plot when they fit. Layers draw from back to front 
 axes and annotations. Within a layer, drawings follow Light DOM order, including shared and plot-local graphics. Titles and legends draw outside
 the plot clips.
 
+## Interactions
+
+Declare interaction Components as direct children of the chart or an explicit plot. A chart-level tooltip or crosshair resolves chart scales.
+A plot-level tooltip or crosshair can resolve either local or shared scales. Synchronization follows the resolved scale and dimension. Independent
+scales with the same name stay independent. A chart without observation interaction or an interactive legend is presentation-only.
+
+### Tooltip
+
+| Property | Default | Behavior |
+| --- | --- | --- |
+| `mode` | `point` | `point` inspects the active mark. `scale` reports observations associated with a configured scale. |
+| `scale` | `""` | Scale name, required in scale mode. |
+| `dimension` | `x` | `x` or `y`. Point mode prefers a categorical or temporal field for the heading when present. |
+| `match` | `exact` | `exact` or `nearest` in scale mode. |
+| `tolerance` | `null` | CSS pixels for point proximity. Domain units for continuous nearest matching, including milliseconds for time. |
+| `position` | `auto` | `auto`, `top`, `bottom`, `left` or `right`. The tooltip can switch sides and clamps within the SVG. |
+| `offset` | `12` | Nonnegative distance from the anchor. |
+| `visible` | `true` | Enables the tooltip when visible. |
+
+Use one visible tooltip per scope. The visible plot-local tooltip takes precedence when its plot is active. A scale tooltip uses the active mark's
+coordinate when the mark uses the scale, and uses the pointer's inverted position otherwise. A chart tooltip can include observations in all
+participating plots, including plots using a different DataSet table. A plot tooltip reports only observations within its plot.
+
+- Exact matching compares normalized values. The tooltip omits missing observations, including null points on a timeline.
+- Continuous nearest matching chooses the closest available value **per series** within tolerance. Ties take the smaller value. Without an explicit
+  tolerance, a candidate must be at most 12 CSS pixels from the active coordinate in its own plot's projected range. Tooltip rows identify
+  the actual coordinate when it differs from the active value. Missing values are never interpolated.
+- Categorical inversion chooses the nearest category center, including within band padding. A tie chooses the first category in domain order.
+  Both matching modes use only that category. An empty categorical domain has no inverse. A category match alone does not count as a mark hit.
+- Linear, logarithmic and time inversion clamps to mathematical bounds, including in graphical space reserved for bars. Dates invert to epoch
+  milliseconds. Reversal and axis direction apply to both mappings.
+
+Tooltips use DataSet column labels and original observations, including the input amount for each stacked bar segment. Dates display in UTC using
+the application locale. Titles and rows use measured SVG text, with ellipses for long labels or a count when the chart is too short to show all rows.
+
+### Crosshair
+
+| Property | Default | Behavior |
+| --- | --- | --- |
+| `scale` | required | Resolved scale name. |
+| `dimension` | required | `x` draws a vertical line. `y` draws a horizontal line. |
+| `snap` | `observation` | `observation` uses the active mark's normalized coordinate if it uses the scale. `none` uses scale inversion. |
+| `visible` | `true` | Enables the crosshair when visible. |
+
+An observation crosshair clears when there is no suitable hit. A chart-level crosshair is drawn separately inside each participating plot. A
+plot-level crosshair draws only in its owning plot and can receive activity from another plot on a shared scale. Crosshairs can coexist for both
+dimensions. Each line is clipped to its plot. Crosshairs and tooltips require no layout space and contribute no domain values.
+
+### Selection and legend
+
+| Component | Property or method | Default | Behavior |
+| --- | --- | --- | --- |
+| `x-chart-selection` | `mode` | `single` | `single` replaces the selection when a different mark is activated. `multiple` toggles each mark independently. |
+| `x-chart-selection` | `value` | `[]` | Writable array of observation descriptors. Assign in JavaScript or bind with `x-prop:value`. |
+| `x-chart-selection` | `clearOnBackground` | `true` | Activating background inside the owning plot clears selection. |
+| `x-chart-selection` | `visible` | `true` | Enables selection input and draws its indicators. |
+| `x-chart-selection` | `clear()` | | Clears the value programmatically. |
+| `x-chart-legend` | `interactive` | `false` | Exposes focusable entries that toggle each series' `visible` property. |
+| `x-chart-legend` | `showHidden` | `true` | Includes hidden entries so users can activate them again. If false, applications must restore omitted entries through the series' visibility binding or property. |
+
+Use one chart-level selection or independent plot-level selections. A chart-level selection cannot coexist with plot-level selections.
+Activating a selected mark again clears it in either mode. A bar selection outlines the segment and a line selection adds a ring, including on
+markerless lines. The legend communicates hidden state through pressed state, strikethrough and opacity. Series keep their palette assignments
+when hidden. Visibility changes also recompute domain contributions, grouping and stack totals.
+
+Each descriptor has `plot`, `series`, `table`, `rowIndex`, `row`, `values` and `normalizedValues`. The row index is zero-based in the original
+table. For programmatic selection, the first four fields are sufficient. An optional `row` must match the current JSON row. The chart fills in the
+rest. Read `value` as an immutable snapshot and assign a new array to change it.
+
+The chart uses authored names and generates chart-local IDs for unnamed Components. The implicit plot has ID `@plot-0`, and unnamed explicit
+plots and series use IDs in the forms `@plot-N` and `@series-N`. Generated IDs follow the same Component within the chart, with a suffix if
+needed to avoid an authored name collision. Read generated IDs from a point or selection event. IDs belong to a chart instance and are unsuitable
+as persistent application keys.
+
+Selections survive geometry redraws while the same series, table and row remain eligible. The chart reconciles its value after hiding or removing
+the series or plot, removing the observation, or replacing the DataSet. Row indices apply to one DataSet snapshot. A replacement clears existing
+selection even when the new rows have the same values. After changing a DataSet in place, call `chart.refresh()`. A selected source row must
+remain the same object with the same serialized contents at the original index. A change to that row clears its selection.
+
+### Events and input
+
+| Event | Emitted by | Detail |
+| --- | --- | --- |
+| `pointhover` | Chart | `{observation}` on a logical mark transition. `observation: null` clears the previous mark. |
+| `pointclick` | Chart | `{observation}` after pointer or keyboard activation of a mark. |
+| `selectionchange` | Selection | `{value}` with the full selection after a user action changes it. |
+| `legendchange` | Legend | `{plot, series, visible}` after a user toggles a legend entry. |
+
+Selection and legend events bubble through the root chart once. Setting properties, calling `clear()` or reconciling after a redraw emits no
+user selection or legend event. All observation details are defensive JSON snapshots with the descriptor fields above.
+
+The chart tests visible marks inside the current plot. Exact hits win, with overlapping marks resolved by drawing order. Line points can be
+hit by proximity with or without markers. Pointer movement in a plot gap or outside the chart clears hover. Pointer cancellation clears
+pointer activity. Touch can activate marks and legend entries through taps while retaining native scrolling and gestures.
+
+Use Tab to enter the chart once for observation navigation. Arrow keys move through visible observations in plot, series and source row order.
+Home and End move to the first and last observation. Enter or Space activates the focused observation, and Escape clears the active interaction
+and its selection scope. The chart outlines the focused mark and announces its description. Interactive legend entries are additional tab stops
+and support Enter or Space. A legend redraw restores focus to the same entry when present or moves it to a remaining entry.
+
+### Point tooltip and selection example
+
+```html
+<x-chart src="dataset:x-demo:chart-financials">
+    <x-chart-scale name="month" type="band"></x-chart-scale>
+    <x-chart-scale name="amount" zero></x-chart-scale>
+    <x-chart-axis scale="month" position="bottom"></x-chart-axis>
+    <x-chart-axis scale="amount"></x-chart-axis>
+    <x-chart-serie-bars name="hardware" scale-x="month" scale-y="amount" field-x="month" field-y="hardware"></x-chart-serie-bars>
+    <x-chart-serie-lines name="profit" scale-x="month" scale-y="amount" field-x="month" field-y="profit"></x-chart-serie-lines>
+    <x-chart-crosshair scale="amount" dimension="y" snap="none"></x-chart-crosshair>
+    <x-chart-tooltip position="top"></x-chart-tooltip>
+    <x-chart-selection></x-chart-selection>
+    <x-chart-legend interactive></x-chart-legend>
+</x-chart>
+```
+
 ### Financial dashboard
 
 ```html
@@ -187,27 +304,30 @@ the plot clips.
         <x-chart-axis scale="amount" label="EUR"></x-chart-axis>
         <x-chart-grid scale="amount" dimension="y"></x-chart-grid>
         <x-chart-reference-area scale="amount" dimension="y" from="100" to="150"></x-chart-reference-area>
-        <x-chart-serie-bars scale-x="timeline" scale-y="amount" field-x="date" field-y="hardware" stack="sales"></x-chart-serie-bars>
-        <x-chart-serie-bars scale-x="timeline" scale-y="amount" field-x="date" field-y="software" stack="sales"></x-chart-serie-bars>
+        <x-chart-serie-bars name="hardware" scale-x="timeline" scale-y="amount" field-x="date" field-y="hardware" stack="sales"></x-chart-serie-bars>
+        <x-chart-serie-bars name="software" scale-x="timeline" scale-y="amount" field-x="date" field-y="software" stack="sales"></x-chart-serie-bars>
         <x-chart-reference-line scale="amount" dimension="y" value="180" label="Target"></x-chart-reference-line>
     </x-chart-plot>
-    <x-chart-plot name="profit">
+    <x-chart-plot name="profit" table="profit">
         <x-chart-title align="start">Profit</x-chart-title>
         <x-chart-scale name="amount" zero></x-chart-scale>
         <x-chart-axis scale="amount"></x-chart-axis>
         <x-chart-grid scale="amount" dimension="y"></x-chart-grid>
-        <x-chart-serie-lines scale-x="timeline" scale-y="amount" field-x="date" field-y="profit" markers></x-chart-serie-lines>
+        <x-chart-serie-lines name="profit" scale-x="timeline" scale-y="amount" field-x="date" field-y="profit"></x-chart-serie-lines>
         <x-chart-annotation scale-x="timeline" scale-y="amount" value-x="2026-04-04" value-y="52"
             offset-x="-20" offset-y="14" align="end">New product</x-chart-annotation>
     </x-chart-plot>
     <x-chart-axis scale="timeline" position="bottom" tick-count="4" format='{"month":"short","day":"numeric"}'></x-chart-axis>
     <x-chart-grid scale="timeline" dimension="x"></x-chart-grid>
-    <x-chart-legend></x-chart-legend>
+    <x-chart-crosshair scale="timeline" dimension="x"></x-chart-crosshair>
+    <x-chart-tooltip mode="scale" scale="timeline" dimension="x"></x-chart-tooltip>
+    <x-chart-selection mode="multiple"></x-chart-selection>
+    <x-chart-legend interactive></x-chart-legend>
 </x-chart>
 ```
 
-In the Cookbook the chart uses a responsive CSS height to give both plots room. **Chart presentation** adds categorical and temporal reference
-intervals, local legends, reactive labels and narrow numerical domains.
+The Cookbook dashboard uses a responsive height to give both plots room. The March sales tooltip omits profit because the profit table has no
+value for March. **Chart interactions** shows selection binding, event handling and exact or nearest matching on a reversed shared Y timeline.
 
 ## CSS, responsiveness and CSP
 
@@ -237,17 +357,22 @@ Presentation Components support the following CSS custom properties.
 | Component | Custom properties |
 | --- | --- |
 | Title | `--x-chart-title-color`, `--x-chart-title-font-size`, `--x-chart-title-font-weight`, `--x-chart-subtitle-color`, `--x-chart-subtitle-font-size`, `--x-chart-title-gap`, `--x-chart-title-padding` |
-| Legend | `--x-chart-legend-color`, `--x-chart-legend-font-size`, `--x-chart-legend-symbol-size`, `--x-chart-legend-item-gap`, `--x-chart-legend-symbol-gap`, `--x-chart-legend-padding`, `--x-chart-legend-hidden-opacity` |
+| Legend | `--x-chart-legend-color`, `--x-chart-legend-font-size`, `--x-chart-legend-symbol-size`, `--x-chart-legend-item-gap`, `--x-chart-legend-symbol-gap`, `--x-chart-legend-padding`, `--x-chart-legend-hidden-opacity`, `--x-chart-legend-focus-color` |
 | Grid | `--x-chart-grid-color`, `--x-chart-grid-width`, `--x-chart-grid-opacity`, `--x-chart-grid-dasharray` |
 | Reference line | `--x-chart-reference-line-color`, `--x-chart-reference-line-width`, `--x-chart-reference-line-opacity`, `--x-chart-reference-line-dasharray`, `--x-chart-reference-line-label-color`, `--x-chart-reference-line-label-font-size` |
 | Reference area | `--x-chart-reference-area-color`, `--x-chart-reference-area-opacity`, `--x-chart-reference-area-border-color`, `--x-chart-reference-area-border-width`, `--x-chart-reference-area-label-color`, `--x-chart-reference-area-label-font-size` |
 | Annotation | `--x-chart-annotation-color`, `--x-chart-annotation-font-size`, `--x-chart-annotation-font-weight`, `--x-chart-annotation-marker-size` (radius), `--x-chart-annotation-marker-color`, `--x-chart-annotation-leader-color`, `--x-chart-annotation-leader-width` |
+| Tooltip | `--x-chart-tooltip-background`, `--x-chart-tooltip-color`, `--x-chart-tooltip-border-color`, `--x-chart-tooltip-border-width`, `--x-chart-tooltip-border-radius`, `--x-chart-tooltip-font-size`, `--x-chart-tooltip-padding`, `--x-chart-tooltip-row-gap`, `--x-chart-tooltip-symbol-size`, `--x-chart-tooltip-opacity` |
+| Crosshair | `--x-chart-crosshair-color`, `--x-chart-crosshair-width`, `--x-chart-crosshair-opacity`, `--x-chart-crosshair-dasharray` |
+| Selection | `--x-chart-selection-color`, `--x-chart-selection-width`, `--x-chart-selection-opacity`, `--x-chart-selection-marker-size` (radius) |
+| Observation focus | `--x-chart-focus-color`, `--x-chart-focus-width` |
 
 Length overrides accept nonnegative numbers or `px`. Label sizes are capped at 64px, title and subtitle sizes at 96px, and most other lengths
 at 100px. Font weights accept `normal`, `bold`, or integers from 1 to 1000. Opacity ranges from 0 to 1. Dash arrays accept `none` or comma- or
 space-separated sequences of up to 32 lengths, each at most 1000px, with up to 256 input characters. An invalid override falls back to the default.
 SVG uses XShell theme colors and the chart font. The CSS bridge copies validated presentation values as SVG attributes. All authored labels are
-inserted using `textContent`, and clip references use generated IDs. The stylesheet and SVG DOM methods work under XShell's enforced CSP.
+inserted using `textContent`, and clip references use generated IDs. Tooltips use built-in text formatting. The CSS bridge accepts valid paint
+colors and bounded numeric presentation values and excludes URL paint servers. The stylesheet and SVG DOM methods work under XShell's enforced CSP.
 
 Each chart assigns eight theme-aware palette slots in discovery order and repeats the palette for additional series. The same Component keeps
 its slot when hidden, reordered, moved to another plot in the same chart, or removed and reinserted. A new Component gets a new assignment,
@@ -270,8 +395,19 @@ columns, validate its mapping and contribute scale values or request bar coordin
 coordinator owns the lanes, stack totals and positional extents. A series draws into its own group via `draw(serie, context)`, with access to
 its plot rectangle, projections and computed styles. Its optional `legend` function supplies an array of labels and symbol callbacks. Axes, titles
 and legends provide their own measurement and drawing implementations. Decorative graphics resolve named scales and select a private layer.
-The public Component contract
-controls properties and bindings. The drawing protocol is internal. Mount schedules rediscovery, and unmount removes the registration. An
-unregistered or misplaced child produces a composition message until the child mounts correctly or is removed. Each draw rebuilds the SVG groups.
+An interactive series can also contribute the geometry of each observation through its drawing context. The observation records the source table,
+row and original values, normalized coordinates, series, plot and resolved scales. The series owns the geometry's hit and indicator operations.
+Bar segments retain separate original values and stack boundaries. Line points contribute independently of visible markers.
+
+The chart owns the private drawing snapshot and one interaction coordinator. The coordinator uses SVG screen transforms for input and indexes
+scale observations by resolved identity and dimension when needed. It coalesces pointer work with animation frames and redraws only the passive
+crosshair, observation and tooltip layers during hover. A normal chart draw replaces static geometry and rebuilds the interaction snapshot.
+Disconnection releases geometry, listeners and scheduled work.
+
+### Current limits
+
+The tooltip presents built-in label, value and symbol rows. Crowded charts can truncate rows or omit the tooltip when even its heading and a row
+cannot fit. The line's observations are its source points, so an arbitrary position along a connecting segment is eligible only within point
+tolerance. Selection identity has the lifetime of the chart and its source snapshot.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.

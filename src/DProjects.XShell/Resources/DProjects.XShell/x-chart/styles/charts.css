@@ -25,7 +25,7 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .serie path {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
 .legend-symbol line {stroke-linecap: round;}
 
-.chart-title text, .chart-legend text, .reference-label, .annotation text {dominant-baseline: central;}
+.chart-title text, .chart-legend text, .reference-label, .annotation text, .chart-tooltip text {dominant-baseline: central;}
 .chart-title text:not([fill]), .chart-legend text:not([fill]), .reference-label:not([fill]), .annotation text:not([fill]) {fill: currentColor;}
 .chart-title .subtitle:not([fill]) {fill: var(--x-color-text-gray, #596370);}
 .grid line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
@@ -36,4 +36,24 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .reference-area rect:not([fill-opacity]) {fill-opacity: .16;}
 .annotation line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
 
-[role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; color: var(--x-color-text-gray, #596370);}
+.interaction-overlay {pointer-events: none;}
+.crosshair:not([stroke]) {stroke: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));}
+.crosshair:not([opacity]) {opacity: .8;}
+.crosshair:not([stroke-dasharray]) {stroke-dasharray: 4 3;}
+.selection-indicator > *, .observation-focus > * {fill: none;}
+.selection-indicator > :not([stroke]) {stroke: var(--x-color-primary, light-dark(#244c85, #96c5ff));}
+.selection-indicator > * {stroke-dasharray: 4 2;}
+.observation-focus > :not([stroke]) {stroke: var(--x-color-text, light-dark(#202934, #f3f5f7));}
+.observation-focus > * {stroke-dasharray: 1 2;}
+.tooltip-background:not([fill]) {fill: var(--x-color-background-page, light-dark(#fff, #20252c));}
+.tooltip-background:not([stroke]) {stroke: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));}
+.chart-tooltip text:not([fill]) {fill: var(--x-color-text, light-dark(#202934, #f3f5f7));}
+.legend-item[role="button"] {cursor: pointer;}
+.legend-item[data-hidden] text {text-decoration: line-through;}
+.legend-target {fill: transparent;}
+.legend-item:focus-visible {opacity: 1;}
+.legend-item:focus-visible .legend-target {stroke: currentColor;}
+.legend-item:focus-visible .legend-target:not([color]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.chart-announcement {position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);}
+
+[role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; pointer-events: none; color: var(--x-color-text-gray, #596370);}

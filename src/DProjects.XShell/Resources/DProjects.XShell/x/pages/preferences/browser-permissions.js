@@ -44,7 +44,9 @@ export default {
                         <x-listview-column label="Status" width="7em" style="text-align:center;"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
-                        <x-listview-item x-for="permission in state.permissions" x-attr:key="permission.name" x-attr:label="permission.label" x-attr:data-permission="permission.name">
+                        <x-listview-item x-for="permission in state.permissions" x-attr:key="permission.name" x-attr:label="permission.label" x-attr:data-permission="permission.name"
+                        x-attr:icon="(permission.status == 'denied' ? 'x-close' : (permission.status == 'granted' ? 'x-check' : 'x-empty'))"
+                        >
                             <span x-text="permission.description"></span>
                             <span style="text-align:center;">
                                 <x-icon x-if="permission.status == 'denied'" icon="x-close"></x-icon>

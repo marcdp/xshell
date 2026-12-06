@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import test from "node:test";
 import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 
@@ -104,6 +105,8 @@ async function verifyCharts() {
     await until(() => all(".lines circle").length === 3 && all(".bars rect").length === 3, "Late configuration did not draw both tables: " + find("[role=status]").textContent);
     check(chart.value === original && original.tables[1].rows[1].amount === null, "The input DataSet was changed");
     check(all("svg").length === 1 && all(".shared-axis").length === 1 && all("clipPath").length === 2, "Wrong chart structure");
+    check(find("svg").getAttribute("role") === "img" && !find("svg").hasAttribute("tabindex") && !find(".interaction-overlay"),
+        "A presentation-only chart installed observation interaction");
     check(new Set(all("clipPath").map(clip => clip.id)).size === 2, "Clip identifiers overlap");
     check(attr(all("clipPath rect")[0], "height") === attr(all("clipPath rect")[1], "height") * 2, "Plot weights were not applied");
     const bar = find(".bars rect"), marker = find(".lines circle");
@@ -508,32 +511,310 @@ async function verifyCharts() {
     await until(() => !find("[role=status]").hidden && /No chart observations/.test(find("[role=status]").textContent), "Empty rows were not reported");
     chart.value = {tables: []};
     await until(() => /Invalid chart DataSet/.test(find("[role=status]").textContent), "An invalid DataSet shape was accepted");
+
+    await verifyInteractions();
+    await verifyHorizontalInteractions();
     await pause();
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
+
+    async function verifyInteractions() {
+        // Exercise synchronized overlays, normalized events and selection against independent table and plot ranges.
+        await Promise.all(["tooltip", "crosshair", "selection"].map(part => register("x-chart-" + part)));
+        const interactive = add(document.body, "x-chart", {class: "scaled"});
+        const interactionRoot = interactive.shadowRoot;
+        const node = selector => interactionRoot.querySelector(selector);
+        const nodes = selector => [...interactionRoot.querySelectorAll(selector)];
+        const fixture = {tables: [
+            {name: "sales", rows: [
+                {date: "2026-01-03", amount: 10, extra: 7}, {date: "2026-01-08", amount: -8, extra: -3},
+                {date: "2026-01-16", amount: 15, extra: 8}, {date: "2026-02-02", amount: 11, extra: 5}
+            ]},
+            {name: "profit", rows: [
+                {date: "2026-01-03", amount: 500}, {date: "2026-01-08", amount: 800},
+                {date: "2026-01-16", amount: null}, {date: "2026-01-17", amount: 680}, {date: "2026-02-02", amount: 780}
+            ]}
+        ]};
+        interactive.value = fixture;
+        const shared = add(interactive, "x-chart-scale", {name: "timeline", type: "time", reverse: ""});
+        const sales = add(interactive, "x-chart-plot", {name: "sales"});
+        const profit = add(interactive, "x-chart-plot", {name: "profit", table: "profit"});
+        plotParts(sales, "Sales");
+        plotParts(profit, "Profit");
+        const salesBars = add(sales, "x-chart-serie-bars", {...mapping, name: "bars", label: "Sales bars", stack: "totals"});
+        const extra = add(sales, "x-chart-serie-bars", {...mapping, name: "extra", label: unsafe, "field-y": "extra", stack: "totals", class: "bad-paint"});
+        const profitLine = add(profit, "x-chart-serie-lines", {...mapping, name: "profit", label: "Profit line"});
+        const crosshair = add(interactive, "x-chart-crosshair", {scale: "timeline", dimension: "x", class: "bad-interaction"});
+        const tooltip = add(interactive, "x-chart-tooltip", {mode: "scale", scale: "timeline", class: "bad-interaction"});
+        const selection = add(interactive, "x-chart-selection", {mode: "multiple", class: "bad-interaction"});
+        const legend = add(interactive, "x-chart-legend", {interactive: ""});
+        const events = [], selections = [], legends = [];
+        for (const name of ["pointhover", "pointclick", "selectionchange", "legendchange"]) {
+            interactive.addEventListener(name, event => events.push({type: event.type, detail: event.detail}));
+        }
+        selection.addEventListener("selectionchange", event => selections.push(event.detail));
+        legend.addEventListener("legendchange", event => legends.push(event.detail));
+        const count = type => events.filter(event => event.type === type).length;
+        const last = type => events.findLast(event => event.type === type)?.detail;
+        const bars = () => nodes(".bars rect");
+        const clips = () => nodes("clipPath rect");
+        const centerOf = mark => [center(mark), center(mark, true)];
+        const fire = (type, [x, y], options = {}, target = node("svg")) => {
+            const {x: clientX, y: clientY} = new DOMPoint(x, y).matrixTransform(node("svg").getScreenCTM());
+            target.dispatchEvent(new PointerEvent(type, {clientX, clientY, bubbles: true, isPrimary: true, pointerType: "mouse", ...options}));
+        };
+        const key = (key, target = node("svg")) => target.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+        const tip = () => node(".chart-tooltip");
+        const boxInside = box => {
+            const [, , w, h] = node("svg").getAttribute("viewBox").split(" ").map(Number);
+            return attr(box, "x") >= 0 && attr(box, "y") >= 0 && attr(box, "x") + attr(box, "width") <= w && attr(box, "y") + attr(box, "height") <= h;
+        };
+        await until(() => bars().length === 8 && node('[data-layer="tooltip"]'), "Interactive composition failed: " + node("[role=status]").textContent);
+        check(!node(".lines circle") && (node(".lines path").getAttribute("d").match(/M/g) ?? []).length === 2, "Fixture must have markerless lines and a gap");
+        const staticNodes = [node(".series"), node(".axis"), node(".legend-item"), ...clips()];
+        const barPoint = centerOf(bars()[4]);
+        fire("pointermove", barPoint);
+        await until(() => tip() && nodes(".crosshair").length === 2, "Hover did not synchronize the shared timeline");
+        check(tip().textContent.includes("Profit line") && tip().textContent.includes("extra: 7") && boxInside(node(".tooltip-background")),
+            "Tooltip omitted an exact match, used a stacked total, or exceeded the chart");
+        check(last("pointhover").observation.values.y === 7 && last("pointhover").observation.rowIndex === 0, "Stacked hover reported the wrong source value");
+        check(nodes(".crosshair").every((line, i) => line.getAttribute("clip-path") && near(attr(line, "y1"), attr(clips()[i], "y"))
+            && near(attr(line, "x1"), barPoint[0])), "Crosshairs crossed a gap or lost projected alignment");
+        check(!node("script, image") && !node(".crosshair").hasAttribute("stroke") && !node(".tooltip-background").hasAttribute("fill"),
+            "Unsafe tooltip text or paint was applied");
+        check([node(".series"), node(".axis"), node(".legend-item"), ...clips()].every((item, index) => item === staticNodes[index]),
+            "Hover rebuilt static SVG nodes");
+        fire("pointermove", [barPoint[0], barPoint[1] + 1]);
+        await pause();
+        check(count("pointhover") === 1, "The same logical observation emitted duplicate hover events");
+        fire("click", barPoint);
+        fire("click", centerOf(bars()[5]));
+        check(selection.value.length === 2 && selection.value[1].values.y === -3 && selection.value[1].row.extra === -3
+            && nodes(".selection-indicator rect").length === 2 && last("pointclick").observation.values.y === -3,
+            "Multiple selection did not identify both signed stack segments");
+        check(count("selectionchange") === 2 && selections.length === 2 && last("selectionchange") === selections.at(-1), "Component event did not bubble once");
+        last("selectionchange").value[0].row.extra = -999;
+        check(selection.value[0].row.extra === 7 && fixture.tables[0].rows[0].extra === 7, "Event payload mutated selection or its source");
+
+        // Exact matching omits a missing row. Nearest labels the independently matched coordinate and enforces tolerance.
+        fire("pointermove", centerOf(bars()[2]));
+        await until(() => last("pointhover")?.observation?.rowIndex === 2 && tip() && !tip().textContent.includes("Profit line"), "Exact mode invented a missing observation");
+        tooltip.match = "nearest";
+        tooltip.tolerance = 86_400_000;
+        await until(() => tip()?.textContent.includes("Matched") && tip().textContent.includes("Profit line"), "Nearest mode did not reveal the actual matched coordinate");
+        tooltip.tolerance = 100;
+        await until(() => tip() && !tip().textContent.includes("Profit line"), "Nearest mode exceeded its tolerance");
+        const localTip = add(sales, "x-chart-tooltip", {position: "bottom", tolerance: "2"});
+        await until(() => tip() && !tip().textContent.includes("extra:") && tip().textContent.includes("Sales bars"), "A plot-local point tooltip did not override the root");
+        const duplicate = add(sales, "x-chart-tooltip");
+        await until(() => /one chart tooltip/.test(node("[role=status]").textContent), "Duplicate tooltips were accepted");
+        duplicate.visible = false;
+        await until(() => bars().length === 8, "An inactive tooltip interfered with the visible configuration");
+        duplicate.remove();
+        localTip.remove();
+        await until(() => bars().length === 8, "Removing the invalid tooltip did not recover");
+        const firstLinePoint = node(".lines path").getAttribute("d").match(/^M([\d.]+),([\d.]+)/).slice(1).map(Number);
+        fire("pointermove", firstLinePoint);
+        await until(() => last("pointhover")?.observation?.table === "profit", "Markerless line could not be hit");
+        fire("pointercancel", firstLinePoint);
+        check(last("pointhover").observation === null && !tip() && !node(".crosshair"), "Cancellation left stale overlays");
+        fire("pointermove", centerOf(bars()[0]));
+        await until(() => tip(), "Expected an active tooltip before entering the gap");
+        const gapY = (attr(clips()[0], "height") + attr(clips()[0], "y") + attr(clips()[1], "y")) / 2;
+        fire("pointermove", [barPoint[0], gapY]);
+        await until(() => !tip() && !node(".crosshair"), "A gap counted as a plot");
+        crosshair.snap = "none";
+        const empty = [attr(clips()[0], "x") + attr(clips()[0], "width") / 2, attr(clips()[0], "y") + 2];
+        fire("pointermove", empty);
+        await until(() => nodes(".crosshair").length === 2, "Continuous crosshair failed without a hit");
+        fire("pointerleave", empty);
+        check(!node(".crosshair"), "Leaving the chart retained its crosshair");
+
+        // Exercise programmatic selection, refresh and redraw invalidation without false user events.
+        selection.value = [{plot: "profit", series: "profit", table: "profit", rowIndex: 1}];
+        check(selection.value[0].row.amount === 800 && node(".selection-indicator circle") && count("selectionchange") === 2,
+            "Programmatic assignment did not normalize a markerless selection");
+        interactive.className = "narrow dark";
+        await until(() => node("svg").getAttribute("viewBox").startsWith("0 0 480") && node(".selection-indicator circle"), "Resize or theme discarded selection");
+        const focusedSvg = node("svg");
+        focusedSvg.focus();
+        key("Home");
+        check(node(".observation-focus") && interactionRoot.querySelector(".chart-announcement").textContent.includes("Sales bars"), "Keyboard focus had no visible or spoken observation");
+        interactive.refresh();
+        await pause();
+        check(interactionRoot.activeElement === focusedSvg && node(".observation-focus"), "Geometry redraw discarded the focused observation");
+        key("Enter");
+        key("ArrowRight");
+        key(" ");
+        check(selection.value.length === 3 && count("pointclick") === 4, "Keyboard activation did not select independent marks");
+        key("Escape");
+        check(selection.value.length === 0 && !node(".observation-focus") && !tip(), "Escape retained activity or selection");
+        selection.mode = "single";
+        await pause();
+        fire("click", centerOf(bars()[0]));
+        fire("click", centerOf(bars()[1]));
+        check(selection.value.length === 1 && selection.value[0].rowIndex === 1, "Single selection retained earlier rows");
+        fire("click", [attr(clips()[0], "x") + attr(clips()[0], "width") / 2, attr(clips()[0], "y") + 2]);
+        check(selection.value.length === 0, "Background activation did not clear selection");
+        selection.value = [{plot: "sales", series: "bars", table: "sales", rowIndex: 1}];
+        fixture.tables[0].rows.reverse();
+        interactive.refresh();
+        await until(() => !selection.value.length, "In-place row reordering kept an ambiguous selection");
+        fixture.tables[0].rows.reverse();
+        interactive.refresh();
+        await pause();
+        selection.value = [{plot: "sales", series: "bars", table: "sales", rowIndex: 1}];
+        const replaced = node(".legend-item");
+        interactive.value = structuredClone(fixture);
+        check(!selection.value.length, "DataSet replacement did not invalidate selected rows immediately");
+        await until(() => node(".legend-item") && node(".legend-item") !== replaced, "The replacement DataSet did not draw");
+
+        // Interactive legends preserve palette and focus, and reconcile hidden observations.
+        selection.value = [{plot: "sales", series: "bars", table: "sales", rowIndex: 0}];
+        const legendEntry = () => node('.legend-item[aria-label="Sales bars"]');
+        const palette = legendEntry().querySelector(".legend-symbol").dataset.palette;
+        legendEntry().focus();
+        key(" ", legendEntry());
+        await until(() => legendEntry()?.getAttribute("aria-pressed") === "false", "Keyboard legend activation did not hide the series");
+        check(interactionRoot.activeElement === legendEntry() && !selection.value.length && bars().length === 4
+            && legendEntry().querySelector(".legend-symbol").dataset.palette === palette && legends.length === 1
+            && count("legendchange") === 1 && last("legendchange").series === "bars", "Legend redraw lost focus, hidden state, palette or event scope");
+        fire("click", centerOf(bars()[0]), {}, legendEntry());
+        await until(() => legendEntry()?.getAttribute("aria-pressed") === "true", "Pointer legend activation did not restore the series");
+        salesBars.visible = false;
+        await until(() => bars().length === 4, "Programmatic visibility did not redraw");
+        check(count("legendchange") === 2, "Programmatic visibility reported an activation");
+        legend.showHidden = false;
+        await until(() => !legendEntry(), "showHidden=false retained hidden entries");
+        salesBars.visible = true;
+        await until(() => bars().length === 8, "Could not restore a programmatically hidden entry");
+        selection.value = [{plot: "profit", series: "profit", table: "profit", rowIndex: 0}];
+        profit.visible = false;
+        await until(() => !selection.value.length && !node(".lines"), "Hidden plot retained its selection");
+        profit.visible = true;
+        await until(() => node(".lines"), "Profit plot did not reappear");
+        selection.value = [{plot: "profit", series: "profit", table: "profit", rowIndex: 0}];
+        profitLine.remove();
+        await until(() => !selection.value.length && !node(".lines"), "Removed series retained its selection");
+        profit.append(profitLine);
+        const localSelection = add(sales, "x-chart-selection");
+        await until(() => /selections cannot be combined/.test(node("[role=status]").textContent), "Overlapping selection scopes were accepted");
+        selection.remove();
+        const profitSelection = add(profit, "x-chart-selection");
+        await until(() => bars().length === 8 && node(".lines"), "Disjoint plot selections did not recover");
+        fire("click", centerOf(bars()[0]));
+        key("End");
+        key("Enter");
+        check(localSelection.value[0].plot === "sales" && profitSelection.value[0].plot === "profit", "Plot selections were not independent");
+        profitSelection.clear();
+        check(!profitSelection.value.length && localSelection.value.length === 1, "Public clear() affected another scope");
+
+        // Cancel queued overlays on disconnection, then exercise the newly mounted chart.
+        const detachedSvg = node("svg");
+        fire("pointermove", centerOf(bars()[0]));
+        interactive.remove();
+        const before = events.length;
+        detachedSvg.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+        await pause();
+        check(events.length === before && !node("svg"), "Disconnected chart retained active listeners or scheduled work");
+        document.body.append(interactive);
+        await until(() => bars().length === 8, "Interactive chart did not reconnect");
+        fire("pointermove", centerOf(bars()[0]));
+        await until(() => tip(), "Reconnected chart did not install interaction listeners");
+        check(shared.reverse && extra.visible, "Interactions changed the authored scale or unrelated visibility");
+        interactive.src = "dataset:pending-interaction";
+        await until(() => delayed.has(interactive.src), "Interactive chart did not start the DataSet load");
+        delayed.get(interactive.src).resolve(structuredClone(fixture));
+        await until(() => !localSelection.value.length && bars().length === 8, "An asynchronously replaced DataSet retained an old observation identity");
+        interactive.remove();
+    }
+
+    async function verifyHorizontalInteractions() {
+        // Verify grouped horizontal bars and category synchronization with local scales of the same name.
+        const horizontal = add(document.body, "x-chart", {layout: "horizontal", class: "sized"});
+        const root = horizontal.shadowRoot, find = selector => root.querySelector(selector);
+        const all = selector => [...root.querySelectorAll(selector)];
+        horizontal.value = {tables: [
+            {name: "left", rows: [{category: unsafe, amount: -9, extra: 7}, {category: "middle", amount: null, extra: 3},
+                {category: "last", amount: 5, extra: 4}, {category: "excluded", amount: 2, extra: 1}]},
+            {name: "right", rows: [{category: unsafe, amount: 2, rating: 19}, {category: "middle", amount: 1, rating: null},
+                {category: "last", amount: 3, rating: 13}]}
+        ]};
+        add(horizontal, "x-chart-scale", {name: "category", type: "band", reverse: "", domain: JSON.stringify([unsafe, "middle", "last"])});
+        const left = add(horizontal, "x-chart-plot", {table: "left"});
+        const right = add(horizontal, "x-chart-plot", {table: "right", clip: "false"});
+        add(left, "x-chart-scale", {name: "amount", domain: "[-3,9]"});
+        add(right, "x-chart-scale", {name: "amount", domain: "[0,20]"});
+        const mapping = {orientation: "horizontal", "scale-x": "amount", "scale-y": "category", "field-x": "amount", "field-y": "category"};
+        add(left, "x-chart-serie-bars", {...mapping, label: "Left"});
+        add(left, "x-chart-serie-bars", {...mapping, label: "Grouped", "field-x": "extra"});
+        add(right, "x-chart-serie-bars", {...mapping, label: "Right"});
+        const {orientation, ...lineMapping} = mapping;
+        add(right, "x-chart-serie-lines", {...lineMapping, name: unsafe, label: "Isolated", "field-x": "rating"});
+        add(horizontal, "x-chart-tooltip", {mode: "scale", scale: "category", dimension: "y", match: "nearest", tolerance: "99"});
+        add(horizontal, "x-chart-crosshair", {scale: "category", dimension: "y"});
+        add(right, "x-chart-crosshair", {scale: "amount", dimension: "x", snap: "none"});
+        const hover = [];
+        horizontal.addEventListener("pointhover", event => hover.push(event.detail.observation));
+        const move = (x, y) => {
+            const svg = find("svg"), p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", isPrimary: true, clientX: p.x, clientY: p.y}));
+        };
+        await until(() => all(".bars rect").length === 8 && all(".lines circle").length === 2, "Horizontal interaction fixture did not render");
+        const [clipLeft, clipRight] = all("clipPath rect");
+        const [clipped, lastBar, grouped] = all(".bars rect");
+        check(attr(clipped, "x") < attr(clipLeft, "x") && center(clipped, true) !== center(grouped, true) && attr(lastBar, "width") > 0,
+            "The fixture lacks a clipped mark or independent grouped lanes");
+        move(attr(clipLeft, "x") + 2, center(clipped, true));
+        await until(() => hover.at(-1)?.values.x === -9 && all(".crosshair").length === 2, "Clipped horizontal bar could not be hit in the visible area");
+        check(find(".chart-tooltip").textContent.includes("Right") && find(".chart-tooltip").textContent.includes("Isolated")
+            && hover.at(-1).row.category === unsafe && !find("script, image"), "Shared Y did not synchronize with safe source data");
+        check(all(".crosshair").every((line, i) => near(attr(line, "x1"), attr([clipLeft, clipRight][i], "x"))
+            && near(attr(line, "y1"), attr(line, "y2"))), "Shared Y lines crossed the plot gap or a local X scale synchronized across names");
+        move(center(grouped), center(grouped, true));
+        await until(() => hover.at(-1)?.values.x === 7, "Grouped bar resolved to another lane");
+        const isolated = find(".lines circle");
+        move(attr(isolated, "cx"), attr(isolated, "cy"));
+        await until(() => hover.at(-1)?.series === unsafe && all(".crosshair").length === 3, "Isolated fallback marker or local X crosshair failed");
+        check(hover.at(-1).rowIndex === 0 && hover.at(-1).values.x === 19 && hover.at(-1).table === "right", "Marker reported the wrong source");
+        check(all(".crosshair").filter(line => near(attr(line, "x1"), attr(line, "x2"))).length === 1,
+            "Independent numerical scale did not produce only one local crosshair");
+        move(attr(clipLeft, "x") - 4, center(clipped, true));
+        await until(() => hover.at(-1) === null && !find(".chart-tooltip"), "A clipped mark was active outside its plot");
+        horizontal.remove();
+    }
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; object-src 'none'; base-uri 'self'";
 
-test("XShell charts render and react under enforced strict CSP", chromiumOnly, () => runInChromium(verifyCharts, [""], {
-    csp, realTime: true, handleRequest(request, response) {
-        if (request.url === "/chart-fixture.css") {
-            response.writeHead(200, {"Content-Type": "text/css"}).end(`.sized {width: 660px} .narrow {width: 480px} .zero {width: 0; height: 0}
-                .tiny {width: 8px; height: 8px} .dark {color-scheme: dark; --x-font-size-subtitle: 20px}
-                .colored {--x-chart-serie-color: rebeccapurple; --x-chart-marker-radius: 5px} .updated {--x-chart-serie-color: teal}
-                .bad-paint {--x-chart-serie-color: url(/unexpected); --x-chart-bar-radius: -7px}
-                .bad-graphic {--x-chart-annotation-leader-color: url(/unexpected); --x-chart-grid-dasharray: 2, url(/unexpected); --x-chart-grid-color: url(/unexpected)}
-                .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
-            return true;
+test("XShell charts render and interact under enforced strict CSP", chromiumOnly, async () => {
+    let unexpectedRequests = 0;
+    await runInChromium(verifyCharts, [""], {
+        csp, realTime: true, handleRequest(request, response) {
+            if (request.url === "/unexpected") unexpectedRequests++;
+            if (request.url === "/chart-fixture.css") {
+                response.writeHead(200, {"Content-Type": "text/css"}).end(`.sized {width: 660px} .narrow {width: 480px} .zero {width: 0; height: 0}
+                    .scaled {width: 660px; transform: scale(.75); transform-origin: top left}
+                    .tiny {width: 8px; height: 8px} .dark {color-scheme: dark; --x-font-size-subtitle: 20px}
+                    .colored {--x-chart-serie-color: rebeccapurple; --x-chart-marker-radius: 5px} .updated {--x-chart-serie-color: teal}
+                    .bad-paint {--x-chart-serie-color: url(/unexpected); --x-chart-bar-radius: -7px}
+                    .bad-graphic {--x-chart-annotation-leader-color: url(/unexpected); --x-chart-grid-dasharray: 2, url(/unexpected); --x-chart-grid-color: url(/unexpected)}
+                    .bad-interaction {--x-chart-tooltip-background: url(/unexpected); --x-chart-crosshair-color: url(/unexpected);
+                        --x-chart-crosshair-dasharray: 3 url(/unexpected); --x-chart-selection-color: url(/unexpected);
+                        --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
+                    .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
+                return true;
+            }
+            if (request.url === "/x-chart-test-marker.js") {
+                response.writeHead(200, {"Content-Type": "text/javascript"}).end(`
+                    import {configuration} from "/resources/x-chart/utils/chart-context.js";
+                    import {svgElement} from "/resources/x-chart/utils/svg.js";
+                    export default {controller: configuration("series", {className: "test-marker", draw(serie, {group, rect}) {
+                        svgElement("circle", {cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2, r: 2}, group);
+                    }})};`);
+                return true;
+            }
+            return false;
         }
-        if (request.url === "/x-chart-test-marker.js") {
-            response.writeHead(200, {"Content-Type": "text/javascript"}).end(`
-                import {configuration} from "/resources/x-chart/utils/chart-context.js";
-                import {svgElement} from "/resources/x-chart/utils/svg.js";
-                export default {controller: configuration("series", {className: "test-marker", draw(serie, {group, rect}) {
-                    svgElement("circle", {cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2, r: 2}, group);
-                }})};`);
-            return true;
-        }
-        return false;
-    }
-}));
+    });
+    assert.equal(unexpectedRequests, 0, "Unsafe chart content initiated an unexpected request");
+});
