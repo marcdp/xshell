@@ -44,14 +44,9 @@ export default class LogReaderIndexedDB {
     constructor(dependencies, options = {}) {
         // Validate configuration without opening IndexedDB or starting observation.
         if (!isOptions(options)) throw new TypeError("IndexedDB log reader options must be an object.");
-        for (const name of Reflect.ownKeys(options)) {
-            if (name !== "databaseName") throw new TypeError(`Unknown IndexedDB log reader option '${String(name)}'.`);
-        }
-        const {databaseName} = options;
-        if (databaseName !== undefined && (typeof databaseName !== "string" || !databaseName.trim())) {
-            throw new TypeError("IndexedDB log reader databaseName must be a nonblank string.");
-        }
-        this.#database = new LogDatabase(dependencies, databaseName);
+        const [unknown] = Reflect.ownKeys(options);
+        if (unknown !== undefined) throw new TypeError(`Unknown IndexedDB log reader option '${String(unknown)}'.`);
+        this.#database = new LogDatabase(dependencies);
     }
 
     async query(options = {}) {

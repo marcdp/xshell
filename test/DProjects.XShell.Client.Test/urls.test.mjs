@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {combineUrls, indexedDBName, normalizeUrlPrefix, opfsDirectoryName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+import {combineUrls, normalizeUrlPrefix} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+import {indexedDBName, opfsDirectoryName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 
 test("URL prefixes normalize while preserving pathname encoding", () => {
     // Cover root, trailing-slash, nested, escaped, and complete URL inputs with one shared convention.

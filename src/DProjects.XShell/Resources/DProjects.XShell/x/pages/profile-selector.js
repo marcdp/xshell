@@ -12,10 +12,6 @@ export default {
         classes: ["no-title"]
     },
 
-    style: `
-        :scope {}
-    `,
-
     template: `
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
 
@@ -27,6 +23,7 @@ export default {
             x-attr:icon="profile.displayIcon"
             class="profile-icon"
             x-style="profile.colorStyle"
+            x-attr:disabled="state.busy"
             x-attr:selected="profile.id == state.currentId"
             x-attr:suffix="profile.id == state.currentId ? '✓' : ''"
             x-attr:data-id="profile.id"
@@ -38,7 +35,8 @@ export default {
     state: {
         currentId: "",
         profiles: [],
-        error: ""
+        error: "",
+        busy: false
     },
 
     controller({state, profiles, events, bus, dialog, loader}) {
@@ -57,14 +55,14 @@ export default {
             },
 
             async refresh() {
-                // Load the available profiles
+                // Load the available profiles.
                 const generation = ++refreshGeneration;
                 try {
                     const currentId = profiles.current.id;
                     const items = await profiles.list();
 
                     if (!alive || generation !== refreshGeneration) return;
-                    
+
                     state.currentId = currentId;
                     const rows = items.map(profile => ({
                         ...profile,
@@ -90,19 +88,23 @@ export default {
             },
 
             async switchProfile({event}) {
-                // Confirm the profile switch and delegate the reload to the Service.
+                // Serialize confirmation and selection, including clicks received before the menu re-renders.
                 const id = event.currentTarget.dataset.id;
-                if (!alive || !id || id === state.currentId) return;
+                if (!alive || state.busy || !id || id === state.currentId) return;
+                state.busy = true;
                 state.error = "";
+                let switching = false;
                 try {
                     const choice = await dialog.confirm({
                         title:"Switch profile?",
                         message:`Switch to profile '${id}'? XShell will reload this tab. Save any pending changes before switching.`,
                         variant:"yesno"
                     });
-                    if (choice === "yes" && alive) await profiles.select(id);
+                    if (choice === "yes" && alive) switching = await profiles.select(id);
                 } catch (error) {
                     if (alive) state.error = error.message;
+                } finally {
+                    if (alive && !switching) state.busy = false;
                 }
             }
         };

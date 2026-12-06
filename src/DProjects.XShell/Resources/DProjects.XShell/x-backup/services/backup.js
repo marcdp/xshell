@@ -197,7 +197,7 @@ export default class Backup {
 
     async #localResources() {
         // Use the owning services' mount naming, not an archive-supplied destination.
-        const {indexedDBName} = await this.#frameworkImport("utils/urls.js");
+        const {indexedDBName} = await this.#frameworkImport("utils/storage-names.js");
         return configurationResources(indexedDBName, this.#config.app.basePath ?? "");
     }
 
@@ -218,7 +218,7 @@ export default class Backup {
             const manifest = readJson(await zip.read("manifest.json", signal));
             manifestIndex(zip, manifest);
             const [{indexedDBName}, {preferencesSchema}, {vaultSchema, validVaultOwnership}] = await Promise.all([
-                this.#frameworkImport("utils/urls.js"), this.#frameworkImport("services/preferences-schema.js"),
+                this.#frameworkImport("utils/storage-names.js"), this.#frameworkImport("services/preferences-schema.js"),
                 this.#frameworkImport("services/vault/storage-schema.js")
             ]);
             const local = configurationResources(indexedDBName, this.#config.app.basePath ?? "");

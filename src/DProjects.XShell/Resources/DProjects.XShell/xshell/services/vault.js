@@ -1,6 +1,8 @@
 // Document-side Service and entity proxies for the application Vault.
 
-import {activeProfileId, indexedDBName, normalizeUrlPrefix} from "../utils/urls.js";
+import {normalizeUrlPrefix} from "../utils/urls.js";
+import {indexedDBName} from "../utils/storage-names.js";
+import {activeProfileId} from "./profile-startup.js";
 import {vaultAuthentication} from "./vault/authentication.js";
 import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {

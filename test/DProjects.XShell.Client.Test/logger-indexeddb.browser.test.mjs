@@ -41,7 +41,8 @@ async function verifyIndexedDBLogger() {
     function logger(options, basePath = "") {
         const path = "/_assets/xshell/0.9.0.dev";
         const config = {app: {basePath, baseUrl: location.origin + "/"}, xshell: {assets: {path}, resolver: {
-            esm: {[`${path}/utils/urls.js`]: {src: "/resources/xshell/utils/urls.js"}}
+            esm: Object.fromEntries(["utils/storage-names.js", "services/profile-startup.js"].map(file =>
+                [`${path}/${file}`, {src: "/resources/xshell/" + file}]))
         }}};
         return new LoggerIndexedDB({config, resolver: new Resolver({config})}, options);
     }
@@ -117,7 +118,7 @@ async function verifyIndexedDBLogger() {
         await new Promise(() => {});
     } else if (scenario === "retention") {
         // Seed a dedicated database with an unrelated store to detect accidental data removal.
-        const name = "explicit-logger";
+        const name = "/retention:xshell-logs";
         const open = nativeOpen(name, 1);
         open.onupgradeneeded = () => {
             const store = open.result.createObjectStore("logs", {keyPath: "id", autoIncrement: true});
@@ -126,9 +127,9 @@ async function verifyIndexedDBLogger() {
             open.result.createObjectStore("unrelated").add("keep", "key");
         };
         (await result(open)).close();
-        const options = {databaseName: name, retentionDays: 1, maxEntries: 4};
-        const first = logger(options, "/first");
-        const second = logger(options, "/second");
+        const options = {retentionDays: 1, maxEntries: 4};
+        const first = logger(options, "/retention");
+        const second = logger(options, "/retention/");
         const day = 24 * 60 * 60 * 1000;
         const now = 1700000000000;
         let timestamp = now - 2 * day;
@@ -149,8 +150,8 @@ async function verifyIndexedDBLogger() {
         check((await records(name, "unrelated")).join() === "keep", "Retention touched another store");
     } else if (scenario === "queue") {
         // Keep the latest 1000 records when synchronous logging outpaces the writer.
-        const name = "queued-logger";
-        const provider = logger({databaseName: name});
+        const name = "/queued:xshell-logs";
+        const provider = logger({}, "/queued");
         let batches = 0;
         IDBDatabase.prototype.transaction = function (...args) {
             if (this.name === name && args[1] === "readwrite") batches++;
@@ -161,8 +162,8 @@ async function verifyIndexedDBLogger() {
         check(stored.every((row, index) => row.args[0] === index + 6) && batches === 10, "Overflow or batching policy changed");
     } else {
         // Abort a native transaction after request success and simulate a quota error at the storage boundary.
-        const name = "failing-logger";
-        const provider = logger({databaseName: name});
+        const name = "/failing:xshell-logs";
+        const provider = logger({}, "/failing");
         const unhandled = [];
         addEventListener("unhandledrejection", event => unhandled.push(event.reason));
         let failure = "abort", connection;

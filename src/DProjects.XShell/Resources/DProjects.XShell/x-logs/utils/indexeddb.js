@@ -4,7 +4,7 @@ export const LOGS_CHANGED = "logs:changed";
 const DATABASE_VERSION = 1;
 
 export function logChannelName(databaseName) {
-    // Encode the database name losslessly, including any unpaired surrogate code units.
+    // Encode the database name losslessly for cross-tab notifications.
     return `xshell:logs:${encodeURIComponent(JSON.stringify(databaseName))}`;
 }
 
@@ -13,22 +13,20 @@ export class LogDatabase {
     // fields
     #dependencies;
     #name;
-    #customName;
     #naming;
     #database;
     #opening;
     #blocked = false;
 
     // ctor
-    constructor(dependencies, name) {
+    constructor(dependencies) {
         // Resolve the application-scoped name only when storage or observation is needed.
         this.#dependencies = dependencies;
-        this.#customName = name;
     }
 
     // methods
     async getName() {
-        // Share identity resolution and, for custom stores, commit ownership before opening the database.
+        // Share identity resolution between concurrent storage and observation requests.
         if (this.#name !== undefined) return this.#name;
         const naming = this.#naming ??= this.#resolveName();
         try { return this.#name = await naming; }
@@ -58,21 +56,14 @@ export class LogDatabase {
 
     // methods private
     async #resolveName() {
-        // Standalone providers lack the Core naming utility, but must honor its raw custom-name reservations.
-        const {services} = this.#dependencies ?? {};
-        const hasProfiles = services?.has?.("profiles");
-        if (this.#customName !== undefined && !hasProfiles) {
-            const name = this.#customName;
-            if (name.startsWith(":logs:") || /^(?:\/[^:@]+:)?xshell-/u.test(name)) {
-                throw new Error("Custom log database name uses a reserved XShell namespace. Omit databaseName for standard logs or choose another name.");
-            }
-            return name;
-        }
-        const {config, resolver} = this.#dependencies;
-        const resource = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`);
-        const {activeProfileId, indexedDBName, profileLogStorage} = await import(resource.url);
-        return this.#customName === undefined ? indexedDBName("logs", config.app.basePath ?? "", activeProfileId(services))
-            : services.resolve("profiles")[profileLogStorage](this.#customName);
+        // Resolve Core resources through the effective framework, not the logging module's package.
+        const {config, resolver, services} = this.#dependencies;
+        const path = config.xshell.assets.path;
+        const [{indexedDBName}, {activeProfileId}] = await Promise.all([
+            import(resolver.resolve(`esm:${path}/utils/storage-names.js`).url),
+            import(resolver.resolve(`esm:${path}/services/profile-startup.js`).url)
+        ]);
+        return indexedDBName("logs", config.app.basePath ?? "", activeProfileId(services));
     }
 
     async #openDatabase() {

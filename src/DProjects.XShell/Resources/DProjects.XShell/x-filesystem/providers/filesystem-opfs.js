@@ -50,7 +50,7 @@ export default class FilesystemOpfs extends Filesystem {
     // fields
     #basePath;
     #profileId;
-    #urls;
+    #storageNames;
     #rootPromise;
 
     // ctor
@@ -59,7 +59,7 @@ export default class FilesystemOpfs extends Filesystem {
         super(options);
         this.#basePath = config.app.basePath ?? "";
         this.#profileId = profiles.current.id;
-        this.#urls = resolver.resolve(`esm:${config.xshell.assets.path}/utils/urls.js`).url;
+        this.#storageNames = resolver.resolve(`esm:${config.xshell.assets.path}/utils/storage-names.js`).url;
     }
 
 
@@ -279,7 +279,7 @@ export default class FilesystemOpfs extends Filesystem {
 
     async #openRoot() {
         // Non-default runtimes hold shared profile admission for the document's lifetime.
-        const {opfsDirectoryName} = await import(this.#urls);
+        const {opfsDirectoryName} = await import(this.#storageNames);
         const origin = await globalThis.navigator.storage.getDirectory();
         const name = opfsDirectoryName(this.#basePath, this.#profileId);
         try { return await origin.getDirectoryHandle(name, {create:!this.isReadonly}); }

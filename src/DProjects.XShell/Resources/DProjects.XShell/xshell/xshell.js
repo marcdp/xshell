@@ -7,6 +7,9 @@ import Runtime from "./services/runtime.js";
 import Services from "./services.js";
 import { createXPageClass } from "./x-page.js";
 import JsonValidator from "./services/json-validator.js";
+import {initializeProfile} from "./services/profile-startup.js";
+import {DEFAULT_PROFILE} from "./utils/profile-id.js";
+import {lastActiveProfileKey} from "./utils/storage-names.js";
 
 // Host/runtime startup compatibility, independent of the application configuration.
 export const profileStartupVersion = 1;
@@ -29,6 +32,15 @@ export default class XShell {
 
     //methods
     async init(config, timings, startupOptions) {
+        // Reject legacy Backup against the destination's effective composition before loading services.
+        let { moduleSelection, profileStartup } = startupOptions ?? {};
+        if (Object.hasOwn(config.modules ?? {}, "x-backup") || config.xshell?.services?.backup?.contract === "backup") {
+            const basePath = config.app.basePath ?? "";
+            profileStartup ??= await initializeProfile(basePath);
+            if (profileStartup.profile.id !== DEFAULT_PROFILE) {
+                throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${profileStartup.key}' in this site's Session Storage and '${lastActiveProfileKey(basePath)}' in Local Storage and reload to use Default.`);
+            }
+        }
         this._servicesInitialized = false;
         // config
         this._config = config;        
@@ -83,7 +95,6 @@ export default class XShell {
         this._services.register("contracts", this._contracts, { contractItem: this._contracts.getContractItemById("contracts")});
         this._services.register("services", this._services, { contractItem: this._contracts.getContractItemById("services")});
         // Inject host runtime context and capabilities through the root registry, not the frozen configuration.
-        const { moduleSelection, profileStartup } = startupOptions ?? {};
         if (profileStartup) this._services.register("profileStartup", profileStartup);
         if (moduleSelection) this._services.register("moduleSelection", moduleSelection);
         this._services.register("runtime", this._runtime, { contractItem: this._contracts.getContractItemById("runtime")});

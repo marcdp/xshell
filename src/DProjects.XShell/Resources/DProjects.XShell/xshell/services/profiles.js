@@ -1,6 +1,6 @@
 import {checkProfileId, DEFAULT_PROFILE} from "../utils/profile-id.js";
 import {validProfileColor} from "../utils/profile-color.js";
-import {customProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, profileLogStorage, tabProfileKey} from "../utils/urls.js";
+import {historicalProfileLogName, indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../utils/storage-names.js";
 import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
@@ -77,7 +77,7 @@ export default class Profiles {
     #tabKey;
     #lastActiveKey;
     #activity = new AbortController();
-    #legacyBackup;
+    #selecting = false;
     #bus;
     #channel;
     #startup;
@@ -93,7 +93,6 @@ export default class Profiles {
         this.#registry = new ProfilesRegistry(this.#basePath);
         this.#tabKey = tabProfileKey(this.#basePath);
         this.#lastActiveKey = lastActiveProfileKey(this.#basePath);
-        this.#legacyBackup = Object.hasOwn(config.modules ?? {}, "x-backup") || config.xshell?.services?.backup?.contract === "backup";
         this.#bus = bus;
     }
 
@@ -166,21 +165,26 @@ export default class Profiles {
         return profile;
     }
     async select(id) {
-        // A selection only controls a subsequent startup. Do not reload if validation or persistence fails.
+        // The first selection owns the next startup, even while the browser is starting the reload.
         checkProfileId(id);
-        if (id === this.current.id) return false;
-        this.#checkCompatibility(id);
-        const persist = async () => {
-            requireUsableProfile(await this.#registry.get(id));
-            writeTabProfile(this.#tabKey, id);
-        };
-        if (id === DEFAULT_PROFILE) await persist();
-        else {
-            checkProfileCoordination(id);
-            await withProfileLock(this.#basePath, id, "shared", persist);
+        if (this.#selecting || id === this.current.id) return false;
+        this.#selecting = true;
+        try {
+            const persist = async () => {
+                requireUsableProfile(await this.#registry.get(id));
+                writeTabProfile(this.#tabKey, id);
+            };
+            if (id === DEFAULT_PROFILE) await persist();
+            else {
+                checkProfileCoordination(id);
+                await withProfileLock(this.#basePath, id, "shared", persist);
+            }
+            globalThis.location.reload();
+            return true;
+        } catch (error) {
+            this.#selecting = false;
+            throw error;
         }
-        globalThis.location.reload();
-        return true;
     }
     async remove(id) {
         // Refuse first, then mark the profile unusable durably before any destructive storage work.
@@ -227,31 +231,19 @@ export default class Profiles {
         return outcome.promise;
     }
 
-    async [profileLogStorage](name) {
-        // Record a custom log store before a provider can open it, so cleanup needs no browser-wide enumeration.
-        const {id} = this.current;
-        const database = customProfileLogName(this.#basePath, id, name);
-        if (id !== DEFAULT_PROFILE) await this.#registry.edit(id, (value, store) => {
-            requireUsableProfile(value);
-            if (!value.logNames?.includes(name)) store.put({...value, logNames:[...(value.logNames ?? []), name]});
-        });
-        return database;
-    }
-
     // methods private
     #ownedDatabases({id, logNames = []}) {
-        // Default's raw custom log names may be shared and are never registered as owned.
+        // Only previously registered non-default log stores are owned in addition to the standard stores.
         return [
             ...["preferences", "vault", "logs"].map(service => indexedDBName(service, this.#basePath, id)),
-            ...logNames.map(name => customProfileLogName(this.#basePath, id, name))
+            ...logNames.map(name => historicalProfileLogName(this.#basePath, id, name))
         ];
     }
 
     async #initialize() {
         // A host startup context already holds admission. Never select again from persisted hints.
-        const startup = this.#profileStartup ?? await initializeProfile(this.#basePath, id => this.#checkCompatibility(id));
+        const startup = this.#profileStartup ?? await initializeProfile(this.#basePath);
         if (startup.key !== this.#tabKey) throw new Error("The XShell profile startup context does not match the application mount.");
-        this.#checkCompatibility(startup.profile.id);
         // Refresh metadata that may have changed during module composition, without changing profile identity.
         this.#current = profileDefinition(requireUsableProfile(await this.#registry.get(startup.profile.id)));
         const {signal} = this.#activity;
@@ -279,13 +271,6 @@ export default class Profiles {
             if (globalThis.localStorage.getItem(this.#lastActiveKey) !== id) globalThis.localStorage.setItem(this.#lastActiveKey, id);
         } catch { /* Optional Local Storage must not interrupt profile use. */ }
     };
-
-    #checkCompatibility(id) {
-        if (id === DEFAULT_PROFILE) return;
-        if (this.#legacyBackup) {
-            throw new Error(`The legacy x-backup module only supports the default profile. Remove x-backup from this application's modules, or clear '${this.#tabKey}' in this site's Session Storage and '${this.#lastActiveKey}' in Local Storage and reload to use Default.`);
-        }
-    }
 
     async #refresh() {
         // Refresh active metadata, never its identity or its storage context.

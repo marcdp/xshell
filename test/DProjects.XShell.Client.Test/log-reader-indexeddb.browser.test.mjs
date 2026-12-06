@@ -4,7 +4,6 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 async function verifyLogReader() {
     const {default: Reader} = await import("/resources/x-logs/providers/log-reader-indexeddb.js");
     const {default: Writer} = await import("/resources/x-logs/providers/logger-indexeddb.js");
-    const {default: Resolver} = await import("/resources/xshell/services/resolver.js");
     const scenario = new URLSearchParams(location.search).get("scenario");
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const wait = (ms = 10) => new Promise(resolve => setTimeout(resolve, ms));
@@ -25,14 +24,17 @@ async function verifyLogReader() {
         request.onerror = () => reject(request.error);
     });
 
+    function logDependencies(basePath) {
+        const path = "/resources/xshell";
+        const config = {app:{basePath}, xshell:{assets:{path}}};
+        const resolver = {resolve: key => ({url:key.slice("esm:".length)})};
+        return {config, resolver};
+    }
+
     if (scenario === "queries") {
         // Seed the former module's version 1 schema independently, without constructing an active writer.
         const name = "/demo-app/shared:xshell-logs";
-        const path = "/_assets/xshell/0.9.0.dev";
-        const config = {app: {basePath: "/demo-app/shared/", baseUrl: location.origin + "/"}, xshell: {assets: {path}, resolver: {
-            esm: {[path + "/utils/urls.js"]: {src: "/resources/xshell/utils/urls.js"}}
-        }}};
-        const dependencies = {config, resolver: new Resolver({config})};
+        const dependencies = logDependencies("/demo-app/shared/");
         const request = indexedDB.open(name, 1);
         const levels = ["trace", "debug", "info", "warn", "error"];
         const unicode = "棚卸し 📦".repeat(100);
@@ -50,7 +52,7 @@ async function verifyLogReader() {
         };
         const database = await result(request);
         const reader = new Reader(dependencies);
-        const empty = await new Reader({}, {databaseName: "new"}).query();
+        const empty = await new Reader(logDependencies("/new")).query();
         check(!empty.items.length && empty.nextCursor === null && !empty.hasMore, "New reader did not initialize an empty database");
         const all = await reader.query({order: "asc", limit: 5});
         const byId = page => page.items.map(record => record.id).join();
@@ -83,7 +85,7 @@ async function verifyLogReader() {
         for (const categories of [undefined, [], [null], [unicode]]) {
             await reject(() => reader.query({categories, cursor: categoryPage.nextCursor}), /cursor/);
         }
-        await reject(() => new Reader({}, {databaseName: "new"}).query({...options, cursor: categoryPage.nextCursor}), /cursor/);
+        await reject(() => new Reader(logDependencies("/new")).query({...options, cursor: categoryPage.nextCursor}), /cursor/);
         for (const categories of [null, "other", [""], [1], [undefined], Array(1)]) {
             await reject(() => reader.query({categories}), /categories/);
         }
@@ -122,8 +124,8 @@ async function verifyLogReader() {
         check(!(await reader.getCategories()).length, "Empty storage reported categories");
     } else if (scenario === "search") {
         // Fill the first unfiltered page with newer rows that cannot match the search.
-        const name = "text search";
-        const reader = new Reader({}, {databaseName: name});
+        const name = "/search:xshell-logs";
+        const reader = new Reader(logDependencies("/search"));
         await reader.query();
         const database = await result(indexedDB.open(name));
         const transaction = database.transaction("logs", "readwrite");
@@ -171,14 +173,14 @@ async function verifyLogReader() {
         await reject(() => reader.query({message: 4}), /message/);
         await reject(() => reader.query({categoryQuery: null}), /categoryQuery/);
     } else if (scenario === "observation") {
-        const name = "shared logs";
+        const name = "/shared:xshell-logs";
         const {logChannelName} = await import("/resources/x-logs/utils/indexeddb.js");
         const transport = new BroadcastChannel(logChannelName(name));
         const wire = [];
         transport.onmessage = event => wire.push(event.data);
-        const reader = new Reader({}, {databaseName: name});
-        const independent = new Reader({}, {databaseName: "other logs"});
-        const writer = new Writer({}, {databaseName: name, maxEntries: 2});
+        const reader = new Reader(logDependencies("/shared"));
+        const independent = new Reader(logDependencies("/other"));
+        const writer = new Writer(logDependencies("/shared"), {maxEntries: 2});
         const errors = [];
         addEventListener("unhandledrejection", event => errors.push(event.reason));
         const affected = [];
@@ -211,7 +213,8 @@ async function verifyLogReader() {
         const frame = document.createElement("iframe");
         frame.srcdoc = `<script type="module">
             import Writer from "/resources/x-logs/providers/logger-indexeddb.js";
-            new Writer({}, {databaseName: "shared logs", maxEntries: 2}).log("error", null, "separate context");
+            const logDependencies = ${logDependencies};
+            new Writer(logDependencies("/shared/"), {maxEntries: 2}).log("error", null, "separate context");
         <\/script>`;
         document.body.append(frame);
         await until(() => affected.some(message => message.items[0]?.args[0] === "separate context"), "Separate browser context did not notify");
@@ -229,7 +232,7 @@ async function verifyLogReader() {
     } else {
         // Exercise the real timer without BroadcastChannel and verify observation resources are released.
         globalThis.BroadcastChannel = undefined;
-        const reader = new Reader({}, {databaseName: "polling"});
+        const reader = new Reader(logDependencies("/polling"));
         const originalSet = globalThis.setInterval;
         const originalClear = globalThis.clearInterval;
         const timers = new Set();

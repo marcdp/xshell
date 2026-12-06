@@ -6,7 +6,7 @@ export default {
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
     style: `
         x-listview-item.profile-icon::part(icon) {
-            background:var(--x-profile-background); 
+            background:var(--x-profile-background);
             color:var(--x-profile-foreground);
         }
     `,
@@ -64,7 +64,7 @@ export default {
         let alive = true, refreshGeneration = 0, pendingNotice, estimation;
         return {
             load() {
-                // load
+                // Bind the profile list and its scans to this Page.
                 state.currentId = profiles.current.id;
                 events.on(bus, "profiles:changed", "refresh");
                 if (typeof globalThis.window?.addEventListener === "function") {
@@ -74,7 +74,7 @@ export default {
                 return this.refresh();
             },
             unload() { 
-                // unload
+                // Discard pending updates and cancel storage scans.
                 alive = false; 
                 this.cancelEstimation();
             },
@@ -149,7 +149,7 @@ export default {
                 estimation = undefined;
             },
             async add() {
-                // add
+                // Open the editor with no existing profile ID.
                 if (!alive || state.busy) return;
                 await navigation.navigate({href:"page:x:/pages/preferences/profiles-detail.js", open:"stack", page});
             },

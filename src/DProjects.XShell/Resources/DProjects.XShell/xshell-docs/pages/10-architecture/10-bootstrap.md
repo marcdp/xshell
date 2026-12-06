@@ -193,7 +193,8 @@ await xshell.init(config, timings, { profileStartup, moduleSelection });
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
 
-Before consulting repositories, the host uses a small allowlisted bootstrap copy of the shared profile registry and persistence code.
+Before consulting repositories, the host uses a small allowlisted bootstrap copy of the shared profile registry and persistence code,
+including `xshell/utils/storage-names.js`. This does not depend on package availability.
 It admits the remembered tab profile (`xshell-profile` in Session Storage), the last active profile (`xshell-profile-last-active` in Local
 Storage), or Default, in that order. Both keys are scoped to the normalized mount. Unavailable profiles are skipped; a registry or
 required Session Storage failure does not trigger fallback. Bootstrap remembers the admitted ID in Session Storage before composing modules.

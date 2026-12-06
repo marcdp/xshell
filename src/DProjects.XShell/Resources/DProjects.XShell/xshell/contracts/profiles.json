@@ -73,7 +73,7 @@
       "returns":{"ref":"profile"}
     },
     "select": {
-      "description":"Remember the tab selection in Session Storage and reload only this tab at the current URL. Selecting the active profile is a no-op (false).",
+      "description":"Remember the tab selection in Session Storage and reload only this tab at the current URL. Returns false if the profile is already active or another selection is pending or reloading.",
       "parameters":[{"name":"id", "ref":"profileId", "required":true}],
       "returns":{"type":"boolean"}
     },

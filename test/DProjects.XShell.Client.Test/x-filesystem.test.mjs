@@ -374,7 +374,7 @@ test("Filesystems.test reads root metadata through each bundled provider", async
     // Stub the browser APIs at their boundaries while leaving provider root lookup in place.
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/", import.meta.url);
     const config = {app:{basePath:"/admin/"}, xshell:{assets:{path:"/_assets/xshell"}}};
-    const urls = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url);
+    const urls = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js", import.meta.url);
     const {filesystems} = createRuntime({
         http: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "http"}},
         https: {implementation: new URL("filesystem-http.js", root).href, options: {scheme: "https"}},
@@ -382,7 +382,7 @@ test("Filesystems.test reads root metadata through each bundled provider", async
         opfs: {implementation: new URL("filesystem-opfs.js", root).href},
         file: {implementation: new URL("filesystem-file.js", root).href}
     }, {config, profiles:{current:{id:"work"}}, resolver:{resolve(key) {
-        assert.equal(key, "esm:/_assets/xshell/utils/urls.js");
+        assert.equal(key, "esm:/_assets/xshell/utils/storage-names.js");
         return {url:urls.href};
     }}});
     const handle = {kind: "directory"};

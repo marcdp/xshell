@@ -18,7 +18,7 @@ selection. Local Storage keeps one mount-scoped last active ID, recorded from fo
 tries the tab choice, last active profile, then Default. See [Profiles](../30-subsystems/170-profiles.md) for foreground activity and
 best-effort inheritance. A registry failure is not an unavailable profile and does not trigger fallback.
 The version-selected runtime consumes the admitted identity through the startup handoff and ordinary dependency injection, before persistent
-logging, Preferences, Vault, or module controllers use it. Switching saves the Session Storage selection and reloads only that tab.
+logging, Preferences, Vault, or module controllers use it. Switching serializes requests, saves the Session Storage selection, and reloads only that tab.
 
 Keep profile timestamps and optional icon and normalized RGB color metadata, but not theme defaults or edit revisions. Apply the theme
 and fallback icon in presentation. Normalize the old Default CSS color at the registry boundary without a version upgrade.
@@ -28,8 +28,8 @@ remove its trailing slash, and escape percent signs, colons, and at signs. Omit 
 for Default. Service identifiers exclude `/`, `:`, and `@`. At `/admin/`, the mount-scoped registry is `/admin:xshell-profiles`.
 Selection keys have no profile suffix: `/admin:xshell-profile` is per tab and `/admin:xshell-profile-last-active` is shared at the mount.
 
-Non-default custom logs use a distinct `:logs:` namespace containing the scoped log name, escaped custom name, and profile suffix.
-Raw custom names cannot alias either generated namespace. Vault uses its profile-aware database name as the SharedWorker and generation
+Keep physical names in `xshell/utils/storage-names.js`, shared by bootstrap and the runtime and based on the URL utility's mount normalization.
+Use one standard log database per mount and profile. Vault uses its profile-aware database name as the SharedWorker and generation
 lock name. A versioned handshake validates this identity. The OPFS provider owns one directory per mount and profile, using
 `[application-path:]xshell-opfs[@{profile-id}]` with the mount escaped as a single segment. It resolves that directory lazily from the
 admitted runtime identity and keeps `opfs:` and `/` as its logical URL and root. Module packages, Service Worker state, external files,
@@ -38,8 +38,9 @@ as defined in [ADR-0008](0008-user-installed-modules.md).
 
 For non-default profiles, hold shared document admission (including documents in the back-forward cache) and require exclusive admission
 for removal. Build cleanup on [ADR-0009](0009-cooperative-indexeddb-maintenance.md) and exact, explicitly owned names.
-Register optional custom log names before use; remove only precisely matched module selections and the exact OPFS directory owned by
-that mount and profile. Retain a deletion marker through partial or blocked cleanup and a minimal retirement marker after success.
+Retain existing custom log ownership metadata only to estimate and explicitly remove historically registered non-default stores.
+Do not register custom names, migrate old stores, or infer ownership. Remove only precisely matched module selections and the exact
+OPFS directory owned by that mount and profile. Retain a deletion marker through partial or blocked cleanup and a minimal retirement marker after success.
 This conservatively prevents reuse across interrupted operations and
 stale clients without adding per-incarnation database generations.
 
@@ -50,7 +51,8 @@ legacy files from the OPFS origin root. Older V0 runtimes may reject records wit
 before updating rather than mixing runtime generations. Same-profile tabs at the same mount share OPFS files and a Vault session.
 Other profiles need their own authentication.
 Duplicated tabs may start with a browser-provided copy of Session Storage; subsequent selections are independent. Session restoration
-follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed. Core admits the legacy `x-backup` module only in Default.
+follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed. The runtime rejects the legacy `x-backup` module
+outside Default based on the destination composition; selection does not consult the source composition.
 Isolation is logical and cooperative, not a same-origin security boundary. Existing browser quota, permission and external
 filesystem semantics still apply.
 

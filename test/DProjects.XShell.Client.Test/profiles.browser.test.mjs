@@ -16,7 +16,8 @@ const fixture = `<!doctype html><script type="module">
     import Vault from "/resources/xshell/services/vault.js";
     import Writer from "/resources/x-logs/providers/logger-indexeddb.js";
     import Reader from "/resources/x-logs/providers/log-reader-indexeddb.js";
-    import * as urls from "/resources/xshell/utils/urls.js";
+    import ProfilesRegistry from "/resources/xshell/services/profiles-registry.js";
+    import * as storageNames from "/resources/xshell/utils/storage-names.js";
     import {VERSION} from "/resources/xshell/services/vault/protocol.js";
     // Detect even an open of a legacy database that already exists.
     const openedLegacy = [];
@@ -26,17 +27,16 @@ const fixture = `<!doctype html><script type="module">
         return nativeOpen.call(this, name, ...args);
     };
     const params = new URLSearchParams(location.search);
-    const config = {app:{basePath:params.get("mount") ?? ""}, xshell:{assets:{path:"/resources/xshell"}},
-        modules:params.has("backup") ? {"x-backup":{}} : {}};
-    const key = urls.tabProfileKey(config.app.basePath);
-    const lastKey = urls.lastActiveProfileKey(config.app.basePath);
+    const config = {app:{basePath:params.get("mount") ?? ""}, xshell:{assets:{path:"/resources/xshell"}}, modules:{}};
+    const key = storageNames.tabProfileKey(config.app.basePath);
+    const lastKey = storageNames.lastActiveProfileKey(config.app.basePath);
     const signals = [];
     const bus = Object.assign(new EventTarget(), {
         emit(event, detail) { signals.push(event); this.dispatchEvent(new CustomEvent(event, {detail})); }
     });
     const logger = {error() {}, warn() {}};
     const profiles = new Profiles({config, bus});
-    const resolver = {resolve() { return {url:"/resources/xshell/utils/urls.js"}; }};
+    const resolver = {resolve: key => ({url:key.slice("esm:".length)})};
     const dependencies = {config, resolver, bus, logger};
     dependencies.services = {has:id => id === "profiles", resolve:id => id === "profiles" ? profiles : dependencies[id]};
     const request = req => new Promise((resolve, reject) => {
@@ -47,7 +47,22 @@ const fixture = `<!doctype html><script type="module">
     const nativeRead = Storage.prototype.getItem;
     const obsoleteReads = [];
     let vault;
-    window.fixture = {profiles, key, lastKey, obsoleteReads, urls, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
+    window.fixture = {profiles, key, lastKey, obsoleteReads, storageNames, config, bus, signals, request, capture, VERSION, openedLegacy, get vault() { return vault ??= new Vault(dependencies); }};
+    fixture.seedHistoricalLog = async (name, text, owner) => {
+        // Seed the previous schema and optional exact ownership without using current providers.
+        if (owner) {
+            const registry = new ProfilesRegistry(config.app.basePath);
+            await registry.edit(owner.id, (value, store) => store.put({...value, logNames:[owner.name]}));
+        }
+        const open = indexedDB.open(name, 1);
+        open.onupgradeneeded = () => {
+            const store = open.result.createObjectStore("logs", {keyPath:"id", autoIncrement:true});
+            store.createIndex("timestamp", "timestamp");
+            store.createIndex("level", "level");
+            store.add({timestamp:Date.now(), level:"info", category:"historical", args:[text]});
+        };
+        (await request(open)).close();
+    };
     fixture.openOpfs = async (options = {}) => {
         const {default:Implementation} = await import("/resources/x-filesystem/providers/filesystem-opfs.js");
         return new Implementation({config, profiles, resolver}, options);
@@ -73,8 +88,7 @@ const fixture = `<!doctype html><script type="module">
             };
             await profiles.init();
             Object.assign(fixture, {activeAtBootstrap:profiles.current.id, preferences:new Preferences(dependencies),
-                writer:new Writer(dependencies), reader:new Reader(dependencies),
-                customWriter:new Writer(dependencies, {databaseName:"custom logs"}), customReader:new Reader(dependencies, {databaseName:"custom logs"})});
+                writer:new Writer(dependencies), reader:new Reader(dependencies)});
             if (params.has("titles")) await (${mountTitlePages})();
         }
     } catch (error) { fixture.startupError = error.message; }
@@ -194,7 +208,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await fixture.vault.initialize(${JSON.stringify(defaultPassword)});
             await fixture.vault.secrets.set("token", "default secret");
             fixture.writer.log("info", "profiles-test", "default log");
-            fixture.customWriter.log("info", "profiles-test", "default custom log");
+            await fixture.seedHistoricalLog("custom logs", "historical Default log");
             await (await caches.open("shared-packages")).put("/app.zip", new Response("package"));
         })()`);
         await other.evaluate('fixture.profiles.create({id:"work",label:"Other application"})');
@@ -203,9 +217,11 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await otherWork.evaluate(`(async () => {
             await fixture.preferences.set("theme", "other application");
             await fixture.vault.initialize({password:"other application test passphrase"});
-            fixture.customWriter.log("info", "profiles-test", "other custom log");
+            fixture.writer.log("info", "profiles-test", "other log");
+            await fixture.seedHistoricalLog(":logs:/apps-demo:xshell-logs:custom logs@work", "other historical log",
+                {id:"work", name:"custom logs"});
         })()`);
-        await eventually(otherWork, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "other custom log")');
+        await eventually(otherWork, 'fixture.reader.query().then(result => result.items[0]?.args[0] === "other log")');
 
         // Seed historical databases directly, without running any retired module code.
         assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
@@ -242,7 +258,9 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await fixture.vault.secrets.set("token", "work secret");
             await fixture.vault.setSessionMinutes(1);
             fixture.writer.log("info", "profiles-test", "work log");
-            fixture.customWriter.log("info", "profiles-test", "work custom log");
+            await fixture.seedHistoricalLog(":logs:/apps/demo:xshell-logs:custom logs@work", "historical Work log",
+                {id:"work", name:"custom logs"});
+            await fixture.seedHistoricalLog(":logs:/apps/demo:xshell-logs:unregistered@work", "unregistered historical log");
         })()`);
         await sibling.send("Page.bringToFront");
         await eventually(sibling, 'localStorage.getItem(fixture.lastKey) === "work"');
@@ -265,9 +283,9 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await workPeer.evaluate(`fixture.vault.unlock(${JSON.stringify(workPassword)})`);
         for (const [tab, prefix] of [[root, "default"], [workPeer, "work"]]) {
             assert.deepEqual(await eventually(tab, `(async () => {
-                const logs = [(await fixture.reader.query()).items, (await fixture.customReader.query()).items];
-                return logs.every(rows => rows.length) && logs.map(rows => rows.map(row => row.args[0]));
-            })()`), [[prefix + " log"], [prefix + " custom log"]]);
+                const {items} = await fixture.reader.query();
+                return items.length && items.map(row => row.args[0]);
+            })()`), [prefix + " log"]);
         }
 
         // Check the physical names before exercising removal, including unrelated storage that shares the suffix.
@@ -277,12 +295,20 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         const unrelated = ["/apps/demo:xshell-vault@development", "xshell-vault@work", "unrelated@work"];
         const preserved = ["/apps/demo:xshell-profiles", "/apps-demo:xshell-profiles", "/apps/demo:xshell-preferences", "/apps/demo:xshell-vault",
             "/apps/demo:xshell-logs", "custom logs", "/apps-demo:xshell-preferences@work", "/apps-demo:xshell-vault@work",
-            ":logs:/apps-demo:xshell-logs:custom logs@work", ...legacyNames.slice(1), ...unrelated];
+            "/apps-demo:xshell-logs@work", ":logs:/apps-demo:xshell-logs:custom logs@work", ":logs:/apps/demo:xshell-logs:unregistered@work",
+            ...legacyNames.slice(1), ...unrelated];
         await root.evaluate(`Promise.all(${JSON.stringify(unrelated)}.map(name =>
             fixture.request(indexedDB.open(name)).then(db => db.close())))`);
         const before = await root.evaluate(databaseNames);
         for (const name of [...owned, ...preserved]) assert.ok(before.includes(name), name);
         assert.ok(!before.some(name => name.includes("xshell-profiles@")));
+        assert.deepEqual(await root.evaluate(`(async () => {
+            const database = await fixture.request(indexedDB.open("custom logs"));
+            try {
+                const record = await fixture.request(database.transaction("logs").objectStore("logs").get(1));
+                return record.args;
+            } finally { database.close(); }
+        })()`), ["historical Default log"]);
         assert.ok(await root.evaluate(`navigator.locks.query().then(({held}) => held.some(lock => lock.name === ${JSON.stringify(workVault)}))`));
 
         // Connect a raw port with no application lease, to keep the worker alive beyond the last work tab.
@@ -301,7 +327,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         })()`), ["hello-error", "hello-error", "welcome"]);
         await close(workPeer);
         await close(sibling);
-        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName(fixture.config.app.basePath, "work")))');
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
 
         // Native blocked deletion must reject visibly but retain both the tombstone and the actual barrier until completion.
         await root.evaluate('fixture.request(indexedDB.open("/apps/demo:xshell-preferences@work")).then(db => { window.blocker = db; })');
@@ -326,7 +352,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
     });
 });
 
-test("Chromium distinguishes bad selection, registry failure, and interrupted cleanup; legacy backup fails closed", chromiumOnly, async () => {
+test("Chromium distinguishes bad selection, registry failure, and interrupted cleanup", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab}) => {
         await open(root);
         await root.evaluate('localStorage.removeItem(fixture.lastKey); localStorage.setItem(fixture.key, "work")');
@@ -376,13 +402,6 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         })()`);
         assert.match(aborted, /Profiles registry/);
         assert.equal(await root.evaluate('fixture.profiles.get("aborted")'), null);
-        const backup = await tab("?backup=1");
-        assert.equal(await backup.evaluate("fixture.activeAtBootstrap"), "default");
-        assert.match(await backup.evaluate('fixture.capture(fixture.profiles.select("work"))'), /legacy x-backup.*default profile/);
-        const unsafe = await tab("?backup=1&session-selection=work");
-        assert.match(await unsafe.evaluate("fixture.startupError"), /legacy x-backup.*default profile/);
-        assert.equal(await unsafe.evaluate("fixture.activeAtBootstrap === undefined"), true);
-
         await root.evaluate('fixture.profiles.create({id:"retry",label:"Retry"})');
         assert.match(await root.evaluate(`(async () => {
             const Channel = window.BroadcastChannel;
@@ -394,7 +413,7 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         assert.match(await root.evaluate(`(async () => {
             const native = indexedDB.deleteDatabase;
             indexedDB.deleteDatabase = function (name) {
-                if (name === fixture.urls.indexedDBName("vault", "", "retry")) throw new Error("fixture deletion error");
+                if (name === fixture.storageNames.indexedDBName("vault", "", "retry")) throw new Error("fixture deletion error");
                 return native.call(this, name);
             };
             try { return await fixture.capture(fixture.profiles.remove("retry")); }
@@ -586,7 +605,7 @@ async function mountProfilePages() {
     };
     const {bus, profiles} = fixture;
     const navigation = {buildUrlAbsolute:({href}) => "/" + href, navigate:options => { fixture.navigated = options.href; }};
-    const services = {config, bus, profiles, logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async () => "yes"},
+    const services = {config, bus, profiles, logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async options => fixture.confirmProfileAction ? fixture.confirmProfileAction(options) : "yes"},
         tasks:{list:() => []}, areas:{getCurrentArea:() => null}};
     const icons = new Loader({bus, resolver:new Resolver({config}), services}, {appBasePath:"", xshellAssetsPath:"/resources/xshell"});
     services.loader = {async load(resource) {
@@ -762,7 +781,21 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         await root.evaluate('fixture.profiles.create({id:"work", label:"Work", icon:"x-unavailable", color:"#003366"})');
         const workRow = `${embedded}.querySelector('x-menuitem[data-id="work"]')`;
         await eventually(root, `Boolean(${workRow})`);
-        await root.evaluate(`fixture.trigger("Default").click(); ${workRow}.click();`);
+        // Keep confirmation open while repeated clicks arrive, then cancel and try again.
+        await root.evaluate(`(() => {
+            const confirmation = Promise.withResolvers();
+            fixture.confirmProfileAction = () => { fixture.confirmations++; return confirmation.promise; };
+            fixture.confirmations = 0;
+            fixture.resolveConfirmation = confirmation.resolve;
+            fixture.trigger("Default").click();
+            ${workRow}.click();
+            ${workRow}.click();
+        })()`);
+        await eventually(root, `${workRow}.disabled && ${defaultRow}.disabled`);
+        assert.equal(await root.evaluate("fixture.confirmations"), 1);
+        await root.evaluate('fixture.resolveConfirmation("no"); delete fixture.confirmProfileAction');
+        await eventually(root, `!${workRow}.disabled && !${defaultRow}.disabled`);
+        await root.evaluate(`${workRow}.click()`);
         await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
         await mount();
         await eventually(root, 'fixture.trigger("Work")?.title === "Active profile: Work"');
@@ -811,7 +844,11 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
                 return write.call(this, key, value);
             };
         })()`);
-        await reload(root, "development", 'void fixture.profiles.select("development")');
+        // Direct Service calls also serialize: a second destination cannot win while the first validates.
+        await reload(root, "development", `(async () => {
+            void fixture.profiles.select("development");
+            if (await fixture.profiles.select("production") !== false) throw new Error("Overlapping select was not ignored");
+        })()`);
         await root.send("Page.bringToFront");
         await eventually(root, 'localStorage.getItem(fixture.lastKey) === "development"');
         const production = await tab(mount + "&tab=production");
@@ -852,7 +889,7 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         await open(production, mount);
         assert.equal(await production.evaluate("fixture.activeAtBootstrap"), "production");
         await close(copied);
-        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName(fixture.config.app.basePath, "development")))');
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "development")))');
 
         const owned = ["xshell:installed-modules:%2Fprofiles:shop@development", "xshell:installed-modules:%2Fprofiles:admin@development"];
         const other = ["xshell:installed-modules:%2Felsewhere:shop@development", "xshell:installed-modules:%2Fprofiles:shop@production",
@@ -993,7 +1030,7 @@ test("Chromium inherits foreground activity on native no-opener navigation witho
             await fixture.profiles.create({id:"reserved", label:"Reserved"});
             const ready = Promise.withResolvers(), release = Promise.withResolvers();
             fixture.releaseAdmission = release.resolve;
-            void navigator.locks.request(fixture.urls.profileLifecycleName(fixture.config.app.basePath, "reserved"), async () => {
+            void navigator.locks.request(fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "reserved"), async () => {
                 ready.resolve();
                 await release.promise;
             });
@@ -1170,7 +1207,7 @@ test("Chromium scopes logical OPFS paths to the admitted mount and profile acros
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /another XShell tab/);
         await close(peer);
         await close(switching);
-        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName("", "work")))');
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName("", "work")))');
         await root.evaluate('fixture.profiles.remove("work")');
         assert.deepEqual(await root.evaluate(`(async () => ${directoryNames})()`), ["%2Fapps%2Fdemo:xshell-opfs", "legacy.txt", "xshell-opfs"]);
         assert.equal(await root.evaluate(`(async () => ${read})()`), "default");
@@ -1182,9 +1219,9 @@ test("Chromium retries incomplete OPFS removal in Core without the filesystem mo
     await withFixture(async ({root, open}) => {
         await open(root, "?mount=/cleanup");
         const results = await root.evaluate(`(async () => {
-            const {profiles, config, capture, urls} = fixture;
+            const {profiles, config, capture, storageNames} = fixture;
             const origin = await navigator.storage.getDirectory();
-            const name = urls.opfsDirectoryName(config.app.basePath, "retry");
+            const name = storageNames.opfsDirectoryName(config.app.basePath, "retry");
             await profiles.create({id:"retry",label:"Retry"});
             const directory = await origin.getDirectoryHandle(name, {create:true});
             await directory.getFileHandle("owned.txt", {create:true});
@@ -1247,16 +1284,18 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         await eventually(root, 'fixture.reader.query().then(result => result.items[0]?.args[0] === "standard log")');
         const withLogs = await estimate(root, "default");
         assert.ok(withLogs.complete && withLogs.bytes > withVault.bytes);
-        await root.evaluate('fixture.customWriter.log("info", "estimate", "shared Default log")');
-        await eventually(root, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "shared Default log")');
+        await root.evaluate('fixture.seedHistoricalLog("custom logs", "shared Default log")');
         assert.deepEqual(await estimate(root, "default"), withLogs);
 
         const work = await tab("?mount=/sizes&tab=work&session-selection=work");
         assert.deepEqual(await estimate(work, "work"), {bytes:0, complete:true});
-        await work.evaluate('fixture.customWriter.log("info", "estimate", "owned Work log")');
-        await eventually(work, 'fixture.customReader.query().then(result => result.items[0]?.args[0] === "owned Work log")');
+        await work.evaluate('fixture.writer.log("info", "estimate", "standard Work log")');
+        await eventually(work, 'fixture.reader.query().then(result => result.items[0]?.args[0] === "standard Work log")');
         const workLogs = await estimate(work, "work");
         assert.ok(workLogs.complete && workLogs.bytes > 0);
+        await work.evaluate(`fixture.seedHistoricalLog(":logs:/sizes:xshell-logs:custom logs@work", "owned historical Work log",
+            {id:"work", name:"custom logs"})`);
+        assert.ok((await estimate(work, "work")).bytes > workLogs.bytes);
         await work.evaluate('fixture.preferences.set("large", "a".repeat(8192))');
         const workTotal = await estimate(root, "work");
         assert.ok(workTotal.complete && workTotal.bytes >= workLogs.bytes + 8192);
@@ -1286,12 +1325,12 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
             try { await fixture.profiles.estimateStorage("work"); return [...new Set(opened)].sort(); }
             finally { indexedDB.open = native; }
         })()`);
-        assert.deepEqual(observed, ["/sizes:xshell-preferences@work", "/sizes:xshell-profiles", ":logs:/sizes:xshell-logs:custom logs@work"]);
+        assert.deepEqual(observed, ["/sizes:xshell-logs@work", "/sizes:xshell-preferences@work", "/sizes:xshell-profiles", ":logs:/sizes:xshell-logs:custom logs@work"]);
         assert.equal(await root.evaluate("fixture.vault.ready()"), "locked");
         assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
 
         await close(work);
-        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.urls.profileLifecycleName("/sizes", "work")))');
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName("/sizes", "work")))');
         await root.evaluate('fixture.profiles.remove("work")');
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.estimateStorage("work"))'), /does not exist|being removed/);
         assert.equal(await root.evaluate('indexedDB.databases().then(list => list.some(db => db.name === "/sizes:xshell-preferences@work"))'), false);

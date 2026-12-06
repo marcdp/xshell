@@ -10,7 +10,7 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
-import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault} from "./fixtures/vault.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";

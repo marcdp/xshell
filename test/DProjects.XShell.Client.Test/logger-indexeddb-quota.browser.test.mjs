@@ -6,7 +6,13 @@ async function verifyQuotaRecovery() {
     const {default: Reader} = await import("/resources/x-logs/providers/log-reader-indexeddb.js");
     const {logChannelName} = await import("/resources/x-logs/utils/indexeddb.js");
     const scenario = new URLSearchParams(location.search).get("scenario");
-    const name = "quota logs";
+    function logDependencies(basePath) {
+        const path = "/resources/xshell";
+        const config = {app:{basePath}, xshell:{assets:{path}}};
+        const resolver = {resolve: key => ({url:key.slice("esm:".length)})};
+        return {config, resolver};
+    }
+    const name = "/quota:xshell-logs";
     const day = 86400000;
     const start = 1700000000000;
     let now = start;
@@ -48,9 +54,9 @@ async function verifyQuotaRecovery() {
     const externalOpen = indexedDB.open("other application data", 1);
     externalOpen.onupgradeneeded = () => externalOpen.result.createObjectStore("data").add("keep database", "key");
     const external = await result(externalOpen);
-    const reader = new Reader({}, {databaseName: name});
-    const options = {databaseName: name, retentionDays: 1, maxEntries: bounded ? 5 : 2000};
-    const writer = new Writer({}, options);
+    const reader = new Reader(logDependencies("/quota"));
+    const options = {retentionDays: 1, maxEntries: bounded ? 5 : 2000};
+    const writer = new Writer(logDependencies("/quota"), options);
 
     // Observe native transaction outcomes and count freed capacity only after deletion commits.
     const transactions = new Map();
@@ -187,7 +193,7 @@ async function verifyQuotaRecovery() {
         // Both instances hit quota and share the native transaction queue.
         pressure = 1;
         writer.log("info", null, "first instance");
-        new Writer({}, options).log("info", null, "second instance");
+        new Writer(logDependencies("/quota"), options).log("info", null, "second instance");
         await until(() => entries().filter(entry => entry.adds.length && entry.outcome === "commit").length === 2,
             "Concurrent providers did not both commit");
         const stored = await rows();

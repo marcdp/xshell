@@ -1,7 +1,8 @@
 // Exclusive SharedWorker host for the application Vault.
 
 import {watchStorageMaintenance} from "../../utils/storage-maintenance.js";
-import {indexedDBName, normalizeUrlPrefix} from "../../utils/urls.js";
+import {normalizeUrlPrefix} from "../../utils/urls.js";
+import {indexedDBName} from "../../utils/storage-names.js";
 import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
 import ProfilesRegistry from "../profiles-registry.js";
 import VaultCore, {checkName} from "./core.js";

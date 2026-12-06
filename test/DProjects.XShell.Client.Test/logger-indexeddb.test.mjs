@@ -4,7 +4,20 @@ import {setImmediate as waitTurn} from "node:timers/promises";
 
 import LoggerIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-indexeddb.js";
 import LogReaderIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/log-reader-indexeddb.js";
-import {customProfileLogName, profileLogStorage} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profile-startup.js";
+
+const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
+
+function logDependencies(basePath = "", profileId) {
+    // Point the provider at real Core resources while keeping the browser services under test control.
+    const path = "/_assets/xshell";
+    return {
+        config:{app:{basePath}, xshell:{assets:{path}}},
+        resolver:{resolve: key => ({url:new URL(key.slice(("esm:" + path + "/").length), framework).href})},
+        services:{has: id => id === "profiles" && profileId !== undefined, resolve: () => ({current:{id:profileId}})}
+    };
+}
 
 function installIndexedDB(t, value) {
     // Node can omit this browser global entirely.
@@ -23,14 +36,14 @@ test("IndexedDB logger validates its options before opening storage", t => {
         assert.throws(() => new LoggerIndexedDB({}, options), /options must be an object/);
     }
     for (const [name, values] of [
-        ["databaseName", ["", "   ", 9, null]],
+        ["databaseName", ["historical", "", 9, null]],
         ["maxEntries", [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1, "100", null]],
         ["retentionDays", [0, -1, Infinity, NaN, "7", null]],
         ["unexpected", [true]]
     ]) {
         for (const value of values) assert.throws(() => new LoggerIndexedDB({}, {[name]: value}), new RegExp(name));
     }
-    const provider = new LoggerIndexedDB({}, {databaseName: "logs", maxEntries: 1, retentionDays: 0.5});
+    const provider = new LoggerIndexedDB({}, {maxEntries: 1, retentionDays: 0.5});
     assert.equal(typeof provider.log, "function");
     assert.equal(open.mock.callCount(), 0);
 });
@@ -39,47 +52,44 @@ test("IndexedDB log reader validates its configuration and reports storage failu
     const open = t.mock.fn(() => { throw new Error("Open failed."); });
     installIndexedDB(t, {open});
     assert.throws(() => new LogReaderIndexedDB({}, []), /options must be an object/);
-    assert.throws(() => new LogReaderIndexedDB({}, {databaseName: " "}), /nonblank/);
+    assert.throws(() => new LogReaderIndexedDB({}, {databaseName: "historical"}), /Unknown.*databaseName/);
     assert.throws(() => new LogReaderIndexedDB({}, {maxEntries: 10}), /Unknown.*maxEntries/);
-    const reader = new LogReaderIndexedDB({}, {databaseName: "historical"});
+    const reader = new LogReaderIndexedDB(logDependencies());
     const unsubscribe = await reader.subscribe(() => {});
     assert.equal(open.mock.callCount(), 0);
     unsubscribe();
     await assert.rejects(reader.query(), /Open failed/);
-    assert.deepEqual(open.mock.calls[0].arguments, ["historical", 1]);
+    assert.deepEqual(open.mock.calls[0].arguments, ["xshell-logs", 1]);
 });
 
-test("Raw custom logs cannot open standard or profile-owned custom databases", async t => {
+test("Log readers use only the standard database of the active mount and profile", async t => {
     const open = t.mock.fn(() => { throw new Error("Open attempted."); });
     installIndexedDB(t, {open});
-    const profiles = {[profileLogStorage]: name => customProfileLogName("/", "default", name)};
-    const config = {xshell:{assets:{path:"xshell"}}};
-    const resolver = {resolve: () => ({url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js", import.meta.url).href})};
-    const services = {has: () => true, resolve: () => profiles};
-    for (const dependencies of [{}, {config, resolver, services}]) {
+    for (const [mount, id, expected] of [
+        ["/", undefined, "xshell-logs"],
+        ["/", "work", "xshell-logs@work"],
+        ["/", "development", "xshell-logs@development"],
+        ["/admin/", "default", "/admin:xshell-logs"],
+        ["/admin/", "work", "/admin:xshell-logs@work"]
+    ]) {
+        const dependencies = logDependencies(mount, id);
+        // Neither provider can open a different profile or a different service's database by name.
         for (const databaseName of ["xshell-vault", "/a%40b/nested:xshell-preferences@work", ":logs:/admin:xshell-logs:customer-a@work"]) {
-            await assert.rejects(new LogReaderIndexedDB(dependencies, {databaseName}).query(), /reserved XShell namespace/);
+            for (const Implementation of [LogReaderIndexedDB, LoggerIndexedDB]) {
+                assert.throws(() => new Implementation(dependencies, {databaseName}), /Unknown.*databaseName/);
+            }
         }
+        await assert.rejects(new LogReaderIndexedDB(dependencies).query(), /Open attempted/);
+        assert.deepEqual(open.mock.calls.at(-1).arguments, [expected, 1]);
     }
-    assert.equal(open.mock.callCount(), 0);
-
-    // Both paths retain non-conflicting literal names.
-    for (const dependencies of [{}, {config, resolver, services}]) {
-        for (const databaseName of ["logs@internal", "admin-xshell-logs", "/admin:logs"]) {
-            await assert.rejects(new LogReaderIndexedDB(dependencies, {databaseName}).query(), /Open attempted/);
-        }
-    }
-    assert.deepEqual(open.mock.calls.map(call => call.arguments), [
-        ["logs@internal", 1], ["admin-xshell-logs", 1], ["/admin:logs", 1],
-        ["logs@internal", 1], ["admin-xshell-logs", 1], ["/admin:logs", 1]
-    ]);
+    assert.equal(open.mock.callCount(), 5);
 });
 
 test("Unavailable IndexedDB warns once through native console and never accesses the XShell logger", async t => {
     const warning = t.mock.method(console, "warn", () => {});
     installIndexedDB(t, undefined);
     const dependencies = {get logger() { assert.fail("Provider tried to log recursively"); }};
-    const provider = new LoggerIndexedDB(dependencies, {databaseName: "test"});
+    const provider = new LoggerIndexedDB(dependencies);
     for (let index = 0; index < 1200; index++) assert.equal(provider.log("debug", null, "private input"), undefined);
     await waitTurn();
     provider.log("error", null, "more private input");
@@ -96,7 +106,7 @@ test("IndexedDB logger shares a pending open and recovers after blocked and fail
         return request;
     });
     installIndexedDB(t, {open});
-    const provider = new LoggerIndexedDB({}, {databaseName: "chosen name"});
+    const provider = new LoggerIndexedDB(logDependencies("/chosen", "work"));
 
     // A blocked request may still finish later, so further logs must not pile up more native opens.
     provider.log("debug", null, "first");
@@ -123,7 +133,7 @@ test("IndexedDB logger shares a pending open and recovers after blocked and fail
     await waitTurn();
     provider.log("info", null, "after failure");
     await waitTurn();
-    assert.deepEqual(open.mock.calls.map(call => call.arguments), Array(3).fill(["chosen name", 1]));
+    assert.deepEqual(open.mock.calls.map(call => call.arguments), Array(3).fill(["/chosen:xshell-logs@work", 1]));
     assert.deepEqual(warning.mock.calls.map(call => call.arguments), [["IndexedDB logger could not persist a batch."]]);
     requests[2].onerror();
     await waitTurn();

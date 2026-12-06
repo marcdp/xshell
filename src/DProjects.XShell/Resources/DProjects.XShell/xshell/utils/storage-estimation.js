@@ -1,5 +1,5 @@
 import {watchStorageMaintenance} from "./storage-maintenance.js";
-import {opfsDirectoryName} from "./urls.js";
+import {opfsDirectoryName} from "./storage-names.js";
 
 function utf8Size(text) {
     // Count UTF-8 bytes without allocating an encoded copy of a potentially large string.

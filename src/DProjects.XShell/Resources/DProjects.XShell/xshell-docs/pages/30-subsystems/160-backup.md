@@ -15,8 +15,9 @@ The backup and passwords stay in the browser. The current application's mount, o
 is available to export and where restored configuration is written.
 [Modules](../10-architecture/30-modules.md) · [Packaging](../10-architecture/50-packaging.md)
 
-The legacy module only supports the [default profile](170-profiles.md). XShell rejects non-default startup and selection when the module is
-present, so its commands and Service cannot operate on Default storage from another active profile. It does not back up the Profiles registry.
+The legacy module only supports the [default profile](170-profiles.md). XShell checks the destination's effective module composition at startup.
+You can switch from Default with Backup to a profile without it. A non-default profile cannot start with Backup, so its commands and Service
+cannot operate on Default storage from another active profile. Backup does not include the Profiles registry.
 
 ## Preferences workflow
 

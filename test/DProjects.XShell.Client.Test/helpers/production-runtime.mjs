@@ -952,6 +952,10 @@ async function runSite(packages, name, prefix) {
         assert.ok(virtualRequests().some(response => response.url.includes("/services/navigation.js")));
         assert.equal(virtualRequests().some(response => response.url.includes(".dev/")), false);
         const xshellAssets = assets("xshell", packages.get("xshell"));
+        assert.ok(config.xshell.files.some(file => file.path === config.xshell.assets.path + "/utils/storage-names.js"));
+        assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/utils/storage-names.js" && response.fromServiceWorker));
+        assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+            params.response.url === base + "/_bootstrap/xshell/utils/storage-names.js" && params.response.status === 200));
         await verifyVault(page, app + xshellAssets + "/xshell.js");
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault.js" && response.fromServiceWorker));
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/authenticated-fetch.js" && response.fromServiceWorker));
@@ -1307,6 +1311,27 @@ async function verifyConcurrentProfiles(packages) {
         assert.equal(await development.evaluate('testServices.has("logReader")'), false);
         assert.ok(await development.evaluate(`fetch("${first[0].path}/pages/logs.js").then(response => response.ok)`));
         await read(...specs[1], false);
+
+        // Installed only in Default, Backup must not prevent switching out to a compatible destination.
+        await select(development, "default");
+        const backupVersion = packages.get("x-backup").version;
+        await development.evaluate(`${resolve("modules")}.install("module:x-backup:${backupVersion}")`);
+        await reload(development);
+        assert.equal(await development.evaluate('testServices.has("backup")'), true);
+        await select(development, "development");
+        assert.deepEqual(await development.evaluate(`[${resolve("profiles")}.current.id, testServices.has("backup")]`), ["development", false]);
+
+        // Simulate an existing committed selection containing Backup. Normal startup must fail closed;
+        // safe mode must still start the same profile when it excludes that optional module.
+        await development.evaluate(`localStorage.setItem("xshell:installed-modules::x-demo@development",
+            localStorage.getItem("xshell:installed-modules::x-demo"))`);
+        await development.send("Page.reload");
+        await waitFor(development, `document.querySelector("main > pre")?.textContent.includes("The legacy x-backup module only supports the default profile.")`,
+            "Startup did not reject Backup in a non-default profile");
+        assert.deepEqual(await development.evaluate('[sessionStorage.getItem("xshell-profile"), !!customElements.get("x-page")]'), ["development", false]);
+        await navigate(development, () => development.send("Page.navigate", {url:base + "/?xshell.safe=true"}));
+        assert.deepEqual(await development.evaluate(`[${resolve("profiles")}.current.id, testServices.has("backup")]`), ["development", false]);
+        console.log("Verified Backup compatibility checks the destination composition and preserves safe mode");
     });
     console.log("Verified concurrent packed profile compositions, shared generations, tab reload, and isolated Preferences and Vault");
 }

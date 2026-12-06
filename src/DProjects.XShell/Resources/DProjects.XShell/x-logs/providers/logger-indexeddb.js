@@ -22,21 +22,18 @@ export default class LoggerIndexedDB {
             throw new TypeError("IndexedDB logger options must be an object.");
         }
         for (const name of Object.keys(options)) {
-            if (!["databaseName", "maxEntries", "retentionDays"].includes(name)) {
+            if (!["maxEntries", "retentionDays"].includes(name)) {
                 throw new TypeError(`Unknown IndexedDB logger option '${name}'.`);
             }
         }
-        const {databaseName, maxEntries = 10000, retentionDays = 7} = options;
-        if (databaseName !== undefined && (typeof databaseName !== "string" || !databaseName.trim())) {
-            throw new TypeError("IndexedDB logger databaseName must be a nonblank string.");
-        }
+        const {maxEntries = 10000, retentionDays = 7} = options;
         if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
             throw new TypeError("IndexedDB logger maxEntries must be a positive safe integer.");
         }
         if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
             throw new TypeError("IndexedDB logger retentionDays must be a positive finite number.");
         }
-        this.#database = new LogDatabase(dependencies, databaseName);
+        this.#database = new LogDatabase(dependencies);
         this.#maxEntries = maxEntries;
         this.#retentionMs = retentionDays * DAY_MS;
     }

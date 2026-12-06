@@ -15,6 +15,8 @@ import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
 import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profile-startup.js";
 import LoggerConsole from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-console.js";
 import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/services/log-reader.js";
 import { fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
@@ -68,6 +70,9 @@ async function createServices(config, loadProvider = () => assert.fail("Unexpect
         getContractItemById: id => ({id, contract: {"logger": LoggerContract, "log-reader": LogReaderContract, "menus": MenusContract}[id]})
     }});
     services.register("loader", loader);
+    services.register("config", config);
+    services.register("resolver", resolver);
+    services.register("services", services);
     services.register("bus", {emit() {}});
     services.register("tasks", null, {implementationItem: {class: Tasks}});
     await services.init();
@@ -343,21 +348,25 @@ test("x-logs providers are selected, configured or disabled by the application",
     });
     const esm = new LoaderEsmJs();
     const value = {commandId: "sample"};
-    const overrides = {databaseName: "logger-integration", retentionDays: 30};
+    const overrides = {retentionDays: 30};
+    const logDatabaseName = "/app:xshell-logs";
 
     for (const [selection, readSelection] of [[omitted, omitted], ["console", null], ["indexeddb", null],
         ["indexeddb", "indexeddb"], ["console", "indexeddb"], [null, "indexeddb"], [null, null]]) {
         const dependencies = {xshell: "module:xshell:latest", "x-logs": reference};
         const indexeddb = selection === "indexeddb";
         const options = indexeddb ? {provider: selection, providers: {indexeddb: {options: overrides}}} : {provider: selection};
-        const readOptions = readSelection === omitted ? {} : {provider: readSelection, providers: {
-            indexeddb: {options: {databaseName: overrides.databaseName}}
-        }};
+        const readOptions = readSelection === omitted ? {} : {provider: readSelection};
         const app = {name: "app", assetsPath: "/_assets/app/1.dev", dependencies,
             manifest: {modules: {app: {dependencies}}, xshell: {services: {
                 ...(selection === omitted ? {} : {logger: {options}}), logReader: {options: readOptions}
             }}}};
         const config = composeManifests(app, contributions);
+        // Resolve Core naming modules from source without changing the configured provider resolution.
+        config.app.basePath = "/app/";
+        for (const file of ["utils/storage-names.js", "services/profile-startup.js"]) {
+            config.xshell.resolver.esm[config.xshell.assets.path + "/" + file] = {src:new URL("xshell/" + file, resources).href};
+        }
         const effective = config.xshell.services.logger;
         assert.deepEqual(effective, {...registration, implementation: "/_assets/xshell/1.dev/services/logger.js",
             options: {provider: selection === omitted ? null : selection, providers: {
@@ -386,7 +395,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         assert.equal(log.mock.callCount(), selection === "console" ? 1 : 0);
         assert.equal(open.mock.callCount(), indexeddb ? 1 : 0);
         if (indexeddb) {
-            assert.deepEqual(open.mock.calls[0].arguments, [overrides.databaseName, 1]);
+            assert.deepEqual(open.mock.calls[0].arguments, [logDatabaseName, 1]);
             open.mock.resetCalls();
         }
         if (selection === "console") {
@@ -397,7 +406,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         if (readSelection === "indexeddb") {
             await assert.rejects(reader.query(), /query failed.*Test storage unavailable/);
             assert.equal(loads.at(-1).path, assetsPath + "/providers/log-reader-indexeddb.js");
-            assert.deepEqual(open.mock.calls[0].arguments, [overrides.databaseName, 1]);
+            assert.deepEqual(open.mock.calls[0].arguments, [logDatabaseName, 1]);
             open.mock.resetCalls();
         } else {
             const count = loads.length;

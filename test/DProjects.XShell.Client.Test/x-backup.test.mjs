@@ -294,7 +294,7 @@ test("logical selection rejects physical IDs, ambiguity, forged sources and unsu
     const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
     const config = {app:{basePath:"/destination"}, xshell:{assets:{path:"/xshell"}}};
     const backup = new Backup({config, resolver:{resolve: resource => ({url:new URL(resource.slice("esm:/xshell/".length), framework).href})}});
-    const {indexedDBName} = await import(new URL("utils/urls.js", framework));
+    const {indexedDBName} = await import(new URL("utils/storage-names.js", framework));
     const id = name => resourceId("indexeddb", null, name);
     const first = indexedDBName("preferences", "/first//nested%20path"), second = indexedDBName("preferences", "/second");
     const local = indexedDBName("preferences", config.app.basePath), forged = "%2f-xshell-preferences";

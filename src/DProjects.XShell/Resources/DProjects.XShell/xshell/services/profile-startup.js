@@ -1,8 +1,13 @@
 import {DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
-import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../utils/urls.js";
+import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../utils/storage-names.js";
 import ProfilesRegistry, {profileDefinition} from "./profiles-registry.js";
 
 const tabError = "Unable to remember the profile for this tab. Allow this site to use Session Storage and try again.";
+
+export function activeProfileId(services) {
+    // Services without the Profiles registration use Default storage.
+    return services?.has?.("profiles") ? services.resolve("profiles").current.id : DEFAULT_PROFILE;
+}
 
 export function requireUsableProfile(value) {
     if (!value || value.status) throw new Error("Profile does not exist or is being removed.");
@@ -69,7 +74,7 @@ async function admitProfile(registry, basePath, id) {
     return ready.promise;
 }
 
-export async function initializeProfile(basePath, checkCompatibility = () => {}) {
+export async function initializeProfile(basePath) {
     // Registry errors are fatal; only missing, deleting or retired profiles allow fallback.
     const registry = new ProfilesRegistry(basePath);
     await registry.ensureDefault();
@@ -80,7 +85,6 @@ export async function initializeProfile(basePath, checkCompatibility = () => {})
             // Reject unavailable records before requesting a lock, including ones being cleaned up under an exclusive lock.
             const value = await registry.get(id);
             if (!value || value.status) return null;
-            checkCompatibility(id);
         }
         return admitProfile(registry, basePath, id);
     };

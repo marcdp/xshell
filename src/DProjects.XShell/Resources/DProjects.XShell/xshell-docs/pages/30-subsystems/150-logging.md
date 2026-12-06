@@ -59,19 +59,16 @@ in the same manifest.
 
 | Option | Accepted value | Default |
 | --- | --- | --- |
-| `databaseName` | Optional nonblank string | `xshell-logs` at the origin root, namespaced by application base path elsewhere |
 | `maxEntries` | Positive safe integer | 10,000 |
 | `retentionDays` | Positive finite number, including fractions | 7 |
 
-The application version stays out of the database name. The reader and writer resolve the same name from the active [profile](170-profiles.md).
-With no `databaseName` option, Work uses `xshell-logs@work` at the root or `/admin:xshell-logs@work` at `/admin/`. Explicit names in a
-non-default profile use a distinct namespace and are registered before opening for exact profile cleanup. For example, `my-application-logs`
-at `/admin/` in Work becomes `:logs:/admin:xshell-logs:my-application-logs@work`.
+The built-in writer and reader use one standard database per application mount and active [profile](170-profiles.md). For example,
+Default uses `xshell-logs` at the origin root or `/admin:xshell-logs` at `/admin/`. Work uses `xshell-logs@work` or `/admin:xshell-logs@work`.
+The application version and log category do not participate in the database name.
 
-Default and standalone providers use explicit names literally and reserve the `:logs:` prefix and the standard database prefixes
-`xshell-` and `/mount:xshell-`. Omit the option for standard logs or choose a non-conflicting custom name.
-Applications that choose the same allowed Default custom name can still share logs in the same origin and storage partition.
-URL-like manifest values follow ordinary manifest normalization.
+Remove any former `databaseName` overrides from the built-in IndexedDB providers. XShell does not rename, copy, or merge those databases.
+Their records remain at their original names and can be inspected in the browser's IndexedDB storage panel, not the Logs Page.
+Previously registered non-default custom stores still follow [explicit profile removal](170-profiles.md#removing-a-profile).
 
 The version 1 database has a `logs` object store with an auto-incrementing `id` and non-unique `timestamp` and `level` indexes. Each record
 contains `{id, timestamp, level, category, args}`. The timestamp is epoch milliseconds captured when the logger receives the call. The reader
@@ -174,27 +171,7 @@ service keeps storage and observation idle.
 Select the writer and reader independently. An IndexedDB reader can inspect historical records with the console writer selected or with writing
 disabled. Selecting only the IndexedDB writer enables persistence. Both selections default to null.
 
-By default, both IndexedDB providers derive the database name from the application base path using the same Core utility. For a custom database,
-set the same nonblank name on both providers when they should share records. The reader uses its own configuration in every case.
-
-```jsonc
-"xshell": {
-    "services": {
-        "logger": {
-            "options": {
-                "provider": "indexeddb",
-                "providers": {"indexeddb": {"options": {"databaseName": "application-logs"}}}
-            }
-        },
-        "logReader": {
-            "options": {
-                "provider": "indexeddb",
-                "providers": {"indexeddb": {"options": {"databaseName": "application-logs"}}}
-            }
-        }
-    }
-}
-```
+Both IndexedDB providers resolve the same standard database using the Core storage naming utility, regardless of which providers are selected.
 
 ### Querying records
 

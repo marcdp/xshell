@@ -4,8 +4,8 @@ import test from "node:test";
 
 import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-id.js";
 import {
-    customProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName
-} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/urls.js";
+    historicalProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName
+} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
 import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/profile-selector.js";
@@ -96,23 +96,43 @@ test("the profile selector handles cancellation, persistence errors and unload d
     const selecting = selector.controller({state, profiles, dialog, events:{on() {}}, bus:{}, loader:{}});
     await selecting.load();
     await selecting.switchProfile(click("default"));
-    dialog.confirm = async () => "no";
+    const canceled = Promise.withResolvers();
+    let confirmations = 0;
+    dialog.confirm = () => { confirmations++; return canceled.promise; };
+    const first = selecting.switchProfile(click("work"));
+    assert.equal(state.busy, true);
     await selecting.switchProfile(click("work"));
+    await selecting.switchProfile(click("other"));
+    assert.equal(confirmations, 1);
+    canceled.resolve("no");
+    await first;
+    assert.equal(state.busy, false);
     assert.deepEqual(calls, []);
 
-    dialog.confirm = async () => "yes";
-    await selecting.switchProfile(click("work"));
+    const persisted = Promise.withResolvers();
+    const select = profiles.select;
+    profiles.select = async id => { await select(id); return persisted.promise; };
+    dialog.confirm = async () => { confirmations++; return "yes"; };
+    const saving = selecting.switchProfile(click("work"));
+    await selecting.switchProfile(click("other"));
+    assert.equal(state.busy, true);
+    assert.equal(confirmations, 2);
+    persisted.resolve(false); // The Service can ignore a selection already in progress.
+    await saving;
+    assert.equal(state.busy, false);
     assert.deepEqual(calls, [["select", "work"]]);
     assert.equal(profiles.current.id, "default");
 
     profiles.select = async () => { throw new Error("Could not save the selected profile."); };
     await selecting.switchProfile(click("work"));
     assert.equal(state.error, "Could not save the selected profile.");
+    assert.equal(state.busy, false);
 
     const confirmation = Promise.withResolvers();
     dialog.confirm = () => confirmation.promise;
     const pending = selecting.switchProfile(click("work"));
     selecting.unload();
+    profiles.select = () => assert.fail("Late confirmation switched the unloaded Page");
     confirmation.resolve("yes");
     await pending;
     assert.equal(state.error, "");
@@ -249,7 +269,7 @@ test("the Profiles Page aborts estimates on unload and before conflicting profil
     }
 });
 
-test("profile storage identities separate services, slugs, mounts, and custom log options", () => {
+test("profile storage identities separate services, slugs, mounts, and historical log identities", () => {
     assert.equal(indexedDBName("preferences", ""), "xshell-preferences");
     assert.equal(indexedDBName("vault", "/", "default"), "xshell-vault");
     assert.equal(indexedDBName("logs", "/demo-app/shared/", "default"), "/demo-app/shared:xshell-logs");
@@ -265,12 +285,11 @@ test("profile storage identities separate services, slugs, mounts, and custom lo
     assert.equal(lastActiveProfileKey("/a%40b/"), "/a%2540b:xshell-profile-last-active");
     assert.equal(profileLifecycleName("/app/", "work"), profileLifecycleName("/app", "work"));
     assert.notEqual(profileLifecycleName("/app", "work"), profileLifecycleName("/app", "worker"));
-    assert.equal(customProfileLogName("/", "default", "old-log name"), "old-log name");
-    assert.throws(() => customProfileLogName("/", "default", indexedDBName("vault", "/", "work")), /reserved/);
-    assert.equal(customProfileLogName("/", "work", "custom logs"), ":logs:xshell-logs:custom logs@work");
-    assert.equal(customProfileLogName("/admin/", "work", "customer-a"), ":logs:/admin:xshell-logs:customer-a@work");
-    assert.equal(customProfileLogName("/a@b", "work", "team@home% 📝"), ":logs:/a%40b:xshell-logs:team%40home%25 📝@work");
-    assert.equal(customProfileLogName("/", "work", "\uD800"), ":logs:xshell-logs:%D800@work");
+    assert.throws(() => historicalProfileLogName("/", "default", "old-log name"), /not profile-owned/);
+    assert.equal(historicalProfileLogName("/", "work", "custom logs"), ":logs:xshell-logs:custom logs@work");
+    assert.equal(historicalProfileLogName("/admin/", "work", "customer-a"), ":logs:/admin:xshell-logs:customer-a@work");
+    assert.equal(historicalProfileLogName("/a@b", "work", "team@home% 📝"), ":logs:/a%40b:xshell-logs:team%40home%25 📝@work");
+    assert.equal(historicalProfileLogName("/", "work", "\uD800"), ":logs:xshell-logs:%D800@work");
     const names = new Set();
     const add = name => { assert.ok(!names.has(name), name); names.add(name); };
     for (const path of ["/", "/a-b", "/a/b", "/a//b", "/a/%2Fb", "/a%2Fb", "/xshell/vault", "/a@b", "/a%40b", "/a:xshell-logs", "/a%3Axshell-logs"]) {
@@ -278,7 +297,7 @@ test("profile storage identities separate services, slugs, mounts, and custom lo
             for (const service of ["vault", "vault-work", "x-identity", "logs", "logs-custom", "vault-xshell-vault"]) add(indexedDBName(service, path, id));
             if (id === "default") continue;
             for (const name of ["logs", "vault@dev", "vault%40dev", "vault:dev", "vault%3Adev", "\uD800", "%D800", "/a:xshell-logs"]) {
-                add(customProfileLogName(path, id, name));
+                add(historicalProfileLogName(path, id, name));
             }
         }
     }

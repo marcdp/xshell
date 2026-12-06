@@ -44,7 +44,7 @@ and the framework's `contracts/profiles.json` for the public contract.
 | `estimateStorage(id, {signal}?)` | Estimate logical bytes on demand. Returns `{bytes, complete}`, with `bytes: null` when unavailable. |
 | `create({id, label, description?, icon?, color?})` | Add a new profile and return its definition. |
 | `update(id, {label?, description?, icon?, color?})` | Edit only the supplied display metadata and return the updated definition. |
-| `select(id)` | Validate the target, save the tab selection in Session Storage, and reload this tab. The already-active profile is a no-op (`false`). |
+| `select(id)` | Validate the target, save the tab selection in Session Storage, and reload this tab. Returns `false` if already active or a switch is in progress. |
 | `remove(id)`, `listPendingRemovals()` | Remove an inactive profile or retry cleanup; list IDs whose cleanup has not finished. |
 
 `profiles:changed` on the XShell Bus prompts UI consumers to refresh. A mount-specific BroadcastChannel propagates registry change hints
@@ -101,11 +101,15 @@ much time has elapsed. This is best-effort inheritance from a shared value, not 
 Browser duplication or an opener may copy initial Session Storage, which takes precedence; later changes are independent.
 Closed-tab and session restoration follow browser behavior.
 
-A switch writes only the tab selection and does not reload if Session Storage cannot retain it. Last active changes only as a result
-of foreground activity, including successful runtime initialization in the reloaded tab. Metadata changes can refresh another tab's UI
-without changing its runtime profile.
+A switch writes only the tab selection and does not reload if Session Storage cannot retain it. The menu disables switching while awaiting
+confirmation or selection; direct calls cannot overwrite the first pending selection. Last active still changes only with foreground activity,
+including successful runtime initialization in the reloaded tab. Metadata can refresh in another tab without changing its runtime profile.
 
 ## Storage scope and compatibility
+
+`xshell/utils/storage-names.js` defines the IndexedDB and OPFS names, tab and last-active keys, and profile lifecycle lock names.
+It uses `normalizeUrlPrefix()` from `xshell/utils/urls.js` without resolving runtime Services. The host publishes the naming module for
+early admission; the runtime uses the packaged copy. Optional module keys remain defined by `xshell/utils/module-selection-storage.js`.
 
 Database names follow `[application-path:]xshell-{service}[@{profile-id}]`. The application prefix uses the normalized mount pathname
 without its trailing slash, followed by `:`. A root mount omits this prefix. Default omits the `@profile-id` suffix, as does the
@@ -133,13 +137,10 @@ The [OPFS provider](130-filesystems.md) still uses `opfs:` and logical root `/`.
 not at bootstrap, profile creation, or listing. Read-only access never creates it. Legacy origin-root files are not moved, copied,
 scanned for migration, or removed, and are no longer visible through the normal provider.
 
-Non-default custom logs use `:logs:<application-scoped standard log name>:<custom name>@<profile-id>`, such as
-`:logs:/admin:xshell-logs:custom logs@work`. The custom name escapes percent signs, `@`, ASCII controls, and lone surrogates.
-Default uses literal custom names and rejects names in the reserved `:logs:` and standard database namespaces.
-See [Persistent logging](150-logging.md) for configuration guidance.
-
-Existing root databases for active resources remain accessible in place. XShell does not migrate database names from earlier naming
-conventions. Profile removal targets only databases owned under the current naming convention.
+Existing standard databases remain accessible in place. Historical custom log databases are not renamed, merged, or deleted on update.
+Private registry metadata identifies previously registered non-default stores by their exact `:logs:` names for estimates and explicit removal
+only. A formerly shared Default custom store, or any unregistered store, is not owned by a profile. No new custom names are registered.
+See [Persistent logging](150-logging.md) for logging and how to inspect historical records.
 
 | Resource | Scope |
 | --- | --- |
@@ -151,7 +152,7 @@ conventions. Profile removal targets only databases owned under the current nami
 | Vault data, authentication, session, worker, and generation lock | Active profile |
 | Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
 | Filesystem registrations and stored provider credentials | Active profile through Preferences and Vault |
-| Persistent IndexedDB logs and matching notifications | Active profile; existing Default custom names retain their legacy sharing semantics |
+| Persistent IndexedDB logs and matching notifications | Application mount and active profile |
 | Files written through the XShell OPFS provider | Application mount and active profile |
 | Legacy or unrelated origin-root files, remote and external files, server-managed temporary files | Not owned by Profiles |
 | Service Worker registration/state, downloaded package ZIPs and Cache Storage | Shared framework infrastructure; not duplicated per profile |
@@ -176,8 +177,8 @@ Empty or missing owned databases and OPFS directories contribute zero.
 A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
 as when the browser could not enumerate databases. Estimates stay on the Page.
 
-The estimate includes the profile's standard Preferences, Vault, and persistent log databases plus any custom log databases registered
-to that profile. Profiles uses the same exact current database names as removal. Default's raw custom log databases can be shared and are
+The estimate includes the profile's standard Preferences, Vault, and persistent log databases plus any historical custom log databases previously
+registered to it. Profiles uses the same exact names as removal. Default's raw custom log databases can be shared and are
 excluded. The estimate also excludes the profile registry, historical Identity and other obsolete databases, Web Storage including
 module selections, other apps and profiles, packages, Service Worker and Cache Storage data, unrelated and external files, and browser-managed
 credentials. Vault is measured from its stored encrypted records and can remain locked.
@@ -209,7 +210,7 @@ a history entry that still holds a lock. Removal also requires the capabilities 
 
 After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
 maintenance. It obtains exclusive database locks and stops a retained Vault worker using the existing maintenance handshake.
-Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously configured custom log
+Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
@@ -226,7 +227,9 @@ Participating documents hold shared admission while their provider can access it
 operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate
 directories directly. Other software that opens a profile-owned database can still block removal. Profiles do not provide separate browser quotas.
 
-The unchanged `x-backup` module only supports Default. A composition containing it cannot select or start a non-default profile:
-the Core rejects the combination before Logger and module controllers initialize, not just in the UI. To recover if startup is
-already blocked, remove the module from the application's composition or clear the tab selection and last active ID at that mount and reload to use Default.
+The legacy `x-backup` module only supports Default. The runtime checks the destination's effective composition before loading Services.
+A tab in Default with Backup can switch to a profile without it. If Backup is optional in the destination, safe mode omits it so you can
+uninstall it there. If Backup is required, remove it from the application's composition or clear the tab selection and last active ID for that
+mount and reload to use Default. Pending module changes still use the ordinary startup rollback.
+
 See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.

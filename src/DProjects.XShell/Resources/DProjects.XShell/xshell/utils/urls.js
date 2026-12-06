@@ -1,5 +1,3 @@
-import {checkProfileId, DEFAULT_PROFILE} from "./profile-id.js";
-
 // consts
 export const HASH_PREFIX = "#!";
 
@@ -44,56 +42,6 @@ export function moduleOperationId(type, directory, {resourceDefinition, resource
     const name = path?.startsWith(prefix) ? path.slice(prefix.length).replace(/\.js$/, "")
         : locator?.startsWith(qualifiedPrefix) ? locator.slice(qualifiedPrefix.length) : locator;
     return name && !name.startsWith("/") ? qualifiedPrefix + name : undefined;
-}
-export const profileLogStorage = Symbol("profileLogStorage");
-
-export function indexedDBName(service, prefix, profileId = DEFAULT_PROFILE) {
-    // Keep service identifiers out of the application path and profile suffix syntax.
-    checkProfileId(profileId);
-    if (typeof service !== "string" || !service.trim() || /[:@/]/u.test(service)) {
-        throw new TypeError("Database service must be a nonblank string without '/', ':', or '@'.");
-    }
-
-    return storageName(service, prefix, profileId, /[%:@]/gu);
-}
-export function opfsDirectoryName(basePath, profileId = DEFAULT_PROFILE) {
-    // Keep the entire normalized mount in one filesystem segment.
-    return storageName("opfs", basePath, checkProfileId(profileId), /[%:@/\\<>|"*?\x00-\x1F\x7F]/gu);
-}
-function storageName(service, prefix, profileId, reserved) {
-    // Escape the normalized pathname in one pass so literal separators cannot alias existing URL escapes.
-    const path = normalizeUrlPrefix(prefix).slice(0, -1).replace(reserved, char =>
-        "%" + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
-    const name = `${path ? path + ":" : ""}xshell-${service}`;
-    return profileId === DEFAULT_PROFILE ? name : `${name}@${profileId}`;
-}
-export function tabProfileKey(basePath) {
-    return indexedDBName("profile", basePath);
-}
-export function lastActiveProfileKey(basePath) {
-    return indexedDBName("profile-last-active", basePath);
-}
-export function profileLifecycleName(basePath, id) {
-    return `xshell:profile-lifecycle:${encodeURIComponent(normalizeUrlPrefix(basePath))}:${checkProfileId(id)}`;
-}
-export function customProfileLogName(basePath, id, name) {
-    checkProfileId(id);
-    if (id === DEFAULT_PROFILE) {
-        // Raw names cannot alias generated storage at any mount, even in a different profile.
-        if (name.startsWith(":logs:") || /^(?:\/[^:@]+:)?xshell-/u.test(name)) {
-            throw new Error("Custom log database name uses a reserved XShell namespace. Omit databaseName for standard logs or choose another name.");
-        }
-        return name;
-    }
-
-    // Keep ordinary names readable; escape @, percent signs, and unsafe code units without losing the configured identity.
-    const resource = name.replace(/[%@\u0000-\u001F\u007F\uD800-\uDFFF]/gu, char =>
-        "%" + char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
-    return `:logs:${indexedDBName("logs", basePath)}:${resource}@${id}`;
-}
-export function activeProfileId(services) {
-    // Services without the Profiles registration use Default storage.
-    return services?.has?.("profiles") ? services.resolve("profiles").current.id : DEFAULT_PROFILE;
 }
 export function combineUrls(a, b) {
     if (a.indexOf("?") != -1) a = a.substring(0, a.indexOf("?"));

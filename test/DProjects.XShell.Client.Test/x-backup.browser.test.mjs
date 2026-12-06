@@ -283,7 +283,7 @@ test("Chromium runs the Preferences workflows with real Page, Command, Task, and
 
 async function storageRoundTrip() {
     const {default: Backup} = await import("/resources/x-backup/services/backup.js");
-    const {indexedDBName} = await import("/resources/xshell/utils/urls.js");
+    const {indexedDBName} = await import("/resources/xshell/utils/storage-names.js");
     const {resourceId} = await import("/resources/x-backup/utils/resources.js");
     const config = {app: {basePath: "/app-settings"}, xshell: {assets: {path: "/resources/xshell"}}};
     const resolver = {resolve: resource => ({url: resource.slice(4)})};
