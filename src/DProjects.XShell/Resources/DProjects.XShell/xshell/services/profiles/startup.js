@@ -1,4 +1,4 @@
-import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
+import {DEFAULT_PROFILE, validProfileId} from "./id.js";
 import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../../utils/storage-names.js";
 import ProfilesRegistry, {profileDefinition} from "./registry.js";
 

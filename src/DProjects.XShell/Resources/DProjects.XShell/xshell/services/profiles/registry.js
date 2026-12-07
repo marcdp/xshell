@@ -1,5 +1,5 @@
-import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
-import {validProfileColor} from "../../utils/profile-color.js";
+import {DEFAULT_PROFILE, validProfileId} from "./id.js";
+import {validProfileColor} from "./color.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 
 const STORE = "profiles";

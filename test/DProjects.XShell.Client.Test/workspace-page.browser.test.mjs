@@ -283,7 +283,7 @@ async function verifyFilesystems() {
     const shortcutComponents = [];
     const pageRegistrations = [];
     if (verifyShortcuts) {
-        const {default: Shortcuts} = await import("/resources/xshell/services/shortcuts.js");
+        const {default: Shortcuts} = await import("/resources/xshell/services/shortcuts/shortcuts.js");
         const shortcuts = new Shortcuts({menus, bus, document, navigation, logger: new Logger({})});
         const register = shortcuts.register.bind(shortcuts);
         shortcuts.register = binding => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 
-import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-id.js";
+import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/id.js";
 import {
     historicalProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName
 } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";

@@ -1,7 +1,7 @@
 import { combineUrls, HASH_PREFIX, matchesPathPrefix } from "../utils/urls.js";
 import { base64UrlEncode, base64UrlDecode } from "../utils/base64.js";
 import { compileRoute } from "../utils/route.js";
-import { DEFAULT_PROFILE } from "../utils/profile-id.js";
+import { DEFAULT_PROFILE } from "./profiles/id.js";
 
 // consts
 const safeModeParameter = "xshell.safe";

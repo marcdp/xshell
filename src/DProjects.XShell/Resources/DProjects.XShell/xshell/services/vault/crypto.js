@@ -1,6 +1,6 @@
 // Cryptography and binary conversions for the browser-local Vault.
 
-import {ML_DSA_KEYS, runMlDsaOperation} from "../../utils/ml-dsa.js";
+import {ML_DSA_KEYS, runMlDsaOperation} from "./ml-dsa.js";
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder("utf-8", { fatal: true });

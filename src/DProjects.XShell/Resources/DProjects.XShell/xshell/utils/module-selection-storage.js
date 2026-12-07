@@ -1,4 +1,4 @@
-import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "./profile-id.js";
+import {checkProfileId, DEFAULT_PROFILE, validProfileId} from "../services/profiles/id.js";
 import {normalizeUrlPrefix} from "./urls.js";
 
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;

@@ -1639,7 +1639,9 @@ async function runSite(packages, name, prefix) {
         const xshellAssets = assets("xshell", packages.get("xshell"));
         assert.ok(config.xshell.files.some(file => file.path === config.xshell.assets.path + "/utils/storage-names.js"));
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/utils/storage-names.js" && response.fromServiceWorker));
-        for (const file of ["services/profiles/startup.js", "services/profiles/registry.js", "utils/storage-names.js"]) {
+        for (const file of [
+            "services/profiles/startup.js", "services/profiles/registry.js", "services/profiles/id.js", "services/profiles/color.js", "utils/storage-names.js"
+        ]) {
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
                 params.response.url === base + "/_bootstrap/xshell/" + file && params.response.status === 200), file);
         }

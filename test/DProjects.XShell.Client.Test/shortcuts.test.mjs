@@ -4,8 +4,8 @@ import test from "node:test";
 
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
-import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts.js";
-import { getEventShortcut, parseShortcut } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/keyboard-shortcut.js";
+import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts/shortcuts.js";
+import { getEventShortcut, parseShortcut } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts/keyboard-shortcut.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/shortcuts.json" with { type: "json" };

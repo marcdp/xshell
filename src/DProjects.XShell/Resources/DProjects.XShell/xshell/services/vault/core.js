@@ -15,7 +15,7 @@ import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, v
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
-import {ML_DSA_KEYS, MlDsaUnsupportedError} from "../../utils/ml-dsa.js";
+import {ML_DSA_KEYS, MlDsaUnsupportedError} from "./ml-dsa.js";
 
 const UNASSOCIATED = Object.freeze({identityId:null, ownerScope:""});
 const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];

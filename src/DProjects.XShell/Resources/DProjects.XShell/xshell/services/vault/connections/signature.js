@@ -1,4 +1,4 @@
-import {ML_DSA_HTTP, runMlDsaOperation} from "./ml-dsa.js";
+import {ML_DSA_HTTP, runMlDsaOperation} from "../ml-dsa.js";
 
 const MAX_SIGNED_BODY_SIZE = 8 * 1024 * 1024;
 const encoder = new TextEncoder();

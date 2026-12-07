@@ -163,7 +163,7 @@
             },
             "shortcuts": {
                 "contract": "shortcuts",
-                "implementation": "/services/shortcuts.js",
+                "implementation": "/services/shortcuts/shortcuts.js",
                 "lifetime": "singleton"
             },
             "tasks":{

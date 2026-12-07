@@ -1,7 +1,7 @@
-import {checkProfileId, DEFAULT_PROFILE} from "../../utils/profile-id.js";
-import {validProfileColor} from "../../utils/profile-color.js";
+import {checkProfileId, DEFAULT_PROFILE} from "./id.js";
+import {validProfileColor} from "./color.js";
 import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../../utils/storage-names.js";
-import {profileDatabaseNames} from "../../utils/profile-storage.js";
+import {profileDatabaseNames} from "./storage.js";
 import {deleteDatabase, maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../../utils/module-selection-storage.js";

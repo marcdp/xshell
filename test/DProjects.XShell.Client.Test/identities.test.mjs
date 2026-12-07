@@ -10,7 +10,7 @@ import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import vaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with {type:"json"};
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
-import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-storage.js";
+import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/storage.js";
 
 const id = "918983c6-40ea-4cfd-a6a2-78f915d6191c";
 

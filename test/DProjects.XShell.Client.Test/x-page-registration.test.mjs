@@ -5,7 +5,7 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
-import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts.js";
+import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts/shortcuts.js";
 import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/shortcuts.json" with { type: "json" };
 
 const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);

@@ -1,4 +1,4 @@
-import {checkProfileId, DEFAULT_PROFILE} from "./profile-id.js";
+import {checkProfileId, DEFAULT_PROFILE} from "../services/profiles/id.js";
 import {normalizeUrlPrefix} from "./urls.js";
 
 export function indexedDBName(service, prefix, profileId = DEFAULT_PROFILE) {

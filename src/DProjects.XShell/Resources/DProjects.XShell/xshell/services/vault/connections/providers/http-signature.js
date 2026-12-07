@@ -1,5 +1,5 @@
-import {checkSignatureHeaders, signRequest} from "../../../../utils/http-signature.js";
-import {ML_DSA_HTTP, ML_DSA_SEED_LENGTH, MlDsaUnsupportedError, runMlDsaOperation} from "../../../../utils/ml-dsa.js";
+import {checkSignatureHeaders, signRequest} from "../signature.js";
+import {ML_DSA_HTTP, ML_DSA_SEED_LENGTH, MlDsaUnsupportedError, runMlDsaOperation} from "../../ml-dsa.js";
 
 const ecdsa = {name:"ECDSA", namedCurve:"P-256"};
 const hmac = {name:"HMAC", hash:"SHA-256"};

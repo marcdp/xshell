@@ -1,4 +1,4 @@
-import { getEventShortcut, parseShortcut } from "../utils/keyboard-shortcut.js";
+import { getEventShortcut, parseShortcut } from "./keyboard-shortcut.js";
 
 // consts
 const changeEvents = ["xshell:area:change", "xshell:menus:change"];

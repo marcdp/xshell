@@ -9,7 +9,7 @@ async function verifyEditorShortcuts() {
         {default: Services}, {createXPageClass}, {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition},
         {default: renderEngine}, {default: noRender}, {default: stateEngine}, {default: editor}, {EditorView}, {EntryType}, {default: SchemaLoader}
     ] = await Promise.all([
-        "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/shortcuts.js",
+        "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/shortcuts/shortcuts.js",
         "xshell/services/events.js", "xshell/services/logger.js", "xshell/services.js", "xshell/x-page.js",
         "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/render-engines/none.js",
         "xshell/state-engines/proxy.js", "x-filesystem/pages/editor-text.js", "codemirror/vendor/codemirror/6.0.2/codemirror.js",

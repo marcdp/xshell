@@ -1,5 +1,5 @@
 import {deleteDatabase, maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
-import {DEFAULT_PROFILE} from "../../utils/profile-id.js";
+import {DEFAULT_PROFILE} from "../profiles/id.js";
 import ProfilesRegistry from "../profiles/registry.js";
 import {withProfileLock} from "../profiles/startup.js";
 import {storageError} from "./protocol.js";
