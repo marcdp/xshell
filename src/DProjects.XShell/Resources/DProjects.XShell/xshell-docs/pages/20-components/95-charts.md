@@ -997,6 +997,8 @@ of resolved paint and font attributes; original fonts are not embedded, so metri
 `display: none` and zero opacity exclude entire graphical subtrees. Hidden shapes and text are omitted. An explicitly visible descendant
 of a hidden group retains its inherited presentation, transforms and clipping. Partial opacity is preserved. A zero-opacity SVG surface
 yields the accessible title, any description and the requested background without the chart geometry.
+In both SVG and PNG exports, an explicit background stays fully opaque independently of the live chart's opacity, visibility and inherited
+paint (including fill opacity and stroke). This does not change the resolved presentation of the chart content.
 Use a DataSet containing only information intended for disclosure when preparing a redacted export. Visible axes, legends and derived
 values can still reflect the underlying data.
 Arbitrary SVG, CSS, external resources and executable content are not exported. PNG decodes that same SVG through a temporary Blob image URL

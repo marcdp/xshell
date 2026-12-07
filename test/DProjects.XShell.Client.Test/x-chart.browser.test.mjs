@@ -2498,21 +2498,56 @@ async function verifyCharts() {
                 "PNG and standalone SVG rasterizations differ at the visible or clipped sample");
         }
 
-        // A transparent surface exports metadata and only the explicitly requested background.
-        svg.setAttribute("opacity", "0");
-        const transparent = await chart.exportSvg(), emptySurface = await parse(transparent);
-        const opaque = await chart.exportSvg({background: "#f5f0e2"}), background = await parse(opaque);
-        check([...emptySurface.documentElement.children].map(node => node.localName).join() === "title,desc"
-            && [...background.documentElement.children].map(node => node.localName).join() === "title,desc,rect"
-            && emptySurface.querySelector("title").textContent === unsafe && emptySurface.querySelector("desc").textContent === "Monthly totals",
-            "A transparent SVG surface exported graphics or lost the accessible metadata and background");
-        check((await pixels(transparent)).at(4, 4)[3] === 0 && (await pixels(opaque)).at(4, 4).join() === "245,240,226,255"
-            && (await pixels(await chart.exportPng({background: "#f5f0e2"}))).at(4, 4).join() === "245,240,226,255"
-            && svg.getAttribute("opacity") === "0", "A transparent surface changed its live opacity or exported background");
-        svg.removeAttribute("opacity");
-        check(svg === find("svg") && live === find(".bars rect") && chart.value === before && JSON.stringify(before) === source
-            && selection.value === selected && viewport.value === range && !hidden.visible && series.visible && chart.shadowRoot.activeElement === svg
-            && focus === find(".observation-focus") && tooltip === find(".chart-tooltip"), "Export mutated the current live chart");
+        // Check the standalone SVG and PNG pixels against a clipped, inherited blue fill with group opacity.
+        for (const [label, attributes, alpha] of [
+            ["default", {}, 128],
+            ["partial root opacity", {opacity: ".5"}, 64],
+            ["zero root opacity", {opacity: "0"}, 0],
+            ["partial root fill opacity", {"fill-opacity": ".5"}, 64],
+            ["zero root fill opacity", {"fill-opacity": "0"}, 0],
+            ["inherited root stroke", {stroke: "red", "stroke-width": "2"}, 128],
+            ["hidden root with a visible descendant", {visibility: "hidden"}, 128]
+        ]) {
+            for (const [name, value] of Object.entries(attributes)) svg.setAttribute(name, value);
+            // Let Chromium reconcile native focus after hiding the focused surface, before taking the baseline.
+            if (attributes.visibility) await pause();
+            const livePresentation = svg.outerHTML, active = chart.shadowRoot.activeElement;
+            const liveFocus = find(".observation-focus"), liveTooltip = find(".chart-tooltip");
+            if (!attributes.visibility) check(active === svg && liveFocus === focus && liveTooltip === tooltip, "Export fixture lost active overlays");
+            const transparent = await chart.exportSvg(), opaque = await chart.exportSvg({background: "#ffffff"});
+            for (const [format, without, withBackground] of [
+                ["SVG", transparent, opaque],
+                ["PNG", await chart.exportPng(), await chart.exportPng({background: "#ffffff"})]
+            ]) {
+                const clear = await pixels(without), solid = await pixels(withBackground);
+                const context = format + " with " + label;
+                check(clear.at(0, 0)[3] === 0 && clear.at(12, 4)[3] === 0 && solid.at(0, 0).join() === "255,255,255,255"
+                    && solid.at(12, 4).join() === "255,255,255,255", context + " lost background opacity, transparency or clipping");
+                const clearMark = clear.at(4, 4), solidMark = solid.at(4, 4), [r, g, b, a] = solidMark;
+                check(clearMark.join() === (alpha ? "0,0,255," + alpha : "0,0,0,0")
+                    && Math.abs(r - (255 - alpha)) <= 1 && g === r && b === 255 && a === 255,
+                    context + " changed chart compositing: " + clearMark + " / " + solidMark);
+            }
+            const xml = await parse(opaque), text = xml.documentElement.textContent;
+            check(!/NESTED-ZERO-OPACITY|OPAQUE-CHILD-OF-ZERO|DISPLAY-NONE-LABEL|HIDDEN-TEXT-LABEL|INHERITED-HIDDEN-LABEL/.test(text),
+                "Explicit background included an invisible label: " + label);
+            if (label === "zero root opacity") {
+                const empty = await parse(transparent);
+                check([...empty.documentElement.children].map(node => node.localName).join() === "title,desc"
+                    && [...xml.documentElement.children].map(node => node.localName).join() === "title,desc,rect"
+                    && empty.querySelector("title").textContent === unsafe && empty.querySelector("desc").textContent === "Monthly totals",
+                    "A zero-opacity surface exported graphics or lost its accessible metadata and background");
+            } else {
+                check(text.includes("VISIBLE-DESCENDANT-LABEL") && xml.querySelectorAll("[clip-path]").length > 0
+                    && [...xml.querySelectorAll("[clip-path]")].every(node => xml.getElementById(node.getAttribute("clip-path").slice(5, -1))?.localName === "clipPath"),
+                    "Explicit background lost a visible descendant or its clip references: " + label);
+            }
+            check(svg === find("svg") && live === find(".bars rect") && svg.outerHTML === livePresentation
+                && chart.value === before && JSON.stringify(before) === source && selection.value === selected && viewport.value === range
+                && !hidden.visible && series.visible && chart.shadowRoot.activeElement === active
+                && find(".observation-focus") === liveFocus && find(".chart-tooltip") === liveTooltip, "Export mutated the current live chart: " + label);
+            for (const name of Object.keys(attributes)) svg.removeAttribute(name);
+        }
         check(injected.isConnected, "Snapshot sanitization changed the live SVG");
         injected.remove();
         clip.remove();
@@ -2532,9 +2567,12 @@ async function verifyCharts() {
             await chart.exportPng();
             HTMLImageElement.prototype.decode = async function () { images.push(this); throw new Error("Test decoding failure"); };
             await reject(() => chart.exportPng(), /decode/);
-            check(!urls.size && images.length === 2 && images.every(image => !image.hasAttribute("src"))
-                && canvases.length === 1 && canvases[0].width === 0 && canvases[0].height === 0,
-                "PNG did not release its Blob URLs, image sources or allocated canvas");
+            HTMLImageElement.prototype.decode = function () { images.push(this); return decode.call(this); };
+            HTMLCanvasElement.prototype.toBlob = function (callback) { canvases.push(this); callback(null); };
+            await reject(() => chart.exportPng(), /encode/);
+            check(!urls.size && images.length === 3 && images.every(image => !image.hasAttribute("src"))
+                && canvases.length === 2 && canvases.every(canvas => canvas.width === 0 && canvas.height === 0),
+                "PNG did not release its Blob URLs, image sources or allocated canvases after success or failure");
         } finally {
             Object.assign(HTMLImageElement.prototype, {decode});
             Object.assign(HTMLCanvasElement.prototype, {toBlob});
