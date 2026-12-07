@@ -3,7 +3,7 @@ import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from 
 import {activeProfileId} from "../profiles/startup.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 import {removeIndependentIdentity} from "../vault/vault.js";
-import {identityResources} from "../identity-resources.js";
+import {identityResources} from "./resources.js";
 
 const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];

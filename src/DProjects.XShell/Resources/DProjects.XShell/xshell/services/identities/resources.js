@@ -1,6 +1,6 @@
-import {hasOnlyIdentityFields} from "./identities/metadata.js";
-import {accessIdentityResource} from "./vault/vault.js";
-import {resourceOptionSpecs} from "./vault/protocol.js";
+import {hasOnlyIdentityFields} from "./metadata.js";
+import {accessIdentityResource} from "../vault/vault.js";
+import {resourceOptionSpecs} from "../vault/protocol.js";
 
 const connectionOptions = Object.freeze({
     "connections.create":[1, ["realm", "authType", "authInfo", "label", "description"]],
