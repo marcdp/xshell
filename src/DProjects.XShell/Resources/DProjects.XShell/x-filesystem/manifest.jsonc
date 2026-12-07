@@ -7,16 +7,6 @@
             "tags": ["filesystem", "files", "storage"],
             "icon": "",
             "copyright": "",
-            "defaults": {
-                "component": { 
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                },
-                "page": { 
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                }
-            },
             "dependencies": {
                 "x": "module:x:latest"
             }

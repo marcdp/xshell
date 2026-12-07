@@ -382,8 +382,8 @@ Layouts are presentation containers for Pages. They do not resolve routes. Check
 root page and `stack` to additional pages. Dialog and embed are also navigation opening modes.
 
 `x-page` selects a layout through `xshell.ui.layout.<context>`. In `page-js`, a definition-based Page resolves each engine from Page `meta`
-first, then `modules.<id>.defaults.page`; there is no XShell render-engine or state-engine fallback. Stack rendering uses the same encoded stack and
-layouts in both navigation modes; see [Navigation](120-navigation.md).
+first, then `modules.<id>.defaults.page`, which bootstrap has already completed. The loader supplies no additional fallback. Stack rendering uses
+the same encoded stack and layouts in both navigation modes; see [Navigation](120-navigation.md).
 
 `xshell.ui.layout.dialog` is the layout used for a Page opened in dialog context. It is separate from the standard dialog pages:
 `xshell.services.dialog.options.confirm`, `message`, `prompt`, and `picker` identify the Page resources used by dialog operations. Those Page-resource

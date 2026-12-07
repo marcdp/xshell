@@ -680,6 +680,23 @@ function mergeManifests(order) {
     return config;
 }
 
+function fillModuleDefaults(config) {
+    // Complete each merged Module independently, leaving explicitly invalid values for schema validation.
+    const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    for (const module of Object.values(config.modules)) {
+        if (!Object.hasOwn(module, "defaults")) module.defaults = {};
+        if (!isObject(module.defaults)) continue;
+        for (const group of ["component", "page"]) {
+            if (!Object.hasOwn(module.defaults, group)) module.defaults[group] = {};
+            const defaults = module.defaults[group];
+            if (!isObject(defaults)) continue;
+            if (!Object.hasOwn(defaults, "renderEngine")) defaults.renderEngine = "x";
+            if (!Object.hasOwn(defaults, "stateEngine")) defaults.stateEngine = "proxy";
+        }
+    }
+    return config;
+}
+
 // main
 async function main() {
     const appBasePath = (meta("xshell:app.basePath") ?? "").replace(/\/+$/, "");
@@ -1185,6 +1202,7 @@ async function main() {
             return config;
         }
         config = fillXShell(config);
+        config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
         config = fillXShellOverrides(config);
 

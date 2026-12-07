@@ -28,7 +28,7 @@ export default {
         <p>The loader manages Page and Component orchestration. Engines focus on their own responsibilities rather than replacing the Page or Component contract.</p>
 
         <h2>Module defaults</h2>
-        <p>A Module defines its default engine choices for Pages and Components in <code>manifest.jsonc</code>.</p>
+        <p>A Module can override individual Page or Component engine defaults in <code>manifest.jsonc</code>.</p>
         <x-datafields columns="2">
             <x-datafield label="Default Page render engine">{{ state.defaultPageRender }}</x-datafield>
             <x-datafield label="Default Page state engine">{{ state.defaultPageState }}</x-datafield>
@@ -45,7 +45,7 @@ export default {
         "stateEngine": "proxy"
     }
 }</x-code>
-        <p>These are the actual defaults configured by the <code>x-demo</code> Module. They apply when a Page or Component does not select a different engine.</p>
+        <p>These are the effective defaults that bootstrap supplies for <code>x-demo</code>. They apply when a Page or Component does not select a different engine.</p>
 
         <h2>Page-level overrides</h2>
         <p>A Page can override the Module defaults through its <code>meta</code> properties.</p>

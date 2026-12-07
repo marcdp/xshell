@@ -348,9 +348,9 @@ namespace DProjects.XShell.Test {
             Assert.Contains("exactly one local module definition", exception.Message);
         }
         [Fact]
-        public async Task DevelopmentHtmlSfc_IsCompiledAtJavaScriptPath() {
+        public async Task DevelopmentHtmlSfc_IsCompiledAtJavaScriptPathWithoutAuthoredDefaults() {
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
+            workspace.Write("resources/demo/manifest.jsonc", """{ "modules": { "demo": {} } }""");
             workspace.Write("resources/demo/pages/page.html", "<template><p>Hello</p></template>");
 
             var response = await SendAsync(workspace.PathFor("resources"), "/_resources/demo/pages/page.js");

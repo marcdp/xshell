@@ -5,16 +5,6 @@
             "version": "0.9.0",
             "icon": "x-key",
             "copyright": "",
-            "defaults": {
-                "component": {
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                },
-                "page": {
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                }
-            },
             "dependencies": {
                 "x-filesystem": "module:x-filesystem:latest"
             }

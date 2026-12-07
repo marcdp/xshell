@@ -21,29 +21,19 @@ export default {
         <p>The key <code>my-module</code> is the Module ID. The label is intended for display, while the version identifies the declared Module version.</p>
 
         <h2>The cookbook definition</h2>
-        <p>This application defines <code>x-demo</code> locally, with default engines, a navigation source, and an example route.</p>
+        <p>This application defines <code>x-demo</code> locally without declaring engine defaults.</p>
         <x-code language="json" x-pre>{
     "modules": {
         "x-demo": {
             "label": "XShell Cookbook",
-            "version": "0.9.0",
-            "defaults": {
-                "page": {
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                },
-                "component": {
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                }
-            }
+            "version": "0.9.0"
         }
     }
 }</x-code>
         <p>This is an excerpt from the actual definition. The same document also references other Modules and configures the cookbook Area.</p>
 
         <h2>Module defaults</h2>
-        <p>Default engines apply to definition-based Pages and Components unless an individual resource overrides them.</p>
+        <p>Bootstrap supplies <code>x</code> rendering and <code>proxy</code> state where the Module omits them. Resource engine overrides take precedence.</p>
         <x-datafields columns="2">
             <x-datafield label="Page render engine">{{ state.pageRender }}</x-datafield>
             <x-datafield label="Page state engine">{{ state.pageState }}</x-datafield>

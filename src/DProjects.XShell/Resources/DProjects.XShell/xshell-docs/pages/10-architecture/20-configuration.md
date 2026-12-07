@@ -31,10 +31,6 @@ Module specifications are normally authored as `manifest.jsonc`. A representativ
             "version": "1.0.0",
             "copyright": "",
             "icon": "",
-            "defaults": {
-                "component": { "renderEngine": "x", "stateEngine": "proxy" },
-                "page": { "renderEngine": "x", "stateEngine": "proxy" }
-            },
             "dependencies": {
                 "xshell": "module:xshell:^1.0.0",
                 "x": "module:x:latest"
@@ -243,9 +239,16 @@ by default. Set an explicit override when the browser should use a different end
 ## Generated framework and resolver configuration
 
 Bootstrap fills the fixed effective `xshell.assets.basePath` and adds resolver rules for selected module generations before applying the host
-overrides described above. File inventories also generate exact contract and schema entries. Module defaults under
-`modules.<id>.defaults` select render and state engines for definition-based
-resources; they remain distinct from global infrastructure under `xshell.ui`.
+overrides described above. File inventories also generate exact contract and schema entries.
+
+### Module engine defaults
+
+Authored and published Module manifests may omit `defaults`, either group (`component` or `page`), or either engine in a group. After manifest
+composition, bootstrap fills omissions with `renderEngine: "x"` and `stateEngine: "proxy"` for both groups. Effective configuration requires
+all four engine names. Explicit values are not replaced, and dependent Modules do not inherit from one another.
+
+For definition-based resources, each engine is selected independently: resource `meta.renderEngine` or `meta.stateEngine` takes precedence
+over the corresponding effective Module default. Module engine defaults are distinct from global UI infrastructure under `xshell.ui`.
 
 Bootstrap then generates `xshell.serviceWorker.mappings`. An authored `mappings` value is replaced, not appended. The effective array describes this
 application startup; the worker's durable registry can contain additional generations.

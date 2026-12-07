@@ -7,10 +7,6 @@
             "copyright": "",
             "icon": "",
             "tags": ["development"],
-            "defaults": {
-                "component": { "renderEngine": "x", "stateEngine": "proxy" },
-                "page": { "renderEngine": "x", "stateEngine": "proxy" }
-            },
             "dependencies": {
                 "x": "module:x:latest",
                 "xshell": "module:xshell:latest"

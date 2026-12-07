@@ -8,7 +8,8 @@ for local definitions, repository dependency references, and asset locations.
 The root also composes [Areas](../30-subsystems/10-areas.md) from module ids. Areas select named Menus definitions independently of module placement.
 
 The validation boundary is the complete effective configuration after repository resolution, descriptor and embedded-inventory normalization,
-merge, worker mapping, and resolver generation. Host bootstrap imports XShell, deep-freezes the object, and calls `xshell.init(config)`.
+merge, Module engine default completion, worker mapping, and resolver generation. Host bootstrap imports XShell, deep-freezes the object, and
+calls `xshell.init(config)`.
 Initialization creates Resolver and Loader and then validates against `xshell/schemas/config.schema.json` before constructing the remaining runtime
 services. There is no separate host-side `xshell.validateConfig(config)` call.
 The X module currently includes a `module.js` controller; configuration validation remains a separate bootstrap and initialization responsibility.
@@ -16,8 +17,9 @@ The X module currently includes a `module.js` controller; configuration validati
 The schema defines `app`, `modules`, and `xshell`, including module `configUrl`, nested `assets`, defaults, optional service `requires`, named
 `xshell.services`, and the required `xshell.i18n` configuration. The Areas service validates its route options during startup.
 
-Every resolved module requires **module defaults** at `modules.<id>.defaults`: both `page` and `component` require non-empty render-engine and
-state-engine names. These select how the owning module's definition-based resources execute after a resource `meta` override. The separate
+Authored and published manifests may omit or partially specify [Module defaults](module.md#authored-local-definition). Bootstrap fills omitted
+render and state engines with `x` and `proxy` respectively. The effective schema still requires non-empty names for both engines in both
+`modules.<id>.defaults` groups (`page` and `component`). A resource's `meta` engine selection takes precedence over its Module default. The separate
 **XShell defaults** object, `xshell.ui`, requires `layout`, `component`, and `dialog` groups for global UI infrastructure: layout contexts,
 lazy/error/Markdown components, and standard dialog pages. It does not provide render or state engines for modules.
 

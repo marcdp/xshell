@@ -29,10 +29,6 @@ A module manifest contains its local definition under its canonical id:
             "copyright": "",
             "icon": "",
             "tags": ["business", "order-management"],
-            "defaults": {
-                "page": { "renderEngine": "x", "stateEngine": "proxy" },
-                "component": { "renderEngine": "x", "stateEngine": "proxy" }
-            },
             "dependencies": {
                 "xshell": "module:xshell:^1.0.0",
                 "x": "module:x:latest"

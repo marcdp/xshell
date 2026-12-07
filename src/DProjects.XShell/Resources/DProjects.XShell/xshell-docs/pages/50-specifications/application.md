@@ -22,10 +22,6 @@ The root uses an ordinary module manifest:
             "version": "1.0.0",
             "copyright": "",
             "icon": "",
-            "defaults": {
-                "page": { "renderEngine": "x", "stateEngine": "proxy" },
-                "component": { "renderEngine": "x", "stateEngine": "proxy" }
-            },
             "dependencies": {
                 "xshell": "module:xshell:^1.0.0",
                 "x": "module:x:latest"

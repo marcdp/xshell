@@ -7,10 +7,10 @@ export const hostScript = source => source.replace(/^import .+;\r?\n/m, "");
 const bootstrap = hostScript( readFileSync(new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url), "utf8"));
 // Evaluate the host's internal functions without starting the browser application.
 const host = vm.compileFunction(
-    bootstrap.replace(/\/\/ main\s+main\(\);\s*$/, "return { createModuleSelection, loadRepositories, moduleSelectionKey, resolveModuleGraph, orderModuleGraph, mergeManifests };"),
+    bootstrap.replace(/\/\/ main\s+main\(\);\s*$/, "return { createModuleSelection, loadRepositories, moduleSelectionKey, resolveModuleGraph, orderModuleGraph, mergeManifests, fillModuleDefaults };"),
     ["document", "moduleSelectionKey", "withModuleSelectionLock"]
 )({ querySelectorAll: () => [] }, moduleSelectionKey, withModuleSelectionLock);
-export const { createModuleSelection, loadRepositories, resolveModuleGraph, orderModuleGraph } = host;
+export const { createModuleSelection, loadRepositories, resolveModuleGraph, orderModuleGraph, fillModuleDefaults } = host;
 export { moduleSelectionKey };
 
 const normalize = bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];

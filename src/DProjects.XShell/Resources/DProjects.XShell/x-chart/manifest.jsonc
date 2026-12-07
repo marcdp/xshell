@@ -9,8 +9,7 @@
             "icon": "",
             "dependencies": { "x": "module:x:latest" },
             "defaults": {
-                "component": { "renderEngine": "none", "stateEngine": "proxy" },
-                "page": { "renderEngine": "x", "stateEngine": "proxy" }
+                "component": { "renderEngine": "none" }
             }
         }
     }

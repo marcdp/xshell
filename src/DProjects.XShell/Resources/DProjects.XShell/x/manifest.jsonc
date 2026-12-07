@@ -8,17 +8,7 @@
             "description": "Lorem ipsum",
             "version": "0.9.0",
             "copyright": "",
-            "icon": "",
-            "defaults": {
-                "component": { 
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                },
-                "page": { 
-                    "renderEngine": "x",
-                    "stateEngine": "proxy"
-                }
-            }
+            "icon": ""
         }
     },
 

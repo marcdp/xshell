@@ -7,6 +7,11 @@ import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import { hostScript, fillResolverRules, moduleSelectionKey, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
 
+import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
+import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
+import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with { type: "json" };
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Substitute the selected runtime's network import with the browser fixture.
@@ -176,6 +181,100 @@ test("repository indexes select the root and dependencies before bootstrapping e
     ]);
     assert.ok(Object.isFrozen(config.modules.app.files[0].resource));
     assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
+});
+
+const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
+const standardDefaults = {component: standardEngines, page: standardEngines};
+const moduleMetadata = {label: "Test module", copyright: "", icon: ""};
+
+function validateEffectiveConfig(config) {
+    // Use the runtime validator and the same schema graph as the schema loader.
+    return new JsonValidator().validate(config, ConfigSchema, {
+        "./module.schema.json": ModuleSchema,
+        "./contract.schema.json": ContractSchema
+    });
+}
+
+test("bootstrap completes optional Module defaults independently in Development and Production", async t => {
+    const full = {component: {renderEngine: "none", stateEngine: "custom"}, page: {renderEngine: "x-client", stateEngine: "custom"}};
+    const cases = {
+        empty: [{}, standardDefaults],
+        component: [{component: {renderEngine: "none", stateEngine: "proxy"}}, {
+            component: {renderEngine: "none", stateEngine: "proxy"}, page: standardEngines
+        }],
+        page: [{page: {renderEngine: "x", stateEngine: "custom"}}, {
+            component: standardEngines, page: {renderEngine: "x", stateEngine: "custom"}
+        }],
+        partial: [{component: {renderEngine: "none"}, page: {stateEngine: "custom"}}, {
+            component: {renderEngine: "none", stateEngine: "proxy"}, page: {renderEngine: "x", stateEngine: "custom"}
+        }],
+        full: [full, full]
+    };
+    const dependencies = Object.fromEntries(Object.keys(cases).map(id => [id, `module:${id}:latest`]));
+    const modules = Object.fromEntries(Object.entries(cases).map(([id, [defaults]]) => [
+        id, {"1.0.0": entry(id, "1.0.0", {...moduleMetadata, defaults})}
+    ]));
+    const docs = application({...moduleMetadata, dependencies}, modules);
+    docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
+
+    for (const environment of ["Development", "Production"]) {
+        await t.test(environment, async () => {
+            const {config, errors} = await start(docs, {environment});
+            assert.deepEqual(errors, []);
+            const result = validateEffectiveConfig(config);
+            assert.equal(result.valid, true, JSON.stringify(result.errors));
+            assert.deepEqual(plain(config.modules.app.defaults), standardDefaults);
+            for (const [id, [, expected]] of Object.entries(cases)) {
+                assert.deepEqual(plain(config.modules[id].defaults), expected, id);
+            }
+            const defaults = Object.values(config.modules).map(module => module.defaults);
+            assert.equal(new Set(defaults.flatMap(value => [value, value.component, value.page])).size, defaults.length * 3);
+            assert.ok(defaults.every(value => [value, value.component, value.page].every(Object.isFrozen)));
+            // The very same effective config is invalid without the completed defaults.
+            const incomplete = plain(config);
+            delete incomplete.modules.app.defaults;
+            assert.equal(validateEffectiveConfig(incomplete).valid, false);
+        });
+    }
+});
+
+test("bootstrap preserves malformed defaults for effective configuration validation", async () => {
+    for (const [defaults, expected] of [
+        [null, null], [[], []], ["invalid", "invalid"], [42, 42],
+        [{component: null, page: []}, {component: null, page: []}],
+        [{component: false, page: "invalid"}, {component: false, page: "invalid"}],
+        [{component: {renderEngine: "", stateEngine: false}, page: {renderEngine: null, stateEngine: 42}},
+            {component: {renderEngine: "", stateEngine: false}, page: {renderEngine: null, stateEngine: 42}}],
+        [{component: {unexpected: true}}, {component: {...standardEngines, unexpected: true}, page: standardEngines}]
+    ]) {
+        const docs = application({...moduleMetadata, defaults});
+        docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
+        const {config, errors} = await start(docs);
+        assert.deepEqual(errors, []);
+        assert.deepEqual(plain(config.modules.app.defaults), expected);
+        const result = validateEffectiveConfig(config);
+        assert.equal(result.valid, false);
+        assert.ok(result.errors.some(error => error.instanceLocation.startsWith("#/modules/app/defaults")), JSON.stringify(result.errors));
+    }
+});
+
+test("bootstrap completes defaults after manifest contributions and root overrides", async () => {
+    const docs = application({dependencies: {base: "module:base:latest", addon: "module:addon:latest"}}, {
+        base: {"1.0.0": entry("base", "1.0.0", {defaults: {component: {renderEngine: "x-client"}}})},
+        addon: {"1.0.0": entry("addon", "1.0.0", {dependencies: {base: "module:base:latest"}})}
+    });
+    docs.get(new URL("addon/1.0.0/manifest.json", repositoryUrl).href).modules.base = {
+        defaults: {component: {renderEngine: "none", stateEngine: "custom"}, page: {stateEngine: "custom"}}
+    };
+    docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href).modules.base = {
+        defaults: {component: {renderEngine: "x"}}
+    };
+    const {config, errors} = await start(docs);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(plain(config.modules.base.defaults), {
+        component: {renderEngine: "x", stateEngine: "custom"}, page: {renderEngine: "x", stateEngine: "custom"}
+    });
+    for (const id of ["addon", "app"]) assert.deepEqual(plain(config.modules[id].defaults), standardDefaults);
 });
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {
@@ -623,7 +722,9 @@ test("the Cookbook chart dependency resolves all chart Components through automa
     const {config, errors} = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app.requiredModules), ["x", "x-chart"]);
-    assert.deepEqual(plain(config.modules["x-chart"].defaults.component), {renderEngine: "none", stateEngine: "proxy"});
+    assert.deepEqual(plain(config.modules["x-chart"].defaults), {
+        component: {renderEngine: "none", stateEngine: "proxy"}, page: standardEngines
+    });
 
     // Exercise the exact root rule and every prefixed Component against the competing core rules.
     const resolver = new Resolver({config});

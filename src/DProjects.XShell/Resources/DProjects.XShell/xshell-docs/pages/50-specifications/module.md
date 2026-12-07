@@ -28,10 +28,6 @@ Do not duplicate identity in `name`, `id`, or `moduleId`; the `modules` property
             "icon": "",
             "tags": ["business", "order-management"],
             "requires": ["toast"],
-            "defaults": {
-                "page": { "renderEngine": "x", "stateEngine": "proxy" },
-                "component": { "renderEngine": "x", "stateEngine": "proxy" }
-            },
             "dependencies": {
                 "xshell": "module:xshell:^1.0.0",
                 "x": "module:x:latest"
@@ -40,6 +36,16 @@ Do not duplicate identity in `name`, `id`, or `moduleId`; the `modules` property
     }
 }
 ```
+
+The `defaults` object, its `component` and `page` groups, and the engine names within each group are optional in authored and published manifests.
+For example, `"defaults": { "component": { "renderEngine": "none" } }` overrides only the Component render engine.
+
+After composition, bootstrap fills each omitted `renderEngine` with `x` and each omitted `stateEngine` with `proxy`. These are fixed conventions;
+there is no inheritance from dependencies. Explicit invalid values are left for effective configuration validation. Development and Pack use
+`x` when compiling a Component or Page whose authored Module and resource metadata omit the render engine.
+
+For each engine, a definition-based resource's `meta.renderEngine` or `meta.stateEngine` overrides the corresponding Module value, which in turn
+takes precedence over the bootstrap convention.
 
 `ModuleIndexBuilder` identifies the local definition, validates its version, and copies `dependencies` into the generated module index.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
@@ -81,7 +87,8 @@ After selection, bootstrap merges the manifest and enriches the selected definit
 ```
 
 The effective schema requires `label`, `version`, `copyright`, `icon`, `configUrl`, `assets`, `defaults`, and `files`. It permits `tags`, `params`,
-`requires`, `hash`, `builtAt`, `dependencies`, and `repositoryId`.
+`requires`, `hash`, `builtAt`, `dependencies`, and `repositoryId`. Both `defaults.component` and `defaults.page` require non-empty `renderEngine` and
+`stateEngine` strings.
 
 | Property | Meaning |
 | --- | --- |

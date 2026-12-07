@@ -19,7 +19,7 @@ import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/stora
 import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profile-startup.js";
 import LoggerConsole from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-console.js";
 import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/services/log-reader.js";
-import { fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { fillModuleDefaults, fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
@@ -29,11 +29,11 @@ const appBaseUrl = "https://example.test/app/";
 const omitted = Symbol("omitted selection");
 
 function composeManifests(app, modules) {
-    // Run the active bootstrap's normalization, dependency-ordered merge and resolver generation.
+    // Run the active bootstrap's normalization, dependency-ordered merge, default completion, and resolver generation.
     const resolvedModules = [app, ...modules].map(item => ({ ...item, manifest: normalizeManifest(item.manifest, item, appBaseUrl) }));
     const config = mergeManifests(resolvedModules, resolvedModules[0]);
     config.app = { baseUrl: appBaseUrl };
-    return structuredClone(fillResolverRules(config));
+    return structuredClone(fillResolverRules(fillModuleDefaults(config)));
 }
 
 function composeLogger(selection = omitted, providers = {}, overrides = {}, otherProviders = {}, contributedSelection = omitted) {

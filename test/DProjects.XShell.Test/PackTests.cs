@@ -59,6 +59,7 @@ namespace DProjects.XShell.Test {
             var module = descriptor.RootElement.GetProperty("modules").GetProperty(ModuleId);
             Assert.Equal(ModuleVersion, module.GetProperty("version").GetString());
             Assert.Equal("Tiny module", module.GetProperty("label").GetString());
+            Assert.False(module.TryGetProperty("defaults", out _));
             Assert.Equal(["sample", "packaging"], module.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
             Assert.Equal("url:./module.zip", module.GetProperty("assets").GetProperty("url").GetString());
             AssertInventoryMatchesFiles(ReadInventory(module.GetProperty("files")), files);
@@ -477,7 +478,6 @@ namespace DProjects.XShell.Test {
                                 "version": "{{ModuleVersion}}",
                                 "label": "Tiny module",
                                 "tags": ["sample", "packaging"],
-                                "defaults": { "page": { "renderEngine": "x" }, },
                             }
                         },
                     }

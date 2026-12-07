@@ -15,11 +15,12 @@ namespace DProjects.XShell.Services {
             public string Version { get; init; } = "";
             public Defaults Defaults { get; init; } = new();
         }
+        // Match the bootstrap render convention when compiling an authored descriptor.
         public sealed class PageDefaults {
-            public string RenderEngine { get; init; } = "";
+            public string RenderEngine { get; init; } = "x";
         }
         public sealed class ComponentDefaults {
-            public string RenderEngine { get; init; } = "";
+            public string RenderEngine { get; init; } = "x";
         }
         public sealed class Defaults {
             public PageDefaults Page { get; init; } = new();

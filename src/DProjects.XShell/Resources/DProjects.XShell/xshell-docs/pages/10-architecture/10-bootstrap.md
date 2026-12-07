@@ -34,7 +34,7 @@ flowchart TD
     V --> G[Root and recursive dependency generations]
     G --> M[Selected manifests]
     M --> C[Normalized and merged config.app, config.modules, config.xshell]
-    C --> E[Framework defaults and generated resolver rules]
+    C --> E[Module engine defaults and generated resolver rules]
     E --> O[Host configuration overrides]
     O --> W[Generated Service Worker mappings]
     W --> I[Import selected XShell runtime]
@@ -53,7 +53,7 @@ host index.html
     -> download selected manifests
     -> generate asset paths and normalize manifest values
     -> merge XShell, root dependencies, user selections and their dependencies, then the root
-    -> construct config.app and fill framework/resolver defaults
+    -> construct config.app, complete Module engine defaults, and generate resolver rules
     -> apply host configuration overrides
     -> register generated Service Worker mappings
     -> import the selected XShell runtime entry
@@ -189,6 +189,10 @@ effective configuration, and calls:
 ```js
 await xshell.init(config, timings, { profileStartup, moduleSelection });
 ```
+
+After merging manifests and before freezing the effective configuration, bootstrap fills omitted Module engine defaults. Both Components and Pages
+use `x` for rendering and `proxy` for state unless the merged Module definition specifies another engine. Bootstrap leaves explicit invalid values
+for runtime validation and does not inherit defaults across Module dependencies.
 
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
