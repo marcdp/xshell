@@ -14,9 +14,12 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0007: Client-side Realm Identity](0007-client-realm-identity.md) — Superseded by ADR-0010; historical browser-local Principal architecture.
 - [ADR-0008: User-installed Modules](0008-user-installed-modules.md) — Browser-local selections, bootstrap composition, and recovery.
 - [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md) — Admitting core storage consumers around backup restore.
-- [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md) — UUID-backed Identity metadata and authenticated destination routing.
+- [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md) — Implemented architecture. ADR-0013 supersedes its Identity storage,
+  Connection ownership model, and public Identity API for the pending transition.
 - [ADR-0011: Application Profiles](0011-profiles.md) — Immutable startup identity, legacy-compatible storage namespaces, and cooperative removal.
 - [ADR-0012: Declarative charts with native SVG](0012-native-svg-charts.md) — Plot composition, shared scales, and distributed SVG drawing.
+- [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted, pending implementation.
+  Independent Identity metadata and authenticated ownership of Vault resources.
 
 ## Conventions
 

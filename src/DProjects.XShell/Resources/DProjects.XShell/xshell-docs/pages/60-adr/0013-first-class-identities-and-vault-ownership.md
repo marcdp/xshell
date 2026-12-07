@@ -1,0 +1,410 @@
+# ADR-0013: First-class Identities and Vault resource ownership
+
+## Status
+
+Accepted — Pending implementation.
+
+This record specifies the target architecture. [ADR-0010](0010-vault-identities.md) remains the reference for the implemented Vault Identity model
+until the transition. This decision supersedes its Identity persistence, its Vault Identity ownership and lifecycle model for Connections, and
+its public Identity API. It preserves UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
+[ADR-0007](0007-client-realm-identity.md), which records the retired `x-identity` module and Principal Service.
+
+## Context
+
+The browser-local Vault stores Secrets, Keys, Certificates, encrypted Identity definitions and claims, and authentication Connections. Passkeys
+authenticate access to the Vault. An Identity currently requires a realm and subject. Connections already occupy a separate store in the same Vault
+database. The worker authenticates each Connection's owner and can atomically remove an Identity with all its Connections. Consumers use
+`vault.identities` for authenticated Identity access. `authenticatedFetch` delegates to `vault.identities.fetch()`.
+
+Encrypting Identity metadata prevents consumers from listing principals, reading informational claims, or selecting an Identity without Vault access.
+Secrets, Keys, and Certificates also have no Identity association today. Filesystems, DataSets, Modules, Pages, and other Services need to select
+principals as ordinary application context independently of the credentials they may use later. See the [current Identity model](../30-subsystems/70-identity.md)
+and [Vault subsystem](../30-subsystems/100-vault.md).
+
+## Decision
+
+Establish `identities` and `vault` as peer core Services. An Identity represents a principal. A Connection defines where and how a principal
+authenticates. The relationship uses the immutable Identity UUID within the admitted application and Profile.
+
+```text
+XShell Profile
+├── Identities Service
+│   └── Identities
+│       ├── Metadata
+│       └── Informational claims
+└── Vault Service
+    ├── Authentication
+    │   ├── Master password
+    │   └── Passkeys
+    ├── Secrets          (optional Identity association)
+    ├── Keys             (optional Identity association)
+    ├── Certificates     (optional Identity association)
+    └── Connections      (required Identity association)
+```
+
+Identities owns definitions, metadata, claims, lifecycle, and selection by consumers. Its handles provide convenient access to associated Vault
+resources. Vault owns confidential persistence, master password and Passkey authentication, session lifecycle, cryptographic operations, Connection
+providers, and authenticated request execution. All associated confidential records remain physically and cryptographically owned by Vault.
+The Vault database has no Identity collection in the target design. Vault remains directly usable without going through an Identity handle.
+
+## Identity entity
+
+| Property | Semantics |
+| --- | --- |
+| `id` | Immutable UUID and authoritative local identifier within the Profile. |
+| `label` | Human-readable display label. Labels may repeat. |
+| `description` | Optional descriptive information. |
+| `issuer` | Optional identifier of an external issuer or authority. |
+| `subject` | Optional external principal identifier. It is a first-class field so consumers can represent principals identified by issuer and subject. |
+| `claims` | User-configured informational attributes, as an ordered list of `{type, value}` entries. Claim types may repeat. |
+| `createdAt` | UTC creation timestamp. |
+| `modifiedAt` | UTC timestamp of the most recent metadata modification. |
+| `lastUsedAt` | Optional approximate UTC timestamp of operational Identity usage. |
+| `revision` | Positive integer for optimistic concurrency on metadata changes and removal. |
+
+An Identity can represent a human, professional or administrator account, a machine or service account, an application principal, an organization,
+or a locally defined principal without any external issuer. A principal need not correspond to the current XShell user. Consumers choose an Identity
+for their own configuration or operation. The Service has no active, primary, default, or preferred Identity. Destination realms belong to Connections.
+
+Issuer and subject are descriptive and carry no local verification. Labels, issuers, subjects, and claims confer no local identity equivalence.
+Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID. Supported restoration preserves original UUIDs.
+
+### Claims and privacy
+
+```js
+[
+    {type:"organization", value:"Example Company"},
+    {type:"department", value:"Engineering"},
+    {type:"language", value:"en"}
+]
+```
+
+All Identity fields are non-confidential and stored without Vault encryption. They are accessible to XShell JavaScript consumers within the current
+browser Profile, including when Vault is locked or uninitialized, independently of passwords, Passkeys, and cryptographic availability. This is the
+scope of “public” in this decision. The Service does not publish Identity metadata to the internet. Code with access to the Profile's browser storage
+can read it. Labels, subjects, claims, and usage timestamps can disclose personal or organizational information and patterns of activity even while
+Vault is locked. Profile isolation and the application's configured storage scope provide no security boundary against arbitrary hostile same-origin code.
+
+Claims are informational. Consumers must never use them as verified assertions, trusted token claims, access-control decisions, authorization
+grants, or proof of ownership of an external Identity. Passwords, private keys, access tokens, recovery codes, and other confidential material
+belong in an appropriate Vault resource. The initial model has no protected claim collection, encryption flags, claim synchronization, or
+automatic confidentiality classification. A concrete future requirement may justify revisiting protected claims.
+
+## Identities Service and persistence
+
+The conceptual metadata API is `identities.create(options)`, `get(id)`, `getInfo(id)`, `list()`, `has(id)`, `update(id, options, preconditions)`,
+and `remove(id, preconditions)`. `get()` yields an Identity handle and metadata reads yield defensive snapshots. Use explicit input validation,
+immutable UUIDs, revision-based write preconditions checked at commit, regular Service contracts and dependency injection, and Profile admission.
+Publish cross-tab mutation notifications after commit so consumers can refresh. Notifications do not replace fresh reads or concurrency checks.
+
+Create, get, list, existence checks, selection, and ordinary metadata updates do not invoke Vault. Removal follows the ownership checks below.
+The Identities Service owns no cryptographic operations, credential storage, authentication providers, or authenticated HTTP execution.
+Expected implementation locations are `xshell/services/identities.js`, `xshell/services/identities-registry.js`, and `xshell/contracts/identities.json`,
+subject to the existing [Service conventions](../10-architecture/100-services.md).
+
+Store Identity metadata in a dedicated IndexedDB database with its own schema version, independent of Vault's schema and encrypted record formats.
+Use the existing `indexedDBName("identities", basePath, profileId)` convention. Examples are `xshell-identities` for root Default,
+`xshell-identities@work` for root Work, and `/apps/demo:xshell-identities@work` for Work at `/apps/demo/`. Browser origins, application mounts,
+and Profiles have distinct storage scopes. Vault retains its own database. See [ADR-0011](0011-profiles.md).
+
+## Vault resource ownership
+
+| Collection | Ownership |
+| --- | --- |
+| Secrets | `identityId: UUID \| null` |
+| Keys | `identityId: UUID \| null` |
+| Certificates | `identityId: UUID \| null` |
+| Connections | `identityId: UUID` |
+| Passkeys | Vault-wide authentication registrations with no Identity association. |
+
+An associated resource has exactly one owner. A name is unique within its collection and ownership scope, where the scope is an Identity UUID
+or the intentionally unassociated scope. Two Identities and the unassociated scope can each have a Secret named `api-token` and a Key named
+`signing-key`. Each record retains an immutable internal UUID. Ownership is immutable after creation. Normal metadata edits and supported resource
+renames preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
+
+Define the ownership indexes during implementation. IndexedDB does not index `null` as a valid key component. A unique compound index using
+nullable `identityId` alone would leave unassociated names outside the uniqueness check. The implementation must enforce uniqueness in both
+scopes and keep intentionally unassociated records distinct from records whose owners cannot be resolved.
+
+### Cryptographic integrity
+
+Authenticate resource ownership using the encrypted record's additional authenticated data (AAD). The AAD binds the record UUID, collection or
+resource type, ownership scope (the Identity UUID or an explicit unassociated scope), immutable resource identity, algorithm or provider type
+where applicable, field purpose, and encrypted record format version. Preserve existing immutable field bindings, including the Connection realm.
+Index entries and plaintext storage fields are lookup inputs. Vault must verify the record under the expected scope before protected use and
+must reject integrity failures. Changing a plaintext owner or index must never make a resource usable under another Identity or in the
+unassociated scope. Exact AAD encoding and record layout are implementation decisions.
+
+### Direct and scoped APIs
+
+The following signatures are conceptual. Define consistent, explicit scope parameters when implementing the Service contracts.
+
+```js
+await vault.secrets.set("application-secret", value);
+await vault.secrets.set("api-token", token, {identityId});
+await vault.keys.create("signing-key", {identityId, algorithm:"ML-DSA-65"});
+
+const identity = await identities.get(identityId);
+const info = await identity.getInfo();
+console.log(info.claims);
+
+await identity.secrets.set("api-token", token);
+const storedToken = await identity.secrets.get("api-token", {interactive:false});
+await identity.keys.create("signing-key", {algorithm:"ML-DSA-65"});
+await identity.keys.sign("signing-key", data);
+await identity.certificates.list();
+await identity.connections.list();
+```
+
+Named retrieval, modification, removal, and cryptographic operations address one scope. Omitting the owner for Secrets, Keys, and Certificates
+selects the unassociated scope. Administrative inventory may explicitly span all scopes. Authenticated Fetch resolution is a separate routing
+operation. The direct Vault APIs validate associated ownership even when the caller uses no Identities Service handle.
+
+Identity handles attach their immutable UUID to authoritative Vault operations. A caller cannot override that scope. A handle can exist before
+Vault initialization or unlock and cannot grant protected access after its Identity is removed. Handles hold no confidential resource cache,
+decrypted credentials, or authentication implementation. They persist no Vault resources in the Identity database.
+
+### Authentication and interaction
+
+| Operation | Vault authentication |
+| --- | --- |
+| List, read, select, create, or update ordinary Identity metadata and claims | No. |
+| Remove an Identity | May be required to verify that an initialized Vault has no owned resources. |
+| List associated resources or read their metadata, including ownership counts | Required. |
+| Read a Secret, access a Certificate, execute a Key operation, or manage a Connection | Required. |
+| Execute authenticated Fetch | Required. |
+
+Protected operations invoked through an Identity handle reuse Vault's authentication workflow. When interactive access is allowed, Vault may open
+its existing initialization or unlock workflow. Support noninteractive access, as illustrated by `interactive:false`. Preserve cancellation,
+session expiry, locking, and error propagation. Creating an Identity or reading its public metadata never opens a Vault workflow.
+
+## Connections and Authenticated Fetch
+
+Connections become a first-level Vault collection. They retain the following conceptual model. `authInfo` is confidential provider configuration
+accepted on write and omitted from returned metadata.
+
+```js
+{
+    id, identityId, name, realm, authType, authInfo, label, description,
+    createdAt, modifiedAt, lastUsedAt, revision
+}
+```
+
+Preserve immutable owner, name, normalized destination realm, and provider type. Names and normalized realms remain unique per owner. Preserve
+provider schema discovery, saved and draft testing, and transport safeguards. The existing HTTP Basic, Bearer, API Key, Authorization, Digest,
+and Message Signature providers, including existing ECDSA, HMAC, and ML-DSA signature algorithms, remain in Vault. Any future Connection claims
+belong to protected authentication context and stay outside Identity metadata. Claims intended to be inaccessible to ordinary JavaScript must
+have no supported public API that returns their values. Connection claim functionality is outside this decision's implementation scope.
+
+Preserve the application-facing AuthenticatedFetch Service and move its delegation to Vault's Connection execution infrastructure. The first
+call resolves automatically across eligible owners, the second restricts selection to one UUID, and the third is the conceptual handle equivalent.
+
+```js
+await authenticatedFetch(url);
+await authenticatedFetch(url, {identity:identityId});
+await identity.connections.fetch(url);
+```
+
+The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
+Connection ownership and names before filtering the routing inventory. The most specific eligible realm wins. Equally specific matches fail
+with `connection-ambiguous` before credential decryption or upload handoff. Preserve `identity-not-found` for a missing explicit Identity and
+`connection-not-found` when there is no eligible matching Connection. The worker decrypts only the selected credentials and prepares and executes
+the request. It revalidates session, owner, routing choice, and Connection admission after any upload handoff and before each outbound dispatch.
+It cancels invalidated operations. Selection or revalidation failure never retries through another Identity, Connection, or unauthenticated
+transport. No interactive Identity disambiguation is introduced.
+
+Match realms on exact scheme, hostname, and effective port with whole path segments. Preserve the existing HTTPS policy and its exact `localhost`
+exceptions for HTTP Basic and development generations, ambient credential omission, redirect rejection, cache and referrer restrictions, abort
+handling, and sanitized diagnostics. The document-side Service delegates execution and receives a response. Credential preparation stays in the
+worker. See [Vault routing and providers](../30-subsystems/100-vault.md#providers-and-realms).
+
+## Cross-database lifecycle
+
+IndexedDB cannot commit one transaction across the Identity and Vault databases. Use Profile-scoped, cross-context lifecycle coordination compatible
+with Web Locks, [ADR-0009](0009-cooperative-indexeddb-maintenance.md), and Profile admission. The worker must validate Identity existence from the
+admitted application and Profile's authoritative Identity store. A document assertion, index hit, in-memory handle, or notification is insufficient.
+
+- Serialize owner validation and ownership-changing commits against Identity removal and storage replacement. A normal associated-resource create
+  verifies an existing owner under that coordination and holds admission through the Vault commit. Owner-scoped operations reject stale handles
+  whose Identity was removed. Restoration may introduce valid unresolved owner references through the separately authorized restore workflow.
+- Protect request admission and the final pre-dispatch check against concurrent Identity removal or replacement. Do not retain admission while
+  waiting for user interaction or remote I/O. Revalidate after those waits when resuming protected work. Close or cancel affected worker operations
+  and invalidate routing state and stale handles when storage is replaced or Profile admission is lost.
+- Define lock ownership and acquisition order across Profile admission, lifecycle coordination, and database maintenance before exposing those
+  operations. Cover creation and removal of ownership relationships, including administrative removal, restore, reset, and Profile removal. A
+  maintenance path must never wait for the Vault generation to stop while holding a lock that the worker needs to cancel or drain admitted work.
+  Preserve stable ordering for maintenance on multiple databases. Notifications prompt refresh or shutdown, while coordination establishes admission.
+  Exact lock names, modes, ordering, and the worker's registry access mechanism are implementation decisions. If required coordination is unavailable,
+  fail the affected operation without creating an ownership relationship or treating an inventory as empty.
+
+### Restricted Identity removal
+
+Reject removal if any associated Secret, Key, Certificate, or Connection exists. Users remove those resources explicitly first. Hold lifecycle
+coordination across the absence check and Identity deletion commit, including the Identity revision precondition. A concurrent resource create
+must either commit before the check and block deletion or observe the missing owner and fail. Vault must establish absence safely across all four
+collections. An unreadable, incomplete, or unauthenticated inventory cannot prove absence.
+
+An initialized, locked Vault may require authentication for that check. If Vault has never been initialized and the worker can establish there
+are no associated records, removal can proceed without initializing Vault. Revalidate after any authentication interaction before committing.
+Restricted deletion avoids accidental destruction of valuable credentials or private keys and requires no cross-database cascading transaction.
+
+### Missing owners and administrative removal
+
+Independent restore or interrupted storage operations can leave a resource with an unresolved, authenticated owner UUID. Preserve the resource
+and the UUID. It remains distinct from an intentionally unassociated resource and is excluded from normal owner-scoped use and authenticated
+routing. An authenticated Connection with a missing owner is an orphan. A Connection whose stored ownership fails authentication is an integrity
+failure and must never be treated as an orphan, routed, or silently bypassed to make another route succeed.
+
+Authenticated Vault administration may enumerate verified orphan records and explicitly remove one by its exact collection, resource UUID, and
+original owner UUID. Recheck ownership, current owner absence, and the selected record under lifecycle coordination before deleting. Never expose
+credentials through this workflow or automatically delete, reassign, or convert an orphan into an unassociated resource. Restoring the correct
+Identity with its original UUID can restore normal access when the record passes Vault's integrity checks. Labels, issuers, subjects, and claims
+play no role in ownership recovery.
+
+### Operational usage
+
+After a qualifying successful Vault operation, Vault may record best-effort usage of the owning Identity in the Identity database. This timestamp
+is informational and has no authentication or authorization effect. Define qualifying operations consistently with existing Vault usage semantics
+during implementation. Ordinary metadata reads and selection do not qualify. Throttle writes, preserve monotonic timestamps, and leave `revision`
+and `modifiedAt` alone on usage-only updates. Apply the update only to a still-existing record in the current storage generation. A delayed update
+must not recreate an Identity or overwrite metadata. Usage is a separate transaction and its failure never changes the confidential operation's result.
+
+## Vault authentication and security guarantees
+
+Passkeys and the master password authenticate access to the same Profile-local Vault session. Passkey registrations carry no `identityId`. Preserve
+master password initialization, WebAuthn PRF support, HKDF Passkey derivation, independent password and Passkey DEK wrappers, Passkey enrollment
+and removal, password KDF agility, the current PBKDF2 creation policy, global locking, and the existing session policy. Ownership is a resource
+organization and lifecycle relationship within that Vault. Every owner shares the same Vault authentication mechanism, session policy, and DEK.
+
+Preserve AES-256-GCM envelope encryption with a random 256-bit DEK, session epochs, protected storage transactions, confidential record integrity,
+authenticated ownership, native Web Crypto execution, classical digital signatures, and ML-DSA-44, ML-DSA-65, and ML-DSA-87. Preserve operation-local
+private-key handling, temporary sensitive byte clearing, request cancellation, transport restrictions, and sanitized diagnostics. Availability of
+Identity metadata confers no access to the associated confidential resources. The scope is cooperative within the origin and uses the
+existing Vault security model. See [Vault's browser-local boundary](../30-subsystems/100-vault.md#browser-local-boundary).
+
+## Preferences
+
+```text
+Preferences
+├── Identities
+│   └── Identity
+│       ├── Metadata and claims
+│       └── Secrets, Keys, Certificates, Connections
+└── Vault
+    ├── Authentication
+    └── Secrets, Keys, Certificates, Connections
+```
+
+The independent Identities contribution supports browsing and editing metadata and claims with Vault locked or uninitialized. Associated resource
+sections require Vault access. While locked, neither view exposes confidential resource metadata or ownership counts. Vault Preferences administers
+resources across ownership scopes. Creation there optionally selects an existing Identity for a Secret, Key, or Certificate and requires one for
+a Connection. In an Identity-oriented Page the scope is already established. Reuse existing XShell Components, Pages, schema-driven forms,
+credential editors, and stacked navigation. Detailed UI design belongs to the Preferences phase.
+
+## Profiles and backup
+
+The Identity database joins Preferences, Vault, and logs as a standard Profile-owned store. Integrate its storage lifecycle with Profile creation,
+admission, switching, removal, maintenance, recovery from partial removal, and storage diagnostics. Use exact database names for the authorized
+mount and Profile. Profile removal retires the whole Profile and eventually removes both databases, including after interrupted cleanup. Ordinary
+Identity removal applies the separate restriction described above. Preserve existing Profile admission, retirement, and isolation conventions.
+See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0011](0011-profiles.md).
+
+Current `x-backup` exposes Preferences and Vault for Default. The target adds Identities as an independent configuration backup resource. Identities
+contains complete non-confidential metadata with original UUIDs. Vault contains encrypted confidential records with their authenticated associations.
+Support exporting and restoring either resource independently or both together. Independent replacement and partial completion across databases
+can leave unresolved owners. Validate the resource format and integrity as applicable and apply the orphan policy to valid unresolved references.
+Keep the existing encrypted backup protections for sensitive personal metadata and preserve existing backup encryption format conventions.
+
+Map restored data to the exact authorized destination mount and Profile. Use cooperative maintenance and invalidate the affected runtime state before
+replacement, including Vault ownership and routing state when only Identities is replaced. Follow existing preflight and destination revalidation
+conventions and report partial completion across databases. Alternative layouts, resource compatibility versions, and integration with current
+Profile restrictions belong to implementation. See [Backup & Restore](../30-subsystems/160-backup.md).
+
+## Alpha compatibility and reset
+
+XShell accepts a clean storage reset for this alpha transition. Existing Identity and Vault data and incompatible backups need not be preserved.
+New database schemas, encrypted record formats, worker protocol versions, and backup compatibility versions may be introduced as needed.
+Use a clean install or a clearly explained and explicitly authorized reset of the affected application's and Profile's storage. Detect old layouts
+and handle them deliberately. Ordinary startup must never silently delete databases, clear incompatible data, or reinterpret an old layout as empty.
+
+Exclude automatic export or conversion of old Vault Identities, re-encryption of existing resources to add ownership, migration of the old Connection
+layout, compatibility wrappers for `vault.identities`, long-term support for obsolete storage schemas, and migration journals or frameworks for
+this transition. Preserving existing alpha data is outside the acceptance criteria for implementation.
+
+## Consumers and subsequent Filesystem integration
+
+Named Filesystems currently manage provider-specific credentials through dedicated Vault Secret entries. The later integration can list Identities
+without unlocking Vault (`await identities.list()`) and persist the authentication selection and optional Identity UUID on the Filesystem definition.
+The planned modes are `none`, `vault`, and `identity`. When operating with an explicit Identity, it can use
+`await authenticatedFetch(url, {identity:identityId})` and let Vault resolve the Connection and perform protected execution.
+
+Retiring the Filesystems-specific credential mechanism and addressing Authenticated Fetch transport limitations are separate work. The same selection
+and protected execution model is reusable by DataSets, Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).
+
+## Alternatives considered
+
+### A. Keep Identities fully inside Vault
+
+Coordinated persistence supports authenticated ownership, atomic cascading removal, and confidential metadata. Ordinary metadata access requires
+authentication, limiting independent consumers. Ownership remains limited to Connections. Rejected because an Identity has uses beyond Vault.
+
+### B. Independent Identities with Connections in Vault
+
+Public metadata and independent Identity lifecycle coexist with protected Connection execution. Ownership remains limited to Connections.
+This is a viable intermediate architecture with narrower scope than the accepted decision.
+
+### C. Independent Identities with general Vault resource ownership
+
+Independent metadata and selection, consistent ownership, scoped convenience APIs, and reusable authentication selection coexist with centralized
+confidential work. This requires cross-database lifecycle coordination, changes to indexes and encrypted formats, and more complex restoration. Accepted.
+
+### D. Public Identity metadata with encrypted claims
+
+Claim confidentiality could vary by need. This splits one entity across storage boundaries and complicates claims editing and lifecycle.
+Rejected for the initial architecture. Reconsider if a concrete requirement emerges.
+
+## Consequences
+
+- Identities become available application-wide without Vault authentication. Other Services can select principals independently, and scoped handles
+  simplify protected access using a single Vault implementation and reusable Connection providers.
+- Vault manages associated and unassociated resources within the existing session. The retired Principal and provider credential architecture
+  stays retired. Ownership adds organizational and lifecycle semantics within that session and grants no separate encryption or authorization boundary.
+- Identity metadata is stored in cleartext. Separate databases require lifecycle coordination, and Identity deletion may require Vault authentication.
+  Independent restoration can create orphans that require deliberate management.
+- Resource APIs need precise scope semantics. Storage and encrypted record formats change, with no automatic preservation of existing alpha data.
+
+## Implementation roadmap
+
+1. **Independent Identities Service.** Register the Service and contract, define the entity and metadata operations, add independent IndexedDB
+   persistence, and establish Profile admission and foundational lifecycle coordination.
+2. **Vault resource ownership.** Add optional ownership of Secrets, Keys, and Certificates. Define scoped naming and indexes, authenticated record
+   formats, and protected Vault APIs.
+3. **Connections decoupling.** Expose Connections as a first-level Vault collection owned by independent Identities. Update worker-side Identity
+   validation, request admission, and authenticated routing.
+4. **Identity convenience APIs and lifecycle.** Add scoped handles and finalize restricted deletion, cross-database coordination, orphan
+   administration, and best-effort usage tracking.
+5. **Storage format transition.** Finalize storage and encrypted record versions, worker protocol and compatibility rules, and the explicitly
+   authorized alpha reset workflow. No data-preserving migration is required.
+6. **Preferences.** Add independent Identity management and ownership-aware Vault management using the existing UI infrastructure.
+7. **Profiles and Backup.** Complete Profile storage lifecycle and diagnostics, independent backup resources, and ownership-aware restoration.
+8. **Final consolidation and validation.** Remove obsolete APIs and transitional structures. Review repository-wide architectural boundaries,
+   security invariants, and regressions.
+
+The phases are sequential. Intermediate checkpoints need not be independently releasable. Ownership and lifecycle operations become production-ready
+only once they enforce the applicable coordination and integrity guarantees. Filesystem authentication integration follows as a separate task.
+
+## Non-goals
+
+- Active or default Identity selection, automatic Identity provisioning, remote federation, verified external claims, OAuth, or OpenID Connect.
+- Protected Identity claim collections, nested Identities or inheritance, shared resource ownership, or resource ownership reassignment.
+- Per-Identity passwords, Passkeys, sessions, or DEKs, independent credential collections, or TOTP and HOTP authenticators.
+- Automatic data migration, destructive startup cleanup, or cascading Identity deletion.
+- ML-KEM, other new cryptographic algorithms, Argon2id, or DEK rotation.
+- Filesystem authentication implementation, Authenticated Fetch transport redesign, unrelated `VaultCore` decomposition, or revival of `x-identity`.
+
+## Related ADRs
+
+- [ADR-0007: Client-side Realm Identity](0007-client-realm-identity.md)
+- [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md)
+- [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md)
+- [ADR-0011: Application Profiles](0011-profiles.md)
