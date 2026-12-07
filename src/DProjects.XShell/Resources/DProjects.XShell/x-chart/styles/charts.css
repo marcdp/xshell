@@ -71,3 +71,9 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .navigator-control:not([color]) {color: var(--x-color-text, light-dark(#202934, #f3f5f7));}
 
 [role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; pointer-events: none; color: var(--x-color-text-gray, #596370);}
+
+.financial-mark line, line.financial-mark, .financial-mark rect, rect.financial-mark, .financial-mark path,
+.boxplot-whisker, .boxplot-cap, .boxplot-box, .boxplot-median, .boxplot-symbol, .range-area-sample, .range-area-symbol {stroke: currentColor;}
+.financial-up:not([color]) {color: light-dark(#217052, #63c8a4);}
+.financial-down:not([color]) {color: light-dark(#a63836, #ffa39e);}
+.financial-neutral:not([color]) {color: var(--x-color-text, light-dark(#353f4f, #dce5f1));}

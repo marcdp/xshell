@@ -1,6 +1,6 @@
 import {choice, configurations, dimensions} from "./chart-context.js";
 import {calculateDomain, scaleDefinition, tickValues} from "./chart-scales.js";
-import {coordinateBarRanges, coordinateSeries} from "./chart-coordinator.js";
+import {coordinateRanges, coordinateSeries} from "./chart-coordinator.js";
 import {bindField, selectTable} from "./chart-data.js";
 import {horizontalAxis} from "./chart-layout.js";
 import {color, opacity} from "./svg.js";
@@ -21,7 +21,7 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
     const shared = scales(root.scale);
     const rootInteraction = interactionParts(root, shared);
     const plots = [], selections = rootInteraction.selection ? [rootInteraction.selection] : [];
-    const viewports = new Map(), allScales = [...shared.values()];
+    const viewports = new Map(), allScales = [...shared.values()], hiddenScales = new Set();
     registerViewports(root.viewport, shared, null, viewports);
     for (const element of root.plot.length ? root.plot : [null]) {
         const parts = element ? discover(element) : {...root, scale: [], axis: [], title: [], legend: [], navigator: [], viewport: [], graphic: [], tooltip: [], crosshair: [], selection: []};
@@ -44,7 +44,16 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
             interaction.selection.owner = element;
             selections.push(interaction.selection);
         }
-        if (element?.visible === false) continue;
+        if (element?.visible === false) {
+            // Keep owners registered, but track which automatic domains may have lost their contributors.
+            for (const scale of local.values()) hiddenScales.add(scale);
+            for (const consumer of [...parts.series, ...parts.axis, ...parts.graphic, ...parts.viewport]) {
+                for (const name of [consumer.scaleX, consumer.scaleY, consumer.scale]) {
+                    if (scope.has(name)) hiddenScales.add(scope.get(name));
+                }
+            }
+            continue;
+        }
         const table = selectTable(dataset, element?.table);
         const axes = parts.axis.filter(axis => axis.visible).map(axis => prepareAxis(axis, scope));
         const presentations = parts.series.map(serie => {
@@ -73,9 +82,11 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
     for (const scale of allScales) scale.domain = scale.fullDomain = calculateDomain(scale);
     for (const part of viewports.values()) {
         const {scale} = part;
-        prepareViewport(part, viewportHistory, dataset != null || scale.explicit != null || scale.low != null && scale.high != null);
+        const explicit = scale.explicit != null || scale.low != null && scale.high != null;
+        const available = explicit || dataset != null && (!hiddenScales.has(scale) || scale.values.size > 0);
+        prepareViewport(part, viewportHistory, available);
     }
-    coordinateBarRanges(plots);
+    coordinateRanges(plots);
 
     // Resolve shared graphics against actual dimension usage and keep tick arrays shared with axes.
     for (const axis of [...chartAxes, ...plots.flatMap(plot => plot.localAxes)]) {
@@ -93,7 +104,7 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
         const participants = [...viewports.values()].filter(part => usesScale(plot, part)
             || chartAxes.some(axis => axis.scale === part.scale && axis.dimension === part.dimension && !plot.element)
             || plot.graphics.some(graphic => graphic.scale === part.scale && graphic.dimension === part.dimension));
-        plot.viewports = participants.filter(({element}) => element.enabled !== false
+        plot.viewports = participants.filter(({element, available}) => available && element.enabled !== false
             && (element.pan !== false || element.zoom !== false && element.wheel === true));
         plot.restricted = plot.coordinate === "cartesian" && (plot.series.some(serie => Object.values(serie.scales).some(scale => scale.viewport?.restricted))
             || plot.axes.some(axis => axis.scale.viewport?.restricted) || participants.some(part => part.restricted));

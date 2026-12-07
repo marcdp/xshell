@@ -30,8 +30,8 @@ function draw(serie, {group, rect: bounds, project, style, observe, bounded}) {
             // Project the time lane edges independently, including bars that straddle a viewport edge.
             const slot = coordination.timeWidth / coordination.lanes.size;
             const direction = Boolean(serie.scales[keyAxis].reverse) === horizontal ? 1 : -1;
-            const first = segment.position + direction * (lane - coordination.lanes.size / 2) * slot;
-            const left = key.boundedMap(first), right = key.boundedMap(first + direction * slot);
+            const first = direction * (lane - coordination.lanes.size / 2) * slot;
+            const left = key.boundedMap(segment.position, first), right = key.boundedMap(segment.position, first + direction * slot);
             start = Math.min(left, right);
             size = Math.abs(right - left);
         } else {

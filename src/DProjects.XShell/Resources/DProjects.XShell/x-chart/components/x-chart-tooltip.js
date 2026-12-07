@@ -1,4 +1,5 @@
 import {choice, configuration, dimensions, positions, prop} from "../utils/chart-context.js";
+import {scaleCoordinate} from "../utils/chart-observations.js";
 import {color, fitText, fontSize, length, opacity, svgElement, svgText} from "../utils/svg.js";
 
 const modes = ["point", "scale"], policies = ["exact", "nearest"], placements = ["auto", ...positions];
@@ -37,24 +38,38 @@ function draw(part, {group, observations, value, anchor, context}) {
     const headingKey = scale ? dimension
         : Object.keys(first.serie.scales).find(key => first.serie.scales[key].categorical || first.serie.scales[key].type === "time") ?? dimension;
     const headingScale = scale ?? first.serie.scales[headingKey];
-    const matches = scale && new Set(observations.map(item => item.normalizedValues[dimension]));
+    const matches = scale && new Set(observations.map(item => scaleCoordinate(item, dimension)));
     const formatHeading = scale && !scale.categorical && scale.type !== "time" && !(matches.size === 1 && matches.has(value))
         ? formatMatchedNumbers([value, ...matches])
         : value => formatObservationValue(headingScale, value);
-    const heading = first.presentation?.heading ?? formatHeading(scale ? value : first.normalizedValues[headingKey]);
+    const interval = !scale && first.serie.intervalHeading ? observationFields(first).slice(0, 2).map(field => field.value).join(" – ") : null;
+    const heading = interval ?? first.presentation?.heading ?? formatHeading(scale ? value : scaleCoordinate(first, headingKey));
     const measure = text => measureText(text, font);
     const rowHeight = Math.max(symbolSize, measure("M").height), step = rowHeight + gap;
     const inset = Math.min(Math.max(2, paint["stroke-width"] / 2), width / 4, height / 4);
     const room = width - 2 * (padding + inset);
     const slots = Math.floor((height - 2 * (padding + inset) + gap) / step);
     if (slots < 2 || room < measure("…").width) return;
-    const overflow = observations.length + 1 > slots;
-    const rows = observations.slice(0, slots - (overflow ? 2 : 1)).map(observation => {
+    const count = observations.reduce((total, {serie}) => total + 1 + (serie.structuredFields ? Object.keys(serie.columns).length : 0), 0);
+    const overflow = count + 1 > slots, capacity = slots - (overflow ? 2 : 1);
+    const rows = [{text: fitText(heading, room, measure), start: 0}];
+    for (const observation of observations) {
+        if (rows.length > capacity) break;
         const entry = observation.symbol;
-        const matched = observation.normalizedValues[dimension];
+        const matched = scaleCoordinate(observation, dimension);
         const start = entry ? symbolSize + gap : 0;
         const fields = observationFields(observation);
         const match = scale && matched !== value ? translate("Matched") + " " + formatHeading(matched) : "";
+        if (observation.serie.structuredFields) {
+            // Give each source field its own text row while keeping the series and symbol together.
+            const title = [observation.serie.label, match].filter(Boolean).join(" · ");
+            rows.push({entry, text: fitText(title, room - start, measure), start});
+            for (const {label, value} of fields.slice(0, capacity - rows.length + 1)) {
+                const fitted = fitText(label, room - measure(": " + value).width, measure);
+                rows.push({text: fitText(fitted ? fitted + ": " + value : value, room, measure), start: 0});
+            }
+            continue;
+        }
         const detail = fields.map(({label, value}) => label + ": " + value).join(" · ");
         const suffix = match ? " · " + match : "";
         // Give the values and matched coordinate room before shortening the series label.
@@ -63,10 +78,9 @@ function draw(part, {group, observations, value, anchor, context}) {
             : fields.map(field => field.value).join(" · ");
         const prefix = fitText(observation.serie.label, available - measure(" · " + data + suffix).width, measure);
         const text = fitText((prefix ? prefix + " · " : "") + data, available - measure(suffix).width, measure) + suffix;
-        return {entry, text: fitText(text, available, measure), start};
-    });
-    rows.unshift({text: fitText(heading, room, measure), start: 0});
-    if (overflow) rows.push({text: fitText("… +" + (observations.length - slots + 2), room, measure), start: 0});
+        rows.push({entry, text: fitText(text, available, measure), start});
+    }
+    if (overflow) rows.push({text: fitText("… +" + (count - capacity), room, measure), start: 0});
     const boxWidth = 2 * padding + Math.max(...rows.map(row => row.start + measure(row.text).width));
     const boxHeight = 2 * padding + rows.length * step - gap;
 

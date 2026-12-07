@@ -20,7 +20,7 @@ function draw(part, {group, rect, registerNavigator, context}) {
     const {viewport, dimension, measurement: paint} = part, {element, scale, domain} = viewport;
     const horizontal = dimension === "x", along = horizontal ? rect.width : rect.height, padding = Math.min(paint.padding, along / 4);
     const length = along - 2 * padding;
-    if (!(length >= 1 && paint.size > 0) || !domain.length) return;
+    if (!viewport.available || !(length >= 1 && paint.size > 0) || !domain.length) return;
     const thickness = Math.min(10, paint.size / 2);
     const track = horizontal ? {x: rect.x + padding, y: rect.y + (paint.size - thickness) / 2, width: length, height: thickness}
         : {x: rect.x + (paint.size - thickness) / 2, y: rect.y + padding, width: thickness, height: length};

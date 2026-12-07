@@ -1527,6 +1527,265 @@ async function verifyCharts() {
         check(selection.value[0]?.values.y === 0 && near(attr(find(".selection-indicator circle"), "cy"), y), "Markerless zero hit used the wrong signed boundary");
         chart.remove();
     }
+    // Keep local and shared requests intact while the corresponding automatic domains are unavailable.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const dataset = (end, endB = end) => ({tables: [
+            {name: "a", rows: [{x: 0, y: 1}, {x: end, y: 10}]},
+            {name: "b", rows: [{x: 0, y: 1}, {x: endB, y: 10}]}
+        ]});
+        chart.value = dataset(100);
+        add(chart, "x-chart-scale", {name: "shared"});
+        add(chart, "x-chart-axis", {scale: "shared", position: "bottom"});
+        add(chart, "x-chart-navigator", {scale: "shared", dimension: "x"});
+        const a = add(chart, "x-chart-plot", {name: "a", table: "a"}), b = add(chart, "x-chart-plot", {name: "b", table: "b"});
+        add(a, "x-chart-scale", {name: "local"});
+        add(b, "x-chart-scale", {name: "local", type: "logarithmic", min: "1", max: "100"});
+        const local = add(a, "x-chart-viewport", {scale: "local", dimension: "x", value: "[20,40]", pan: "false"});
+        const shared = add(a, "x-chart-viewport", {scale: "shared", dimension: "x", value: "[20,40]", wheel: ""});
+        const explicit = add(b, "x-chart-viewport", {scale: "local", dimension: "y", pan: "false"});
+        add(a, "x-chart-scale", {name: "y"});
+        add(a, "x-chart-serie-lines", {"scale-x": "shared", "scale-y": "y", "field-x": "x", "field-y": "y"});
+        add(b, "x-chart-serie-lines", {"scale-x": "shared", "scale-y": "local", "field-x": "x", "field-y": "y"});
+        add(a, "x-chart-serie-lines", {"scale-x": "local", "scale-y": "y", "field-x": "x", "field-y": "y"});
+        const events = [];
+        chart.addEventListener("viewportchange", event => events.push(event.detail));
+        await until(() => all(".plot").length === 2, "Hidden viewport fixture did not render");
+        a.visible = false;
+        await until(() => all(".plot").length === 1, "Local owner did not hide");
+        check(local.value.join() === "20,40" && shared.value.join() === "20,40", "Hiding the owner reset an accepted viewport");
+        const clip = find("clipPath rect"), svg = find("svg");
+        const pos = new DOMPoint(attr(clip, "x") + attr(clip, "width") / 2, attr(clip, "y") + 10).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new WheelEvent("wheel", {bubbles: true, cancelable: true, clientX: pos.x, clientY: pos.y, deltaY: -120}));
+        await until(() => events.length === 1, "A shared viewport with a hidden owner could not navigate");
+        const accepted = shared.value.join();
+        b.visible = false;
+        await until(() => !find(".plot") && !find(".navigator-control"), "A navigator stayed active against a fallback domain");
+        check(shared.value.join() === accepted, "All plots hidden reset the shared viewport");
+        local.value = [50, 70];
+        explicit.value = [10, 10000];
+        await until(() => explicit.value.join() === "1,100", "An explicit logarithmic domain did not reconcile while hidden");
+        chart.src = "dataset:pending-hidden-phase6";
+        await until(() => delayed.has("dataset:pending-hidden-phase6"), "Hidden data request did not start");
+        delayed.get("dataset:pending-hidden-phase6").resolve(dataset(120, 110));
+        await until(() => chart.value?.tables[0].rows[1].x === 120, "Hidden replacement DataSet was not loaded");
+        check(local.value.join() === "50,70", "Hidden programmatic request was clamped against fallback data");
+        a.visible = b.visible = true;
+        await until(() => all(".plot").length === 2, "Restored plots did not render");
+        check(local.value.join() === "50,70" && shared.value.join() === accepted && events.length === 1,
+            "Restoring plots lost accepted requests or emitted an automatic navigation event");
+        chart.remove();
+    }
+
+    // Zoom an unrestricted bar chart from its actual first center, twice before the redraw.
+    for (const [type, vertical, reverse] of [["time", false, false], ["time", false, true], ["time", true, true], ["point", false, true]]) {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const keys = type === "time" ? [0, 10, 35, 100] : ["a", "b", "c", "d", "e"];
+        chart.value = data(keys.map((key, index) => ({key, value: index + 2})));
+        add(chart, "x-chart-scale", {name: "key", type, ...(reverse && {reverse: ""})});
+        add(chart, "x-chart-scale", {name: "amount"});
+        const axes = vertical ? ["amount", "key", "value", "key"] : ["key", "amount", "key", "value"];
+        add(chart, "x-chart-serie-bars", {"scale-x": axes[0], "scale-y": axes[1], "field-x": axes[2], "field-y": axes[3],
+            orientation: vertical ? "horizontal" : "vertical"});
+        const viewport = add(chart, "x-chart-viewport", {scale: "key", dimension: vertical ? "y" : "x", wheel: ""});
+        const updates = [];
+        chart.addEventListener("viewportchange", event => updates.push(event.detail));
+        await until(() => all(".bars rect").length === keys.length, "Unrestricted bar zoom fixture did not render");
+        const bar = find(".bars rect"), svg = find("svg");
+        const first = new DOMPoint(center(bar), center(bar, true)).matrixTransform(svg.getScreenCTM());
+        const wheel = modifiers => svg.dispatchEvent(new WheelEvent("wheel", {clientX: first.x, clientY: first.y,
+            deltaY: -300 * Math.log(2), cancelable: true, ...modifiers}));
+        check(wheel({ctrlKey: true}) && wheel({metaKey: true}) && updates.length === 0, "Browser zoom modifiers were intercepted");
+        check(!wheel() && !wheel(), "Wheel events did not navigate or coalesce");
+        await until(() => updates.length === 1, "Repeated wheel inputs did not coalesce to one event");
+        check(viewport.value.join() === (type === "time" ? "0,25" : "a,b"), "Zoom displaced the anchored bar: " + viewport.value);
+        chart.remove();
+    }
+
+    // Exercise source geometry, events, shared financial projection and overlay-only hover under strict CSP.
+    {
+        await Promise.all(["candlestick", "ohlc", "range-area", "boxplot", "histogram"].map(type => register("x-chart-serie-" + type)));
+        const chart = add(document.body, "x-chart", {class: "scaled"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const prices = [
+            {date: "2026-03-01", open: 100, close: 110, low: 90, high: 120, lower: 85, upper: 125},
+            {date: "2026-03-02", open: 110, close: 95, low: 90, high: 130, lower: 90, upper: 130},
+            {date: "2026-03-04", open: null, close: null, low: null, high: null, lower: null, upper: null},
+            {date: "2026-03-06", open: 100, close: 100, low: 100, high: 100, lower: 100, upper: 100},
+            {date: "2026-03-08", open: 105, close: 115, low: 102, high: 119, lower: 102, upper: 119}
+        ];
+        chart.value = {tables: [{name: "price", rows: prices, columns: Object.keys(prices[0]).map(name =>
+            ({name, type: name === "date" ? "date" : "number", label: name === "open" ? unsafe : name}))},
+            {name: "volume", rows: prices.map(({date}, i) => ({date, amount: i + 1}))}]};
+        const dates = add(chart, "x-chart-scale", {name: "dates", type: "time", reverse: ""});
+        add(chart, "x-chart-axis", {scale: "dates", position: "bottom"});
+        const viewport = add(chart, "x-chart-viewport", {scale: "dates", dimension: "x", wheel: ""});
+        add(chart, "x-chart-navigator", {scale: "dates", dimension: "x"});
+        add(chart, "x-chart-crosshair", {scale: "dates", dimension: "x", snap: "observation"});
+        const price = add(chart, "x-chart-plot", {name: "price", table: "price", weight: "2"});
+        const volume = add(chart, "x-chart-plot", {name: "volume", table: "volume"});
+        add(price, "x-chart-scale", {name: "money", type: "logarithmic", reverse: "", min: "80", max: "140"});
+        const priceViewport = add(price, "x-chart-viewport", {scale: "money", dimension: "y", pan: "false"});
+        add(volume, "x-chart-scale", {name: "amount"});
+        const tooltip = add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        add(chart, "x-chart-legend", {interactive: ""});
+        const fields = {"scale-x": "dates", "scale-y": "money", "field-x": "date"};
+        const financial = {...fields, "field-open": "open", "field-close": "close", "field-low": "low", "field-high": "high"};
+        add(price, "x-chart-serie-range-area", {...fields, "field-low": "lower", "field-high": "upper", markers: ""});
+        const candles = add(price, "x-chart-serie-candlestick", {...financial, name: "candle", label: "Candle", class: "bad-financial"});
+        const ohlc = add(price, "x-chart-serie-ohlc", {...financial, name: "ohlc", visible: "false"});
+        add(volume, "x-chart-serie-bars", {"scale-x": "dates", "scale-y": "amount", "field-x": "date", "field-y": "amount", label: "Volume"});
+        await until(() => all(".candle-wick").length === 4, "Financial compound series did not render");
+        const [clip] = all("clipPath rect");
+        const priceY = value => attr(clip, "y") + attr(clip, "height") * Math.log(value / 80) / Math.log(140 / 80);
+        const [first, second] = all(".candle-wick"), body = find("rect.candle-body"), x = attr(first, "x1"), svg = find("svg");
+        check(near(attr(first, "y1"), priceY(90)) && near(attr(first, "y2"), priceY(120))
+            && near(attr(body, "y"), priceY(100)) && near(attr(body, "height"), priceY(110) - priceY(100)), "Reversed logarithmic candle endpoints are wrong");
+        check(first.classList.contains("financial-up") && second.classList.contains("financial-down") && attr(body, "fill-opacity") === 0
+            && all("line.candle-body").length === 1 && getComputedStyle(first).stroke !== "none", "Financial direction or doji appearance is wrong");
+        check(near(x, center(find(".bars rect"))) && near(x, attr(find(".range-areas circle"), "cx")), "Financial and volume projections are misaligned");
+        check((find(".range-area-fill").getAttribute("d").match(/M/g) ?? []).length === 2, "A missing financial row did not break the range fill");
+        const send = (type, x, y) => {
+            const p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+            return type === "click" ? svg.dispatchEvent(new MouseEvent(type, {clientX: p.x, clientY: p.y, bubbles: true}))
+                : svg.dispatchEvent(new PointerEvent(type, {clientX: p.x, clientY: p.y, pointerType: "mouse", isPrimary: true}));
+        };
+        const y = priceY(117);
+        send("pointermove", x, y);
+        await until(() => find(".chart-tooltip")?.textContent.includes("close: 110"), "Multi-field tooltip omitted prices");
+        check(find(".candle-wick") === first && find("rect.candle-body") === body && !find("script,image"),
+            "Hover replaced static graphics or parsed tooltip text as markup");
+        const clicks = [];
+        chart.addEventListener("pointclick", event => clicks.push(event.detail.observation));
+        selection.value = [{plot: "price", series: "candle", table: "price", rowIndex: 0}];
+        check(selection.value[0]?.normalizedValues.x === Date.parse("2026-03-01") && find(".selection-indicator rect"),
+            "A programmatic candle selection did not resolve its source row");
+        selection.value = [];
+        send("click", x, y);
+        check(clicks.length === 1 && clicks[0].series === "candle" && clicks[0].values.open === 100
+            && clicks[0].values.y === undefined && clicks[0].coordinates === undefined
+            && selection.value[0].rowIndex === 0 && find(".selection-indicator rect"), "A compound wick hit did not select its original candle");
+        viewport.value = ["2026-03-04", "2026-03-08"];
+        await until(() => all(".candle-wick").length === 2, "Viewport did not clip excluded candles");
+        const zoomedBody = find("rect.candle-body"), plotWidth = attr(find("clipPath rect"), "width");
+        check(near(attr(zoomedBody, "width"), plotWidth * 0.7 / 4 / 2), "A partially visible candle did not keep its mathematical width");
+        check(selection.value[0]?.rowIndex === 0 && !find(".selection-indicator"), "Off-viewport candle selection was lost");
+        viewport.reset();
+        await until(() => find(".selection-indicator rect"), "Restored candle selection could not be outlined");
+        tooltip.mode = "scale";
+        tooltip.scale = "dates";
+        await until(() => find(".chart-tooltip")?.textContent.includes("Volume"), "Shared-scale tooltip did not include both DataSet tables");
+        candles.visible = false;
+        ohlc.visible = true;
+        await until(() => all(".ohlc-stem").length === 4, "OHLC marks did not render");
+        const open = find(".ohlc-open"), close = find(".ohlc-close"), stem = find(".ohlc-stem");
+        check(attr(open, "x1") < attr(stem, "x1") && attr(open, "x2") === attr(stem, "x1")
+            && attr(close, "x1") === attr(stem, "x1") && attr(close, "x2") > attr(stem, "x1")
+            && near(attr(open, "y1"), priceY(100)) && near(attr(close, "y1"), priceY(110)), "OHLC ticks lost their side or price under reversal");
+        dates.reverse = false;
+        await until(() => attr(find(".ohlc-stem"), "x1") < attr(all(".ohlc-stem")[1], "x1"), "Changing scale reversal did not redraw OHLC");
+        priceViewport.value = [108, 116];
+        await until(() => all(".ohlc-close").length === 2 && all(".ohlc-open").length === 1,
+            "Clipped OHLC ticks were drawn at prices outside the visible domain");
+        const firstClose = find(".ohlc-close");
+        send("click", (attr(firstClose, "x1") + attr(firstClose, "x2")) / 2, attr(firstClose, "y1"));
+        check(clicks.at(-1)?.series === "ohlc" && clicks.at(-1)?.values.close === 110,
+            "An OHLC tick did not activate its original row");
+        priceViewport.reset();
+        await until(() => all(".ohlc-open").length === 4, "Price viewport did not reset");
+        const rangeMarker = find(".range-areas circle");
+        send("click", attr(rangeMarker, "cx"), attr(rangeMarker, "cy"));
+        check(clicks.at(-1)?.values.low === 85 && clicks.at(-1)?.values.high === 125,
+            "Range marker did not report both original boundaries");
+        chart.remove();
+    }
+
+    // Validate numerical widths, zero-bin matching, source descriptors and statistical clipping.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        chart.value = {tables: [{name: "bins", rows:
+            [{from: 0, to: 10, value: 3}, {from: 10, to: 15, value: 6}, {from: 15, to: 20, value: 0}, {from: 25, to: 28, value: 1.5}]},
+            {name: "boxes", rows: [{x: "a", low: 2, q1: 4, median: 7, q3: 8, high: 10}, {x: "b", low: 4, q1: 4, median: 4, q3: 4, high: 4}]}]};
+        const hist = add(chart, "x-chart-plot", {table: "bins", name: "hist"});
+        const box = add(chart, "x-chart-plot", {table: "boxes", name: "box"});
+        for (const [parent, name, type] of [[hist, "interval", "linear"], [hist, "amount", "linear"], [box, "category", "band"], [box, "duration", "linear"]]) {
+            add(parent, "x-chart-scale", {name, type, ...(name === "duration" && {min: "0", max: "12"})});
+        }
+        const viewport = add(hist, "x-chart-viewport", {scale: "interval", dimension: "x"});
+        add(hist, "x-chart-viewport", {scale: "amount", dimension: "y", value: "[0,6]"});
+        add(hist, "x-chart-serie-histogram", {name: "bins", label: "Bins", "scale-x": "interval", "scale-y": "amount",
+            "field-from": "from", "field-to": "to", "field-value": "value"});
+        add(box, "x-chart-serie-boxplot", {name: "summaries", "scale-x": "category", "scale-y": "duration", "field-x": "x",
+            "field-low": "low", "field-q1": "q1", "field-median": "median", "field-q3": "q3", "field-high": "high"});
+        const tip = add(hist, "x-chart-tooltip", {mode: "scale", scale: "interval"});
+        add(box, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection", {mode: "multiple"});
+        add(chart, "x-chart-legend", {interactive: ""});
+        await until(() => all(".histogram-bin").length === 3 && all(".serie .boxplot-median").length === 2, "Statistical series did not render");
+        const [a, b] = all(".histogram-bin"), [h, p] = all("clipPath rect");
+        check(near(attr(a, "width"), attr(b, "width") * 2) && near(attr(a, "x") + attr(a, "width"), attr(b, "x")),
+            "Adjacent unequal bins do not cover their actual interval widths");
+        const median = find(".boxplot-median"), whisker = find(".boxplot-cap");
+        check(near(attr(median, "y1"), attr(p, "y") + attr(p, "height") * 5 / 12)
+            && near(attr(whisker, "y1"), attr(p, "y") + attr(p, "height") * 10 / 12)
+            && all(".serie .boxplot-box").length === 1, "Boxplot summary or degenerate box geometry is wrong");
+        const svg = find("svg");
+        const input = (type, x, y) => {
+            const q = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+            const args = {clientX: q.x, clientY: q.y, pointerType: "mouse", isPrimary: true, bubbles: true};
+            svg.dispatchEvent(type === "click" ? new MouseEvent(type, args) : new PointerEvent(type, args));
+        };
+        const zeroX = attr(a, "x") + attr(a, "width") * 1.75;
+        input("pointermove", zeroX, attr(h, "y") + 10);
+        await until(() => find(".chart-tooltip")?.textContent.includes("value: 0"), "Zero-frequency bin did not match its interval midpoint");
+        tip.mode = "point";
+        selection.value = [{plot: "hist", series: "bins", table: "bins", rowIndex: 1}, {plot: "box", series: "summaries", table: "boxes", rowIndex: 1}];
+        check(selection.value[0]?.values.value === 6 && selection.value[1]?.values.median === 4 && all(".selection-indicator").length === 2,
+            "Programmatic statistical selection did not resolve bins and degenerate summaries");
+        selection.value = [];
+        input("click", center(a), center(a, true));
+        input("click", (attr(median, "x1") + attr(median, "x2")) / 2, attr(median, "y1"));
+        check(selection.value[0]?.values.from === 0 && selection.value[0]?.values.to === 10 && selection.value[0]?.values.x === undefined
+            && selection.value[1]?.values.median === 7 && !("y" in selection.value[1].values), "Selection exposed synthetic source values");
+        viewport.value = [8, 14];
+        await until(() => all(".histogram-bin").length === 2, "Viewport did not clip bins to overlapping intervals");
+        check(near(attr(find(".histogram-bin"), "width"), attr(find("clipPath rect"), "width") / 3)
+            && selection.value[0]?.values.to === 10 && !/Infinity|NaN/.test(svg.innerHTML), "A clipped histogram changed its interval or width");
+        chart.remove();
+    }
+
+    // Keep source-order turns and repeated positions out of self-crossing range fill contours.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        chart.value = data([
+            {key: "a", low: 2, high: 6}, {key: "b", low: 2, high: 6}, {key: "b", low: 3, high: 7},
+            {key: "c", low: 3, high: 7}, {key: "b", low: 1, high: 4}, {key: "d", low: null, high: null},
+            {key: "e", low: 5, high: 5}
+        ]);
+        add(chart, "x-chart-scale", {name: "category", type: "band", domain: '["a","b","c","d","e"]', reverse: ""});
+        add(chart, "x-chart-scale", {name: "amount"});
+        add(chart, "x-chart-serie-range-area", {"scale-x": "category", "scale-y": "amount", "field-x": "key",
+            "field-low": "low", "field-high": "high", markers: ""});
+        const viewport = add(chart, "x-chart-viewport", {scale: "category", dimension: "x"});
+        add(chart, "x-chart-tooltip");
+        const fill = () => find(".range-area-fill")?.getAttribute("d").match(/M/g).length;
+        await until(() => all(".range-areas circle").length === 11, "Range markers did not preserve repeated and isolated rows");
+        check(fill() === 3 && all(".range-area-line").length === 1, "Range turns produced a misleading contour or broke a boundary");
+        viewport.value = ["b", "c"];
+        await until(() => all(".range-areas circle").length === 8, "The categorical viewport did not filter the range markers");
+        check(fill() === 2, "Filtering the range changed its source order");
+        chart.remove();
+    }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
@@ -1549,6 +1808,7 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                         --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
                     .bubble-style {--x-chart-bubble-min-radius: 2px; --x-chart-bubble-max-radius: 10px; --x-chart-bubble-stroke: url(/unexpected)}
                     .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
+                    .bad-financial {--x-chart-financial-up-color: url(/unexpected); --x-chart-financial-width-ratio: 2}
                     .bad-navigator {--x-chart-navigator-track-color: url(/unexpected); --x-chart-navigator-handle-size: -1px}
                     .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
                 return true;

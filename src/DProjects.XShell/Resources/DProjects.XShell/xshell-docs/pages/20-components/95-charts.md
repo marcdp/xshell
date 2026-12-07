@@ -64,12 +64,18 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 | `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian` or `none` (default `cartesian`), `clip` and `visible` true. |
 | `x-chart-scale` | `name` required, `type` `linear`, `min`, `max`, `domain` null, `reverse` false, `nice` true, `zero` false, `padding` 0.1, `base` 10. |
 | `x-chart-axis` | `scale` required, `position` `left`, `label` `""`, `visible`, `line`, `ticks`, `labels` true, `tickCount`, `tickInterval`, `format` null, `labelRotation` 0 degrees. |
-| Cartesian series | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
+| Bars, lines, areas, scatter and bubbles | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
 | `x-chart-serie-bars` | `orientation` `vertical`, `stack` `""`. For horizontal bars X is the value and Y is the position. |
 | `x-chart-serie-lines` | `markers` false. Points are joined with straight segments in row order. |
 | `x-chart-serie-area` | `baseline` number 0, `stack` string `""`, `line` true, `markers` false. |
 | `x-chart-serie-scatter` | Uses the common Cartesian series properties. |
 | `x-chart-serie-bubble` | `fieldSize` string required, `sizeMin` and `sizeMax` numbers `null`. Attributes are `field-size`, `size-min` and `size-max`. |
+| Financial and statistical series | `name`, `label`, `table` strings default to `""`. `scaleX` and `scaleY` are required strings. `visible` defaults to true. |
+| `x-chart-serie-candlestick` | Required column names `fieldX`, `fieldOpen`, `fieldHigh`, `fieldLow`, `fieldClose`. The default label comes from the close column. |
+| `x-chart-serie-ohlc` | Same field bindings as candlesticks. |
+| `x-chart-serie-range-area` | Required column names `fieldX`, `fieldLow`, `fieldHigh`. `line` defaults to true and `markers` to false. The default label comes from the high column. |
+| `x-chart-serie-boxplot` | Required column names `fieldX`, `fieldLow`, `fieldQ1`, `fieldMedian`, `fieldQ3`, `fieldHigh`. The default label comes from the median column. |
+| `x-chart-serie-histogram` | Required column names `fieldFrom`, `fieldTo`, `fieldValue`. The default label comes from the magnitude column. |
 | Radial series | `name`, `label`, `table` strings `""`, `fieldCategory` and `fieldValue` strings required, `startAngle` number -90Â°, `clockwise` and `visible` true, `hiddenCategories` array `[]`. Attributes include `field-category`, `field-value`, `start-angle`, and `hidden-categories`. |
 | `x-chart-serie-pie` | Uses the common radial series properties. |
 | `x-chart-serie-doughnut` | Adds `innerRadius` (`inner-radius`), number 0.6 in `[0, 1)`. Zero draws pie geometry. |
@@ -199,6 +205,62 @@ Set `hidden-categories='["Other"]'`, assign `series.hiddenCategories = ["Other"]
 Replace the array to update it. An interactive category entry changes this property and recomputes the remaining proportions. The series'
 `visible` property controls the whole distribution. When it is false, category entries are disabled and can be omitted with `show-hidden="false"`.
 
+### Financial and statistical series
+
+These series bind several source fields to a positioning scale. Use kebab-case attributes such as `field-open`, `field-q1` and `field-from`.
+Their contracts use the column names above. All required fields must be present and non-null for a row to yield an observation. A non-null
+numerical field must be finite and compatible with declared column metadata, including integer declarations. Invalid values or relationships
+report the offending row. Categories excluded by an explicit positional domain contribute no geometry or extrema.
+
+| Series | X scales | Y scales | Source requirements |
+| --- | --- | --- | --- |
+| Candlestick and OHLC | Time, point, band | Linear, logarithmic | `low <= high`. Open and close lie within those bounds. Each normalized position is unique within the series. |
+| Range area | Linear, time, point, band | Linear, logarithmic | `low <= high`. Repeated positions are allowed. |
+| Boxplot | Time, point, band | Linear, logarithmic | `low <= q1 <= median <= q3 <= high`. Each normalized position is unique within the series. |
+| Histogram | Linear | Linear | `from < to`, `value >= 0`. Bins within a series may touch or have gaps. Overlap is allowed across distinct series. |
+
+Prices, boundaries and summaries on logarithmic scales must be positive. Linear scales accept negative prices, ranges and summaries.
+Financial, range and boxplot series contribute their low/high extrema without requesting a zero baseline. They respect authored scale
+boundaries and scale rounding. A boxplot's low and high fields are the whisker endpoints supplied by the DataSet. Use an independent
+scatter series for authored outliers.
+
+A candlestick uses a wick and a body. Rising bodies have a hollow outline, falling bodies have a filled body, and equal opening and
+closing prices produce a horizontal doji. OHLC uses a high-to-low stem and opening and closing ticks, always drawn to the graphical
+left and right respectively. Direction is determined by comparing close with open, so reversing Y preserves the direction paint.
+Constant-price rows retain a horizontal indication. A boxplot uses whiskers and caps, a Q1–Q3 box, and a median stroke. A collapsed
+box is indicated by its median stroke.
+
+Financial marks and boxplots on band and point scales use the available band or point spacing multiplied by the configured width
+ratio. On time scales the ratio multiplies the smallest adjacent spacing between distinct eligible positions, capped at the full
+domain span. For a single position the starting width is one quarter of that span. Time marks keep this mathematical width as
+the viewport changes. The chart merges accommodation requests from these marks and bars in the same resolved scale and dimension.
+Full time projections can accommodate automatic edges. Restricted time windows retain the exact viewport edges and clip crossing
+marks. The widths are independent of bar lanes, and financial series or boxplots using the same positions can overlay in drawing order.
+
+Range areas draw a band between lower and upper boundaries in source order. Null or missing rows split the band into runs. A repeated X
+or a change in X direction starts a new fill contour. Boundary lines can follow both limits and markers indicate the source endpoints,
+including a single marker for equal endpoints. A lone range has a vertical indication when lines are enabled. Clipping follows the
+final projection, including logarithmic interpolation and categorical filtering.
+
+Histograms use the actual interval boundaries for the horizontal extent and the authored magnitude above zero for the height.
+Automatic domains include all bin boundaries and zero on Y. A partially visible bin retains its source bounds and original height.
+Zero bins remain available for scale matching and receive no positive-height rectangle. Counts are directly comparable for equal-width
+bins. Supply precomputed frequency density for unequal-width bins when area should represent frequency. The DataSet supplies the bins
+and their magnitudes, with no binning, aggregation or normalization performed by the chart.
+
+```html
+<x-chart src="dataset:x-demo:chart-market">
+    <x-chart-scale name="timeline" type="time"></x-chart-scale>
+    <x-chart-scale name="price"></x-chart-scale>
+    <x-chart-axis scale="timeline" position="bottom"></x-chart-axis>
+    <x-chart-axis scale="price" label="EUR"></x-chart-axis>
+    <x-chart-serie-candlestick scale-x="timeline" scale-y="price"
+        field-x="date" field-open="open" field-high="high" field-low="low" field-close="close"></x-chart-serie-candlestick>
+    <x-chart-tooltip></x-chart-tooltip>
+    <x-chart-selection></x-chart-selection>
+</x-chart>
+```
+
 ## Titles, legends and layout
 
 A direct chart child applies to the whole chart. A title or legend inside a plot applies to that plot. Titles read descendant Light DOM text, collapse
@@ -274,11 +336,17 @@ An empty category domain leaves the authored request available for reconciliatio
 
 Chart-level owners resolve shared scales. Plot-level owners resolve local or shared scales. Each resolved scale can have one owner,
 and all plots using that scale share the same viewport. A navigator must reference the owner in the same navigation dimension.
+If hiding a plot makes an automatic domain unavailable, the chart retains the last accepted or newly assigned request and reconciles
+it when the domain returns. A shared viewport remains operational while visible plots supply its scale. Fully authored domains remain
+available independently of series contributions. Automatic reconciliation emits no navigation event.
 The viewport projects consistently in both dimensions when a scale is used for X and Y. Plot gestures target the declared dimension,
 and a plot can have one gesture target in each dimension. Radial plots use graphical rectangles and do not accept local viewports or navigators.
 
 Wheel zoom is opt-in. Scroll up or left to zoom in at the pointer, and down or right to zoom out. The wheel's dominant direction
-chooses the viewport when both dimensions accept wheel input. Browser zoom modifiers and wheel input at a navigation limit retain their
+chooses the viewport when both dimensions accept wheel input. Wheel anchoring inverts the current graphical projection, including
+accommodation and reversal, and computes the next window for the prospective range. When a full temporal window becomes restricted,
+the new projection uses the entire plot range. Point and band zoom keeps the nearest category and chooses a window that best
+retains its projected center. Repeated inputs at the same pointer before redraw retain the anchor. Browser zoom modifiers and wheel input at a navigation limit retain their
 normal behavior. Drag a plot with a mouse or pen to pan enabled dimensions. The navigator supports mouse, pen and touch. Drag its
 range to pan, drag a handle to zoom, or press the track outside the selected range to center it there. Escape and pointer cancellation
 release the gesture and retain the last committed range. A resize also ends an active drag.
@@ -315,6 +383,30 @@ See **Financial navigation** in the Cookbook for a shared timeline, bound select
 Declare interaction Components as direct children of the chart or an explicit plot. A chart-level tooltip or crosshair resolves chart scales.
 A plot-level tooltip or crosshair can resolve either local or shared scales. Synchronization follows the resolved scale and dimension. Independent
 scales with the same name stay independent. A chart without observation interaction or an interactive legend is presentation-only.
+
+Each financial or statistical row contributes one logical observation. A compound mark can contain rectangles, thin strokes and
+markers. Exact hits take precedence over proximity, which is measured in screen CSS pixels. Range-area hits use source X positions
+and their visible vertical segments. Continuous clipping adds graphical endpoints without creating public observations. When the main
+anchor is clipped, an observation can use the nearest visible part of its geometry. Existing selections keep their source identity
+when navigation moves them outside the viewport, and outlines return with the visible geometry.
+
+| Series | Public source keys in `values` and `normalizedValues` | Private X / Y matching coordinates |
+| --- | --- | --- |
+| Candlestick and OHLC | `x`, `open`, `high`, `low`, `close` | Position / close |
+| Range area | `x`, `low`, `high` | Position / graphical midpoint |
+| Boxplot | `x`, `low`, `q1`, `median`, `q3`, `high` | Position / median |
+| Histogram | `from`, `to`, `value` | Bin midpoint / magnitude |
+
+The normal event envelope includes `plot`, `series`, `table`, `rowIndex`, `row`, `values` and `normalizedValues`. Original values
+retain the source data representation. Normalized time positions use epoch milliseconds. Matching and snapped crosshairs use the
+position and specified representative value on the actual resolved scale. The range midpoint is geometric on a logarithmic scale.
+These private coordinates and graphical primitives are excluded from public descriptors. Shared-scale exact or nearest matching
+compares one representative coordinate per dimension, while pointer hits can span the visible geometry of the whole mark.
+
+Structured tooltips show original fields using DataSet labels and locale formatting. Histogram point headings show the bin interval.
+In a small chart, field labels can shorten and the tooltip summarizes rows that do not fit. Legend symbols depict a wick and body,
+an OHLC stem and ticks, a range band, a box with whiskers and median, or an interval rectangle. Financial symbols use the neutral
+direction. An interactive legend toggles each whole series through its existing visibility property.
 
 ### Tooltip
 
@@ -501,6 +593,10 @@ omits Profit because that table has a null amount. Tab to the chart and use the 
 select it at the top of the Hardware stack. **Chart interactions** compares the March 11 plan with the March 12 result on a reversed shared
 Y timeline. Exact matching shows only the plan. Nearest matching includes the result within two days and identifies its actual date.
 
+The Cookbook **Financial dashboard** switches between candlesticks and OHLC over separate synthetic price and volume tables.
+It shares an axis, navigator, crosshair and tooltip across plots. **Financial marks** shows point positions with a logarithmic price scale.
+**Statistical dashboard** shows quartiles and independent outliers, counts and densities on a shared interval scale, and confidence ranges.
+
 ## CSS, responsiveness and CSP
 
 Use CSS for the chart dimensions. Each chart defaults to full available width and a height of `20rem`. The `gap` separates successive plots,
@@ -529,6 +625,12 @@ Presentation Components support the following CSS custom properties.
 | Component | Custom properties |
 | --- | --- |
 | Area | `--x-chart-area-opacity` (0.26), `--x-chart-area-line-width` (2px), `--x-chart-area-marker-radius` (3px) |
+| Financial | `--x-chart-financial-up-color`, `--x-chart-financial-down-color`, `--x-chart-financial-neutral-color`, `--x-chart-financial-width-ratio` (0.7) |
+| Candlestick | `--x-chart-candlestick-wick-width` (1px), `--x-chart-candlestick-body-stroke-width` (1px), `--x-chart-candlestick-body-opacity` (0.8 for filled bodies) |
+| OHLC | `--x-chart-ohlc-line-width` (1.5px) |
+| Range area | `--x-chart-range-area-opacity` (0.25), `--x-chart-range-area-line-width` (1.5px), `--x-chart-range-area-marker-radius` (3px) |
+| Boxplot | `--x-chart-boxplot-width-ratio` (0.7), `--x-chart-boxplot-opacity` (0.25), `--x-chart-boxplot-line-width` (1px), `--x-chart-boxplot-median-width` (2px), `--x-chart-boxplot-cap-ratio` (0.5 of the box width) |
+| Histogram | `--x-chart-histogram-opacity`, `--x-chart-histogram-stroke`, `--x-chart-histogram-stroke-width` (1px), `--x-chart-histogram-inset` (0px per edge) |
 | Scatter | `--x-chart-scatter-radius` (4px), `--x-chart-scatter-stroke`, `--x-chart-scatter-stroke-width` (1px) |
 | Bubble | `--x-chart-bubble-min-radius` (0px), `--x-chart-bubble-max-radius` (24px), `--x-chart-bubble-stroke`, `--x-chart-bubble-stroke-width` (1px) |
 | Pie and doughnut | `--x-chart-pie-padding` (4px), `--x-chart-pie-stroke`, `--x-chart-pie-stroke-width` (1px) |
@@ -546,7 +648,8 @@ Presentation Components support the following CSS custom properties.
 
 Length overrides accept nonnegative numbers or `px`. Label sizes are capped at 64px, title and subtitle sizes at 96px, and most other lengths
 at 100px. Font weights accept `normal`, `bold`, or integers from 1 to 1000. Opacity ranges from 0 to 1. Dash arrays accept `none` or comma- or
-space-separated sequences of up to 32 lengths, each at most 1000px, with up to 256 input characters. An invalid override falls back to the default.
+space-separated sequences of up to 32 lengths, each at most 1000px, with up to 256 input characters. Width and cap ratios are unitless
+and greater than zero up to one. The histogram inset is capped at half its projected bin width. An invalid override falls back to the default.
 SVG uses XShell theme colors and the chart font. The CSS bridge copies validated presentation values as SVG attributes. All authored labels are
 inserted using `textContent`, and clip references use generated IDs. Tooltips use built-in text formatting. The CSS bridge accepts valid paint
 colors and bounded numeric presentation values and excludes URL paint servers. The stylesheet and SVG DOM methods work under XShell's enforced CSP.
@@ -569,7 +672,7 @@ DOM or theme change. The chart disposes observers, scheduled work and SVG on dis
 ## Rendering and internal extension
 
 The chart discovers mounted Components among the direct children of the chart and its plots, validates their placement and resolves table and
-scale scope. It runs series preparation and coordination, finalizes domains and bar range accommodation, then measures axes and allocates plot
+scale scope. It runs series preparation and coordination, finalizes domains and positional range accommodation, then measures axes and allocates plot
 rectangles. The chart owns the SVG, clip rectangles and layer order. Each Component draws into its own group.
 
 Graphical Components register internally with `configuration()` in `chart-context.js`. A series can implement `prepare(serie, context)` to bind
@@ -579,7 +682,8 @@ coordinate requirement and derive sectors directly from the allotted rectangle. 
 its plot rectangle, projections and computed styles. Its optional `legend` function supplies an array of labels and symbol callbacks. Axes, titles
 and legends provide their own measurement and drawing implementations. Decorative graphics resolve named scales and select a private layer.
 An interactive series can contribute observations through its drawing context. Each observation records source row identity, original values,
-normalized values and optional geometry. Only dimensions with resolved scales enter scale indexes. An anchor determines graphical focus and
+normalized source values and optional compound geometry. A separate private coordinate associates each representative value with its
+resolved scale and dimension for indexing. An anchor determines graphical focus and
 selection eligibility, and geometry can supply exact-hit, proximity and indicator operations. Stack boundaries stay separate from original values.
 
 The chart owns the private drawing snapshot and one interaction coordinator. The coordinator uses SVG screen transforms for input and indexes
@@ -596,6 +700,8 @@ cannot fit. Lines and areas use source positions for point interaction. Area int
 Bubble sizing is series-local, and radial plots support one distribution each. Sectors with a sweep below representable angular precision
 can have a legend entry without a visible mark. Selection identity has the lifetime of the chart and its source snapshot.
 Viewport navigation uses a range track without a miniature chart. Plot touch input retains normal scrolling and point activation.
-Pinch zoom, follow-latest, animated transitions, and viewport-dependent orthogonal autoscaling are deferred.
+Pinch zoom, follow-latest, animated transitions, and viewport-dependent orthogonal autoscaling are deferred. Financial and statistical
+marks use Cartesian vertical composition. Grouped financial marks and grouped boxplots, logarithmic histogram axes, raw-sample binning,
+automatic summaries and financial indicators remain deferred. Time scales preserve elapsed time rather than compressing trading sessions.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.

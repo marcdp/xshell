@@ -29,6 +29,10 @@ through XShell CSS and bridge selected computed values to SVG attributes.
 
 Series can contribute private observations with source row identity, mathematical coordinates and optional hit geometry. A chart-local
 coordinator consumes the current drawing snapshot and synchronizes interaction through resolved scale identities and mathematical values.
+Multi-field series bind independent source fields to each positioning scale and retain their original and normalized values. A representative
+coordinate per resolved dimension drives matching. Compound primitives and clipping endpoints remain private drawing geometry. One authored
+financial observation, range, summary or bin keeps a single source identity. Temporal marks and bars merge positional accommodation
+in the shared projection while preserving their own interval geometry.
 Declarative interaction Components draw into passive SVG overlay layers above the ordinary content. Shared-scale indexes include only
 observations with resolved positional scales. Exact sector hits and data-only observations use the same private protocol as Cartesian marks.
 Legends share series presentation and use public visibility properties for series and radial categories.

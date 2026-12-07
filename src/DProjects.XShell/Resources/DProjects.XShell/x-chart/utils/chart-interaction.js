@@ -3,7 +3,7 @@ import {usesScale} from "./chart-model.js";
 import {activateScale, contains, dimensionCssScale, graphicalHit, identifier, indexObservations, matchingObservations,
     observationDescriptor} from "./chart-observations.js";
 import {color, length, svgElement} from "./svg.js";
-import {effectiveDomain, panViewport, pointerFraction, rememberViewport, resizeViewport, sameWindow, viewportRange, zoomViewport} from "./chart-viewport.js";
+import {effectiveDomain, panViewport, pointerFraction, rememberViewport, resizeViewport, sameWindow, viewportRange, wheelAnchor, wheelWindow} from "./chart-viewport.js";
 
 const pointTolerance = 8;
 
@@ -294,16 +294,19 @@ export class ChartInteraction {
         // Use the latest pending or committed window while a render is still scheduled.
         const pending = this.#pendingViewports.get(part.element);
         const applied = this.#appliedViewports.get(part.element);
-        if (pending) return {...part, domain: effectiveDomain(part.scale, pending.value)};
+        if (pending && sameWindow(pending.input, part.element.value) && pending.part.scale.element === part.scale.element
+            && pending.part.scale.type === part.scale.type && sameWindow(pending.part.scale.fullDomain, part.scale.fullDomain)) {
+            return {...part, domain: effectiveDomain(part.scale, pending.value)};
+        }
         if (applied && sameWindow(applied.value, part.element.value) && sameWindow(applied.fullDomain, part.scale.fullDomain)) {
             return {...part, domain: effectiveDomain(part.scale, applied.value)};
         }
         return part;
     }
 
-    #queueViewport(part, value) {
+    #queueViewport(part, value, anchor) {
         if (sameWindow(this.#currentViewport(part).domain, effectiveDomain(part.scale, value))) return false;
-        this.#pendingViewports.set(part.element, {part, value, input: part.element.value});
+        this.#pendingViewports.set(part.element, {part, value, input: part.element.value, anchor});
         this.#viewportFrame ??= requestAnimationFrame(() => this.#flushViewports());
         return true;
     }
@@ -315,8 +318,9 @@ export class ChartInteraction {
         for (const {part, value, input} of pending) {
             const {element} = part;
             const current = [...this.#snapshot?.viewports?.values() ?? []].find(candidate => candidate.element === element);
-            if (!current || !element.isConnected || element.enabled === false || !sameWindow(element.value, input)
-                || current.scale.element !== part.scale.element || !sameWindow(current.scale.fullDomain, part.scale.fullDomain)) continue;
+            if (!current?.available || !element.isConnected || element.enabled === false || !sameWindow(element.value, input)
+                || current.scale.element !== part.scale.element || current.scale.type !== part.scale.type
+                || !sameWindow(current.scale.fullDomain, part.scale.fullDomain)) continue;
             if (sameWindow(this.#currentViewport(current).domain, effectiveDomain(current.scale, value))) continue;
             element.value = value?.slice() ?? null;
             rememberViewport(current, this.#viewportHistory);
@@ -345,10 +349,12 @@ export class ChartInteraction {
         if (!part.domain.length) return;
         const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? region.rect.height : 1;
         const factor = Math.exp(Math.max(-2, Math.min(2, delta * multiplier / 300)));
-        const anchor = pointerFraction(part.dimension, part.scale.reverse, region.rect, point);
         const steps = part.scale.categorical && Math.round(part.domain.length * factor) === part.domain.length
             ? (part.domain.length + Math.sign(delta)) / part.domain.length : factor;
-        if (this.#queueViewport(part, zoomViewport(part, steps, anchor))) event.preventDefault();
+        const pending = this.#pendingViewports.get(part.element);
+        const previous = pending?.part.scale === part.scale && sameWindow(pending.input, part.element.value) ? pending.anchor : null;
+        const anchor = wheelAnchor(part, region.rect, point, previous);
+        if (this.#queueViewport(part, wheelWindow(part, steps, anchor), anchor)) event.preventDefault();
     }
 
     #startGesture(event) {
@@ -434,7 +440,7 @@ export class ChartInteraction {
             candidate.part.element === control && candidate.role === role && candidate.active)) return false;
         if (!control && !snapshot.regions.some(region => region.plot.id === plot)) return false;
         return targets.every(({part}) => [...snapshot.viewports?.values() ?? []].some(current =>
-            current.element === part.element && current.scale.element === part.scale.element && current.dimension === part.dimension
+            current.available && current.element === part.element && current.scale.element === part.scale.element && current.dimension === part.dimension
             && current.element.enabled !== false && current.scale.reverse === part.scale.reverse && sameWindow(current.scale.fullDomain, part.scale.fullDomain)));
     }
 

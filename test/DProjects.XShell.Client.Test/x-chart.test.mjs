@@ -1,18 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-scales.js";
-import {coordinateBarRanges, coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-coordinator.js";
+import {coordinateRanges, coordinateSeries, rangeAccommodation} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-coordinator.js";
 import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-layout.js";
 import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-data.js";
 import {numberFormatter, observationFormatting} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
 import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
-import {activateScale, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
+import {activateScale, compoundObservation, pointSegmentDistance, observationDescriptor, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
 import areaComponent, {areaIntervals} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-area.js";
 import {configurations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-context.js";
 import {bubbleDomain, bubbleRadius} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-circles.js";
 import {radialSectors, sectorGeometry} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-radial.js";
-import {prepareViewport, panViewport, pointerFraction, resizeViewport, viewportRange, zoomViewport} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-viewport.js";
-import {polygonPath, polylinePath} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-geometry.js";
+import {prepareViewport, panViewport, pointerFraction, resizeViewport, viewportRange, zoomViewport, wheelAnchor, wheelWindow} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-viewport.js";
+import {intervalMidpoint, polygonPath, polylinePath} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-geometry.js";
+
+import candlestickComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-candlestick.js";
+import ohlcComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-ohlc.js";
+import boxplotComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-boxplot.js";
+import histogramComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-histogram.js";
+import rangeAreaComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-range-area.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -539,14 +545,14 @@ test("bar groups merge directional range requirements without extending explicit
     const series = [bars([0, 10, 30]), bars([0, 30])];
     const plots = series.map(serie => ({series: [serie]}));
     plots.forEach(plot => coordinateSeries(plot.series));
-    coordinateBarRanges(plots);
-    const projection = project(x, 20, 220, x.barRanges.x);
+    coordinateRanges(plots);
+    const projection = project(x, 20, 220, rangeAccommodation(x, "x"));
     assert.equal(projection.map(0), 220);
     assert.ok(projection.map(30) > 20);
     const last = projection.map(30) - series[1].bars.group.relativeWidth * projection.span / 2;
     assert.ok(Math.abs(last - 20) < 1e-10);
     assert.deepEqual(x.domain, [0, 30]);
-    assert.equal(x.barRanges.y, undefined);
+    assert.equal(rangeAccommodation(x, "y"), undefined);
 });
 
 test("plot layout uses weights and gaps while aligning the shared dimension", () => {
@@ -676,4 +682,196 @@ test("layout orders multiple decorations after axes and shares the largest cross
     assert.equal(horizontal.rectangles[0].y, horizontal.rectangles[1].y);
     assert.equal(horizontal.rectangles[0].height, horizontal.rectangles[1].height);
     assert.equal(chartLayout(model, 40, 30, true, 12, {}), null);
+});
+function prepareCompound(component, x, y, rows, columns, fields = {}) {
+    // Use the same registered private protocol and column binder as the chart model.
+    const element = {name: "compound", localName: "x-chart-test", scaleX: "x", scaleY: "y", closest: () => null, ...fields};
+    for (const name of Object.keys(component.contract.properties).filter(name => name.startsWith("field"))) {
+        element[name] ??= name[5].toLowerCase() + name.slice(6);
+    }
+    const table = {name: "sample", rows, columns};
+    component.controller({host: element}).mount();
+    const serie = {element, table, columnLabel: name => columns?.find(column => column.name === name)?.label ?? name,
+        style: {getPropertyValue: () => ""}, ...configurations.get(element)};
+    serie.present?.(serie);
+    serie.prepare(serie, {rows, scale: name => name === "x" ? x : y, bind: (field, scale) => bindField(table, field, scale)});
+    return serie;
+}
+
+test("unavailable viewport domains preserve accepted requests and defer new requests across scale types", () => {
+    for (const [type, full, value, fallback, hiddenRequest, restored] of [
+        ["linear", [0, 100], [20, 40], [0, 1], [45, 70], [45, 70]],
+        ["time", [0, 200], [50, 80], [0, 1], [100, 120], [100, 120]],
+        ["logarithmic", [1, 1000], [20, 40], [1, 10], [50, 100], [50, 100]],
+        ["point", ["a", "b", "c"], ["b", "c"], [], ["d", "e"], ["d", "e"]]
+    ]) {
+        const axis = {...scale(type), fullDomain: full, element: {}}, history = new WeakMap(), element = {value};
+        const part = {element, scale: axis};
+        prepareViewport(part, history, true);
+        axis.fullDomain = fallback;
+        prepareViewport(part, history, false);
+        assert.equal(part.available, false);
+        assert.deepEqual(element.value, value);
+        element.value = hiddenRequest;
+        prepareViewport(part, history, false);
+        assert.equal(element.value, hiddenRequest);
+        axis.fullDomain = type === "point" ? ["d", "e", "f"] : full;
+        prepareViewport(part, history, true);
+        assert.deepEqual(part.value, restored);
+        element.value = null;
+        prepareViewport(part, history, false);
+        assert.equal(element.value, null);
+    }
+});
+
+test("wheel zoom keeps temporal endpoints, prospective continuous anchors and categories under coalesced input", () => {
+    const rect = {x: 10, y: 20, width: 200, height: 100};
+    for (const dimension of ["x", "y"]) {
+        for (const reverse of [false, true]) {
+            const axis = scale("time", [0, 1000], {reverse});
+            axis.fullDomain = axis.domain;
+            axis.rangeRequests = {[dimension]: [{low: 0.1, high: 0.2}]};
+            const part = {scale: axis, dimension, domain: axis.domain};
+            const [a, b] = dimension === "x" ? [10, 210] : [120, 20];
+            const projection = project(axis, a, b, rangeAccommodation(axis, dimension));
+            const anchorPointer = {[dimension]: projection.map(0)};
+            const anchor = wheelAnchor(part, rect, anchorPointer);
+            assert.deepEqual(wheelWindow(part, 0.5, anchor), [0, 500]);
+            const pending = {...part, domain: [0, 500]};
+            assert.deepEqual(wheelWindow(pending, 0.5, wheelAnchor(pending, rect, anchorPointer, anchor)), [0, 250]);
+            const center = {[dimension]: projection.map(500)};
+            const current = wheelAnchor(part, rect, center);
+            const next = wheelWindow(part, 0.5, current);
+            assert.equal(current.value, 500);
+            assert.ok(Math.abs(project({...axis, domain: next}, a, b).map(500) - center[dimension]) <= 0.2);
+        }
+    }
+    for (const type of ["point", "band"]) {
+        const axis = scale(type, [], {domain: ["a", "b", "c", "d", "e"], reverse: true});
+        axis.fullDomain = axis.domain;
+        axis.rangeRequests = {x: [{ratio: 1, positions: new Set(["a", "b", "d", "e"])}]};
+        const part = {scale: axis, dimension: "x", domain: axis.domain};
+        const p = project(axis, 10, 210, rangeAccommodation(axis, "x")), x = p.map("d");
+        const anchor = wheelAnchor(part, rect, {x});
+        assert.equal(anchor.value, "d");
+        const next = wheelWindow(part, 0.6, anchor);
+        const domain = axis.domain.slice(axis.domain.indexOf(next[0]), axis.domain.indexOf(next[1]) + 1);
+        assert.ok(domain.includes("d"));
+        assert.deepEqual(wheelWindow({...part, domain}, 0.1, anchor), ["d", "d"]);
+    }
+    const axis = scale("logarithmic", [], {domain: [1, 10000]});
+    axis.fullDomain = axis.domain;
+    const part = {scale: axis, domain: axis.domain, dimension: "x", minimum: 10};
+    const anchor = wheelAnchor(part, rect, {x: 110});
+    const bounds = wheelWindow(part, 0.1, anchor);
+    assert.ok(Math.abs(bounds[1] / bounds[0] - 10) < 1e-10);
+    assert.ok(Math.abs(project({...axis, domain: bounds}, 10, 210).map(100) - 110) < 1e-9);
+    const time = project(scale("time", [], {domain: [8.64e15 - 1, 8.64e15]}), 10, 210);
+    assert.ok(Math.abs(time.boundedMap(8.64e15, -0.35) - 140) < 1e-9);
+});
+
+test("financial series share bindings, normalized keys, full-domain widths and representative close", () => {
+    assert.equal(candlestickComponent.contract.properties, ohlcComponent.contract.properties);
+    const rows = Object.freeze([
+        {x: "2026-03-01", open: -5, high: 4, low: -8, close: 1},
+        {x: "2026-03-02", open: 5, high: 8, low: -3, close: 0},
+        {x: "2026-03-06", open: 3, high: 3, low: 3, close: 3},
+        {x: "2026-03-09", open: null, high: null, low: null, close: null}
+    ].map(Object.freeze));
+    for (const component of [candlestickComponent, ohlcComponent]) {
+        const x = scale("time"), y = scale("linear", [], {nice: false});
+        const columns = ["x", "open", "high", "low", "close"].map(name => ({name, type: name === "x" ? "date" : "integer", label: name.toUpperCase()}));
+        const serie = prepareCompound(component, x, y, rows, columns);
+        assert.equal(serie.points[0].row, rows[0]);
+        assert.equal(serie.points[3], null);
+        assert.deepEqual(serie.points.slice(0, 3).map(point => point.direction), ["up", "down", "neutral"]);
+        assert.deepEqual(calculateDomain(y), [-8, 8]);
+        x.domain = x.fullDomain = calculateDomain(x);
+        coordinateRanges([{series: [serie]}]);
+        assert.equal(serie.positionMark.timeWidth, 86400000 * 0.7);
+        const accommodation = rangeAccommodation(x, "x");
+        assert.ok(accommodation.low > 0 && accommodation.high > 0);
+        const point = serie.points[0], window = [point.x, point.x + 10000];
+        assert.equal(rangeAccommodation(x, "x", window), undefined);
+        assert.equal(serie.positionMark.timeWidth, 86400000 * 0.7);
+        const region = {plot: {id: "price"}, observations: [], project: axis => project(axis, 0, 100)};
+        contributeObservation(region, serie, point, null);
+        const observation = region.observations[0], descriptor = observationDescriptor(observation);
+        assert.equal(descriptor.values.x, rows[0].x);
+        assert.equal(descriptor.normalizedValues.x, parseTime(rows[0].x));
+        assert.deepEqual(Object.keys(descriptor.values), ["x", "open", "high", "low", "close"]);
+        assert.deepEqual(observation.coordinates, {x: point.x, y: 1});
+        assert.equal(descriptor.coordinates, undefined);
+        descriptor.row.close = 99;
+        assert.equal(observationDescriptor(observation).row.close, 1);
+        y.domain = calculateDomain(y);
+        region.indexes = indexObservations(region);
+        assert.deepEqual(matchingObservations(region, {scale: y, dimension: "y", match: "exact"}, -8, 1), []);
+        assert.deepEqual(matchingObservations(region, {scale: y, dimension: "y", match: "exact"}, 1, 1), [observation]);
+
+        const good = {x: "2026-03-01", open: 2, high: 4, low: 1, close: 3};
+        const time = scale("time", [], {domain: [parseTime(good.x) - 100, parseTime(good.x) + 100]});
+        const single = prepareCompound(component, time, scale("logarithmic"), [good], columns);
+        time.fullDomain = time.domain;
+        coordinateRanges([{series: [single]}]);
+        assert.equal(single.positionMark.timeWidth, 35);
+        assert.deepEqual(rangeAccommodation(time, "x"), {low: 0, high: 0});
+        const check = (changed, error, axis = "linear") => assert.throws(() =>
+            prepareCompound(component, scale("time"), scale(axis), [{...good, ...changed}], columns), error);
+        check({high: 0}, /Invalid financial values.*row 0/);
+        check({open: 7}, /Invalid financial values/);
+        check({close: -1}, /Invalid financial values/);
+        check({open: 2.5}, /open.*integer/);
+        check({low: 0}, /low.*Invalid logarithmic/, "logarithmic");
+        assert.throws(() => prepareCompound(component, scale("time"), scale("linear"), [good, {...good, x: "2026-02-28T19:00:00-05:00"}]),
+            /Duplicate position/);
+        assert.throws(() => prepareCompound(component, scale("time"), scale("linear"), [good], [{name: "x", type: "date"}]), /Unknown field 'open'/);
+    }
+});
+
+test("statistical preparation preserves authored summaries, histogram magnitudes and logarithmic midpoints", () => {
+    const summary = {x: "A", low: 0, q1: 0, median: 0, q3: 0, high: 0};
+    const box = prepareCompound(boxplotComponent, scale("band", [], {domain: ["A"]}), scale("linear"),
+        [summary, {...summary, x: "excluded", high: 500}, {...summary, x: "missing", high: null}]);
+    assert.deepEqual(box.points.map(point => point?.coordinates ?? null), [{x: "A", y: 0}, null, null]);
+    assert.throws(() => prepareCompound(boxplotComponent, scale("band"), scale("linear"), [summary, summary]), /Duplicate position/);
+    assert.throws(() => prepareCompound(boxplotComponent, scale("band"), scale("linear"), [{...summary, q1: 10}]), /Invalid boxplot summary/);
+
+    const bins = [{from: 0, to: 5, value: 1.25}, {from: -10, to: -2, value: 0}, {from: -2, to: 0, value: 5}];
+    const x = scale("linear", [], {nice: false}), y = scale("linear", [], {nice: false});
+    const histogram = prepareCompound(histogramComponent, x, y, bins);
+    assert.deepEqual(histogram.points.map(point => point.coordinates), [{x: 2.5, y: 1.25}, {x: -6, y: 0}, {x: -1, y: 5}]);
+    assert.deepEqual(histogram.points.map(point => point.row), bins);
+    assert.deepEqual(calculateDomain(x), [-10, 5]);
+    assert.deepEqual(calculateDomain(y), [0, 5]);
+    for (const invalid of [{from: 5, to: 5, value: 1}, {from: 6, to: 5, value: 1}, {from: 5, to: 6, value: -1}]) {
+        assert.throws(() => prepareCompound(histogramComponent, scale("linear"), scale("linear"), [...bins, invalid]), /Invalid histogram bin/);
+    }
+    assert.throws(() => prepareCompound(histogramComponent, scale("linear"), scale("linear"), [...bins, {from: 4, to: 6, value: 1}]), /Overlapping/);
+    assert.throws(() => prepareCompound(histogramComponent, scale("logarithmic"), scale("linear"), bins), /linear X and Y/);
+
+    const boundaries = [{x: 0, low: 1, high: 100}, {x: 1, low: null, high: 1000}, {x: 1, low: 10, high: 10}, {x: -1, low: 1, high: 100}];
+    const range = prepareCompound(rangeAreaComponent, scale("linear"), scale("logarithmic"), boundaries);
+    assert.deepEqual(range.points.map(point => point?.rowIndex ?? null), [0, null, 2, 3]);
+    assert.equal(range.points[0].coordinates.y, 10);
+    assert.equal(range.points[2].coordinates.y, 10);
+    assert.deepEqual(calculateDomain(range.scales.y), [1, 100]);
+    assert.throws(() => prepareCompound(rangeAreaComponent, scale("linear"), scale("linear"), [{x: 1, low: 10, high: 1}]), /Invalid range/);
+    assert.equal(intervalMidpoint(x, -Number.MAX_VALUE, Number.MAX_VALUE), 0);
+    assert.ok(Number.isFinite(intervalMidpoint(range.scales.y, Number.MIN_VALUE, Number.MAX_VALUE)));
+});
+
+test("compound graphical hits measure thin segments in transformed CSS pixels and prefer exact marks", () => {
+    const bounds = {x: 0, y: 0, width: 100, height: 100};
+    const wick = {tag: "line", shape: {x1: 20, x2: 20, y1: 10, y2: 80}, width: 1};
+    const tick = {tag: "line", shape: {x1: 20, x2: 32, y1: 65, y2: 65}, width: 1};
+    const compound = {geometry: compoundObservation([wick, tick], {x: 20, y: 90}, bounds)};
+    const rectangle = {geometry: rectangleObservation({x: 22, y: 30, width: 8, height: 10}, bounds, 0)};
+    const point = (x, y) => ({x, y, matrix: {a: 3, b: 0, c: 1, d: 2}});
+    assert.deepEqual(compound.geometry.anchor, {x: 20, y: 80});
+    assert.equal(graphicalHit([rectangle, compound], point(25, 35), 8), rectangle);
+    assert.equal(graphicalHit([compound], point(22, 50), 8), compound);
+    assert.equal(graphicalHit([compound], point(24, 50), 8), null);
+    assert.equal(graphicalHit([compound], point(29, 65), 0), compound);
+    assert.ok(Math.abs(pointSegmentDistance(point(24, 50), wick.shape) - 24 / Math.sqrt(5)) < 1e-10);
 });

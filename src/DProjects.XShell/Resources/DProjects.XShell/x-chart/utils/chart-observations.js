@@ -5,6 +5,63 @@ export function contains(rect, x, y) {
     return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
 }
 
+const identityMatrix = {a: 1, b: 0, c: 0, d: 1};
+const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
+
+export function pointSegmentDistance(pointer, {x1, y1, x2, y2}) {
+    // Project the relative vectors to CSS pixels before measuring the closest point.
+    const {x, y, matrix: {a, b, c, d} = identityMatrix} = pointer;
+    const dx = x2 - x1, dy = y2 - y1, px = x - x1, py = y - y1;
+    const sx = a * dx + c * dy, sy = b * dx + d * dy, tx = a * px + c * py, ty = b * px + d * py;
+    const length = Math.hypot(sx, sy);
+    const offset = length ? clamp(tx * (sx / length) + ty * (sy / length), 0, length) / length : 0;
+    return Math.hypot(tx - offset * sx, ty - offset * sy);
+}
+
+function rectangleEdges({x, y, width, height}) {
+    return [{x1: x, y1: y, x2: x + width, y2: y}, {x1: x + width, y1: y, x2: x + width, y2: y + height},
+        {x1: x, y1: y + height, x2: x + width, y2: y + height}, {x1: x, y1: y, x2: x, y2: y + height}];
+}
+
+function exactStrokeDistance({x1, x2, y1, y2}, width, {a, b, c, d} = identityMatrix) {
+    // Measure stroke thickness along its transformed normal, with bounded tolerance for hairlines.
+    const dx = x2 - x1, dy = y2 - y1, length = Math.hypot(dx, dy);
+    const transformed = Math.hypot(a * dx + c * dy, b * dx + d * dy);
+    const normal = transformed ? Math.abs(a * d - b * c) * length / transformed : 1;
+    return Math.min(2, Math.max(0.5, width * normal / 2));
+}
+
+export function compoundObservation(primitives, preferred, bounds) {
+    // Primitives describe visible geometry. Choose the closest visible point to the representative projection.
+    if (!primitives.length) return null;
+    const parts = primitives.map(({tag, shape, width}) => ({
+        tag, shape, width, edges: tag === "rect" ? rectangleEdges(shape) : null,
+        anchor: tag === "rect" ? {x: clamp(preferred.x, shape.x, shape.x + shape.width), y: clamp(preferred.y, shape.y, shape.y + shape.height)}
+            : tag === "circle" ? {x: shape.cx, y: shape.cy}
+            : {x: clamp(preferred.x, Math.min(shape.x1, shape.x2), Math.max(shape.x1, shape.x2)),
+                y: clamp(preferred.y, Math.min(shape.y1, shape.y2), Math.max(shape.y1, shape.y2))}
+    }));
+    const distanceToAnchor = ({x, y}) => Math.hypot(x - preferred.x, y - preferred.y);
+    const anchor = parts.reduce((best, part) => distanceToAnchor(part.anchor) < distanceToAnchor(best) ? part.anchor : best, parts[0].anchor);
+    return {
+        anchor,
+        hit(x, y, matrix) {
+            if (!contains(bounds, x, y)) return false;
+            return parts.some(({tag, shape, width}) => tag === "rect" ? contains(shape, x, y)
+                : tag === "circle" ? Math.hypot(x - shape.cx, y - shape.cy) <= shape.r
+                : pointSegmentDistance({x, y, matrix}, shape) <= exactStrokeDistance(shape, width, matrix));
+        },
+        distance(pointer) {
+            return Math.min(...parts.map(({tag, shape, edges}) => tag === "rect" ? Math.min(...edges.map(edge => pointSegmentDistance(pointer, edge)))
+                : tag === "circle" ? pointSegmentDistance(pointer, {x1: shape.cx, y1: shape.cy, x2: shape.cx, y2: shape.cy})
+                : pointSegmentDistance(pointer, shape)));
+        },
+        indicate(group, paint) {
+            for (const {tag, shape} of parts) svgElement(tag, {...shape, ...paint}, group);
+        }
+    };
+}
+
 export function rectangleObservation(rect, bounds, radius, zero = false) {
     // Keep the original corners for hit testing and the visible intersection for positioning.
     const x = Math.max(rect.x, bounds.x), y = Math.max(rect.y, bounds.y);
@@ -69,7 +126,7 @@ export function graphicalHit(observations, pointer, tolerance) {
     for (let i = observations.length - 1; i >= 0; i--) {
         const observation = observations[i], {geometry} = observation;
         if (!geometry?.anchor) continue;
-        if (geometry.hit?.(pointer.x, pointer.y)) return observation;
+        if (geometry.hit?.(pointer.x, pointer.y, pointer.matrix)) return observation;
         const d = geometry.distance?.(pointer);
         if (d <= tolerance && d < distance) {
             distance = d;
@@ -96,10 +153,15 @@ export function contributeObservation(region, serie, point, geometry, presentati
     const values = Object.fromEntries(dimensions.map(key => [key, row[serie.columns[key].name]]));
     const normalizedValues = Object.fromEntries(dimensions.map(key => [key, point[key]]));
     const observation = {region, serie, table, row, rowIndex, values, normalizedValues, geometry, presentation,
+        coordinates: point.coordinates ?? normalizedValues,
         symbol: serie.legendEntries?.[presentationIndex],
         key: JSON.stringify([serie.identity, table, rowIndex]),
         address: identifier(region.plot.id, serie.id, table, rowIndex)};
     region.observations.push(observation);
+}
+
+export function scaleCoordinate(observation, dimension) {
+    return (observation?.coordinates ?? observation?.normalizedValues)?.[dimension];
 }
 
 export function indexObservations(region) {
@@ -107,8 +169,8 @@ export function indexObservations(region) {
     const indexes = new Map();
     for (const observation of region.observations) {
         const {scales} = observation.serie;
-        for (const [dimension, value] of Object.entries(observation.normalizedValues)) {
-            const scale = scales[dimension];
+        for (const [dimension, scale] of Object.entries(scales)) {
+            const value = scaleCoordinate(observation, dimension);
             if (!scale || value == null || !inDomain(scale, value)) continue;
             if (!indexes.has(scale)) indexes.set(scale, new Map());
             const directions = indexes.get(scale);
@@ -132,7 +194,7 @@ export function indexObservations(region) {
 export function activateScale(region, {scale, dimension}, pointer, observation, scope) {
     // Categories retain their inversion semantics, including empty categories and reversed ranges.
     const projection = region.project(scale, dimension === "x"), position = pointer[dimension];
-    const hit = observation?.normalizedValues[dimension];
+    const hit = scaleCoordinate(observation, dimension);
     if (hit != null && observation.serie.scales[dimension] === scale && inDomain(scale, hit)) return hit;
     if (scale.categorical) return projection.invert(position);
 

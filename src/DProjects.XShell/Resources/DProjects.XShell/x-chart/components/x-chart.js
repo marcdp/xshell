@@ -2,6 +2,7 @@ import {chartController, prop} from "../utils/chart-context.js";
 import {chartModel, documentOrder} from "../utils/chart-model.js";
 import {chartLayout, horizontalAxis, participantRect} from "../utils/chart-layout.js";
 import {project} from "../utils/chart-scales.js";
+import {rangeAccommodation} from "../utils/chart-coordinator.js";
 import {clipPlot, svgElement, textMeasurer} from "../utils/svg.js";
 import {ChartInteraction, prepareInteraction} from "../utils/chart-interaction.js";
 import {contributeObservation} from "../utils/chart-observations.js";
@@ -33,8 +34,8 @@ function projections(rect) {
     const x = new Map(), y = new Map();
     return (scale, horizontal) => {
         const map = horizontal ? x : y;
-        if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, scale.barRanges?.x)
-            : project(scale, rect.y + rect.height, rect.y, scale.barRanges?.y));
+        if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, rangeAccommodation(scale, "x"))
+            : project(scale, rect.y + rect.height, rect.y, rangeAccommodation(scale, "y")));
         return map.get(scale);
     };
 }

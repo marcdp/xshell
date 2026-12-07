@@ -19,7 +19,7 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
-const phase4Series = ["area", "scatter", "bubble", "pie", "doughnut"];
+const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram"];
 const viewportComponents = ["viewport", "navigator"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
@@ -139,13 +139,19 @@ async function verifyRepository() {
             const compiled = owner.files.find(file => file.path === "/pages/02-pages/02-html-page.js");
             assert.deepEqual(compiled.resource, developmentPage);
             assert.equal(owner.files.some(file => file.path === "/pages/02-pages/02-html-page.html"), false);
+            if (scenario === "charts") {
+                for (const path of ["/datasets/chart-market.json", "/datasets/chart-statistics.json",
+                    "/pages/09-charts/14-market-dashboard.js", "/pages/09-charts/15-financial-marks.js", "/pages/09-charts/16-statistical-dashboard.js"]) {
+                    assert.ok(owner.files.some(file => file.path === path), path);
+                }
+            }
         }
         if (id === "x-chart" && scenario === "charts") {
             // Compare the generated Component inventory to the authored directory.
             const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
             const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
             assert.deepEqual(packaged.sort(), authored.sort());
-            for (const part of ["tooltip", "crosshair", "selection", ...viewportComponents, ...phase4Series.map(type => "serie-" + type)]) {
+            for (const part of ["tooltip", "crosshair", "selection", ...viewportComponents, ...chartSeries.map(type => "serie-" + type)]) {
                 assert.ok(packaged.includes(`x-chart-${part}.js`));
             }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
@@ -914,7 +920,8 @@ async function observeChartCsp(page) {
 }
 
 const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"],
-    ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"]];
+    ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"],
+    ["market-dashboard", ".candle-wick"], ["financial-marks", ".candle-body"], ["statistical-dashboard", ".histogram-bin"]];
 
 async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
@@ -932,7 +939,7 @@ async function verifyDevelopmentCharts(page, address, config, prefix) {
         assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
     }
     for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
-        ...["tooltip", "crosshair", "selection", ...viewportComponents, ...phase4Series.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
+        ...["tooltip", "crosshair", "selection", ...viewportComponents, ...chartSeries.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
         assert.ok(page.events.slice(firstEvent).some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url === address + prefix + assets + path && params.response.fromServiceWorker), path);
     }
@@ -994,6 +1001,17 @@ async function verifyPackedCharts(packages, name, prefix) {
             if (scenario === "viewport-scales") return charts[0]?.querySelectorAll(".chart-navigator").length === 2
                 && charts[0]?.querySelector(".bubble circle") && charts[1]?.querySelectorAll(".areas circle").length === 3
                 && charts[1]?.querySelectorAll(".sector").length === 5;
+            if (scenario === "market-dashboard") {
+                const [market] = charts, wick = market?.querySelector(".candle-wick"), bar = market?.querySelector(".bars rect");
+                if (binding === "switch") return buttons.find(button => button.textContent.trim() === "OHLC").click();
+                if (binding === "ohlc") return market?.querySelectorAll(".ohlc-stem").length === 6 && !wick;
+                return wick && bar && market.querySelector(".range-area-fill") && market.querySelectorAll(".candle-wick").length === 6
+                    && Math.abs(+wick.getAttribute("x1") - (+bar.getAttribute("x") + +bar.getAttribute("width") / 2)) < 1e-8;
+            }
+            if (scenario === "financial-marks") return charts[0]?.querySelectorAll(".candle-wick").length === 6;
+            if (scenario === "statistical-dashboard") return charts[0]?.querySelectorAll(".serie .boxplot-median").length === 3
+                && charts[0]?.querySelectorAll(".scatter circle").length === 3 && charts[1]?.querySelectorAll(".histogram-bin").length === 6
+                && charts[2]?.querySelectorAll(".range-areas circle").length === 9;
             if (scenario === "distributions") {
                 if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle Services").click();
                 if (binding === "hidden") return charts[1]?.querySelector('[aria-label="Services"][aria-pressed="false"]') && charts[1]?.querySelectorAll(".sector").length === 2;
@@ -1098,6 +1116,17 @@ async function verifyPackedCharts(packages, name, prefix) {
             }
             if (pageName === "dashboard") await verifyDashboardInteractions(page);
             if (pageName === "financial-navigation") await verifyFinancialNavigation(page);
+            if (pageName === "market-dashboard") {
+                await verifyCompoundChartInput(page, ".candle-wick", "candles", "open");
+                await page.evaluate(`(${chartsReady})("market-dashboard", "switch")`);
+                await waitFor(page, `(${chartsReady})("market-dashboard", "ohlc")`, "The production price representation did not switch");
+                await verifyCompoundChartInput(page, ".ohlc-close", "ohlc", "close");
+            }
+            if (pageName === "statistical-dashboard") {
+                await verifyCompoundChartInput(page, ".boxplot-median", "summaries", "median");
+                await verifyCompoundChartInput(page, ".histogram-bin", "counts", "value");
+                await verifyCompoundChartInput(page, ".range-areas circle", "confidence", "high");
+            }
             if (pageName === "distributions") {
                 await page.evaluate(`(${chartsReady})("distributions", "toggle")`);
                 await waitFor(page, `(${chartsReady})("distributions", "hidden")`, "The production hidden-categories binding did not update");
@@ -1113,15 +1142,57 @@ async function verifyPackedCharts(packages, name, prefix) {
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
         const components = ["x-chart", "x-chart-serie-bars",
             ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection",
-                ...viewportComponents, ...phase4Series.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
+                ...viewportComponents, ...chartSeries.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
         for (const path of [...components.map(component => "/components/" + component + ".js"),
             "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/utils/chart-viewport.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
         const zip = app + "/repository/x-chart/" + chart.version + "." + chart.entry.hash + "/module.zip";
         assert.equal(countDownloads(zip), 1);
+        assert.deepEqual(page.events.filter(event => event.method === "Network.requestWillBeSent")
+            .map(event => event.params.request.url).filter(url => /^https?:/.test(url) && new URL(url).origin !== app), []);
         assertBrowserHealthy(page);
     });
+}
+
+async function verifyCompoundChartInput(page, selector, series, field) {
+    // Use trusted browser input against packed marks and check the source payload returned by the real runtime.
+    const point = await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) {
+            for (const element of root.querySelectorAll("*")) {
+                if (element.shadowRoot) roots.push(element.shadowRoot);
+                if (element.localName !== "x-chart") continue;
+                const mark = element.shadowRoot.querySelector(${JSON.stringify(selector)});
+                if (!mark) continue;
+                element.scrollIntoView({block: "center"});
+                window.compoundPoint = null;
+                element.addEventListener("pointclick", event => window.compoundPoint = event.detail.observation);
+                const number = name => +mark.getAttribute(name);
+                const coordinates = mark.localName === "rect" ? [number("x") + number("width") / 2, number("y") + number("height") / 2]
+                    : mark.localName === "circle" ? [number("cx") + 1, number("cy") - 1]
+                    : [(number("x1") + number("x2")) / 2, (number("y1") + number("y2")) / 2];
+                const point = new DOMPoint(...coordinates);
+                const {x, y} = point.matrixTransform(mark.getScreenCTM());
+                window.compoundSvg = mark.ownerSVGElement;
+                return {x, y};
+            }
+        }
+    })()`);
+    assert.ok(point, selector);
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...point});
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", {type, ...point, button: "left", clickCount: 1});
+    }
+    await waitFor(page, `window.compoundPoint?.series === ${JSON.stringify(series)}
+        && typeof window.compoundPoint?.values[${JSON.stringify(field)}] === "number"`, "Packed mark did not report its source values");
+    await page.evaluate(`window.compoundPoint = null; window.compoundSvg.focus()`);
+    for (const key of ["Home", "Enter"]) {
+        await page.send("Input.dispatchKeyEvent", {type: "keyDown", key});
+        await page.send("Input.dispatchKeyEvent", {type: "keyUp", key});
+    }
+    await waitFor(page, `window.compoundPoint?.rowIndex === 0 && !!window.compoundSvg.querySelector(".observation-focus")`,
+        "Packed chart keyboard input did not activate and outline a source observation");
 }
 
 async function verifyFinancialNavigation(page) {

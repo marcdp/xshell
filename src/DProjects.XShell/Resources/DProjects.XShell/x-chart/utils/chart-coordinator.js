@@ -120,37 +120,61 @@ function resolveAreaZeros(path, member) {
     }
 }
 
-export function coordinateBarRanges(plots) {
-    // Measure each lane group's total extent in domain-relative units before assigning plot ranges.
+export function temporalMarkWidth(scale, positions, ratio) {
+    // Use full-domain spacing so a visible subset cannot resize its marks.
+    const keys = [...positions].sort((a, b) => a - b);
+    const domain = scale.fullDomain ?? scale.domain, span = domain[1] - domain[0];
+    let spacing = keys.length > 1 ? span : span / 4;
+    for (let i = 1; i < keys.length; i++) spacing = Math.min(spacing, keys[i] - keys[i - 1]);
+    return spacing * ratio;
+}
+
+export function coordinateRanges(plots) {
+    // Collect positional width requests by resolved scale and dimension, independent of lane allocation.
     const measured = new Set();
     for (const {series} of plots) {
-        for (const {bars, scales} of series) {
-            if (!bars) continue;
-            const {group, key} = bars, scale = scales[key];
-            if (measured.has(group) || scale.type === "band") continue;
-            measured.add(group);
-            const unit = project({...scale, reverse: false}, 0, 1);
+        for (const {bars, positionMark, scales} of series) {
+            const mark = positionMark ?? bars?.group;
+            if (!mark || measured.has(mark)) continue;
+            measured.add(mark);
+            const dimension = bars?.key ?? "x", scale = scales[dimension];
+            const ratio = positionMark?.ratio ?? 1, positions = positionMark?.positions ?? mark.drawn;
+            const full = scale.fullDomain ?? scale.domain;
+            scale.rangeRequests ??= {};
+            const requests = scale.rangeRequests[dimension] ??= [];
             if (scale.type === "time") {
-                const keys = [...group.keys].sort((a, b) => a - b);
-                let spacing = keys.length > 1 ? 1 : 0.25;
-                const domain = scale.fullDomain ?? scale.domain, span = domain[1] - domain[0];
-                for (let i = 1; i < keys.length; i++) spacing = Math.min(spacing, (keys[i] - keys[i - 1]) / span);
-                group.relativeWidth = spacing * 0.8;
-                group.timeWidth = group.relativeWidth * span;
-            }
-            // A restricted time viewport keeps its authored edges and the full-domain lane spacing.
-            if (!scale.categorical && scale.viewport?.restricted) continue;
+                mark.timeWidth = temporalMarkWidth(scale, positionMark ? positions : mark.keys, positionMark ? ratio : 0.8);
+                mark.relativeWidth = mark.timeWidth / (full[1] - full[0]);
 
-            // Merge all requests for this scale and direction. An explicit continuous edge stays at the clip boundary.
-            const half = (unit.bandwidth ?? group.relativeWidth) / 2;
-            scale.barRanges ??= {};
-            const range = scale.barRanges[key] ??= {low: 0, high: 0};
-            for (const position of group.drawn) {
-                const center = unit.map(position);
-                if (!(center >= 0 && center <= 1)) continue;
-                if (scale.low == null || scale.categorical) range.low = Math.max(range.low, half - center);
-                if (scale.high == null || scale.categorical) range.high = Math.max(range.high, center + half - 1);
+                // Measure only once. Time accommodation applies to the full projection.
+                const projection = project({...scale, domain: full, reverse: false}, 0, 1);
+                const half = mark.relativeWidth / 2;
+                let low = 0, high = 0;
+                for (const position of positions) {
+                    if (position < full[0] || position > full[1]) continue;
+                    const center = projection.map(position);
+                    if (scale.low == null) low = Math.max(low, half - center);
+                    if (scale.high == null) high = Math.max(high, center + half - 1);
+                }
+                requests.push({low, high});
+            } else if (scale.type === "point") {
+                requests.push({positions, ratio});
             }
         }
     }
+}
+
+export function rangeAccommodation(scale, dimension, domain = scale.domain) {
+    // Resolve point edges for the requested categories, including windows pending a redraw.
+    const requests = scale.rangeRequests?.[dimension];
+    if (!requests?.length) return;
+    if (scale.categorical ? domain.length < 2
+        : domain[0] !== (scale.fullDomain ?? scale.domain)[0] || domain[1] !== (scale.fullDomain ?? scale.domain)[1]) return;
+    let low = 0, high = 0;
+    for (const request of requests) {
+        const half = request.ratio * 0.4 / (domain.length - 1);
+        low = Math.max(low, request.low ?? (request.positions.has(domain[0]) ? half : 0));
+        high = Math.max(high, request.high ?? (request.positions.has(domain.at(-1)) ? half : 0));
+    }
+    return {low, high};
 }

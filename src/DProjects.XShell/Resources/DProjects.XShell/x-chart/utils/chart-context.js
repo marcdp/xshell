@@ -66,9 +66,13 @@ export const commonSeriesProperties = {
     name: prop("string", ""), label: prop("string", ""), table: prop("string", ""), visible: prop("boolean", true)
 };
 
-export const seriesProperties = {
+export const scaledSeriesProperties = {
     ...commonSeriesProperties,
-    scaleX: prop("string", "", {required: true}), scaleY: prop("string", "", {required: true}),
-    fieldX: prop("string", "", {required: true}), fieldY: prop("string", "", {required: true})
+    scaleX: prop("string", "", {required: true}), scaleY: prop("string", "", {required: true})
+};
+
+export const positionField = prop("string", "", {required: true});
+export const seriesProperties = {
+    ...scaledSeriesProperties, fieldX: positionField, fieldY: positionField
 };
 

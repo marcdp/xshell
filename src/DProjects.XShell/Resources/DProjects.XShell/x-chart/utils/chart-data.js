@@ -28,6 +28,29 @@ export function excludedCategory(scale, value) {
     return value != null && scale.categorical && scale.explicit != null && !scale.explicit.includes(value);
 }
 
+export function prepareFields(serie, {rows, bind}, fieldScales) {
+    // Bind each source field to its own parser, independently of positioning dimensions.
+    serie.fieldScales = fieldScales;
+    const bindings = Object.entries(fieldScales).map(([field, scale]) => {
+        const property = "field" + field[0].toUpperCase() + field.slice(1);
+        return [field, bind(serie.element[property], scale), scale];
+    });
+    serie.columns = Object.fromEntries(bindings.map(([field, column]) => [field, column]));
+    return rows.map((row, rowIndex) => {
+        const point = {row, rowIndex};
+        let included = true;
+        for (const [field, column, scale] of bindings) {
+            try {
+                point[field] = readField(row, column, scale);
+            } catch (error) {
+                throw new Error(`Field '${column.name}' in row ${rowIndex}: ${error.message}`, {cause: error});
+            }
+            if (point[field] == null || excludedCategory(scale, point[field])) included = false;
+        }
+        return included ? point : null;
+    });
+}
+
 export function contributeCoordinates({scales, points}) {
     // Keep categories for incomplete observations and skip both coordinates of an excluded observation.
     for (const {x, y, excluded} of points) {

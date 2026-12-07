@@ -54,9 +54,9 @@ export function observationFormatting(locale, translate = text => text) {
         observationFields(observation) {
             // Share the same source labels and formatted values with the tooltip and keyboard announcement.
             if (!fields.has(observation)) {
-                const {serie: {columns, scales}, values, normalizedValues, presentation} = observation;
+                const {serie: {columns, scales, fieldScales = scales}, values, normalizedValues, presentation} = observation;
                 const result = Object.entries(columns).filter(([key]) => key !== presentation?.omitField).map(([key, column]) => {
-                    const scale = scales[key], value = scale?.type === "time" ? normalizedValues[key] : values[key];
+                    const scale = fieldScales[key], value = scale?.type === "time" ? normalizedValues[key] : values[key];
                     return {label: column.label || column.name, value: formatObservationValue(scale, value)};
                 });
                 if (presentation?.share != null) {

@@ -1,0 +1,37 @@
+{
+    "$schema": "../../xshell/schemas/dataset.schema.json",
+    "tables": [
+        {
+            "name": "prices",
+            "columns": [
+                {"name":"date","type":"date","label":"Session"},
+                {"name":"open","type":"number","label":"Open"},
+                {"name":"high","type":"number","label":"High"},
+                {"name":"low","type":"number","label":"Low"},
+                {"name":"close","type":"number","label":"Close"},
+                {"name":"average","type":"number","label":"Moving average"},
+                {"name":"lowerBand","type":"number","label":"Lower band"},
+                {"name":"upperBand","type":"number","label":"Upper band"}
+            ],
+            "rows": [
+                {"date":"2026-03-02","open":100,"high":111,"low":97,"close":108,"average":104,"lowerBand":97,"upperBand":111},
+                {"date":"2026-03-03","open":108,"high":112,"low":99,"close":103,"average":105.5,"lowerBand":98,"upperBand":113},
+                {"date":"2026-03-05","open":104,"high":110,"low":102,"close":104,"average":105,"lowerBand":99,"upperBand":112},
+                {"date":"2026-03-06","open":null,"high":null,"low":null,"close":null,"average":null,"lowerBand":null,"upperBand":null},
+                {"date":"2026-03-09","open":110,"high":110,"low":110,"close":110,"average":106,"lowerBand":103,"upperBand":116},
+                {"date":"2026-03-12","open":111,"high":120,"low":109,"close":118,"average":111,"lowerBand":105,"upperBand":121},
+                {"date":"2026-03-13","open":118,"high":123,"low":113,"close":114,"average":114,"lowerBand":108,"upperBand":123}
+            ]
+        },
+        {
+            "name":"volume",
+            "columns":[{"name":"date","type":"date","label":"Session"},{"name":"traded","type":"integer","label":"Units traded"}],
+            "rows":[
+                {"date":"2026-03-02","traded":420}, {"date":"2026-03-03","traded":650},
+                {"date":"2026-03-05","traded":510}, {"date":"2026-03-06","traded":200},
+                {"date":"2026-03-09","traded":330}, {"date":"2026-03-12","traded":820},
+                {"date":"2026-03-13","traded":620}
+            ]
+        }
+    ]
+}

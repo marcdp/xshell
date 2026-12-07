@@ -148,10 +148,12 @@ export function project(scale, start, end, accommodation) {
             if (!Number.isFinite(point)) throw new Error(`Scale '${scale.name}' cannot project an observation into a finite position.`);
             return point;
         },
-        boundedMap(value, margin = 128) {
+        boundedMap(value, offset = 0) {
             // Guard point and rectangle geometry against extreme off-screen projections.
-            const point = start + fraction(value) * span;
-            return Math.max(edges[0] - margin, Math.min(edges[1] + margin, point));
+            // Apply time offsets after subtracting the domain origin to retain sub-millisecond widths.
+            const t = offset && type === "time" ? (value - min + offset) / distance : fraction(value);
+            const point = start + t * span;
+            return Math.max(edges[0] - 128, Math.min(edges[1] + 128, point));
         },
         invert(position) {
             // Clamp graphical accommodation and outside positions to the mathematical boundaries.

@@ -1,0 +1,39 @@
+{
+    "$schema": "../../xshell/schemas/dataset.schema.json",
+    "tables": [
+        {
+            "name":"summaries",
+            "columns":[{"name":"group","type":"string","label":"Queue"},{"name":"low","type":"number","label":"Lower whisker"},
+                {"name":"q1","type":"number","label":"Q1"},{"name":"median","type":"number","label":"Median"},
+                {"name":"q3","type":"number","label":"Q3"},{"name":"high","type":"number","label":"Upper whisker"}],
+            "rows":[
+                {"group":"Batch","low":12,"q1":20,"median":28,"q3":36,"high":48},
+                {"group":"Interactive","low":7,"q1":14,"median":17,"q3":29,"high":34},
+                {"group":"Cached","low":10,"q1":10,"median":10,"q3":10,"high":10}
+            ]
+        },
+        {
+            "name":"outliers",
+            "rows":[{"group":"Batch","duration":58},{"group":"Batch","duration":62},{"group":"Interactive","duration":45}]
+        },
+        {
+            "name":"counts",
+            "columns":[{"name":"from","type":"integer","label":"From (ms)"},{"name":"to","type":"integer","label":"To (ms)"},
+                {"name":"count","type":"integer","label":"Count"}],
+            "rows":[{"from":0,"to":10,"count":4},{"from":10,"to":20,"count":0},{"from":20,"to":30,"count":14},{"from":30,"to":40,"count":8}]
+        },
+        {
+            "name":"densities",
+            "columns":[{"name":"from","type":"integer","label":"From (ms)"},{"name":"to","type":"integer","label":"To (ms)"},
+                {"name":"density","type":"number","label":"Count per ms"}],
+            "rows":[{"from":0,"to":5,"density":0.8},{"from":5,"to":20,"density":0},{"from":20,"to":30,"density":1.4},{"from":30,"to":40,"density":0.8}]
+        },
+        {
+            "name":"confidence",
+            "columns":[{"name":"sample","type":"integer","label":"Sample period"},{"name":"lower","type":"number","label":"Lower confidence limit"},
+                {"name":"upper","type":"number","label":"Upper confidence limit"}],
+            "rows":[{"sample":1,"lower":10,"upper":23},{"sample":2,"lower":16,"upper":24},{"sample":3,"lower":null,"upper":null},
+                {"sample":4,"lower":18,"upper":18},{"sample":5,"lower":17,"upper":22},{"sample":6,"lower":20,"upper":24}]
+        }
+    ]
+}

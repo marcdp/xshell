@@ -21,6 +21,20 @@ function interpolate(axis, a, b, t) {
     return Math.abs(delta) < 0.5 ? a + a * Math.expm1(delta) : Math.exp(Math.log(a) + delta);
 }
 
+export function intervalMidpoint(axis, a, b) {
+    // Keep midpoints in the original range even for adjacent or extreme endpoints.
+    const span = b - a;
+    let middle;
+    if (axis.type === "logarithmic") {
+        const product = a * b;
+        // Avoid overflow and loss of precision from a subnormal product.
+        middle = product >= 2 ** -1022 && Number.isFinite(product) ? Math.sqrt(product) : Math.sqrt(a) * Math.sqrt(b);
+    } else {
+        middle = Number.isFinite(span) ? a + span / 2 : a / 2 + b / 2;
+    }
+    return Math.max(a, Math.min(b, middle));
+}
+
 function intersection(a, b, index, boundary, axes) {
     // Interpolate from the nearer endpoint to preserve intersections near representable extremes.
     let t = fraction(axes[index], a[index], b[index], boundary);
