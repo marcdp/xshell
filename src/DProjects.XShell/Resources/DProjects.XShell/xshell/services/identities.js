@@ -3,6 +3,7 @@ import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from 
 import {activeProfileId} from "./profile-startup.js";
 import {indexedDBName} from "../utils/storage-names.js";
 import {removeIndependentIdentity} from "./vault.js";
+import {identityResources} from "./identity-resources.js";
 
 const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];
@@ -116,8 +117,10 @@ export default class Identities {
     // methods private
     #handle(id) {
         // Each handle retains its original Service and reads live metadata within that generation.
-        this.#generation.signal.throwIfAborted();
-        return Object.freeze({id, getInfo:() => this.getInfo(id)});
+        const {signal} = this.#generation;
+        signal.throwIfAborted();
+        return Object.freeze({id, getInfo:() => this.getInfo(id),
+            ...identityResources(() => this.#services?.resolve?.("vault"), this.#name, id, signal)});
     }
 
     async #write(id, action, operation) {

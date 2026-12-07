@@ -2,19 +2,21 @@
 
 ## Status
 
-Accepted — Phases 1 through 3 implemented.
+Accepted — Phases 1 through 4 implemented.
 
 Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
 restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
 to `vault.connections`, removes encrypted Vault Identity storage and its API, and extends restricted deletion to all four resource collections.
 
-Connections use encrypted record format 5 and require an independent UUID. Vault uses database schema 4 and worker protocol 19.
+Connections use encrypted record format 5 and require an independent UUID. Vault continues to use database schema 4.
 The worker checks the authoritative owner and original authenticated Connection before each native dispatch, with short lifecycle admission
 during routing, credential decryption, and dispatch. Remote I/O and streams proceed after admission releases. See
 [Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md#connections) for current behavior.
 
-Identity convenience APIs, verified orphan administration, and operational Identity usage remain deferred. Preferences retains an explicit-owner
-Connection editor. The repository retired `x-backup` before Phase 3, so there is no active archive path to validate or restore.
+Phase 4 adds frozen, lazy Identity resource facades, single-use pre-execution authentication resume, verified orphan inventory and exact
+removal, and best-effort operational Identity usage. The worker now uses protocol 20; database schemas and encrypted formats are unchanged.
+Preferences retains an explicit-owner Connection editor. Reset, replacement and synchronization remain deferred, including invalidation
+for future same-version Identity storage replacement. The repository retired `x-backup` before Phase 3; no archive path was restored.
 
 [ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
 UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
@@ -149,7 +151,7 @@ unassociated scope. Exact AAD encoding and record layout are implementation deci
 
 ### Direct and scoped APIs
 
-The following signatures are conceptual. Define consistent, explicit scope parameters when implementing the Service contracts.
+The direct and scoped contracts use explicit per-operation option envelopes. See the [complete handle API](../30-subsystems/70-identity.md#scoped-vault-resources).
 
 ```js
 await vault.secrets.set("application-secret", value);
@@ -187,8 +189,9 @@ decrypted credentials, or authentication implementation. They persist no Vault r
 | Execute authenticated Fetch | Required. |
 
 Protected operations invoked through an Identity handle reuse Vault's authentication workflow. When interactive access is allowed, Vault may open
-its existing initialization or unlock workflow. Support noninteractive access, as illustrated by `interactive:false`. Preserve cancellation,
-session expiry, locking, and error propagation. Creating an Identity or reading its public metadata never opens a Vault workflow.
+its existing initialization or unlock workflow. Scoped calls allow interaction by default; `interactive:false` opts out. Only an explicit
+pre-execution challenge permits one resume against the first newly admitted session. The original owner and argument snapshots must survive
+interaction; interrupted operations are never replayed. Creating an Identity or reading its public metadata never opens a Vault workflow.
 
 ## Connections and Authenticated Fetch
 
@@ -217,7 +220,7 @@ await authenticatedFetch(url, {identity:identityId});
 await vault.connections.fetch(url, {identity:identityId});
 ```
 
-Identity-scoped convenience APIs remain on the roadmap. The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
+The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
 Connection ownership and names before filtering the routing inventory. The most specific eligible realm wins. Equally specific matches fail
 with `connection-ambiguous` before credential decryption or upload handoff. Preserve `identity-not-found` for a missing explicit Identity and
 `connection-not-found` when there is no eligible matching Connection. The worker decrypts only the selected credentials and prepares and executes
@@ -268,7 +271,8 @@ routing. An authenticated Connection with a missing owner is an orphan. A Connec
 failure and must never be treated as an orphan, routed, or silently bypassed to make another route succeed.
 
 Authenticated Vault administration may enumerate verified orphan records and explicitly remove one by its exact collection, resource UUID, and
-original owner UUID. Recheck ownership, current owner absence, and the selected record under lifecycle coordination before deleting. Never expose
+original owner UUID, and observed resource revision. Recheck ownership, current owner absence, and the record in a guarded transaction under
+exclusive lifecycle admission. A missing or unreadable registry cannot establish absence. Never expose
 credentials through this workflow or automatically delete, reassign, or convert an orphan into an unassociated resource. Restoring the correct
 Identity with its original UUID can restore normal access when the record passes Vault's integrity checks. Labels, issuers, subjects, and claims
 play no role in ownership recovery.
@@ -276,10 +280,10 @@ play no role in ownership recovery.
 ### Operational usage
 
 After a qualifying successful Vault operation, Vault may record best-effort usage of the owning Identity in the Identity database. This timestamp
-is informational and has no authentication or authorization effect. Define qualifying operations consistently with existing Vault usage semantics
-during implementation. Ordinary metadata reads and selection do not qualify. Throttle writes, preserve monotonic timestamps, and leave `revision`
-and `modifiedAt` alone on usage-only updates. Apply the update only to a still-existing record in the current storage generation. A delayed update
-must not recreate an Identity or overwrite metadata. Usage is a separate transaction and its failure never changes the confidential operation's result.
+is informational and has no authentication or authorization effect. Associated Secret retrieval (including JSON `null`), Key signing,
+successful Key verification, and qualifying HTTP responses from Fetch or a saved Connection test count. The first use in a newer UTC minute can
+advance usage without changing `revision` or `modifiedAt`. The transaction updates only an existing Identity in the admitted storage context.
+It is independent of the resource's usage transaction, emits no mutation notification, and its failure alone never changes a valid result.
 
 ## Vault authentication and security guarantees
 

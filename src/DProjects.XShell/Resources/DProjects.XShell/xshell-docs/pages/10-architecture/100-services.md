@@ -162,6 +162,13 @@ the hook is returned directly. Ordinary `resolve(name)` calls, including explici
 Service. Initialization and inspection use the actual Service. Its existing owner handles caching and disposal. The hook result has no
 container-managed lifecycle and can be created again on each resolution.
 
+#### Identities and Vault
+
+`identities` and `vault` are peer Services. The public Identity registry works without Vault; protected resource methods on the frozen
+[Identity handle](../30-subsystems/70-identity.md#scoped-vault-resources) lazily resolve the existing Vault singleton, never a parallel store
+or session. Vault owns confidential operations, authentication, and [orphan administration](../30-subsystems/100-vault.md#verified-orphan-administration).
+The worker derives ownership from the admitted Profile and authenticates it before using the resource.
+
 #### Authenticated Fetch
 
 The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.connections.fetch()`](../30-subsystems/100-vault.md#connections)

@@ -11,7 +11,7 @@ import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION,
     NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
 import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
 import {validIdentityId, validRevision} from "../identity-metadata.js";
-import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError} from "./protocol.js";
+import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
@@ -24,6 +24,13 @@ const MIN_PASSWORD_LENGTH = 12;
 const MAX_DIGEST_NONCE_ENTRIES = 1024;
 const MAX_DIGEST_NONCE_COUNT = 0xffffffff;
 const OWNERSHIP_STORES = [...NAMED_STORES, CONNECTION_STORE];
+const ORPHAN_COLLECTIONS = Object.freeze({
+    secrets:[SECRET_STORE, "Secret", secretPurpose, secretNamePurpose],
+    keys:[KEY_STORE, "Key", keyPurpose, keyNamePurpose],
+    certificates:[CERTIFICATE_STORE, "Certificate", certificatePurpose, certificateNamePurpose],
+    connections:[CONNECTION_STORE, "Connection", connectionPurpose, connectionNamePurpose]
+});
+const USAGE_TIMEOUT = 1000;
 const PASSKEY_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const KEY_PARAMETER_FIELDS = ["algorithm", "namedCurve", "modulusLength", "hash"];
 
@@ -89,6 +96,55 @@ function namedMetadata(options, kind = "Secret", parameterFields = []) {
         ...(labelProvided && {label}),
         ...(descriptionProvided && {description})
     };
+}
+
+function secretJson(value) {
+    // Apply the same JSON serialization rules before a challenge and during the write.
+    let json;
+    try { json = JSON.stringify(value); } catch { /* Report a sanitized input error below. */ }
+    if (typeof json !== "string") throw new TypeError("Secret value must be JSON-serializable.");
+    return json;
+}
+
+function certificateImport(options, data) {
+    // Validate the chosen file without opening or retaining its contents.
+    const metadata = namedMetadata(options, "Certificate", CERTIFICATE_IMPORT_FIELDS);
+    if (!options || !CERTIFICATE_IMPORT_FIELDS.every(field => Object.hasOwn(options, field))) {
+        throw new TypeError("Certificate type, format, and original filename are required.");
+    }
+    const {type, format, fileName} = options;
+    if (!isCertificateFormat(type, format)) throw new TypeError("Invalid certificate type and format combination.");
+    checkCertificateFileName(fileName);
+    const source = binaryView(data);
+    if (!source?.length || source.length > MAX_CERTIFICATE_SIZE) {
+        throw new RangeError("Certificate data must be binary and between 1 byte and 10 MiB.");
+    }
+    return {metadata, type, format, fileName, source};
+}
+
+export function checkNamedArguments(method, args, options) {
+    // Reject malformed named requests before prompting; execution still checks its own inputs and session.
+    const [collection, operation] = method.split(".");
+    if (!["secrets", "keys", "certificates"].includes(collection) || operation === "list") return;
+    const [, kind] = ORPHAN_COLLECTIONS[collection];
+    checkName(args[0], kind);
+    if (operation === "rename") checkName(args[1], kind);
+    if (operation === "update") namedMetadata(args[1], kind);
+    if (method === "secrets.set") {
+        namedMetadata(options);
+        secretJson(args[1]);
+    }
+    if (method === "keys.create") {
+        namedMetadata(options, kind, KEY_PARAMETER_FIELDS);
+        keyParameters(options, true);
+    }
+    if (method === "certificates.import") certificateImport(options, args[1]);
+    if (method === "keys.sign" || method === "keys.verify") {
+        if (!binaryView(args[1])) throw new TypeError("Key data must be an ArrayBuffer or an ArrayBuffer-backed typed array or DataView.");
+        if (method === "keys.verify" && !binaryView(args[2])) {
+            throw new TypeError("Key signature must be an ArrayBuffer or an ArrayBuffer-backed typed array or DataView.");
+        }
+    }
 }
 
 function recordRevision(record, kind = "Secret") {
@@ -524,7 +580,92 @@ export default class VaultCore {
         });
     }
 
+    async listOrphans({collection} = {}, request) {
+        // Scan primary stores, including unindexed records, and authenticate before classifying absence.
+        const collections = collection ? [collection] : Object.keys(ORPHAN_COLLECTIONS);
+        const stores = collections.map(name => ORPHAN_COLLECTIONS[name][0]);
+        return this.withResourceScope({all:true}, request, async admitted => {
+            const session = await this.#session(admitted);
+            const inventories = await this.#readRecord(stores, (_, transaction) => stores.map(name => transaction.objectStore(name).getAll()), session);
+            for (const [index, records] of inventories.entries()) {
+                for (const record of records) await this.#authenticateOrphanCandidate(collections[index], record, session);
+            }
+            const owners = await this.#readOrphanOwners(session);
+            const items = [];
+            for (const [index, records] of inventories.entries()) {
+                const collection = collections[index];
+                const [, kind, purpose] = ORPHAN_COLLECTIONS[collection];
+                for (const record of records) {
+                    if (record.identityId === null || owners.has(record.identityId)) continue;
+                    const [label, description] = await this.#readFields(record, session, purpose, ["label", "description"], kind);
+                    const {id, identityId, name, createdAt, modifiedAt, lastUsedAt, revision} = record;
+                    items.push({collection, id, identityId, name, label, description, createdAt, modifiedAt, lastUsedAt, revision});
+                }
+            }
+            return items;
+        });
+    }
+
+    async removeOrphan({collection, id, identityId, expectedRevision}, request) {
+        // Hold exclusive admission through the final guarded delete, preventing cooperative owner changes.
+        const [storeName, kind, , namePurpose] = ORPHAN_COLLECTIONS[collection];
+        const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
+        this.assertSession(request);
+        await withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
+            const session = await this.#session({...request, signal});
+            const record = await this.#readRecord(storeName, store => store.get(id), session);
+            if (!record) throw routingError("vault-orphan-not-found");
+            await this.#authenticateOrphanCandidate(collection, record, session);
+            if (record.identityId !== identityId || (await this.#readOrphanOwners(session)).has(identityId)) {
+                throw routingError("vault-orphan-ineligible");
+            }
+            if (record.revision !== expectedRevision) throw routingError("vault-orphan-conflict");
+            await this.#writeRecord(storeName, session, store => store.get(id), (store, current) => {
+                if (!current) throw routingError("vault-orphan-not-found");
+                this.#validateOrphanCandidate(collection, current);
+                if (current.identityId !== identityId || current.revision !== expectedRevision) throw routingError("vault-orphan-conflict");
+                if (storeName === CONNECTION_STORE) this.#assertConnectionSnapshot(current, record);
+                else this.#assertNamedSnapshot(current, record, namePurpose, kind);
+                return store.delete(id);
+            });
+            // A confirmed commit owns the notification and Connection invalidation, even after cancellation.
+            if (storeName === CONNECTION_STORE) {
+                this.#connectionIdentities.delete(id);
+                this.#invalidateConnection(id);
+            }
+            this.#notifyChanged(kind.toLowerCase(), "removed");
+        });
+    }
+
     // methods private
+    async #readOrphanOwners(session) {
+        // An unavailable or incompatible registry cannot establish absence.
+        const owners = await this.#ownerRegistry.listExisting(session.signal);
+        this.assertSession(session);
+        return new Set(owners.map(owner => owner.id));
+    }
+
+    #validateOrphanCandidate(collection, item) {
+        // Check the encrypted payload envelope without decrypting credentials, keys, or file contents.
+        const [, kind] = ORPHAN_COLLECTIONS[collection];
+        if (collection === "connections") this.#validateConnectionRecord(item);
+        else if (collection === "keys") this.#validateKeyRecord(item);
+        else if (collection === "certificates") this.#validateCertificateRecord(item);
+        else this.#validateNamedRecord(item);
+        const payload = collection === "secrets" ? item : item[{keys:"privateKey", certificates:"data", connections:"authInfo"}[collection]];
+        if (!bytes(payload?.iv, 12) || !(bytes(payload?.ciphertext)?.length > 16) ||
+            (collection === "certificates" && payload.ciphertext.byteLength !== item.size + 16) ||
+            !validLastUsedAt(item.createdAt) || item.createdAt === null || !validLastUsedAt(item.modifiedAt) || item.modifiedAt === null) {
+            throw new Error(`${kind} record metadata or encrypted payload is damaged.`);
+        }
+    }
+
+    async #authenticateOrphanCandidate(collection, item, session) {
+        this.#validateOrphanCandidate(collection, item);
+        const [, kind, , namePurpose] = ORPHAN_COLLECTIONS[collection];
+        await this.#authenticateName(item, session, namePurpose, kind);
+    }
+
     async #authenticate(signal, run) {
         // Release a cancelled attempt immediately; its eventual completion remains guarded.
         this.#lockIfExpired();
@@ -700,14 +841,7 @@ export default class VaultCore {
         checkName(name);
         const metadata = namedMetadata(options);
         const session = await this.#session(request);
-        let json;
-        try {
-            json = JSON.stringify(value);
-        } catch {
-            throw new TypeError("Secret value must be JSON-serializable.");
-        }
-        if (typeof json !== "string") throw new TypeError("Secret value must be JSON-serializable.");
-        const plaintext = ENCODER.encode(json);
+        const plaintext = ENCODER.encode(secretJson(value));
         try {
             // Retry a concurrent creation by authenticating the newly committed record.
             let retry = false;
@@ -780,7 +914,7 @@ export default class VaultCore {
         }
 
         // A decoded JSON null is a successful retrieval, just like any other value.
-        await this.#recordUsage(SECRET_STORE, record, usedAt, session);
+        await this.#recordAssociatedUsage(SECRET_STORE, record, usedAt, session);
         this.assertSession(session);
         return value;
     }
@@ -980,7 +1114,7 @@ export default class VaultCore {
             const current = await this.#findNamedRecord(KEY_STORE, name, session);
             this.assertSession(session);
             this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
-            await this.#recordUsage(KEY_STORE, current, usedAt, session);
+            await this.#recordAssociatedUsage(KEY_STORE, current, usedAt, session);
             this.assertSession(session);
             return signature;
         } finally {
@@ -1014,7 +1148,7 @@ export default class VaultCore {
             const current = await this.#findNamedRecord(KEY_STORE, name, session);
             this.assertSession(session);
             this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
-            if (valid) await this.#recordUsage(KEY_STORE, current, usedAt, session);
+            if (valid) await this.#recordAssociatedUsage(KEY_STORE, current, usedAt, session);
             this.assertSession(session);
             return valid;
         } finally {
@@ -1026,17 +1160,7 @@ export default class VaultCore {
     async #importCertificate(name, data, options, request) {
         // Validate the selected metadata and copy the exact byte range before yielding.
         checkName(name, "Certificate");
-        const metadata = namedMetadata(options, "Certificate", CERTIFICATE_IMPORT_FIELDS);
-        if (!options || !CERTIFICATE_IMPORT_FIELDS.every(field => Object.hasOwn(options, field))) {
-            throw new TypeError("Certificate type, format, and original filename are required.");
-        }
-        const { type, format, fileName } = options;
-        if (!isCertificateFormat(type, format)) throw new TypeError("Invalid certificate type and format combination.");
-        checkCertificateFileName(fileName);
-        const source = bytes(data);
-        if (!source?.length || source.length > MAX_CERTIFICATE_SIZE) {
-            throw new RangeError("Certificate data must be binary and between 1 byte and 10 MiB.");
-        }
+        const {metadata, type, format, fileName, source} = certificateImport(options, data);
         const plaintext = source.slice();
         let session, record;
         try {
@@ -2170,17 +2294,47 @@ export default class VaultCore {
         }
     }
 
+    #usageSession(session) {
+        // Bound optional work without altering the caller's session or releasing an unsettled write.
+        const deadline = AbortSignal.timeout(USAGE_TIMEOUT);
+        return {...session, signal:session.signal ? AbortSignal.any([session.signal, deadline]) : deadline};
+    }
+
+    async #recordAssociatedUsage(storeName, record, usedAt, session) {
+        // The resource and Identity transactions can fail and retry independently under the existing admission.
+        await this.#recordUsage(storeName, record, usedAt, this.#usageSession(session));
+        if (record.identityId !== null) await this.#recordIdentityUsage(record.identityId, usedAt, this.#usageSession(session));
+    }
+
+    async #recordIdentityUsage(identityId, usedAt, session) {
+        try {
+            this.assertSession(session);
+            await this.#ownerRegistry.recordUsage(identityId, usedAt, session.signal, () => this.assertSession(session));
+        } catch { /* Informational usage never changes a valid operation's result. */ }
+    }
+
     async #recordConnectionUsage(record, usedAt, session) {
         // Recheck owner and credentials before the best-effort write, after remote execution.
-        if (!shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) return;
         try {
-            await this.withResourceScope({identityId:record.identityId}, session, admitted =>
-                this.#writeRecord(CONNECTION_STORE, admitted, store => store.get(record.id), (store, current) => {
-                    this.#assertConnectionSnapshot(current, record);
-                    if (validLastUsedAt(current.lastUsedAt) && shouldUpdateLastUsedAt(current.lastUsedAt, usedAt)) {
-                        return store.put({...current, lastUsedAt:new Date(usedAt).toISOString()});
-                    }
-                }));
+            await this.withResourceScope({identityId:record.identityId}, this.#usageSession(session), async admitted => {
+                // Run independent writes with independent deadlines after authoritative owner admission.
+                const work = {...admitted, signal:AbortSignal.any([session.signal, this.#ownershipSession.signal])};
+                if (shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) try {
+                    await this.#writeRecord(CONNECTION_STORE, this.#usageSession(work), store => store.get(record.id), (store, latest) => {
+                        this.#assertConnectionSnapshot(latest, record);
+                        this.#validateConnectionRecord(latest);
+                        if (validLastUsedAt(latest.lastUsedAt) && shouldUpdateLastUsedAt(latest.lastUsedAt, usedAt)) {
+                            return store.put({...latest, lastUsedAt:new Date(usedAt).toISOString()});
+                        }
+                    });
+                } catch { /* Resource usage can fail independently of Identity usage. */ }
+                // A credential replacement is allowed under shared admission; verify the exact generation again.
+                const usage = this.#usageSession(work);
+                const current = await this.#readRecord(CONNECTION_STORE, store => store.get(record.id), usage);
+                this.#assertConnectionSnapshot(current, record);
+                this.#validateConnectionRecord(current);
+                await this.#recordIdentityUsage(record.identityId, usedAt, usage);
+            });
         } catch { /* Usage is best effort and never restores deleted records. */ }
     }
 

@@ -77,9 +77,22 @@ Passkeys still derive their independent wrapping key from WebAuthn PRF output us
 from unlocking Vault; it need not interrupt native cryptography that has already started. See
 [Vault password key derivation](100-vault.md#password-key-derivation).
 
+### Protected Identity operations
+
+An [Identity handle](70-identity.md#scoped-vault-resources) does not authenticate when created. Its protected calls ordinarily allow interaction
+and use the same Vault authentication Page as direct Secret retrieval and authenticated Fetch. Pass `interactive:false` to fail while locked
+or uninitialized without opening or waiting for the dialog. Direct Vault management operations, Connection tests, orphan administration, and
+restricted Identity removal do not prompt.
+
+The worker can challenge a call only before confidential execution, lifecycle admission, storage mutation, or upload handoff. Concurrent
+interactive calls in one document share a dialog. Each call retains its own original arguments and can resume once with the challenge for
+that worker, owner, and newly admitted session. The worker checks the authoritative owner on resume. A successful dialog is not permission
+to replay a transaction, a dispatched request, a timed-out operation, or work from a superseded session. Neither user interaction nor remote
+network I/O holds an Identity lifecycle lock. Disposed operations cannot resume; a committed write is not rolled back by disposal.
+
 ## Related documentation
 
 - [Identity](70-identity.md)
 - [Vault](100-vault.md)
 - [Subsystems](index.md)
-- [ADR-0010: Vault Identities and owned Connections](../60-adr/0010-vault-identities.md)
+- [ADR-0013: First-class Identities and Vault resource ownership](../60-adr/0013-first-class-identities-and-vault-ownership.md)

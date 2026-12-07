@@ -7,6 +7,7 @@ import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/identities.json" with {type:"json"};
+import vaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with {type:"json"};
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
 import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-storage.js";
@@ -31,7 +32,8 @@ test("the authored singleton is discovered and injected through production Contr
     }
     const loader = {async load(key) {
         const values = {"schema:service":{...serviceSchema, $defs:{...serviceSchema.$defs, [contractSchema.$id]:contractSchema}},
-            "contract:identities":structuredClone(contract), "contract:vault":{}, "esm:/services/identities.js":Identities, "esm:/vault.js":Vault};
+            "contract:identities":structuredClone(contract), "contract:vault":structuredClone(vaultContract),
+            "esm:/services/identities.js":Identities, "esm:/vault.js":Vault};
         return values[key];
     }};
     files.push({path:path + "/contracts/vault.json", size:1});
@@ -49,6 +51,30 @@ test("the authored singleton is discovered and injected through production Contr
             Object.keys(contract.methods).sort());
         assert.equal(vaults, 0);
     } finally { await services.dispose(); }
+});
+
+test("scoped contract options prohibit owner overrides and orphan removal requires an exact observation", () => {
+    const validator = new JsonValidator();
+    const types = contract.types;
+    for (const [type, example] of [
+        ["secretWrite", {label:"Token"}], ["resourceAccess", {}], ["keyCreation", {algorithm:"ML-DSA-65"}],
+        ["certificateImport", {type:"public", format:"der", fileName:"fixture.der"}],
+        ["connectionCreate", {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}}],
+        ["connectionPreconditions", {expectedId:id, expectedRevision:1}], ["connectionFetchOptions", {method:"GET"}],
+        ["connectionTestOptions", {name:"connection"}], ["connectionTestAccess", {}]
+    ]) {
+        const schema = types[type].schema;
+        assert.ok(validator.validate(example, schema).valid, type);
+        for (const [key, value] of Object.entries({identityId:id, identity:id, all:true, ownerScope:id})) {
+            assert.equal(validator.validate({...example, [key]:value}, schema).valid, false, type + ": " + key);
+        }
+    }
+    const options = {collection:"keys", id, identityId:id, expectedRevision:1};
+    const schema = vaultContract.types.orphanRemoval.schema;
+    assert.ok(validator.validate(options, schema).valid);
+    for (const [key, value] of Object.entries({collection:"passkeys", id:"name", identityId:null, expectedRevision:0})) {
+        assert.equal(validator.validate({...options, [key]:value}, schema).valid, false, key);
+    }
 });
 
 test("invalid metadata and preconditions reject before any persistence admission", async () => {

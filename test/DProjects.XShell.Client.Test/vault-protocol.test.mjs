@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {setImmediate as flush} from "node:timers/promises";
 import {afterEach, test} from "node:test";
 
-import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
+import {createIndexedDB, controlledPorts, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
@@ -92,6 +92,430 @@ function ownershipDatabases() {
     }});
     return {vault, identities, worker, first, second, spare};
 }
+
+function identityRuntime(resolve) {
+    let disposable, resolutions = 0;
+    const events = [];
+    const service = new Identities({config:{app:{}}, bus:{emit:(...args) => events.push(args)}, services:{
+        resolve(name) { assert.equal(name, "vault"); resolutions++; return resolve(); },
+        addDisposable(value) { disposable = value; }
+    }});
+    dispose.push(() => disposable.dispose());
+    return {service, events, resolutions:() => resolutions, dispose:() => disposable.dispose()};
+}
+
+test("frozen Identity facades lazily delegate every operation in their exact scope", async () => {
+    const {first, second, identities} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    let vault, outbound = 0;
+    const runtime = identityRuntime(() => vault ??= new Vault({}));
+    const one = await runtime.service.get(first.id), two = await runtime.service.get(second.id);
+    const created = await runtime.service.create({label:"Public only"});
+    assert.equal((await created.getInfo()).label, "Public only");
+    assert.ok(Object.isFrozen(one));
+    for (const name of ["secrets", "keys", "certificates", "connections"]) assert.ok(Object.isFrozen(one[name]));
+    assert.equal(one.connections.listProviders, undefined);
+    assert.equal(one.keys.export, undefined);
+    assert.equal((await one.getInfo()).id, first.id);
+    const badOptions = [{identityId:first.id}, {identityId:null}, {identity:second.id}, {ownerScope:""}, {all:false},
+        {scoped:true}, {interactive:undefined}, {[Symbol()]:true}, Object.defineProperty({}, "interactive", {value:false}),
+        Object.defineProperty({}, "interactive", {enumerable:true, get() { assert.fail("Accessor evaluated."); }}), []];
+    for (const options of badOptions) {
+        await assert.rejects(one.secrets.get("token", options), TypeError);
+        await assert.rejects(one.keys.create("key", options), TypeError);
+        await assert.rejects(one.connections.fetch("https://example.test/", options), TypeError);
+        await assert.rejects(one.connections.test({name:"test"}, options), TypeError);
+    }
+    assert.equal(runtime.resolutions(), 0);
+    assert.equal(environment.connections.length, 0);
+    await assert.rejects(one.certificates.list({interactive:false}), /locked/);
+    assert.equal(runtime.resolutions(), 1);
+    await vault.initialize({password});
+
+    await vault.secrets.set("token", "unassociated");
+    await one.secrets.set("token", {value:1}, {label:"First"});
+    await two.secrets.set("token", 2);
+    await one.secrets.set("token", {value:3});
+    assert.equal(await one.secrets.has("token"), true);
+    assert.deepEqual(await one.secrets.get("token"), {value:3});
+    assert.equal(await two.secrets.get("token"), 2);
+    assert.equal(await vault.secrets.get("token"), "unassociated");
+    assert.equal((await one.secrets.getInfo("token")).label, "First");
+    assert.deepEqual(await one.secrets.list(), await vault.secrets.list({identityId:first.id}));
+    await one.secrets.rename("token", "renamed");
+    await one.secrets.remove("renamed");
+    assert.equal(await one.secrets.get("renamed"), undefined);
+
+    const key = await one.keys.create("key", {algorithm:"ECDSA", namedCurve:"P-384"});
+    assert.equal(key.identityId, first.id);
+    assert.equal(await two.keys.has("key"), false);
+    assert.equal(await one.keys.has("key"), true);
+    assert.deepEqual(await one.keys.getInfo("key"), key);
+    assert.deepEqual(await one.keys.list(), await vault.keys.list({identityId:first.id}));
+    await one.keys.update("key", {description:"Signing"});
+    await one.keys.rename("key", "renamed");
+    const data = Uint8Array.of(1, 2, 3), signature = await one.keys.sign("renamed", data);
+    assert.equal(await one.keys.verify("renamed", data, signature), true);
+    assert.equal(await one.keys.verify("renamed", Uint8Array.of(2), signature), false);
+    await one.keys.remove("renamed");
+    assert.equal(await one.keys.getInfo("renamed"), undefined);
+
+    const imported = await one.certificates.import("cert", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"sample.der"});
+    assert.equal(imported.identityId, first.id);
+    assert.equal(await one.certificates.has("cert"), true);
+    assert.deepEqual(await one.certificates.getInfo("cert"), imported);
+    assert.deepEqual(await one.certificates.list(), await vault.certificates.list({identityId:first.id}));
+    await one.certificates.update("cert", {label:"Public"});
+    await one.certificates.rename("cert", "renamed");
+    assert.equal((await one.certificates.getInfo("renamed")).label, "Public");
+    await one.certificates.remove("renamed");
+    assert.equal(await one.certificates.getInfo("renamed"), undefined);
+
+    const realm = "https://example.test/team/";
+    setGlobal("fetch", async request => { outbound++; return new Response(request.headers.get("authorization")); });
+    const credentials = token => ({realm, authType:"httpBearer", authInfo:{token}});
+    const connection = await one.connections.create("endpoint", credentials("one"));
+    await two.connections.create("endpoint", credentials("two"));
+    assert.equal(await one.connections.has("endpoint"), true);
+    assert.equal(await one.connections.getInfo("endpoint").then(info => info.authInfo), undefined);
+    assert.deepEqual(await one.connections.list(), await vault.connections.list({identityId:first.id}));
+    const expected = {expectedId:connection.id, expectedRevision:connection.revision};
+    await one.connections.update("endpoint", {authInfo:{token:"updated"}}, expected);
+    await assert.rejects(one.connections.remove("endpoint", expected), /changed/i);
+    assert.equal(await (await one.connections.fetch(realm)).text(), "Bearer updated");
+    assert.equal(await (await two.connections.fetch(realm)).text(), "Bearer two");
+    const latest = await one.connections.getInfo("endpoint");
+    assert.equal((await one.connections.test({name:"endpoint", expectedId:latest.id, expectedRevision:latest.revision})).status, 200);
+    assert.equal((await one.connections.test(credentials("draft"), {interactive:false})).status, 200);
+    await one.connections.remove("endpoint", {expectedId:latest.id, expectedRevision:latest.revision});
+    await assert.rejects(one.connections.fetch(realm), {code:"connection-not-found"});
+    assert.equal(outbound, 4);
+    assert.deepEqual(Object.keys(identities.schema()), ["identities"]);
+    assert.ok(identities.records("identities").every(item => !["secrets", "keys", "certificates", "connections"].some(key => key in item)));
+    await runtime.service.remove(first.id);
+    await assert.rejects(one.secrets.list(), {code:"identity-not-found"});
+    runtime.dispose();
+    await assert.rejects(two.keys.list(), {code:"identity-context-invalid"});
+});
+
+test("scoped authentication shares the dialog, preserves mutation inputs and never resumes invalidated work", async () => {
+    const {vault:storage, identities, first, second} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    let dialog = Promise.withResolvers(), opened = Promise.withResolvers(), prompts = 0;
+    const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const runtime = identityRuntime(() => vault), one = await runtime.service.get(first.id), two = await runtime.service.get(second.id);
+    const wait = () => { dialog = Promise.withResolvers(); opened = Promise.withResolvers(); return opened.promise; };
+    const metadata = {label:"Original"};
+    const value = {counter:1};
+    const data = Uint8Array.of(1, 2);
+    const certOptions = {type:"public", format:"der", fileName:"before.der"};
+    const connectionOptions = {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"before"}};
+    const hasher = Buffer.from(await crypto.subtle.digest("SHA-256", data)).toString("hex");
+    const set = one.secrets.set("token", value, metadata);
+    const importing = one.certificates.import("cert", data, certOptions);
+    const connection = one.connections.create("endpoint", connectionOptions);
+    value.counter = 99; metadata.label = "Changed"; data.fill(0); certOptions.fileName = "after.der";
+    connectionOptions.authInfo.token = "after";
+    await opened.promise;
+    await assert.rejects(one.keys.list({interactive:false}), /locked/);
+    await assert.rejects(vault.keys.create("no-prompt", {identityId:first.id}), /locked/);
+    assert.equal(prompts, 1);
+    assert.equal(storage.records("secrets").length, 0);
+    assert.equal(storage.records("certificates").length, 0);
+    assert.equal(storage.records("connections").length, 0);
+    // Admission must be released while the dialog is waiting.
+    await navigator.locks.request(identityLifecycleName("xshell-identities"), {ifAvailable:true}, lock => assert.ok(lock));
+    await vault.initialize({password});
+    dialog.resolve();
+    await set;
+    const imported = await importing;
+    assert.equal(imported.fileName, "before.der");
+    assert.equal(imported.fingerprint, hasher);
+    assert.equal((await connection).revision, 1);
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    assert.equal(await (await one.connections.fetch(connectionOptions.realm)).text(), "Bearer before");
+    assert.equal((await one.secrets.getInfo("token")).revision, 1);
+    assert.equal((await one.secrets.getInfo("token")).label, "Original");
+    assert.deepEqual(await one.secrets.get("token"), {counter:1});
+
+    await one.keys.create("signing");
+    await vault.lock();
+    let opening = wait();
+    const original = Uint8Array.of(4, 5), message = original.slice();
+    const signing = one.keys.sign("signing", message);
+    message.fill(0);
+    await opening;
+    await vault.unlock({password});
+    dialog.resolve();
+    assert.equal(await one.keys.verify("signing", original, await signing), true);
+
+    await vault.lock();
+    opening = wait();
+    const pending = [
+        assert.rejects(one.secrets.set("cancelled", 1), {name:"AbortError"}),
+        assert.rejects(one.keys.has("signing"), {name:"AbortError"})
+    ];
+    await opening;
+    dialog.resolve();
+    await Promise.all(pending);
+    assert.equal(storage.records("secrets").some(item => item.name === "cancelled"), false);
+
+    opening = wait();
+    const absent = assert.rejects(two.secrets.set("missing owner", 1), {code:"identity-not-found"});
+    const obsoleteRuntime = identityRuntime(() => vault);
+    const stale = await obsoleteRuntime.service.get(first.id);
+    const obsolete = assert.rejects(stale.secrets.set("disposed", 1), {code:"identity-context-invalid"});
+    await opening;
+    identities.deleteRecord("identities", second.id);
+    obsoleteRuntime.dispose();
+    await vault.unlock({password});
+    dialog.resolve();
+    await Promise.all([absent, obsolete]);
+    assert.equal(storage.records("secrets").length, 1);
+});
+
+test("worker resume grants are single-use, session-specific, scoped, and only issued before dispatch", async () => {
+    const {worker, vault, first, second} = ownershipDatabases();
+    const port = rawPort(worker);
+    await port.open();
+    const args = ["secret", 42, {identityId:first.id}];
+    const start = () => port.invoke("secrets.set", args, {scoped:true});
+    const invalid = await port.invoke("secrets.set", ["", 42, {identityId:first.id}], {scoped:true}).result;
+    assert.equal(invalid.error.name, "TypeError");
+    const attempt = start(), other = start(), stale = start();
+    for (const {result} of [attempt, other, stale]) assert.equal((await result).error.code, "authentication-required");
+    assert.equal(vault.records("secrets").length, 0);
+    await port.invoke("initialize", [{password}]).result;
+    const resume = (id, params = args) => port.invoke("secrets.set", params, {scoped:true, resume:id}).result;
+    assert.equal((await resume(attempt.id)).type, "result");
+    assert.equal((await resume(attempt.id)).type, "failure");
+    assert.equal((await resume(other.id, ["secret", 42, {identityId:second.id}])).type, "failure");
+    assert.equal((await resume(other.id)).type, "failure");
+    await port.invoke("unlock", [{password}]).result;
+    assert.equal((await resume(stale.id)).type, "failure");
+    assert.deepEqual(vault.records("secrets").map(item => [item.identityId, item.revision]), [[first.id, 1]]);
+});
+
+test("scoped Fetch waits for authenticated handoff and a scoped mutation is never replayed after lost acknowledgement", async () => {
+    const {vault:storage, first} = ownershipDatabases();
+    const messages = [];
+    const environment = createWorkerEnvironment(setGlobal, (_, message) => messages.push(message));
+    dispose.push(() => environment.close());
+    const opened = Promise.withResolvers(), dialog = Promise.withResolvers();
+    let prompts = 0;
+    const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const runtime = identityRuntime(() => vault), identity = await runtime.service.get(first.id);
+    const url = "https://example.test/team/";
+    await vault.initialize({password});
+    await identity.connections.create("endpoint", {realm:url, authType:"httpBearer", authInfo:{token:"fixture"}});
+    await vault.lock();
+    setGlobal("fetch", async request => {
+        assert.equal(request.headers.get("authorization"), "Bearer fixture");
+        return new Response(await request.text());
+    });
+    const body = Uint8Array.of(65, 66);
+    const response = identity.connections.fetch(url, {method:"POST", body});
+    body.fill(0);
+    await opened.promise;
+    assert.equal(messages.some(message => message.type === "fetch-body" || message.type === "fetch-body-required"), false);
+    await vault.unlock({password});
+    dialog.resolve();
+    assert.equal(await (await response).text(), "AB");
+    assert.equal(messages.filter(message => message.type === "fetch-body").length, 1);
+    const requests = messages.filter(message => message.method === "connections.fetch");
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].resume, requests[0].id);
+
+    // Drop the reply after a confirmed commit; do not prompt, reconnect, or replay the mutation.
+    const before = environment.connections.length;
+    storage.onNextCommit("secrets", () => environment.connections[0].right.close());
+    await assert.rejects(identity.secrets.set("token", "value"), /not retried/);
+    assert.equal(storage.records("secrets")[0].revision, 1);
+    assert.equal(environment.connections.length, before);
+    assert.equal(messages.filter(message => message.method === "secrets.set").length, 1);
+    assert.equal(prompts, 1);
+
+    // Reconnecting may restart Vault, but an admitted handle cannot inherit the new worker generation.
+    const replacement = createWorkerEnvironment(setGlobal);
+    dispose.push(() => replacement.close());
+    await vault.unlock({password});
+    await assert.rejects(identity.secrets.get("token"), {code:"identity-context-invalid"});
+    const fresh = await runtime.service.get(first.id);
+    assert.equal(await fresh.secrets.get("token"), "value");
+});
+
+test("verified orphan administration inspects primary stores and deletes only an exact observed record", async () => {
+    const {vault:storage, identities, first, second} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const notifications = [];
+    const vault = new Vault({bus:{emit: (...args) => notifications.push(args)}});
+    await assert.rejects(vault.orphans.list(), /locked/i);
+    await vault.initialize({password});
+    const scope = owner => ({identityId:owner});
+    const creates = {
+        secrets:(name, owner) => vault.secrets.set(name, {confidential:"fixture"}, scope(owner)),
+        keys:(name, owner) => vault.keys.create(name, scope(owner)),
+        certificates:(name, owner) => vault.certificates.import(name, Uint8Array.of(1), {type:"public", format:"der", fileName:"file.der", ...scope(owner)}),
+        connections:(name, owner) => vault.connections.create(name, {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}, ...scope(owner)})
+    };
+    for (const [collection, create] of Object.entries(creates)) {
+        await create("same", first.id);
+        await create("same", second.id);
+        if (collection !== "connections") await create("same", null);
+    }
+    assert.deepEqual(await vault.orphans.list(), []);
+    identities.deleteRecord("identities", first.id);
+    const inventory = await vault.orphans.list();
+    assert.deepEqual(inventory.map(item => item.collection).sort(), Object.keys(creates).sort());
+    const projection = ["collection", "id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"].sort();
+    const exact = item => ({collection:item.collection, id:item.id, identityId:item.identityId, expectedRevision:item.revision});
+    for (const item of inventory) {
+        assert.deepEqual(Object.keys(item).sort(), projection);
+        assert.equal(item.identityId, first.id);
+        assert.deepEqual(await vault.orphans.list({collection:item.collection}), [item]);
+        const detached = await vault.orphans.list({collection:item.collection});
+        detached[0].name = "modified snapshot";
+        assert.deepEqual(await vault.orphans.list({collection:item.collection}), [item]);
+        await assert.rejects(vault[item.collection].list({all:true}), {code:"vault-orphaned-resource"});
+        const other = await vault[item.collection].getInfo("same", scope(second.id));
+        await assert.rejects(vault.orphans.remove({...exact(item), id:other.id, identityId:second.id}), {code:"vault-orphan-ineligible"});
+        if (item.collection !== "connections") {
+            const unassociated = await vault[item.collection].getInfo("same");
+            await assert.rejects(vault.orphans.remove({...exact(item), id:unassociated.id}), {code:"vault-orphan-ineligible"});
+        }
+        await assert.rejects(vault.orphans.remove({...exact(item), collection:"passkeys"}), TypeError);
+        await assert.rejects(vault.orphans.remove({...exact(item), id:crypto.randomUUID()}), {code:"vault-orphan-not-found"});
+        await assert.rejects(vault.orphans.remove({...exact(item), identityId:second.id}), {code:"vault-orphan-ineligible"});
+        await assert.rejects(vault.orphans.remove({...exact(item), expectedRevision:item.revision + 1}), {code:"vault-orphan-conflict"});
+
+        const persisted = storage.records(item.collection).find(record => record.id === item.id);
+        const damaged = {...persisted, identityId:crypto.randomUUID()};
+        if (item.collection !== "connections") delete damaged.ownerScope; // The owner index no longer covers this record.
+        storage.putRecord(item.collection, damaged);
+        await assert.rejects(vault.orphans.list({collection:item.collection}), /damaged|decrypt/i);
+        await assert.rejects(vault.orphans.remove(exact(item)), /damaged|decrypt/i);
+        storage.putRecord(item.collection, persisted);
+    }
+
+    identities.putRecord("identities", first);
+    await assert.rejects(vault.orphans.remove(exact(inventory[0])), {code:"vault-orphan-ineligible"});
+    identities.putRecord("identities", {...first, label:""});
+    await assert.rejects(vault.orphans.list(), {code:"identity-record-invalid"});
+    await assert.rejects(vault.orphans.remove(exact(inventory[0])), {code:"identity-record-invalid"});
+    const open = globalThis.indexedDB;
+    const missing = createIndexedDB();
+    setGlobal("indexedDB", {open(name, ...args) {
+        return (name === "xshell-identities" ? missing.indexedDB : open).open(name, ...args);
+    }});
+    await assert.rejects(vault.orphans.list(), {code:"identity-registry-unavailable"});
+    await assert.rejects(vault.orphans.remove(exact(inventory[0])), {code:"identity-registry-unavailable"});
+    setGlobal("indexedDB", open);
+    identities.deleteRecord("identities", first.id);
+    const previous = notifications.length;
+    for (const item of inventory) {
+        await vault.orphans.remove(exact(item));
+        assert.equal((await vault[item.collection].getInfo("same", scope(second.id))).identityId, second.id);
+    }
+    assert.deepEqual(notifications.slice(previous), ["secret", "key", "certificate", "connection"].map(kind => ["vault:changed", {kind, action:"removed"}]));
+    assert.deepEqual(await vault.orphans.list(), []);
+});
+
+test("orphan deletion keeps exclusive lifecycle admission until its guarded transaction aborts", {timeout:10_000}, async () => {
+    const {worker, vault:storage, identities, first} = ownershipDatabases();
+    const a = rawPort(worker), b = rawPort(worker);
+    await Promise.all([a.open(), b.open()]);
+    await a.invoke("initialize", [{password}]).result;
+    await a.invoke("secrets.set", ["orphan", "fixture", {identityId:first.id}]).result;
+    identities.deleteRecord("identities", first.id);
+    const [item] = (await a.invoke("orphans.list").result).value;
+    const writing = Promise.withResolvers(), aborting = Promise.withResolvers();
+    storage.beforeNextCommit("secrets", () => writing.resolve());
+    storage.beforeNextAbort(finish => aborting.resolve(finish));
+    a.invoke("orphans.remove", [{collection:item.collection, id:item.id, identityId:item.identityId, expectedRevision:item.revision}]);
+    await writing.promise;
+    a.left.close();
+    const finishAbort = await aborting.promise;
+    const name = identityLifecycleName("xshell-identities");
+    assert.ok((await navigator.locks.query()).held.some(lock => lock.name === name && lock.mode === "exclusive"));
+    finishAbort();
+    const stillThere = await b.invoke("orphans.list").result;
+    assert.equal(stillThere.value[0].id, item.id);
+    assert.equal(b.queued.some(message => message.event === "vault:changed" && message.detail.action === "removed"), false);
+});
+
+test("Identity usage is transactional, independent from resource throttling, and only records qualifying operations", async () => {
+    const {vault:storage, identities, first, second} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const NativeDate = Date;
+    let now = Math.ceil(NativeDate.now() / 60_000) * 60_000 + 5_000;
+    setGlobal("Date", class extends NativeDate {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+    });
+    const vault = new Vault({});
+    const runtime = identityRuntime(() => vault), one = await runtime.service.get(first.id), two = await runtime.service.get(second.id);
+    await vault.initialize({password});
+    await one.secrets.set("token", null);
+    await one.keys.create("key");
+    await one.certificates.import("cert", Uint8Array.of(1), {type:"public", format:"der", fileName:"c.der"});
+    assert.equal((await one.getInfo()).lastUsedAt, null);
+    await one.secrets.getInfo("token");
+    await one.keys.list();
+    await one.certificates.has("cert");
+    assert.equal(await one.secrets.get("missing"), undefined);
+    assert.equal((await one.getInfo()).lastUsedAt, null);
+
+    identities.failNextPut("identities");
+    assert.equal(await one.secrets.get("token"), null);
+    assert.equal((await one.getInfo()).lastUsedAt, null);
+    assert.equal(storage.records("secrets")[0].lastUsedAt, new Date(now).toISOString());
+    now += 1_000;
+    assert.equal(await one.secrets.get("token"), null);
+    const used = new Date(now).toISOString();
+    assert.deepEqual(await one.getInfo(), {...first, lastUsedAt:used});
+    const writes = identities.putCount("identities");
+    now += 1_000;
+    await one.secrets.get("token");
+    assert.equal(identities.putCount("identities"), writes);
+    assert.equal((await one.getInfo()).lastUsedAt, used);
+
+    const data = Uint8Array.of(1, 2, 3);
+    now += 60_000;
+    const signature = await one.keys.sign("key", data), signed = new Date(now).toISOString();
+    assert.equal((await one.getInfo()).lastUsedAt, signed);
+    now += 60_000;
+    assert.equal(await one.keys.verify("key", Uint8Array.of(9), signature), false);
+    assert.equal((await one.getInfo()).lastUsedAt, signed);
+    assert.equal(await one.keys.verify("key", data, signature), true);
+    const verified = new Date(now).toISOString();
+    assert.equal((await one.getInfo()).lastUsedAt, verified);
+    now -= 60_000;
+    await one.secrets.get("token");
+    assert.equal((await one.getInfo()).lastUsedAt, verified);
+    now += 120_000;
+
+    setGlobal("fetch", async () => new Response(null, {status:401}));
+    const definition = {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}};
+    await two.connections.test(definition);
+    assert.equal((await two.getInfo()).lastUsedAt, null);
+    const connection = await two.connections.create("endpoint", definition);
+    assert.equal((await two.connections.fetch(definition.realm)).status, 401);
+    assert.equal((await two.getInfo()).lastUsedAt, new Date(now).toISOString());
+    now += 60_000;
+    const modified = await runtime.service.update(two.id, {label:"Changed"});
+    assert.equal((await two.connections.test({name:"endpoint", expectedId:connection.id, expectedRevision:connection.revision})).status, 401);
+    assert.deepEqual(await two.getInfo(), {...modified, lastUsedAt:new Date(now).toISOString()});
+    await vault.secrets.set("unassociated", null);
+    await vault.secrets.get("unassociated");
+    await vault.lock();
+    await vault.unlock({password});
+    assert.deepEqual(runtime.events, [["identities:changed", {id:second.id, action:"updated"}]]);
+    assert.equal((await one.getInfo()).lastUsedAt, verified);
+});
 
 test("the worker authenticates ownership independently of index entries and rejects legacy operations", async () => {
     const {vault, identities, worker, first, second, spare} = ownershipDatabases();

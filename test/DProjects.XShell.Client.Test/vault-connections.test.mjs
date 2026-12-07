@@ -309,14 +309,20 @@ test("routing reuses verified identity bytes but reads the inventory at all thre
     await identity.connections.create("root", bearer());
     await identity.connections.create("nested", bearer(root + "docs", "nested-token"));
     assert.equal(names.length, 0);
-    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    let readsAtDispatch;
+    const connectionReads = () => reads.mock.calls.filter(call => call.arguments[0]?.includes("connections")).length;
+    setGlobal("fetch", async request => {
+        readsAtDispatch = connectionReads();
+        return new Response(request.headers.get("authorization"));
+    });
     const fetchToken = async (path = "docs/item") => (await identity.connections.fetch(root + path)).text();
     const check = async (expected, authentications, path) => {
         names.length = 0;
         reads.mock.resetCalls();
         assert.equal(await fetchToken(path), "Bearer " + expected);
         assert.equal(names.length, authentications);
-        assert.equal(reads.mock.calls.filter(call => call.arguments[0]?.includes("connections")).length, 3);
+        assert.equal(readsAtDispatch, 3);
+        assert.equal(connectionReads() - readsAtDispatch, 1, "Usage revalidates the exact record after dispatch, not the routing inventory.");
     };
 
     await check("nested-token", 2);

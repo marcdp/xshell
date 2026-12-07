@@ -113,7 +113,7 @@
 
             "markdown": {
                 "contract": "markdown",
-                "implementation": "/services/markdown-default.js",
+                "implementation": "/services/markdown.js",
                 "lifetime": "singleton"
             },
             "preferences": {
@@ -174,12 +174,12 @@
             },
             "theme": {
                 "contract": "theme",
-                "implementation": "/services/theme-default.js",
+                "implementation": "/services/theme.js",
                 "lifetime": "singleton"
             },
             "toast": {
                 "contract": "toast",
-                "implementation": "/services/toast-default.js",
+                "implementation": "/services/toast.js",
                 "lifetime": "singleton"
             }
         },

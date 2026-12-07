@@ -18,8 +18,8 @@ This section records significant XShell design decisions, their context, and imp
   Connection ownership and public Identity API.
 - [ADR-0011: Application Profiles](0011-profiles.md) — Immutable startup identity, legacy-compatible storage namespaces, and cooperative removal.
 - [ADR-0012: Declarative charts with native SVG](0012-native-svg-charts.md) — Plot composition, shared scales, and distributed SVG drawing.
-- [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted. Phases 1 through 3 implemented.
-  Independent Identities own Vault resources, including first-level Connections.
+- [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted. Phases 1 through 4 implemented.
+  Independent Identities own Vault resources, with scoped access, verified orphan administration, and operational usage.
 
 ## Conventions
 

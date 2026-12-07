@@ -9,12 +9,21 @@ import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
-    record, sequence, requiresSession, checkCredentials, checkResourceOptions, binaryView, validSnapshot, validConnectionTestResult,
+    record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, binaryView, validSnapshot, validConnectionTestResult,
     wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
 const identityRemovers = new WeakMap();
+const identityAccessors = new WeakMap();
+const identityBindings = new WeakMap();
+
+export async function accessIdentityResource(vault, database, method, args, access) {
+    // Keep generation-bearing access internal to the two Services and check their admitted storage scope.
+    const invoke = identityAccessors.get(vault);
+    if (!invoke) throw new Error("Identity resource access requires the Vault Service.");
+    return invoke(database, method, args, access);
+}
 
 export async function removeIndependentIdentity(vault, id, revision, signal) {
     // The public Service surface exposes removal through the Identities Service.
@@ -43,7 +52,8 @@ const entityMethods = Object.freeze({
     keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
     certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
     passkeys:["add", "list", "update", "remove"],
-    connections:["create", "has", "getInfo", "list", "update", "remove", "listProviders", "fetch", "test"]
+    connections:["create", "has", "getInfo", "list", "update", "remove", "listProviders", "fetch", "test"],
+    orphans:["list", "remove"]
 });
 
 function snapshotArguments(method, args) {
@@ -59,10 +69,14 @@ function snapshotArguments(method, args) {
         }
     }
     try { return {args:structuredClone(args, {transfer:transfers}), indexes}; }
-    catch { throw new TypeError("Vault request arguments must be serializable."); }
+    catch {
+        // A failed clone may leave temporary binary copies attached.
+        for (const buffer of transfers) binaryView(buffer)?.fill(0);
+        throw new TypeError("Vault request arguments must be serializable.");
+    }
 }
 
-async function waitForNetwork(promise, signal) {
+async function waitForAccess(promise, signal) {
     // Cancel only this caller's wait, not the shared authentication dialog.
     const aborted = Promise.withResolvers();
     const cancel = () => aborted.reject(signal.reason);
@@ -110,13 +124,20 @@ export default class Vault {
         this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
         this.#profileId = activeProfileId(services);
         this.#databaseName = indexedDBName("vault", this.#basePath, this.#profileId);
-        identityRemovers.set(this, (id, revision, signal) => this.#submit(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal));
+        identityRemovers.set(this, (id, revision, signal) => this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal));
+        identityAccessors.set(this, (database, method, args, access) => {
+            if (database !== indexedDBName("identities", this.#basePath, this.#profileId)) {
+                throw Object.assign(new Error("Vault and Identities do not share the same storage context."), {code:"identity-context-invalid"});
+            }
+            if (method === "connections.fetch") return this.#fetchConnection(args[0], args[1], access);
+            if (method === "connections.test") return this.#testConnection(args[0], {}, access);
+            return this.#invoke(method, args, access.signal, access);
+        });
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
                 if (operation === "connections.fetch") return [method, (...args) => this.#fetchConnection(...args)];
                 if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
-                if (operation === "secrets.get") return [method, (...args) => this.#getSecret(args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
         globalThis.addEventListener?.("pagehide", () => {
@@ -141,6 +162,7 @@ export default class Vault {
     get certificates() { return this.#entities.certificates; }
     get passkeys() { return this.#entities.passkeys; }
     get connections() { return this.#entities.connections; }
+    get orphans() { return this.#entities.orphans; }
 
     // methods
     async ready() { return this.#invoke("ready", []); }
@@ -212,26 +234,58 @@ export default class Vault {
         if (!this.#suspended) this.#diagnostic("error", connection.instance ? "Vault: worker connection lost" : "Vault: SharedWorker startup failed");
     }
 
-    async #invoke(method, args) {
-        return (await this.#submit(method, args)).response.value;
-    }
-
-    async #submit(method, args, signal) {
+    async #invoke(method, args, signal, access) {
         // Capture the session and port before cloning inputs or yielding to any worker messages.
         const observed = this.#connection;
         const revision = this.#state?.revision;
         if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
+        if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
         const scope = checkResourceOptions(method, args);
-        const interactive = method === "secrets.get" && scope.interactive;
+        const interactive = access?.interactive ?? (method === "secrets.get" && scope.interactive);
         const input = snapshotArguments(method, args);
         input.signal = signal;
-        const connection = await (observed ? observed.startup.promise : this.#connect());
-        const expected = requiresSession(method, scope) ? revision ?? connection.initialRevision : undefined;
-        const response = await this.#request(connection, method, input, expected);
-        return {connection, input, interactive, response};
+        return (await this.#admit(observed, revision, method, input, interactive, access, requiresSession(method, scope))).value;
     }
 
-    #request(connection, method, {args, indexes = [], network, signal = network?.signal}, revision, resume = false) {
+    async #admit(observed, revision, method, input, interactive, access, protectedOperation = true) {
+        // Keep a single operation snapshot and only resume on a worker-issued pre-execution challenge.
+        const signal = input.signal ?? input.network?.signal;
+        try {
+            signal?.throwIfAborted();
+            const startup = observed?.startup.promise ?? this.#connect();
+            const connection = await (signal ? waitForAccess(startup, signal) : startup);
+            if (access) {
+                // Only the handshake establishes the worker generation associated with the opaque handle binding.
+                const instance = identityBindings.get(access.binding);
+                if (!instance) identityBindings.set(access.binding, connection.instance);
+                else if (instance !== connection.instance) {
+                    throw Object.assign(new Error("The Identity handle's Vault generation is no longer active."), {code:"identity-context-invalid"});
+                }
+            }
+            const expected = protectedOperation ? revision ?? connection.initialRevision : undefined;
+            const scoped = access?.interactive;
+            const canChallenge = interactive && !(this.status === "unlocked" && this.#state?.revision === expected);
+            const response = await this.#request(connection, method, input, expected, scoped, undefined, canChallenge);
+            signal?.throwIfAborted();
+            if (!response.challenge) return response;
+            if (!interactive) throw new Error("Vault is locked.");
+            if (this.#options.pageUnlock === null) throw new Error("Vault is locked. No Vault authentication Page is configured.");
+            const {barrier} = response.state;
+            if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
+            const flight = this.status === "unlocked" ? Promise.resolve(this.#state.revision) : this.#authenticate(connection, barrier);
+            const unlocked = await (signal ? waitForAccess(flight, signal) : flight);
+            signal?.throwIfAborted();
+            if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
+            const resumed = await this.#request(connection, method, input, unlocked, scoped, response.challenge);
+            signal?.throwIfAborted();
+            return resumed;
+        } finally {
+            // A request eligible for a challenge copies binary input; only a non-resumable request may transfer it.
+            for (const index of input.indexes ?? []) binaryView(input.args[index])?.fill(0);
+        }
+    }
+
+    #request(connection, method, {args, indexes = [], network, signal = network?.signal}, revision, scoped, resume, retain = false) {
         // Correlate results with this connection and do not replay on a timeout or transport failure.
         if (this.#connection !== connection) return Promise.reject(new Error(DISCONNECTED));
         const id = ++connection.sequence;
@@ -248,11 +302,12 @@ export default class Vault {
             const timer = timeout(() => network ? cancel(new Error("Connection request admission timed out."))
                 : this.#disconnect(connection, new Error(DISCONNECTED)), REQUEST_TIMEOUT);
             const dispose = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
-            connection.requests.set(id, {resolve, reject, timer, method, network, revision, cancel, dispose});
+            connection.requests.set(id, {resolve, reject, timer, method, network, revision, cancel, dispose, canChallenge:retain});
             signal?.addEventListener("abort", abort, {once:true});
             try {
                 connection.port.postMessage({type:"request", instance:connection.instance, id, method, args,
-                    ...(revision !== undefined && {revision}), ...(resume && {resume})}, indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
+                    ...(revision !== undefined && {revision}), ...(scoped !== undefined && {scoped}), ...(resume && {resume})},
+                    retain ? [] : indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
             } catch (error) {
                 if (error?.name === "DataCloneError") {
                     connection.requests.delete(id);
@@ -331,6 +386,7 @@ export default class Vault {
         if (this.#state && message.state.revision < this.#state.revision) {
             if (pending.network) return pending.cancel(new Error(STALE_ACCESS));
             connection.requests.delete(message.id);
+            pending.dispose();
             return pending.reject(new Error(STALE_ACCESS));
         }
         this.#apply(message.state);
@@ -365,8 +421,9 @@ export default class Vault {
             pending.resolve({value:pending.method === "ready" ? message.state.status : message.value, state:message.state});
         } else {
             const error = readError(message.error) ?? new Error(DISCONNECTED);
-            if (message.error?.code === AUTH_REQUIRED && ["secrets.get", "connections.fetch"].includes(pending.method)) {
-                pending.resolve({required:true, state:message.state});
+            if (message.error?.code === AUTH_REQUIRED && pending.canChallenge && !pending.handedOff &&
+                message.state.status !== "unlocked" && message.state.revision === pending.revision) {
+                pending.resolve({challenge:message.id, state:message.state});
             } else pending.reject(error);
         }
     }
@@ -414,40 +471,19 @@ export default class Vault {
         }
     }
 
-    async #getSecret(args) {
-        // Ask the worker to distinguish a pre-admission authentication requirement from an interrupted read.
-        const {connection, input, interactive, response:first} = await this.#submit("secrets.get", args);
-        if (!first.required) return first.value;
-        if (!interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
-        const {barrier} = first.state;
-        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-
-        // A remote unlock may have arrived before the dialog was needed.
-        const revision = this.status === "unlocked" ? this.#state.revision : await this.#authenticate(connection, barrier);
-        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        return (await this.#request(connection, "secrets.get", input, revision, true)).value;
-    }
-
-    async #fetchConnection(input, init) {
+    async #fetchConnection(input, init, access) {
         // Submit metadata first; only a locked pre-admission result can lead to another admission request.
         const observed = this.#connection;
         const revision = this.#state?.revision;
         const network = prepareFetch(input, init);
-        const {signal, metadata, identityId} = network;
-        const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
-        const args = {args:[metadata, identityId], network};
-        const first = await this.#request(connection, "connections.fetch", args, revision ?? connection.initialRevision);
-        if (!first.required) return first.value;
-        signal.throwIfAborted();
-        if (!metadata.interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
-        const {barrier} = first.state;
-        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        const unlocked = this.status === "unlocked" ? this.#state.revision : await waitForNetwork(this.#authenticate(connection, barrier), signal);
-        if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        return (await this.#request(connection, "connections.fetch", args, unlocked, true)).value;
+        const {metadata, identityId} = network;
+        if (access) network.signal = AbortSignal.any([network.signal, access.signal]);
+        const interactive = access?.interactive ?? metadata.interactive;
+        return (await this.#admit(observed, revision, "connections.fetch", {args:[metadata, identityId], network},
+            interactive, access)).value;
     }
 
-    async #testConnection(options, init = {}) {
+    async #testConnection(options, init = {}, access) {
         // Snapshot the options and session at call entry. The signal stays local to the initiating document.
         const observed = this.#connection;
         const revision = this.#state?.revision;
@@ -458,15 +494,14 @@ export default class Vault {
             (init.signal !== undefined && !(init.signal instanceof AbortSignal))) {
             throw new TypeError("Connection test cancellation requires an AbortSignal.");
         }
-        const signal = init.signal ?? new AbortController().signal;
+        const signal = access?.signal ?? init.signal ?? new AbortController().signal;
         const input = {...snapshotArguments("connections.test", [options]), network:{signal}};
         signal.throwIfAborted();
-        const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
-        return (await this.#request(connection, "connections.test", input, revision ?? connection.initialRevision)).value;
+        return (await this.#admit(observed, revision, "connections.test", input, access?.interactive ?? false, access)).value;
     }
 
     #authenticate(connection, barrier) {
-        // Share the dialog step only; each waiting retrieval has its own guarded worker request.
+        // Share the dialog step only; each waiting operation has its own guarded worker request.
         if (this.#unlock) return this.#unlock.promise;
         const cancelled = Promise.withResolvers();
         const flight = {reject:cancelled.reject};
@@ -482,9 +517,9 @@ export default class Vault {
                     return this.#dialog.open({href:this.#options.pageUnlock, context:{}});
                 }).finally(() => { this.#openDialog = null; });
             }
-            await this.#openDialog;
+            const result = await this.#openDialog;
             if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-            if (this.status !== "unlocked") throw new DOMException("Vault access cancelled.", "AbortError");
+            if (result === null || this.status !== "unlocked") throw new DOMException("Vault access cancelled.", "AbortError");
             return flight.revision ?? this.#state.revision;
         };
         flight.promise = Promise.race([Promise.resolve().then(open), cancelled.promise]).finally(() => {

@@ -236,7 +236,7 @@ test("Diagnostics displays Vault lifecycle, settings and entity methods in their
         "keysApi.rename(oldName, newName, options)", "keysApi.remove(name, options)", "keysApi.sign(name, data, options)", "keysApi.verify(name, data, signature, options)",
         "certificatesApi.import(name, data, options)", "certificatesApi.has(name, options)", "certificatesApi.getInfo(name, options)",
         "certificatesApi.list(options)", "certificatesApi.update(name, metadata, options)", "certificatesApi.rename(oldName, newName, options)",
-        "certificatesApi.remove(name, options)",
+        "certificatesApi.remove(name, options)", "orphansApi.list(filter)", "orphansApi.remove(options)",
         "connectionsApi.create(name, options)", "connectionsApi.has(name, options)", "connectionsApi.getInfo(name, options)", "connectionsApi.list(options)",
         "connectionsApi.update(name, options, scope)", "connectionsApi.remove(name, scope)", "connectionsApi.listProviders()",
         "connectionsApi.fetch(input, init)", "connectionsApi.test(options, init)",

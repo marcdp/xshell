@@ -3,8 +3,8 @@
 import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId} from "../identity-metadata.js";
 
-// Older worker generations use globally scoped resource names.
-export const VERSION = 19;
+// Older worker generations do not support scoped admission or verified orphan administration.
+export const VERSION = 20;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -29,7 +29,11 @@ const routingMessages = Object.freeze({
     "identity-owned-resources":"Remove this Identity's Vault resources before deleting it.",
     "identity-record-invalid":"The Identity registry contains an invalid record.",
     "identity-schema-unsupported":"Unsupported Identity database schema.",
+    "identity-registry-unavailable":"The authoritative Identity registry is unavailable.",
     "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
+    "vault-orphan-not-found":"The selected Vault orphan record was not found.",
+    "vault-orphan-ineligible":"The selected Vault record is not an orphan of that Identity.",
+    "vault-orphan-conflict":"The selected Vault record changed. Refresh the orphan inventory and retry.",
     "connection-not-found":"No Vault Connection matches this destination.",
     "connection-ambiguous":"Multiple Vault Connections match this destination equally."
 });
@@ -107,7 +111,7 @@ export function checkCredentials(method, options = {}) {
     if (Reflect.ownKeys(options).some(key => !fields.includes(key))) throw new TypeError(`${label} options contain an unknown property.`);
 }
 
-const resourceOptions = Object.freeze({
+export const resourceOptionSpecs = Object.freeze({
     "secrets.set":[2, ["label", "description"]], "secrets.get":[1, ["interactive"]], "secrets.has":[1],
     "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.rename":[2], "secrets.remove":[1],
     "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
@@ -115,11 +119,15 @@ const resourceOptions = Object.freeze({
     "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
     "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2], "certificates.rename":[2], "certificates.remove":[1]
 });
+for (const spec of Object.values(resourceOptionSpecs)) {
+    if (spec[1]) Object.freeze(spec[1]);
+    Object.freeze(spec);
+}
 
 export function checkResourceOptions(method, args) {
     // Validate before document cloning and independently before worker admission.
-    if (!Object.hasOwn(resourceOptions, method)) return;
-    const [index, fields = []] = resourceOptions[method];
+    if (!Object.hasOwn(resourceOptionSpecs, method)) return;
+    const [index, fields = []] = resourceOptionSpecs[method];
     if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Vault request arguments.");
     if (method === "keys.update" || method === "certificates.update") {
         if (!record(args[1], [], ["label", "description"]) || !isJsonValue(args[1])) {
@@ -140,6 +148,35 @@ export function checkResourceOptions(method, args) {
         throw new TypeError("Vault inventory requires a single ownership selector.");
     }
     return {identityId, ownerScope:identityId ?? "", all, interactive};
+}
+
+export function scopedOperationOwner(method, args, scope) {
+    // Only explicit, independently owned resource operations support scoped authentication and cancellation.
+    if (method === "connections.fetch") return args[1];
+    if (method === "connections.test") return args[0]?.identityId;
+    if (Object.hasOwn(resourceOptionSpecs, method) ||
+        ["connections.create", "connections.has", "connections.getInfo", "connections.list", "connections.update", "connections.remove"].includes(method)) {
+        return scope?.identityId;
+    }
+}
+
+const orphanCollections = ["secrets", "keys", "certificates", "connections"];
+export function checkOrphanOptions(method, args) {
+    // Administration never accepts owner-wide or name-based deletion.
+    const listing = method === "orphans.list";
+    const [options = listing ? {} : undefined] = args;
+    const fields = listing ? [] : ["collection", "id", "identityId", "expectedRevision"];
+    if (args.length > 1 || !record(options, fields, listing ? ["collection"] : []) || !isJsonValue(options)) {
+        throw new TypeError("Invalid Vault orphan administration options.");
+    }
+    if (Object.hasOwn(options, "collection") && !orphanCollections.includes(options.collection)) {
+        throw new TypeError("Unsupported Vault orphan collection.");
+    }
+    if (!listing && (!validIdentityId(options.id) || !validIdentityId(options.identityId) ||
+        !Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 1)) {
+        throw new TypeError("Vault orphan removal requires the resource UUID, original owner UUID, and a positive revision.");
+    }
+    return options;
 }
 
 export function binaryView(value) {

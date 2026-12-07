@@ -59,7 +59,7 @@ not a guarantee. The master password remains the permanent recovery method wheth
 ## Lifecycle and API
 
 The Service exposes `vault.secrets`, `vault.keys`, `vault.certificates`, and `vault.connections` through getter-only properties.
-Use `vault.passkeys` to manage the passkeys that unlock Vault.
+Use `vault.passkeys` to manage passkeys and `vault.orphans` to administer verified orphans.
 Each API object is stable and frozen and shares the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
 
 ### Resource ownership
@@ -93,7 +93,42 @@ integrity validation before the record can be treated as an orphan.
 Unassociated `has()` checks the exact index entry even while locked. Identity-scoped `has()` requires an unlocked Vault and verifies both the
 owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
 work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Existing Vault Preferences uses
-the unassociated resource scope. Associated resources are available through the scoped Service APIs.
+the unassociated resource scope. Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
+
+### Verified orphan administration
+
+In an unlocked Vault, `vault.orphans.list()` returns resources whose persisted ownership authenticates but whose exact Identity UUID is absent.
+An optional `{collection}` selects `secrets`, `keys`, `certificates`, or `connections`. The worker scans the selected primary stores under shared
+Identity lifecycle admission. It authenticates ownership before looking for missing owners in the authoritative registry. An unindexed record
+cannot escape the scan. Damaged ownership, a malformed record, or an unavailable registry causes failure, not a partial inventory.
+An intentionally unassociated resource is never an orphan.
+
+```js
+const orphans = await vault.orphans.list();
+for (const orphan of orphans) {
+    console.log(orphan.collection, orphan.name, orphan.identityId);
+}
+```
+
+A snapshot contains `collection`, `id`, `identityId`, `name`, `label`, `description`, `createdAt`, `modifiedAt`, `lastUsedAt`, and `revision`.
+The worker does not decrypt the confidential payload for classification. Neither counts nor metadata are exposed while locked. Orphan
+management never opens an authentication dialog. Unlock Vault first, then inspect and explicitly select an individual record:
+
+```js
+await vault.orphans.remove({
+    collection: selectedOrphan.collection,
+    id: selectedOrphan.id,
+    identityId: selectedOrphan.identityId,
+    expectedRevision: selectedOrphan.revision
+});
+```
+
+Removal holds exclusive lifecycle admission through the guarded transaction's commit or confirmed abort. It reads by primary UUID, authenticates
+ownership, verifies the original UUID is still absent, and rechecks the persisted record and revision in the deleting transaction.
+`vault-orphan-not-found` means that collection has no record with the supplied UUID; `vault-orphan-ineligible` means it is not an orphan of that
+owner; `vault-orphan-conflict` means the observation is stale. A committed deletion emits the ordinary `vault:changed` removal event.
+Removing a Connection also invalidates its routing state and cancels its active requests. No automatic cleanup, ownership change, or bulk deletion
+is supported. Normal all-owner inventories still reject with `vault-orphaned-resource`; authenticated routing still excludes verified orphans.
 
 ### Vault lifecycle
 
@@ -191,6 +226,11 @@ Recording is best effort. Usage does not change `createdAt`, `modifiedAt`, `revi
 session deadline. It does not emit `vault:changed` or any usage event; normal metadata reads and Preferences refreshes show committed values.
 Renames and configuration replacements preserve usage; removing and recreating an entity starts with `null`.
 
+Successful associated Secret reads, Key operations, and qualifying saved Connection activity also update
+[Identity usage](70-identity.md#operational-usage) independently of the resource timestamp. Vault authentication never records Identity usage.
+For Connections, Vault revalidates the session, owner, and exact saved credential generation under short admission after the response;
+it holds no lifecycle lock for remote I/O or streaming.
+
 The timestamp is plaintext local metadata, so code with database access can observe patterns of activity. It is not tamper-proof or a complete
 audit history. Earlier alpha records that lack required usage metadata are incompatible; Vault neither migrates nor deletes them.
 
@@ -220,6 +260,8 @@ Concurrent interactive `vault.secrets.get()` calls in one tab share its authenti
 shared session. An unlock in another tab can satisfy the authentication Page; a global lock invalidates pending retrievals. Cancellation rejects
 every caller waiting on that dialog, and a dialog load error is propagated. A non-interactive caller neither opens nor waits for a dialog.
 Only a worker response saying that authentication is required *before* lookup can prompt. An interrupted lookup is never automatically retried.
+The same authentication flight serves interactive [Identity-scoped calls](70-identity.md#scoped-vault-resources). Direct Vault defaults are unchanged:
+`secrets.get()` and `connections.fetch()` can prompt by default. Direct protected management and `connections.test()` do not prompt.
 
 Each Secret has an immutable UUID generated with `crypto.randomUUID()` as its IndexedDB primary key and encryption identity. Its
 `identityId` selects the immutable ownership scope. The required `name` is unique and case-sensitive within that scope.
@@ -733,7 +775,7 @@ draft credentials available for saving even if the test fails, and changing the 
 ```
 
 The `x` module supplies the authentication and management Pages when it participates in the application. `pageUnlock` identifies the Page opened
-by interactive `vault.secrets.get()` through the Dialog Service with an empty context. Set it to `null` to disable automatic dialogs. `pageManager`
+by interactive `vault.secrets.get()`, `vault.connections.fetch()`, and protected Identity handle operations through the Dialog Service with an empty context. Set it to `null` to disable automatic dialogs. `pageManager`
 identifies the Page for explicit management navigation. Either option may be null or a nonempty Page reference, including a path normalized from
 a module manifest. Page selection governs user interaction. Same-origin Services can use an unlocked vault directly.
 
@@ -848,7 +890,7 @@ with `identityId` and authenticates ownership before protected use. The Connecti
 This alpha release requires a fresh database when upgrading from an unsupported layout. Startup rejects schema versions 1 through 3 and
 other unsupported layouts without altering them. It checks all required stores, key paths, index definitions, and uniqueness constraints.
 Vault authentication records and Passkeys use format 2, Secrets, Keys, and Certificates use format 4, and Connections use format 5.
-The worker handshake uses protocol 19. The independent Identity database remains at version 1.
+The worker handshake uses protocol 20. The independent Identity database remains at version 1.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

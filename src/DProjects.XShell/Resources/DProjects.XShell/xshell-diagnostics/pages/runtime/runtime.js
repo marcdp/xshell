@@ -25,7 +25,7 @@ export default {
             </x-datafield>
         </x-datafields>
         <x-datafields>
-            <x-datafield label="Timings">
+            <x-datafield label="Timings" class="no-padding">
                 <table class="datatable">
                     <thead>
                         <tr>

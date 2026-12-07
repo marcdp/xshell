@@ -51,7 +51,7 @@
             "format": "date-time",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$(?![\\s\\S])",
             "readOnly": true,
-            "description": "Reserved for operational usage. Initially null."
+            "description": "Best-effort UTC timestamp of qualifying Vault use, at most once per calendar minute. Initially null."
           },
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "readOnly": true}
         }
@@ -116,16 +116,804 @@
         "properties": {"expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}}
       }
     },
-    "identity": {
+    "resourceAccess": {
       "type": "object",
-      "description": "Immutable handle bound to the Service's admitted Profile and runtime.",
+      "description": "Interaction policy for an Identity-scoped resource.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "getInfo"],
+        "properties": {
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "secretWrite": {
+      "type": "object",
+      "description": "Secret upsert metadata and interaction policy.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string", "description": "Optional custom display label. Empty clears the custom label."},
+          "description": {"type": "string"},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "keyCreation": {
+      "type": "object",
+      "description": "Signing algorithm, metadata, and interaction policy for a new Key.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string", "default": ""},
+          "description": {"type": "string", "default": ""},
+          "algorithm": {
+            "type": "string",
+            "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"],
+            "default": "ECDSA"
+          },
+          "namedCurve": {"type": "string", "enum": ["P-256", "P-384", "P-521"]},
+          "modulusLength": {"type": "integer", "enum": [2048, 3072, 4096]},
+          "hash": {"type": "string", "enum": ["SHA-256", "SHA-384", "SHA-512"]},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        },
+        "if": {"required": ["algorithm"], "properties": {"algorithm": {"enum": ["RSA-PSS", "RSASSA-PKCS1-v1_5"]}}},
+        "then": {"properties": {"namedCurve": false, "modulusLength": {"default": 3072}, "hash": {"default": "SHA-256"}}},
+        "else": {
+          "properties": {"modulusLength": false, "hash": false},
+          "if": {"required": ["algorithm"], "properties": {"algorithm": {"enum": ["Ed25519", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]}}},
+          "then": {"properties": {"namedCurve": false}},
+          "else": {"properties": {"namedCurve": {"default": "P-256"}}}
+        }
+      }
+    },
+    "certificateImport": {
+      "type": "object",
+      "description": "Original file metadata and interaction policy for a new Certificate.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "format", "fileName"],
+        "properties": {
+          "type": {"type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file."},
+          "format": {"type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format."},
+          "fileName": {"type": "string", "minLength": 1, "description": "Safe original filename with no directory components."},
+          "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
+          "description": {"type": "string"},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        },
+        "if": {"required": ["type"], "properties": {"type": {"const": "personal"}}},
+        "then": {"properties": {"format": {"const": "pkcs12"}}},
+        "else": {"properties": {"format": {"enum": ["pem", "der"]}}}
+      }
+    },
+    "connectionCreate": {
+      "type": "object",
+      "description": "New Connection definition, confidential configuration, and interaction policy.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["authType", "realm", "authInfo"],
+        "properties": {
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+          "realm": {
+            "type": "string",
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+            "description": "An immutable realm URL, normalized with a trailing slash. HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development."
+          },
+          "label": {"type": "string"},
+          "description": {"type": "string"},
+          "authInfo": {
+            "type": "object",
+            "writeOnly": true,
+            "description": "Complete confidential configuration validated against the selected provider's optionsSchema."
+          },
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "connectionPreconditions": {
+      "type": "object",
+      "description": "Interaction policy and optional exact record UUID and revision. Supply both preconditions together.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "dependentRequired": {"expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"]},
+        "properties": {
+          "expectedId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
+          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "connectionFetchOptions": {
+      "type": "object",
+      "description": "Native RequestInit subset and interaction policy. Vault restricts routing to this Identity and enforces transport safeguards.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "method": {"type": "string"},
+          "headers": {"description": "Native Headers or a name/value object or sequence."},
+          "body": {
+            "description": "String, URLSearchParams, ArrayBuffer or view, Blob, File, FormData, or transferable ReadableStream. Null or undefined inherits a Request input's body."
+          },
+          "signal": {
+            "description": "Native AbortSignal for request and response cancellation. Undefined inherits a Request input's signal; null opts out of that signal."
+          },
+          "mode": {"enum": ["cors", "same-origin"]},
+          "credentials": {"type": "string", "description": "Overridden to omit."},
+          "redirect": {"type": "string", "description": "Overridden to error."},
+          "cache": {"type": "string", "description": "Overridden to no-store."},
+          "referrer": {"type": "string", "description": "Overridden to the empty string."},
+          "referrerPolicy": {"type": "string", "description": "Overridden to no-referrer."},
+          "integrity": {"type": "string"},
+          "keepalive": {"const": false},
+          "duplex": {"const": "half"},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "connectionTestOptions": {
+      "type": "object",
+      "description": "Saved Connection selection or unsaved definition. The test URL defaults to the realm.",
+      "schema": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "dependentRequired": {"expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"]},
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "url": {
+                "type": "string",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+                "description": "An absolute URL inside the saved Connection's realm, including its scheme."
+              },
+              "expectedId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "The observed record UUID. Supply together with expectedRevision."
+              },
+              "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["authType", "realm", "authInfo"],
+            "properties": {
+              "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+              "realm": {
+                "type": "string",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+                "description": "HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development."
+              },
+              "authInfo": {"type": "object", "writeOnly": true, "description": "Confidential configuration validated without storing it."},
+              "url": {
+                "type": "string",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
+                "description": "An absolute URL inside the supplied realm, including its scheme."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "connectionTestAccess": {
+      "type": "object",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "signal": {"description": "An optional native AbortSignal that cancels this test only."},
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      },
+      "description": "Interaction policy and optional cancellation for a Connection test."
+    },
+    "secret": {
+      "type": "any",
+      "description": "A JSON-serializable secret value.",
+      "schema": {"type": ["string", "number", "boolean", "object", "array", "null"]}
+    },
+    "secretInfo": {
+      "type": "object",
+      "description": "Metadata describing a stored secret. Description and custom label are encrypted at rest; name remains plaintext for indexed lookup.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "properties": {
+          "identityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
+            "readOnly": true,
+            "description": "Immutable UUID of the handle's Identity."
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "description": "Immutable UUID generated when the secret is created."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Case-sensitive logical identifier unique within the Secret ownership scope."
+          },
+          "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
+          "description": {"type": "string"},
+          "createdAt": {"type": "string", "format": "date-time"},
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
+          },
+          "modifiedAt": {"type": "string", "format": "date-time", "description": "Timestamp of the last successful modification."},
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
+          }
+        }
+      }
+    },
+    "keyInfo": {
+      "type": "object",
+      "description": "Key identity, public material, and descriptive metadata. The UUID, algorithm, applicable parameters, usages, and creation timestamp are immutable.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "identityId",
+          "name",
+          "label",
+          "description",
+          "algorithm",
+          "usages",
+          "publicKey",
+          "fingerprint",
+          "createdAt",
+          "modifiedAt",
+          "lastUsedAt",
+          "revision"
+        ],
+        "properties": {
+          "identityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
+            "readOnly": true,
+            "description": "Immutable UUID of the handle's Identity."
+          },
+          "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Case-sensitive name unique within the Key ownership scope."
+          },
+          "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
+          "description": {"type": "string"},
+          "algorithm": {"type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]},
+          "namedCurve": {"type": "string", "enum": ["P-256", "P-384", "P-521"]},
+          "modulusLength": {"type": "integer", "enum": [2048, 3072, 4096]},
+          "hash": {"type": "string", "enum": ["SHA-256", "SHA-384", "SHA-512"]},
+          "usages": {"type": "array", "enum": [["sign", "verify"]]},
+          "publicKey": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+            "description": "Standard Base64-encoded DER SubjectPublicKeyInfo (SPKI)."
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Lowercase hexadecimal SHA-256 digest of the DER SPKI bytes."
+          },
+          "createdAt": {"type": "string", "format": "date-time"},
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
+          },
+          "modifiedAt": {"type": "string", "format": "date-time"},
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Starts at 1 and increments on every committed modification."
+          }
+        },
+        "if": {"required": ["algorithm"], "properties": {"algorithm": {"enum": ["RSA-PSS", "RSASSA-PKCS1-v1_5"]}}},
+        "then": {"required": ["modulusLength", "hash"], "properties": {"namedCurve": false}},
+        "else": {
+          "properties": {"modulusLength": false, "hash": false},
+          "if": {"required": ["algorithm"], "properties": {"algorithm": {"enum": ["Ed25519", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]}}},
+          "then": {"properties": {"namedCurve": false}},
+          "else": {"required": ["namedCurve"]}
+        }
+      }
+    },
+    "certificateInfo": {
+      "type": "object",
+      "description": "Immutable file identity and editable descriptive metadata.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "identityId",
+          "name",
+          "label",
+          "description",
+          "type",
+          "format",
+          "fileName",
+          "size",
+          "fingerprint",
+          "createdAt",
+          "modifiedAt",
+          "lastUsedAt",
+          "revision"
+        ],
+        "properties": {
+          "identityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
+            "readOnly": true,
+            "description": "Immutable UUID of the handle's Identity."
+          },
+          "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Case-sensitive name unique within the Certificate ownership scope."
+          },
+          "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
+          "description": {"type": "string"},
+          "type": {"type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file."},
+          "format": {"type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format."},
+          "fileName": {"type": "string", "minLength": 1, "description": "Safe original filename with no directory components."},
+          "size": {"type": "integer", "minimum": 1, "maximum": 10485760, "description": "Original file size in bytes."},
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 digest of the complete original bytes in lowercase hexadecimal."
+          },
+          "createdAt": {"type": "string", "format": "date-time"},
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
+          },
+          "modifiedAt": {"type": "string", "format": "date-time"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        },
+        "if": {"required": ["type"], "properties": {"type": {"const": "personal"}}},
+        "then": {"properties": {"format": {"const": "pkcs12"}}},
+        "else": {"properties": {"format": {"enum": ["pem", "der"]}}}
+      }
+    },
+    "connectionInfo": {
+      "type": "object",
+      "description": "Connection metadata, including creation and modification timestamps and the current revision. Omits provider configuration.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "identityId",
+          "name",
+          "label",
+          "description",
+          "authType",
+          "realm",
+          "createdAt",
+          "modifiedAt",
+          "lastUsedAt",
+          "revision"
+        ],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "identityId": {"type": "string", "format": "uuid", "readOnly": true},
+          "name": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup."},
+          "label": {"type": "string"},
+          "description": {"type": "string"},
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+          "realm": {
+            "type": "string",
+            "pattern": "^https?://",
+            "description": "An immutable destination scope, normalized with a trailing slash."
+          },
+          "createdAt": {"type": "string", "format": "date-time", "description": "When the Connection was created."},
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
+          },
+          "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Connection was created or last updated."},
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Starts at 1 and advances on each committed update."
+          }
+        }
+      }
+    },
+    "connectionTestResult": {
+      "type": "object",
+      "description": "Local diagnostics returned once response headers arrive, including for HTTP errors. The response body is discarded.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "statusText", "duration"],
+        "properties": {
+          "status": {"type": "integer", "minimum": 200, "maximum": 599},
+          "statusText": {
+            "type": "string",
+            "const": "",
+            "description": "Always empty so the remote reason phrase cannot disclose sensitive data."
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Elapsed milliseconds from dispatching the remote request to receiving response headers."
+          }
+        }
+      }
+    },
+    "resourceMetadata": {
+      "type": "object",
+      "description": "Editable encrypted Key or Certificate metadata. Omitted fields keep their current values.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string", "description": "Optional display label. An empty string clears it."},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "connectionUpdate": {
+      "type": "object",
+      "description": "Editable metadata or a complete provider configuration replacement. Omitted fields are preserved.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {"type": "string"},
+          "description": {"type": "string"},
+          "authInfo": {
+            "type": "object",
+            "writeOnly": true,
+            "description": "Complete confidential configuration validated against the selected provider's optionsSchema."
+          }
+        }
+      }
+    },
+    "secretsApi": {
+      "type": "object",
+      "description": "Frozen Secrets facade scoped to the handle's Identity UUID.",
+      "methods": {
+        "set": {
+          "description": "Create or replace a stored JSON value.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "value", "ref": "secret", "required": true},
+            {"name": "options", "ref": "secretWrite", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "has": {
+          "description": "Check whether a Secret exists.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "boolean"}
+        },
+        "get": {
+          "description": "Read the stored JSON value, or undefined when absent.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false, "default": {}}
+          ],
+          "returns": {
+            "ref": "secret",
+            "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name."
+          }
+        },
+        "getInfo": {
+          "description": "Read Secret metadata, or undefined when absent.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"ref": "secretInfo", "description": "Secret metadata or undefined."}
+        },
+        "list": {
+          "description": "List Secret metadata.",
+          "parameters": [{"name": "options", "ref": "resourceAccess", "required": false}],
+          "returns": {"type": "array", "description": "Detached snapshots. Each item has the secretInfo type."}
+        },
+        "rename": {
+          "description": "Rename a Secret.",
+          "parameters": [
+            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "remove": {
+          "description": "Remove a Secret.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        }
+      }
+    },
+    "keysApi": {
+      "type": "object",
+      "description": "Frozen Keys facade scoped to the handle's Identity UUID.",
+      "methods": {
+        "create": {
+          "description": "Create a signing Key.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "keyCreation", "required": false}
+          ],
+          "returns": {"ref": "keyInfo"}
+        },
+        "has": {
+          "description": "Check whether a Key exists.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "boolean"}
+        },
+        "getInfo": {
+          "description": "Read authenticated public Key metadata, or undefined when absent.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"ref": "keyInfo", "description": "Key metadata or undefined."}
+        },
+        "list": {
+          "description": "List authenticated public Key metadata.",
+          "parameters": [{"name": "options", "ref": "resourceAccess", "required": false}],
+          "returns": {"type": "array", "description": "Detached snapshots. Each item has the keyInfo type."}
+        },
+        "update": {
+          "description": "Update writable Key metadata.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "metadata", "ref": "resourceMetadata", "required": true},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "rename": {
+          "description": "Rename a Key.",
+          "parameters": [
+            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "remove": {
+          "description": "Remove a Key.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "sign": {
+          "description": "Sign an immutable snapshot of the supplied bytes with the selected Key.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {
+              "name": "data",
+              "type": "any",
+              "required": true,
+              "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty."
+            },
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "any", "description": "Fresh JavaScript ArrayBuffer containing the signature in native Web Crypto format."}
+        },
+        "verify": {
+          "description": "Verify a signature with the selected Key; invalid signatures return false.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {
+              "name": "data",
+              "type": "any",
+              "required": true,
+              "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty."
+            },
+            {
+              "name": "signature",
+              "type": "any",
+              "required": true,
+              "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the native Web Crypto signature bytes."
+            },
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "boolean", "description": "True for a valid signature and false for an invalid signature."}
+        }
+      }
+    },
+    "certificatesApi": {
+      "type": "object",
+      "description": "Frozen Certificates facade scoped to the handle's Identity UUID.",
+      "methods": {
+        "import": {
+          "description": "Import a Certificate from the supplied file bytes.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {
+              "name": "data",
+              "type": "any",
+              "required": true,
+              "description": "JavaScript ArrayBuffer or typed-array view of the original file bytes."
+            },
+            {"name": "options", "ref": "certificateImport", "required": true}
+          ],
+          "returns": {"ref": "certificateInfo"}
+        },
+        "has": {
+          "description": "Check whether a Certificate exists.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "boolean"}
+        },
+        "getInfo": {
+          "description": "Read Certificate metadata, or undefined when absent.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"ref": "certificateInfo", "description": "Certificate metadata or undefined if absent."}
+        },
+        "list": {
+          "description": "List Certificate metadata.",
+          "parameters": [{"name": "options", "ref": "resourceAccess", "required": false}],
+          "returns": {"type": "array", "description": "Detached snapshots. Each item has the certificateInfo type."}
+        },
+        "update": {
+          "description": "Update writable Certificate metadata.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "metadata", "ref": "resourceMetadata", "required": true},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "rename": {
+          "description": "Rename a Certificate.",
+          "parameters": [
+            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "remove": {
+          "description": "Remove a Certificate.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "void"}
+        }
+      }
+    },
+    "connectionsApi": {
+      "type": "object",
+      "description": "Frozen Connections facade scoped to the handle's Identity UUID.",
+      "methods": {
+        "create": {
+          "description": "Create a Connection with immutable name, realm, provider and owner.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "connectionCreate", "required": true}
+          ],
+          "returns": {"ref": "connectionInfo"}
+        },
+        "has": {
+          "description": "Check whether a Connection exists.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"type": "boolean"}
+        },
+        "getInfo": {
+          "description": "Read Connection metadata without credentials, or undefined when absent.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "resourceAccess", "required": false}
+          ],
+          "returns": {"ref": "connectionInfo"}
+        },
+        "list": {
+          "description": "List Connection metadata.",
+          "parameters": [{"name": "options", "ref": "resourceAccess", "required": false}],
+          "returns": {"type": "array", "description": "Detached snapshots. Each item has the connectionInfo type."}
+        },
+        "update": {
+          "description": "Update metadata or replace the complete credential configuration.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "options", "ref": "connectionUpdate", "required": true},
+            {"name": "preconditions", "ref": "connectionPreconditions", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "remove": {
+          "description": "Remove a Connection.",
+          "parameters": [
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "preconditions", "ref": "connectionPreconditions", "required": false}
+          ],
+          "returns": {"type": "void"}
+        },
+        "fetch": {
+          "description": "Execute authenticated Fetch only through a matching Connection of this Identity; never fall back to another owner.",
+          "parameters": [
+            {
+              "name": "input",
+              "type": "any",
+              "required": true,
+              "description": "Absolute HTTP or HTTPS string, native URL or native Request. The destination must match a realm supported by its provider."
+            },
+            {"name": "init", "ref": "connectionFetchOptions", "required": false}
+          ],
+          "returns": {"type": "any", "description": "Native Response with a streamed body when present."}
+        },
+        "test": {
+          "description": "Test a saved Connection or an unsaved configuration under this Identity; discard the response body.",
+          "parameters": [
+            {"name": "options", "ref": "connectionTestOptions", "required": true},
+            {"name": "init", "ref": "connectionTestAccess", "required": false}
+          ],
+          "returns": {"ref": "connectionTestResult"}
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "description": "Frozen handle bound to the original Service, admitted Profile, and runtime. Protected methods lazily resolve Vault, normally prompt when locked, and reject a missing owner or invalidated runtime. No ownership selectors are accepted.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "getInfo", "secrets", "keys", "certificates", "connections"],
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true},
-          "getInfo": {"description": "Callable authoritative metadata lookup. See the getInfo method."}
+          "getInfo": {"description": "Callable authoritative metadata lookup. See the getInfo method."},
+          "secrets": {"type": "object", "readOnly": true, "description": "See the secretsApi type."},
+          "keys": {"type": "object", "readOnly": true, "description": "See the keysApi type."},
+          "certificates": {"type": "object", "readOnly": true, "description": "See the certificatesApi type."},
+          "connections": {"type": "object", "readOnly": true, "description": "See the connectionsApi type."}
         }
       },
       "methods": {
@@ -210,7 +998,7 @@
                 "format": "date-time",
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$(?![\\s\\S])",
                 "readOnly": true,
-                "description": "Reserved for operational usage. Initially null."
+                "description": "Best-effort UTC timestamp of qualifying Vault use, at most once per calendar minute. Initially null."
               },
               "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "readOnly": true}
             }

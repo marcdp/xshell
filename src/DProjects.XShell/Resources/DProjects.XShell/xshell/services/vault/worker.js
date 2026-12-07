@@ -6,14 +6,14 @@ import {indexedDBName} from "../../utils/storage-names.js";
 import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
 import IdentitiesRegistry, {identityChangeChannelName} from "../identities-registry.js";
 import ProfilesRegistry from "../profiles-registry.js";
-import VaultCore, {checkName} from "./core.js";
+import VaultCore, {checkNamedArguments, checkName} from "./core.js";
 import VaultStorage from "./storage.js";
 import {checkConnectionArguments} from "./connections/options.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
-    REMOVE_INDEPENDENT_IDENTITY
+    REMOVE_INDEPENDENT_IDENTITY, checkOrphanOptions, scopedOperationOwner
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -61,7 +61,9 @@ const operations = Object.freeze({
     "connections.remove": [2, 2, (c, a, r) => c.connections.remove(a[0], r)],
     "connections.listProviders": [0, 0, c => c.connections.listProviders()],
     "connections.fetch": [2, 2, (c, a, r) => c.connections.fetch(a[0], a[1], r)],
-    "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
+    "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)],
+    "orphans.list": [0, 1, (c, a, r) => c.listOrphans(a[0], r)],
+    "orphans.remove": [1, 1, (c, a, r) => c.removeOrphan(a[0], r)]
 });
 
 function creationOptions(options) {
@@ -193,7 +195,8 @@ export class VaultWorkerHost {
             case "fetch-cancel":
                 if (record(message, ["type", "instance", "id"])) {
                     const pending = client.requests.get(message.id);
-                    if (pending && (message.type === "fetch-cancel" ? pending.network : pending.removal)) pending.controller.abort();
+                    if (pending && (message.type === "fetch-cancel" ? pending.network : pending.cancellable)) pending.controller.abort();
+                    client.challenges?.delete(message.id);
                 }
                 break;
             default: this.#close(client, true);
@@ -260,7 +263,7 @@ export class VaultWorkerHost {
 
     async #request(client, message) {
         // Never execute a replay and never traverse request-supplied property paths.
-        const {id, method, args, revision, resume} = message;
+        const {id, method, args, revision, resume, scoped} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
         const fetch = method === "connections.fetch";
@@ -272,7 +275,7 @@ export class VaultWorkerHost {
             error:{...wireError(error), ...(code && {code})}});
         const timer = testing ? timeout(() => controller.abort(new Error("Connection test timed out.")), CONNECTION_TEST_TIMEOUT)
             : timeout(() => network ? controller.abort() : this.#close(client, true), REQUEST_TIMEOUT);
-        const pending = {controller, timer, network, removal};
+        const pending = {controller, timer, network, cancellable:removal || typeof scoped === "boolean"};
         client.requests.set(id, pending);
         const cleanup = new Set();
         const finish = () => {
@@ -291,11 +294,12 @@ export class VaultWorkerHost {
         let code;
         let response;
         try {
-            if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume"]) || typeof method !== "string" ||
+            if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume", "scoped"]) || typeof method !== "string" ||
                 !Object.hasOwn(operations, method)) throw new TypeError("Unsupported Vault request.");
             const [minimum, maximum, dispatch] = operations[method];
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
-                (Object.hasOwn(message, "resume") && ((!fetch && method !== "secrets.get") || resume !== true))) {
+                (Object.hasOwn(message, "resume") && (!sequence(resume) || resume === 0 || resume >= id)) ||
+                (Object.hasOwn(message, "scoped") && typeof scoped !== "boolean")) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
             const scope = checkResourceOptions(method, args) ?? checkConnectionArguments(method, args);
@@ -304,24 +308,44 @@ export class VaultWorkerHost {
                 throw new TypeError("Invalid Vault request session revision.");
             }
 
-            // Expiration can advance the revision. Reject old observations before dispatching any protected work.
+            // Validate the request envelope before offering any authentication interaction.
+            if (method === "secrets.get") checkName(args[0]);
+            if (fetch) {
+                checkFetchMetadata(args[0]);
+                if (args[1] !== null) checkIdentityId(args[1]);
+            }
+            if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
+            const owner = scopedOperationOwner(method, args, scope);
+            if (scoped !== undefined && (!protectedOperation || !owner)) throw new TypeError("Unsupported scoped Vault operation.");
+            const interactive = scoped ?? (method === "secrets.get" ? scope.interactive : fetch && args[0].interactive);
+
+            // Expiration can advance the revision. A resume is single-use, scoped to this port, owner and barrier.
             const epoch = protectedOperation ? this.#core.sessionEpoch() : null;
+            const grant = resume && client.challenges?.get(resume);
+            if (resume) client.challenges?.delete(resume);
+            if (resume && (!interactive || !grant || grant.method !== method || grant.owner !== owner ||
+                grant.scoped !== scoped || grant.barrier !== this.#barrier || grant.revision + 1 !== revision || grant.deadline < Date.now())) {
+                throw new Error(STALE_ACCESS);
+            }
             if (protectedOperation && (revision !== this.#revision || (resume && epoch === null))) {
                 code = STALE_SESSION;
                 throw new Error(STALE_ACCESS);
             }
 
-            // Only initial Secret retrieval and Connection Fetch can ask for authentication.
-            if (method === "secrets.get") {
-                checkName(args[0]);
-                if (epoch === null && scope.interactive) code = AUTH_REQUIRED;
+            // No dispatch, storage admission, confidential execution or upload handoff has occurred here.
+            if (protectedOperation && !removal && epoch === null) {
+                if (scoped !== undefined) checkNamedArguments(method, args, creationOptions(args[method === "keys.create" ? 1 : 2]));
+                if (interactive && !resume) {
+                    const challenges = client.challenges ??= new Map();
+                    const now = Date.now();
+                    // Bound inactive challenges without invalidating earlier requests already waiting on the dialog.
+                    for (const [challenge, grant] of challenges) if (grant.deadline < now) challenges.delete(challenge);
+                    if (challenges.size >= 256) throw new Error("Too many pending Vault authentication requests.");
+                    challenges.set(id, {method, owner, scoped, revision, barrier:this.#barrier, deadline:now + REQUEST_TIMEOUT});
+                    code = AUTH_REQUIRED;
+                }
+                throw new Error("Vault is locked.");
             }
-            if (fetch) {
-                checkFetchMetadata(args[0]);
-                if (args[1] !== null) checkIdentityId(args[1]);
-                if (epoch === null && args[0].interactive) code = AUTH_REQUIRED;
-            }
-            if (protectedOperation && !removal && epoch === null) throw new Error("Vault is locked.");
             const authentication = method === "passkeys.add" || method === "unlockWithPasskey" ? {
                 requireSupport() { /* Browser capability is checked by the initiating document. */ },
                 create: options => this.#interact(client, id, controller, "create", options),
@@ -355,6 +379,11 @@ export class VaultWorkerHost {
             if (!controller.signal.aborted) fail(error, code);
             if (response?.body && !pending.sent) void response.body.cancel().catch(() => {});
         } finally {
+            // Interactive probes may carry a cloned, non-transferred binary snapshot even before execution.
+            if (method === "keys.sign" || method === "keys.verify" || method === "certificates.import") {
+                binaryView(args?.[1])?.fill(0);
+                if (method === "keys.verify") binaryView(args?.[2])?.fill(0);
+            }
             if (!pending.sent || !response?.body) finish();
         }
     }
@@ -445,6 +474,7 @@ export class VaultWorkerHost {
         // Reject stale authentication responses as soon as the core invalidates the session.
         if (reason === "lock") this.#barrier++;
         for (const client of this.#clients) {
+            if (reason === "lock") client.challenges?.clear();
             for (const {finish} of client.interactions.values()) {
                 finish(new Error("Vault was locked during WebAuthn."), undefined, true);
             }

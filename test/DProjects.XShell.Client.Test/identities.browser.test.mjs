@@ -13,14 +13,14 @@ const fixture = `<!doctype html><script type="module">
     import Identities from "/services/identities.js";
     import Vault from "/services/vault.js";
     import {indexedDBName} from "/utils/storage-names.js";
-    window.fixture = (mount, initialProfile = "default") => {
-        let scope = initialProfile, cleanup, vault;
+    window.fixture = (mount, initialProfile = "default", authenticate) => {
+        let scope = initialProfile, cleanup, vault, resolutions = 0;
         const events = [];
         const profiles = {get current() { return {id:scope}; }};
         const config = {app:{basePath:mount}};
-        const getVault = () => vault ??= new Vault({config, services:{
+        const getVault = () => vault ??= new Vault({config, dialog:authenticate && {open:authenticate}, services:{
             has:name => name === "profiles", resolve:() => ({current:{id:initialProfile}})
-        }});
+        }}, authenticate && {pageUnlock:"/unlock.js"});
         const service = new Identities({
             config,
             bus:{emit(event, detail) { events.push({event, ...detail}); }},
@@ -28,13 +28,14 @@ const fixture = `<!doctype html><script type="module">
                 has(name) { if (name === "profiles") return true; throw Error("Unexpected dependency " + name); },
                 resolve(name) {
                     if (name === "profiles") return profiles;
-                    if (name === "vault") return getVault();
+                    if (name === "vault") { resolutions++; return getVault(); }
                     throw Error("Unexpected dependency " + name);
                 },
                 addDisposable(resource) { cleanup = () => resource.dispose(); }
             }
         });
-        return {service, events, getVault, dispose:cleanup, select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
+        return {service, events, getVault, dispose:cleanup, resolutions:() => resolutions,
+            select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
     };
 </script>`;
 
@@ -104,7 +105,7 @@ async function exerciseIdentities() {
     if (noCrypto) Object.defineProperty(crypto, "subtle", noCrypto);
     else delete crypto.subtle;
     equal(Object.isFrozen(handle), true);
-    equal(Object.keys(handle), ["id", "getInfo"]);
+    equal(Object.keys(handle), ["id", "getInfo", "secrets", "keys", "certificates", "connections"]);
     equal(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(id)?.[0]);
     equal(first, {id, description:"", issuer:null, subject:null,
         claims:[{type:"team",value:"A"}, {type:" team ",value:""}, {type:"team",value:"B"}], label:"Beta",
@@ -552,6 +553,111 @@ async function exerciseConnectionOwnership() {
     return "passed";
 }
 
+async function exercisePhaseFour() {
+    const {withIdentityLifecycle, identityLifecycleName} = await import("/utils/identity-lifecycle.js");
+    const password = "native phase four fixture password", mount = "/phase-4";
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    async function rejects(work, code) {
+        try { await work; } catch (error) { if (code.test(error.code ?? error.message)) return; throw error; }
+        throw new Error("Expected failure: " + code);
+    }
+
+    // A separate document and real SharedWorker share the same Profile-local Vault.
+    const frame = document.createElement("iframe"), loaded = Promise.withResolvers();
+    frame.onload = loaded.resolve;
+    frame.src = "/";
+    document.body.append(frame);
+    await loaded.promise;
+    let prompt = Promise.withResolvers(), dialog = Promise.withResolvers(), prompts = 0;
+    const runtime = fixture(mount, "default", () => { prompts++; prompt.resolve(); return dialog.promise; });
+    const peer = frame.contentWindow.fixture(mount);
+    const peerOptions = fields => Object.assign(new frame.contentWindow.Object(), fields);
+    try {
+        const owner = await runtime.service.create({label:"Phase 4"});
+        const other = await peer.service.get(owner.id);
+        await owner.getInfo();
+        assert(Object.isFrozen(owner.keys) && Object.isFrozen(owner) && runtime.resolutions() === 0, "Facades are not lazy and immutable.");
+        await rejects(owner.keys.create("quiet", {interactive:false}), /locked/);
+        assert(prompts === 0, "Noninteractive call opened the authentication Page.");
+        const vault = runtime.getVault();
+        const pending = owner.secrets.set("token", {token:"before"});
+        const data = Uint8Array.of(10, 20, 30);
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        const fingerprint = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+        const importing = owner.certificates.import("cert", data, {type:"public", format:"der", fileName:"fixture.der"});
+        data.fill(0);
+        await prompt.promise;
+        const admission = await navigator.locks.request(identityLifecycleName(runtime.name), {ifAvailable:true}, lock => !!lock);
+        assert(admission, "Authentication held a lifecycle lock.");
+        await peer.getVault().initialize(peerOptions({password}));
+        dialog.resolve();
+        await pending;
+        assert((await importing).fingerprint === fingerprint, "Certificate bytes changed across native authentication.");
+        assert((await owner.secrets.getInfo("token")).revision === 1 && prompts === 1, "Mutation was replayed or authentication did not share its flight.");
+
+        // Native readwrite transactions preserve metadata when two documents record operational usage.
+        await owner.keys.create("signature");
+        const message = new Uint8Array([5, 6, 7]), signature = await owner.keys.sign("signature", message);
+        const [value, verified] = await Promise.all([
+            owner.secrets.get("token"), other.keys.verify("signature", message, signature),
+            peer.service.update(owner.id, peerOptions({label:"Edited in peer"}))
+        ]);
+        assert(value.token === "before" && verified, "A scoped confidential operation failed.");
+        const metadata = await owner.getInfo();
+        assert(metadata.lastUsedAt !== null && metadata.label === "Edited in peer" && metadata.revision === 2, "Usage lost the peer's metadata.");
+        const fresh = await runtime.service.create({label:"Concurrent usage"});
+        const secondHandle = await peer.service.get(fresh.id);
+        await fresh.secrets.set("token", null);
+        assert((await fresh.getInfo()).lastUsedAt === null, "A management operation counted as usage.");
+        await Promise.all([
+            fresh.secrets.get("token"), secondHandle.secrets.get("token"),
+            peer.service.update(fresh.id, peerOptions({description:"Preserve concurrent edit"}))
+        ]);
+        const merged = await fresh.getInfo();
+        assert(merged.lastUsedAt !== null && merged.description === "Preserve concurrent edit" && merged.revision === 2, "Concurrent usage did not merge.");
+
+        // Simulate a missing owner in the fixture, using native storage and lifecycle admission.
+        await withIdentityLifecycle(runtime.name, "exclusive", new AbortController().signal, async () => {
+            const request = indexedDB.open(runtime.name);
+            const db = await new Promise((resolve, reject) => {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            try {
+                const transaction = db.transaction("identities", "readwrite");
+                await new Promise((resolve, reject) => {
+                    transaction.oncomplete = resolve;
+                    transaction.onabort = () => reject(transaction.error);
+                    transaction.objectStore("identities").delete(owner.id);
+                });
+            } finally { db.close(); }
+        });
+        await rejects(other.secrets.get("token"), /identity-not-found/);
+        const items = await vault.orphans.list();
+        assert(items.length === 3 && items.every(item => item.identityId === owner.id), "Incorrect verified orphan inventory.");
+        const key = items.find(item => item.collection === "keys");
+        await rejects(vault.orphans.remove({collection:key.collection, id:key.id, identityId:key.identityId, expectedRevision:key.revision + 1}), /conflict/);
+        await vault.orphans.remove({collection:key.collection, id:key.id, identityId:key.identityId, expectedRevision:key.revision});
+        assert((await vault.orphans.list()).length === 2, "Exact orphan removal did not commit.");
+
+        const current = await runtime.service.create({label:"Disposable"});
+        await vault.lock();
+        prompt = Promise.withResolvers(); dialog = Promise.withResolvers();
+        const obsolete = rejects(current.secrets.set("late", 1), /identity-context-invalid/);
+        await prompt.promise;
+        runtime.dispose();
+        await peer.getVault().unlock(peerOptions({password}));
+        dialog.resolve();
+        await obsolete;
+        assert(!(await peer.getVault().secrets.has("late", peerOptions({identityId:current.id}))), "Disposed work resumed in the native worker.");
+    } finally {
+        runtime.dispose();
+        peer.dispose();
+        frame.remove();
+    }
+    return "passed";
+}
+
 for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOnly]]) {
     test(`${name} runs Identity transactions, notifications and lifecycle coordination in native storage`, {...options, timeout:60_000}, async t => {
         const waiting = new Set();
@@ -587,6 +693,7 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 }
                 assert.equal(await page.evaluate(`(${exerciseIdentities})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                assert.equal(await page.evaluate(`(${exercisePhaseFour})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 await page.evaluate(`(globalThis.connectionOutcome = null, void (${exerciseConnectionOwnership})().then(
                     result => connectionOutcome = result, error => connectionOutcome = String(error) + "\\n" + error.stack), true)`);
                 let result;

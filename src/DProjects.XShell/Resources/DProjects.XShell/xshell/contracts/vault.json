@@ -629,6 +629,89 @@
         }
       }
     },
+    "orphanFilter": {
+      "type": "object",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]}}
+      }
+    },
+    "orphanRemoval": {
+      "type": "object",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["collection", "id", "identityId", "expectedRevision"],
+        "properties": {
+          "collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]},
+          "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
+          "identityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
+          },
+          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      }
+    },
+    "orphansApi": {
+      "type": "object",
+      "description": "Verified orphan administration. Requires an unlocked Vault; never starts authentication automatically.",
+      "methods": {
+        "list": {
+          "description": "Scan the selected primary stores and list detached metadata for authenticated resources whose original owners are absent. An unavailable registry or damaged ownership rejects classification.",
+          "parameters": [{"name": "filter", "ref": "orphanFilter", "required": false}],
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "collection",
+                  "id",
+                  "identityId",
+                  "name",
+                  "label",
+                  "description",
+                  "createdAt",
+                  "modifiedAt",
+                  "lastUsedAt",
+                  "revision"
+                ],
+                "properties": {
+                  "collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]},
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
+                  },
+                  "identityId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
+                  },
+                  "name": {"type": "string"},
+                  "label": {"type": "string"},
+                  "description": {"type": "string"},
+                  "createdAt": {"type": "string", "format": "date-time"},
+                  "modifiedAt": {"type": "string", "format": "date-time"},
+                  "lastUsedAt": {"type": ["string", "null"], "format": "date-time"},
+                  "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+                }
+              }
+            }
+          }
+        },
+        "remove": {
+          "description": "Delete one verified orphan by exact collection, resource UUID, absent original owner UUID, and observed revision. Rejects a missing record, an ineligible owner, or a stale revision. No bulk deletion.",
+          "parameters": [{"name": "options", "ref": "orphanRemoval", "required": true}],
+          "returns": {"type": "void"}
+        }
+      }
+    },
     "connectionCreate": {
       "type": "object",
       "description": "Options for creating a named Connection.",
@@ -1051,6 +1134,7 @@
       "description": "Stable, frozen Connection management and authenticated Fetch API.",
       "readonly": true
     },
+    "orphans": {"ref": "orphansApi", "readonly": true},
     "passkeys": {
       "ref": "passkeysApi",
       "readonly": true
@@ -1093,7 +1177,7 @@
   },
   "events": {
     "vault:changed": {
-      "description": "Forwarded to every connected tab after a Secret, passkey, Key, or Certificate is successfully saved or removed.",
+      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate, or Connection is successfully saved or removed, including a committed orphan removal.",
       "detail": {
         "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate", "connection"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }

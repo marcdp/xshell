@@ -175,7 +175,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
 
     // Match the exact public Service surface and reject assignment through read-only getters.
     const lifecycle = ["changePassword", "initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
-    const properties = ["certificates", "connections", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
+    const properties = ["certificates", "connections", "keys", "options", "orphans", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
     for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
@@ -200,6 +200,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
         secrets:["get", "getInfo", "has", "list", "remove", "rename", "set"],
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
+        orphans:["list", "remove"],
         passkeys:["add", "list", "remove", "update"],
         connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "test", "update"]
     })) {

@@ -48,6 +48,21 @@ export default class IdentitiesRegistry {
 
     get(id, signal) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value), signal); }
     list(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal); }
+    listExisting(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal, undefined, false); }
+
+    recordUsage(id, usedAt, signal, checkCurrent) {
+        // Do not write a delayed or malformed timestamp, and never reconstruct a deleted record.
+        if (!Number.isSafeInteger(usedAt) || !Number.isFinite(new Date(usedAt).getTime())) return;
+        const minute = Math.floor(usedAt / 60_000);
+        return this.#run("readwrite", store => store.get(id), (value, store, guard) => {
+            if (value === undefined) return;
+            const current = identitySnapshot(value);
+            if (usedAt < Date.parse(current.createdAt) ||
+                (current.lastUsedAt !== null && minute <= Math.floor(Date.parse(current.lastUsedAt) / 60_000))) return;
+            const lastUsedAt = new Date(usedAt).toISOString();
+            guard(store.put(identitySnapshot({...current, lastUsedAt})));
+        }, signal, checkCurrent, false);
+    }
 
     update(id, fields, expectedRevision) {
         return this.#edit(id, expectedRevision, (current, store) => {
@@ -75,10 +90,10 @@ export default class IdentitiesRegistry {
         }, signal, checkCurrent);
     }
 
-    #open(signal) {
+    #open(signal, create) {
         // Only a new database may be initialized. A timed-out open can never perform a late upgrade.
         return new Promise((resolve, reject) => {
-            let stale = false, upgrading = false, request;
+            let stale = false, upgrading = false, missing = false, request;
             const cancel = () => {
                 // Once the upgrade has begun, its abort or completion must settle before releasing admission.
                 if (upgrading) {
@@ -99,11 +114,13 @@ export default class IdentitiesRegistry {
             catch (cause) { return fail(new Error("Unable to open the Identity database.", {cause})); }
             signal.addEventListener("abort", cancel, {once:true});
             request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
-            request.onerror = () => fail(request.error?.name === "VersionError" ? schemaError() :
+            request.onerror = () => fail(missing ? Object.assign(new Error("The authoritative Identity registry is unavailable."),
+                {code:"identity-registry-unavailable"}) : request.error?.name === "VersionError" ? schemaError() :
                 new Error("Unable to open the Identity database.", {cause:request.error}));
             request.onupgradeneeded = ({oldVersion}) => {
                 clearTimeout(timer);
-                if (stale || signal.aborted || oldVersion !== 0) request.transaction.abort();
+                missing = !create && oldVersion === 0;
+                if (stale || signal.aborted || oldVersion !== 0 || missing) request.transaction.abort();
                 else {
                     upgrading = true;
                     request.result.createObjectStore(STORE, {keyPath:"id"});
@@ -122,7 +139,7 @@ export default class IdentitiesRegistry {
         });
     }
 
-    async #run(mode, request, project = () => undefined, requestSignal, checkCurrent) {
+    async #run(mode, request, project = () => undefined, requestSignal, checkCurrent, create = true) {
         // A queued request can time out or be canceled. Once granted, hold admission through complete or abort and connection closure.
         const signal = requestSignal ? AbortSignal.any([this.#signal, requestSignal]) : this.#signal;
         const check = () => { signal.throwIfAborted(); checkCurrent?.(); };
@@ -132,7 +149,7 @@ export default class IdentitiesRegistry {
         try {
             return await useStorage(this.#name, async () => {
                 check();
-                const database = await this.#open(signal);
+                const database = await this.#open(signal, create);
                 try {
                     check();
                     if (database.version !== VERSION || database.objectStoreNames.length !== 1 ||

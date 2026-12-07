@@ -15,7 +15,7 @@ an Identity UUID for their own application context while Vault is locked, uninit
 | `claims` | Ordered array of `{type, value}` text entries. Defaults to an empty array. Types must be nonblank and may repeat. Values may be empty. |
 | `createdAt` | Immutable UTC creation timestamp in ISO format. |
 | `modifiedAt` | UTC timestamp of creation or the last descriptive change. It advances on changes even when the clock has the same millisecond or moves back. |
-| `lastUsedAt` | Nullable UTC usage timestamp reserved for future operational integration. Records start at `null`. Reads and selection leave it unchanged. |
+| `lastUsedAt` | Approximate nullable UTC timestamp of qualifying Vault usage. Starts at `null` and has no authentication or authorization effect. |
 | `revision` | Positive safe integer starting at 1. Increases once per committed descriptive change. |
 
 ```js
@@ -31,7 +31,8 @@ console.log(info.claims);
 await identities.update(identity.id, {subject:null}, {expectedRevision:info.revision});
 ```
 
-- `create(options)` and `get(id)` return a frozen handle with `id` and `getInfo()`. A handle reads live metadata from its original Service and Profile.
+- `create(options)` and `get(id)` return a frozen handle with `id`, `getInfo()`, and frozen `secrets`, `keys`, `certificates`, and `connections` facades.
+  The handle reads live metadata from its original Service and Profile.
 - `getInfo(id)` and `list()` return detached metadata, including detached claim entries. `list()` sorts by label and breaks ties by UUID.
 - `get(id)`, `getInfo(id)`, and a handle's `getInfo()` resolve to `undefined` for a missing UUID. `has(id)` returns a boolean. Invalid UUIDs reject.
 - `update(id, options, preconditions?)` applies supplied editable fields to the latest record and returns its snapshot. Omitted fields keep their
@@ -43,6 +44,55 @@ The Service accepts enumerable own data fields and dense claim arrays. It reject
 UUIDs, timestamps, or revisions. The local Bus emits `identities:changed` after a
 committed mutation with only `{id, action}`, where the action is `created`, `updated`, or `removed`. A BroadcastChannel keyed by the exact
 database name sends the same refresh hint to listening documents at that mount and Profile. Consumers refresh from IndexedDB.
+
+## Scoped Vault resources
+
+The handle delegates to the existing Vault Service. Creating or looking up a handle, reading its properties, or calling `getInfo()` does not
+resolve or initialize Vault. The first protected call resolves Vault for the original Profile. The handle caches no confidential values or
+resource metadata. The worker validates the immutable UUID against the authoritative Identity registry, including after authentication.
+
+```js
+const identity = await identities.get(identityId);
+const info = await identity.getInfo();
+const token = await identity.secrets.get("api-token");
+const signature = await identity.keys.sign("signing-key", data);
+const response = await identity.connections.fetch(url, {interactive:false});
+```
+
+| Facade | Methods |
+| --- | --- |
+| `secrets` | `set(name, value, options?)`, `has(name, access?)`, `get(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `rename(name, newName, access?)`, `remove(name, access?)` |
+| `keys` | `create(name, options?)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `rename(name, newName, access?)`, `remove(name, access?)`, `sign(name, data, access?)`, `verify(name, data, signature, access?)` |
+| `certificates` | `import(name, data, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `rename(name, newName, access?)`, `remove(name, access?)` |
+| `connections` | `create(name, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, changes, preconditions?)`, `remove(name, preconditions?)`, `fetch(input, init?)`, `test(options, init?)` |
+
+The final options envelope accepts `interactive:false` to prevent automatic authentication. Otherwise these protected methods can open the
+configured Vault initialization or unlock Page. They do not open it if Vault is already unlocked. With interaction allowed, a missing Page or
+cancelled dialog rejects the operation. Key and Certificate edits keep editable metadata separate from access options. For conditional
+Connection edits or removal, supply `expectedId` and `expectedRevision` together in the final argument; it can also carry `interactive`.
+
+Saved Connection tests accept `{name, expectedId?, expectedRevision?, url?}`. Draft tests accept `{realm, authType, authInfo, url?}`.
+Pass `{signal, interactive:false}` in the test's second argument to enable cancellation without prompting. Fetch accepts the normal supported
+request options and can only route to this Identity. Provider discovery remains `vault.connections.listProviders()`.
+
+Owner selectors such as `identityId`, `identity`, `ownerScope`, and `all` are rejected, even when they match the handle. Hidden fields, symbols,
+accessors, and unsupported options are not accepted. The facade uses the same [Vault resource semantics](100-vault.md#resource-ownership), such
+as Secret upsert, write-only Connection configuration, and authenticated metadata. An absent owner rejects with `identity-not-found`.
+Disposing the Identity runtime invalidates the handle. A changed Vault worker generation invalidates the handle's previously admitted
+protected access, but does not prevent independent metadata reads from a still-active Identity runtime. Obtain a fresh handle rather than
+retrying an obsolete operation. Disposal cannot undo a confirmed commit.
+
+## Operational usage
+
+Vault records Identity usage after successful associated Secret retrieval (including stored JSON `null`), Key signing, Key verification that returns
+`true`, a qualifying authenticated HTTP response, or a qualifying saved Connection test. Missing Secrets, failed verification, draft tests,
+Certificate management, resource and metadata management, and unlocking Vault do not qualify. An HTTP error can qualify; this is not evidence that
+remote authentication succeeded. Unassociated resources have no Identity to update.
+
+The first use in a newer UTC calendar minute may update only `lastUsedAt`. The worker updates the latest existing Identity in a separate,
+bounded, best-effort transaction. It will not recreate an absent owner, move usage backward, bump `revision`, change `modifiedAt`, or emit
+an Identity mutation notification. Resource and Identity timestamps are throttled independently and not committed atomically. An optional write
+failure does not invalidate a valid result, but cancellation or an obsolete session still does.
 
 ## Storage and privacy
 
@@ -63,7 +113,7 @@ An independent Identity can own Secrets, Keys, Certificates, and Connections by 
 | --- | --- |
 | Profile lifecycle lock | A non-default document holds shared admission for its lifetime. Explicit Profile removal requires exclusive admission. |
 | Vault database name | The Vault SharedWorker holds this exclusive lock for its generation. Maintenance takes it to stop and exclude workers. |
-| `xshell:identity-lifecycle:<identity database name>` | The worker takes shared admission for owner-scoped operations and inventories across all owners. Restricted deletion and coordinated maintenance take exclusive admission. |
+| `xshell:identity-lifecycle:<identity database name>` | The worker takes shared admission for owner-scoped operations and inventories across all owners. Restricted Identity deletion, verified orphan removal, and coordinated maintenance take exclusive admission. |
 | Identity database name | Registry transactions take shared admission. Maintenance takes exclusive admission. |
 
 The worker derives the Identity database name from its admitted application mount and Profile. It validates stored metadata under shared
@@ -87,14 +137,14 @@ the Vault generation before acquiring Identity lifecycle and database admission 
 IndexedDB commits remain per database. Runtime disposal and observed version changes invalidate pending work. A future Identity-only restore
 must explicitly invalidate dependent Vault generations and stale document handles, including for same-version replacements.
 
-## Vault authentication during the transition
+## Connections and missing owners
 
 Every Connection needs an existing owner at creation. [Vault](100-vault.md#connections) authenticates the Connection's ownership and checks the
 independent registry during routing and immediately before each outbound Fetch. Descriptive Identity fields can change without altering a
 Connection's ownership or credentials. Authenticated orphans remain persisted and ineligible while the exact UUID is absent.
 
-Use [Authenticated Fetch](60-authentication.md) to execute requests. Identity handles currently expose metadata. Identity-scoped convenience APIs,
-verified orphan administration, and operational Identity usage tracking remain later work.
+Use `identity.connections.fetch()` or [Authenticated Fetch](60-authentication.md) to execute requests. For resources whose authenticated owners
+are absent, see [verified orphan administration](100-vault.md#verified-orphan-administration).
 
 ## Identities in Preferences
 
