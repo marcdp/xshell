@@ -42,7 +42,15 @@ namespace DProjects.XShell.Services {
             var moduleDescriptorPath = Path.GetFullPath(modulePath);
             var config = await ReadConfigAsync(moduleDescriptorPath, cancellationToken);
             var mimeType = MimeTypeUtils.GetMimeType(Path.GetExtension(filePath));
-            var moduleId = GetLocalModule(config, moduleDescriptorPath).Key;
+            var (moduleId, moduleConfig) = GetLocalModule(config, moduleDescriptorPath);
+
+            // Omitted values use the initializers. Explicit nulls and empty engine names are invalid.
+            var defaultsPath = $"modules.{moduleId}.defaults";
+            var defaults = moduleConfig.Defaults ?? throw new InvalidOperationException($"'{defaultsPath}' must be an object.");
+            if (defaults.Component == null) throw new InvalidOperationException($"'{defaultsPath}.component' must be an object.");
+            if (defaults.Page == null) throw new InvalidOperationException($"'{defaultsPath}.page' must be an object.");
+            if (string.IsNullOrEmpty(defaults.Component.RenderEngine)) throw new InvalidOperationException($"'{defaultsPath}.component.renderEngine' must be a non-empty string.");
+            if (string.IsNullOrEmpty(defaults.Page.RenderEngine)) throw new InvalidOperationException($"'{defaultsPath}.page.renderEngine' must be a non-empty string.");
 
             // create the shared compilation context
             var moduleDirectory = Path.GetDirectoryName(moduleDescriptorPath);

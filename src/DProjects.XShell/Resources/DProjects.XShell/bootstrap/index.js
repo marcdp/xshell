@@ -668,10 +668,14 @@ function mergeManifests(order) {
     config.xshell.assets.url = framework.assetsUrl;
     config.xshell.assets.path = framework.assetsPath;
     config.xshell.configUrl = framework.manifestUrl;
+    // Restore generation-owned Module metadata, including optional defaults.
     for (const module of order) {
         if (module.name === "xshell") continue;
         const definition = config.modules?.[module.name];
         if (!definition) throw new Error(`Missing module definition: ${module.name}`);
+        const ownedDefinition = module.manifest.modules[module.name];
+        if (Object.hasOwn(ownedDefinition, "defaults")) definition.defaults = structuredClone(ownedDefinition.defaults);
+        else delete definition.defaults;
         definition.assets ??= {};
         definition.assets.url = module.assetsUrl;
         definition.assets.path = module.assetsPath;
@@ -681,7 +685,7 @@ function mergeManifests(order) {
 }
 
 function fillModuleDefaults(config) {
-    // Complete each merged Module independently, leaving explicitly invalid values for schema validation.
+    // Complete each Module's owned defaults, leaving explicitly invalid values for schema validation.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
     for (const module of Object.values(config.modules)) {
         if (!Object.hasOwn(module, "defaults")) module.defaults = {};
@@ -766,6 +770,8 @@ async function main() {
                     // Framework display text and tags are literal values.
                     const frameworkText = manifestPath.length === 1 && manifestPath[0] === "xshell" &&
                         (key === "label" || key === "description" || key === "tags");
+                    // Module defaults contain literal engine names and are validated after composition.
+                    const moduleDefaults = key === "defaults" && manifestPath.length === 2 && manifestPath[0] === "modules";
                     // Generated resource metadata is literal only at framework and module file-inventory locations.
                     const inventoryResource = key === "resource" && (
                         manifestPath.length === 3 && manifestPath[0] === "xshell" && manifestPath[1] === "files" && Number.isInteger(manifestPath[2]) ||
@@ -784,7 +790,7 @@ async function main() {
                     // Logger selection is a literal dictionary key even when it looks like a URL.
                     const loggerProvider = key === "provider" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "logger" && manifestPath[3] === "options";
-                    return [key, frameworkText || inventoryResource || searchPrefixes || globalPrefix || inventoryPrefix || loggerProvider
+                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || globalPrefix || inventoryPrefix || loggerProvider
                         ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
             }

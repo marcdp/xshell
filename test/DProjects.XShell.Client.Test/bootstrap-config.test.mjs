@@ -240,7 +240,7 @@ test("bootstrap completes optional Module defaults independently in Development 
 
 test("bootstrap preserves malformed defaults for effective configuration validation", async () => {
     for (const [defaults, expected] of [
-        [null, null], [[], []], ["invalid", "invalid"], [42, 42],
+        [null, null], [[], []], ["../invalid", "../invalid"], [42, 42],
         [{component: null, page: []}, {component: null, page: []}],
         [{component: false, page: "invalid"}, {component: false, page: "invalid"}],
         [{component: {renderEngine: "", stateEngine: false}, page: {renderEngine: null, stateEngine: 42}},
@@ -258,23 +258,46 @@ test("bootstrap preserves malformed defaults for effective configuration validat
     }
 });
 
-test("bootstrap completes defaults after manifest contributions and root overrides", async () => {
-    const docs = application({dependencies: {base: "module:base:latest", addon: "module:addon:latest"}}, {
-        base: {"1.0.0": entry("base", "1.0.0", {defaults: {component: {renderEngine: "x-client"}}})},
-        addon: {"1.0.0": entry("addon", "1.0.0", {dependencies: {base: "module:base:latest"}})}
+test("bootstrap completes defaults owned by each selected Module generation", async () => {
+    const docs = application({...moduleMetadata, dependencies: {base: "module:base:latest", addon: "module:addon:latest"}}, {
+        base: {"1.0.0": entry("base", "1.0.0", {...moduleMetadata, defaults: {
+            component: {renderEngine: "none", stateEngine: "custom"}, page: {renderEngine: "x-client"}
+        }, params: {base: true, mode: "base"}})},
+        plain: {"1.0.0": entry("plain", "1.0.0", moduleMetadata)},
+        addon: {"1.0.0": entry("addon", "1.0.0", {...moduleMetadata, defaults: null,
+            dependencies: {base: "module:base:latest", plain: "module:plain:latest"}})}
     });
-    docs.get(new URL("addon/1.0.0/manifest.json", repositoryUrl).href).modules.base = {
-        defaults: {component: {renderEngine: "none", stateEngine: "custom"}, page: {stateEngine: "custom"}}
+    docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
+    const addon = docs.get(new URL("addon/1.0.0/manifest.json", repositoryUrl).href);
+    addon.modules.base = {
+        defaults: {component: {renderEngine: "x", stateEngine: "proxy"}, page: {stateEngine: "custom"}},
+        params: {addon: true, mode: "addon"}
     };
-    docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href).modules.base = {
-        defaults: {component: {renderEngine: "x"}}
+    addon.modules.plain = {defaults: {component: {renderEngine: "none"}, page: {stateEngine: "custom"}}};
+    const root = docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href);
+    root.modules.base = {
+        defaults: {component: {renderEngine: "x-client", stateEngine: "proxy"}, page: {renderEngine: "x"}},
+        params: {mode: "root"}
     };
+    root.modules.addon = {defaults: standardDefaults};
+
     const {config, errors} = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.modules.base.defaults), {
-        component: {renderEngine: "x", stateEngine: "custom"}, page: {renderEngine: "x", stateEngine: "custom"}
+        component: {renderEngine: "none", stateEngine: "custom"}, page: {renderEngine: "x-client", stateEngine: "proxy"}
     });
-    for (const id of ["addon", "app"]) assert.deepEqual(plain(config.modules[id].defaults), standardDefaults);
+    assert.deepEqual(plain(config.modules.base.params), {base: true, addon: true, mode: "root"});
+    assert.equal(config.modules.addon.defaults, null);
+    const result = validateEffectiveConfig(config);
+    assert.equal(result.valid, false);
+    assert.ok(result.errors.some(error => error.instanceLocation.startsWith("#/modules/addon/defaults")), JSON.stringify(result.errors));
+    for (const id of ["plain", "app"]) assert.deepEqual(plain(config.modules[id].defaults), standardDefaults);
+    const defaults = ["base", "plain", "app"].flatMap(id => {
+        const value = config.modules[id].defaults;
+        return [value, value.component, value.page];
+    });
+    assert.equal(new Set(defaults).size, defaults.length);
+    assert.ok(defaults.every(Object.isFrozen));
 });
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {

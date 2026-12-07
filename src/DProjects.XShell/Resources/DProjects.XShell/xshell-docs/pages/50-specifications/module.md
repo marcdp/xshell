@@ -40,12 +40,13 @@ Do not duplicate identity in `name`, `id`, or `moduleId`; the `modules` property
 The `defaults` object, its `component` and `page` groups, and the engine names within each group are optional in authored and published manifests.
 For example, `"defaults": { "component": { "renderEngine": "none" } }` overrides only the Component render engine.
 
-After composition, bootstrap fills each omitted `renderEngine` with `x` and each omitted `stateEngine` with `proxy`. These are fixed conventions;
-there is no inheritance from dependencies. Explicit invalid values are left for effective configuration validation. Development and Pack use
-`x` when compiling a Component or Page whose authored Module and resource metadata omit the render engine.
+The selected Module generation owns its entire `modules.<id>.defaults` object. Other Modules, including the application root, cannot contribute
+values to it. After composition, bootstrap restores the owning value and fills each omitted `renderEngine` with `x` and each omitted
+`stateEngine` with `proxy`. Effective configuration requires both engines for each group and validates explicit values.
 
 For each engine, a definition-based resource's `meta.renderEngine` or `meta.stateEngine` overrides the corresponding Module value, which in turn
-takes precedence over the bootstrap convention.
+takes precedence over the framework convention. Development and Pack compile with the same render engine precedence, so a consuming application
+cannot change the engine a resource was compiled for.
 
 `ModuleIndexBuilder` identifies the local definition, validates its version, and copies `dependencies` into the generated module index.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a

@@ -19,7 +19,7 @@ namespace DProjects.XShell.Services {
             var renderEngine = defaultRenderEngine;
             if (renderEngineProperty != null) {
                 renderEngine = renderEngineProperty.Value.GetStaticString();
-                if (renderEngine == null) throw new InvalidOperationException("'meta.renderEngine' must be a static string.");
+                if (string.IsNullOrEmpty(renderEngine)) throw new InvalidOperationException("'meta.renderEngine' must be a non-empty static string.");
             }
 
             // compile style urls

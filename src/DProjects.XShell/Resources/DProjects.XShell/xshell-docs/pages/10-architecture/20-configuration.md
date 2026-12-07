@@ -243,9 +243,10 @@ overrides described above. File inventories also generate exact contract and sch
 
 ### Module engine defaults
 
-Authored and published Module manifests may omit `defaults`, either group (`component` or `page`), or either engine in a group. After manifest
-composition, bootstrap fills omissions with `renderEngine: "x"` and `stateEngine: "proxy"` for both groups. Effective configuration requires
-all four engine names. Explicit values are not replaced, and dependent Modules do not inherit from one another.
+Authored and published Module manifests may omit `defaults`, either group (`component` or `page`), or either engine in a group. The selected
+Module generation owns its entire `defaults` object. Contributions from other Modules, including the application root, cannot change it.
+Bootstrap fills omissions in both groups with `renderEngine: "x"` and `stateEngine: "proxy"`, preserving explicit values for validation.
+Effective configuration requires all four engine names. This ownership makes render engine selection consistent between compilation and runtime.
 
 For definition-based resources, each engine is selected independently: resource `meta.renderEngine` or `meta.stateEngine` takes precedence
 over the corresponding effective Module default. Module engine defaults are distinct from global UI infrastructure under `xshell.ui`.

@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.XTemplate;
 
@@ -8,6 +10,43 @@ namespace DProjects.XShell.Test {
     public sealed class ModuleFileCompilerJsTests {
 
         // methods
+        [Theory]
+        [InlineData("components/x-example.js", "", "", true)]
+        [InlineData("pages/example.js", "", "", true)]
+        [InlineData("components/x-example.js", """, "defaults": { "component": { "stateEngine": "custom" } }""", "", true)]
+        [InlineData("pages/example.js", """, "defaults": { "component": { "renderEngine": "none" } }""", "", true)]
+        [InlineData("components/x-example.js", """, "defaults": { "component": { "renderEngine": "none" } }""", "", false)]
+        [InlineData("pages/example.js", """, "defaults": { "page": { "renderEngine": "x-client" } }""", "", false)]
+        [InlineData("components/x-example.js", """, "defaults": { "component": { "renderEngine": "none" } }""", """meta: { renderEngine: "x" },""", true)]
+        [InlineData("pages/example.js", "", """meta: { renderEngine: "none" },""", false)]
+        public async Task Compile_AuthoredDefaultsAndResourceOverrides_SelectRenderEngine(string path, string defaults, string meta, bool precompiled) {
+            // Compile through the descriptor reader so omissions exercise the property initializers.
+            var result = await CompileAuthoredAsync(path, defaults, $"export default {{ {meta} template: `<p>content</p>` }};");
+
+            Assert.Equal(precompiled, result.Content.Contains("templateRenderer: {", StringComparison.Ordinal));
+        }
+        [Theory]
+        [InlineData("null", "defaults")]
+        [InlineData("""{ "component": null }""", "defaults.component")]
+        [InlineData("""{ "page": null }""", "defaults.page")]
+        [InlineData("""{ "component": { "renderEngine": null } }""", "defaults.component.renderEngine")]
+        [InlineData("""{ "page": { "renderEngine": "" } }""", "defaults.page.renderEngine")]
+        public async Task Compile_NullOrEmptyAuthoredDefaults_ThrowsClearError(string defaults, string property) {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CompileAuthoredAsync("pages/example.js", $", \"defaults\": {defaults}", "export default { template: `<p>content</p>` };"));
+
+            Assert.Contains($"'modules.test.{property}'", error.Message);
+        }
+        [Theory]
+        [InlineData("[]", "defaults")]
+        [InlineData("""{ "page": false }""", "defaults.page")]
+        [InlineData("""{ "component": { "renderEngine": 42 } }""", "defaults.component.renderEngine")]
+        public async Task Compile_IncorrectlyTypedAuthoredDefaults_ReportsJsonPath(string defaults, string property) {
+            var error = await Assert.ThrowsAsync<JsonException>(() =>
+                CompileAuthoredAsync("pages/example.js", $", \"defaults\": {defaults}", "export default { template: `<p>content</p>` };"));
+
+            Assert.Equal($"$.modules.test.{property}", error.Path);
+        }
         [Fact]
         public void Compile_MetaRenderEngineX_OverridesModuleDefault() {
             var result = Compile("export default { meta: { renderEngine: \"x\" }, template: `<p>content</p>` };", "other");
@@ -217,11 +256,17 @@ namespace DProjects.XShell.Test {
             Assert.Contains("\\`", result.Content);
             Assert.Contains("\\${value}", result.Content);
         }
-        [Fact]
-        public void Compile_NonStaticRenderEngine_ThrowsClearError() {
-            var exception = Assert.Throws<InvalidOperationException>(() => Compile("export default { meta: { renderEngine: getRenderEngine() } };", "other"));
+        [Theory]
+        [InlineData("getRenderEngine()")]
+        [InlineData("null")]
+        [InlineData("\"\"")]
+        [InlineData("42")]
+        [InlineData("false")]
+        public void Compile_InvalidResourceRenderEngine_ThrowsClearError(string renderEngine) {
+            var source = $"export default {{ meta: {{ renderEngine: {renderEngine} }}, template: `<p>content</p>` }};";
+            var exception = Assert.Throws<InvalidOperationException>(() => Compile(source, "pages/example.js", "x", "x"));
 
-            Assert.Contains("'meta.renderEngine' must be a static string", exception.Message);
+            Assert.Equal("'meta.renderEngine' must be a non-empty static string.", exception.Message);
         }
         [Fact]
         public void Compile_XTemplate_InsertsRendererAndPreservesSurroundingSource() {
@@ -264,6 +309,21 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
+        private static async Task<ModuleFileCompiler.FileContent> CompileAuthoredAsync(string relativePath, string defaults, string source) {
+            // Create a descriptor and resource as they are read by Development and Pack.
+            var workspace = Directory.CreateTempSubdirectory("xshell-render-engine-");
+            try {
+                var descriptor = Path.Combine(workspace.FullName, "manifest.jsonc");
+                var file = Path.Combine(workspace.FullName, relativePath);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                var token = TestContext.Current.CancellationToken;
+                await File.WriteAllTextAsync(descriptor, $$"""{ "modules": { "test": { "version": "1.0.0"{{defaults}} } } }""", token);
+                await File.WriteAllTextAsync(file, source, token);
+                return await new ModuleFileCompiler().CompileAsync(descriptor, file, token);
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
         private static ModuleFileCompiler.FileContent Compile(string source, string moduleRenderEngine) {
             return Compile(source, "page.js", moduleRenderEngine, "");
         }

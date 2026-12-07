@@ -190,9 +190,10 @@ effective configuration, and calls:
 await xshell.init(config, timings, { profileStartup, moduleSelection });
 ```
 
-After merging manifests and before freezing the effective configuration, bootstrap fills omitted Module engine defaults. Both Components and Pages
-use `x` for rendering and `proxy` for state unless the merged Module definition specifies another engine. Bootstrap leaves explicit invalid values
-for runtime validation and does not inherit defaults across Module dependencies.
+After merging manifests, bootstrap restores each selected Module generation's own `defaults` object. Contributions from other Modules, including
+the application root, cannot supply or override those defaults. Bootstrap then fills omissions with `x` for rendering and `proxy` for state for
+both Components and Pages, leaving explicit invalid values for runtime validation. This keeps runtime engine selection aligned with compilation,
+which reads the owning manifest.
 
 There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
 `validateConfig()` before constructing the remaining runtime subsystems.
