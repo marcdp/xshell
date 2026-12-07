@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 export default {
     contract: {
         description: "Add a passkey or edit its label and description.",
@@ -70,6 +72,7 @@ export default {
                 // Require an unlocked vault and use the query identity to select a registration.
                 const id = state.passkeyId;
                 state.editing = Boolean(id);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
@@ -121,12 +124,12 @@ export default {
                 this.clear();
             },
 
-            onStatusChanged(event) {
+            onStatusChanged(event, obsolete = false) {
                 // Prevent late enrollment or metadata results from completing a locked editor.
-                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
+                if (!alive || closing || locked || (!obsolete && (event?.detail?.status ?? vault.status) === "unlocked")) return;
                 locked = true;
                 this.clear();
-                state.error = "The vault is locked. Unlock it and reopen the editor.";
+                state.error = obsolete ? "The Vault storage session ended. Reopen the editor." : "The vault is locked. Unlock it and reopen the editor.";
             },
 
             async save() {

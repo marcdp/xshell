@@ -2,7 +2,7 @@ import {checkProfileId, DEFAULT_PROFILE} from "../../utils/profile-id.js";
 import {validProfileColor} from "../../utils/profile-color.js";
 import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../../utils/storage-names.js";
 import {profileDatabaseNames} from "../../utils/profile-storage.js";
-import {maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
+import {deleteDatabase, maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../../utils/module-selection-storage.js";
 import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./startup.js";
@@ -41,16 +41,6 @@ function metadata(value, creating) {
         result.color = color.trim() ? color.toLowerCase() : undefined;
     }
     return result;
-}
-
-function deleteDatabase(name, onBlocked) {
-    // A blocked request cannot be canceled. Keep awaiting its real outcome under the maintenance locks.
-    return new Promise((resolve, reject) => {
-        const request = globalThis.indexedDB.deleteDatabase(name);
-        request.onblocked = onBlocked;
-        request.onsuccess = resolve;
-        request.onerror = () => reject(request.error ?? new Error("IndexedDB deletion failed."));
-    });
 }
 
 async function removeOpfsDirectory(basePath, id) {

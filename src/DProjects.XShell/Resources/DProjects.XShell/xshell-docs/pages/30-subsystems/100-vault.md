@@ -164,6 +164,48 @@ The Service updates lifecycle state before emitting `vault:status-changed` on it
 including the initiator. Successful entity mutations emit `vault:changed` with `kind` (`secret`, `passkey`, `key`, or `certificate`) and `action`
 (`saved` or `removed`).
 
+### Resetting the Vault
+
+Open **Preferences → Vault → Vault recovery**, choose **Reset vault**, and confirm the named Profile. Reset is available when Vault is
+uninitialized, locked, unlocked, or unable to complete storage discovery. It requires browser storage coordination and explicit confirmation.
+A master password, Passkey, and successful worker handshake are unnecessary.
+
+```js
+await vault.reset({confirm:true});
+await vault.ready(); // Discover the uninitialized replacement.
+```
+
+The only accepted option is the enumerable own data property `confirm:true`. The Service deletes the exact Vault database bound to its
+original application mount and Profile. This permanently removes associated, unassociated, and orphaned Vault resources, local Passkey
+registrations, DEK wrappers, and persisted authentication settings. Independent Identities retain their UUIDs, claims, revisions,
+timestamps, and usage history. Preferences, logs, Filesystem definitions, optional modules, OPFS, browser permissions, and storage
+for other Profiles and mounts are preserved.
+
+The document takes shared Profile admission where applicable, a non-queueing exclusive reset-intent lock for this Vault, then the
+exclusive Vault generation lock. [Cooperative maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md) requests worker shutdown.
+The worker cancels interactions and requests, invalidates the session, drains admitted work, and closes storage before releasing its lock.
+The reset requires no exclusive Identity lock. An older worker that cannot release the same generation lock can prevent preparation.
+Close other application tabs or restart the browser before trying again.
+
+After submission, IndexedDB deletion must settle before the live initiator releases the restart barrier. `vault:reset-changed` reports
+`preparing`, `deleting`, `blocked`, `completed`, or `failed`. `vault.resetProgress` exposes the locally observed in-progress phase or
+`null`. These notifications are refresh hints. While blocked, the original Promise remains pending. Close tabs or tools holding the
+database open and allow that request to finish. A second reset rejects as busy while admission is held. A failed preparation can
+invalidate the previous unlocked session. Restarting Vault requires fresh authentication if storage still exists.
+
+The Promise resolves only after IndexedDB confirms deletion. If the initiating document is destroyed, JavaScript cannot report that
+outcome or retain Web Locks. A surviving native deletion stays ahead of later opens in IndexedDB's connection queue for the same
+storage key and database name. Another document can observe release of reset admission as `idle` and rediscover storage. An interrupted
+operation triggers no automatic retry. Discovery can find the intact Vault, a fresh uninitialized Vault, or storage that remains
+temporarily unavailable. Creating the next Vault and enrolling a new Passkey are explicit actions.
+
+Generation loss invalidates admitted protected operations and existing authentication dialogs and editors. Use a fresh Identity handle
+for protected work after reset. Independent Identity metadata remains accessible through the original active Identity runtime.
+
+Reset removes local credential representations. Authenticators and credential managers can retain the WebAuthn credential and may
+need separate cleanup. Remote tokens, passwords, certificates, and other credentials remain subject to revocation by their issuers.
+Deletion supplies no secure physical erasure guarantee. The maintenance protocol assumes cooperation within the browser origin.
+
 ### Changing the master password
 
 In unlocked Vault Preferences, choose **Change master password**, enter the current password, and confirm the new one. The Service API takes
@@ -260,6 +302,10 @@ Concurrent interactive `vault.secrets.get()` calls in one tab share its authenti
 shared session. An unlock in another tab can satisfy the authentication Page; a global lock invalidates pending retrievals. Cancellation rejects
 every caller waiting on that dialog, and a dialog load error is propagated. A non-interactive caller neither opens nor waits for a dialog.
 Only a worker response saying that authentication is required *before* lookup can prompt. An interrupted lookup is never automatically retried.
+When a caller abandons that challenge, the document revokes its exact request on the original worker port. Cancellation of one waiter leaves
+other grants and the shared dialog available. The worker binds each grant to the port, method, owner, session transition, barrier, and
+interaction policy. The document keeps the original operation arguments and uses that snapshot on resume. The grant itself holds no full
+argument payload. A consumed or revoked grant cannot resume.
 The same authentication flight serves interactive [Identity-scoped calls](70-identity.md#scoped-vault-resources). Direct Vault defaults are unchanged:
 `secrets.get()` and `connections.fetch()` can prompt by default. Direct protected management and `connections.test()` do not prompt.
 
@@ -805,8 +851,9 @@ unattended if access should require fresh authentication. A browser restart alwa
 
 ## Service and core
 
-The registered Service (`xshell/services/vault/vault.js`) is a document-side proxy. It exposes frozen entity APIs, coordinates authentication Pages,
-and forwards worker events and sanitized diagnostics to the Bus and Logger. It does not open the Vault database or hold the DEK.
+The registered Service (`xshell/services/vault/vault.js`) exposes frozen entity APIs, coordinates authentication Pages, and forwards worker
+events and sanitized diagnostics to the Bus and Logger. The worker opens the Vault database and holds the DEK. The document coordinates explicit
+Vault reset so the operation can complete independently of the worker handshake.
 
 `vault/worker.js` is an exclusive native module SharedWorker. It manages MessagePorts, validates a versioned handshake and allowlisted
 Vault requests (`vault/protocol.js`), and owns one instance of `vault/core.js`. The core owns the session, DEK, deadline, settings, authentication and
@@ -887,10 +934,16 @@ with `identityId` and authenticates ownership before protected use. The Connecti
 | `certificates` | UUID primary key, indexed owner and name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
 | `connections` | UUID primary key, plaintext owner UUID, indexed name and normalized realm, authentication type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, `authInfo`, label, and description. |
 
-This alpha release requires a fresh database when upgrading from an unsupported layout. Startup rejects schema versions 1 through 3 and
-other unsupported layouts without altering them. It checks all required stores, key paths, index definitions, and uniqueness constraints.
-Vault authentication records and Passkeys use format 2, Secrets, Keys, and Certificates use format 4, and Connections use format 5.
-The worker handshake uses protocol 20. The independent Identity database remains at version 1.
+Compatible Phase 4 storage continues to work. Startup rejects schema versions 1 through 3 and other incompatible versions, stores,
+key paths, or indexes with `vault-schema-incompatible`. It rejects unsupported authentication format versions with `vault-format-unsupported`
+and damaged authentication metadata with `vault-metadata-damaged`. A supported layout with records and missing authentication metadata
+is damaged storage. During authentication, the password wrapper's KDF is checked before any derivation. IndexedDB can also report
+`vault-storage-blocked` or `vault-storage-unavailable`. Worker incompatibility, startup failure, and missing browser coordination are distinct
+diagnostics. Incorrect authentication remains an authentication error. Startup preserves incompatible storage and performs no automatic migration
+or destructive cleanup. An explicit reset can remove it.
+
+Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
+The worker handshake uses protocol 20. The independent Identity database uses schema version 1.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

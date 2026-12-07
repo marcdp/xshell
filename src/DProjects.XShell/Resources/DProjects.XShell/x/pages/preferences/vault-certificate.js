@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const INITIAL_FIELDS = {
     name:"", label:"", description:"", type:"public", format:"pem",
@@ -84,6 +86,7 @@ export default {
                 // Require the current vault session and read only editable and display metadata.
                 const name = state.certificateName;
                 state.editing = Boolean(name);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
@@ -137,12 +140,12 @@ export default {
                 this.clear();
             },
 
-            onStatusChanged(event) {
+            onStatusChanged(event, obsolete = false) {
                 // Invalidate this editor when its vault session locks.
-                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
+                if (!alive || closing || locked || (!obsolete && (event?.detail?.status ?? vault.status) === "unlocked")) return;
                 locked = true;
                 this.clear();
-                state.error = "The vault is locked. Unlock it and reopen the editor.";
+                state.error = obsolete ? "The Vault storage session ended. Reopen the editor." : "The vault is locked. Unlock it and reopen the editor.";
             },
 
             async importFile(name, {type, format, label, description}) {

@@ -8,10 +8,11 @@ import IdentitiesRegistry, {identityChangeChannelName} from "../identities/regis
 import ProfilesRegistry from "../profiles/registry.js";
 import VaultCore, {checkNamedArguments, checkName} from "./core.js";
 import VaultStorage from "./storage.js";
+import {resetLockName} from "./reset.js";
 import {checkConnectionArguments} from "./connections/options.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
-    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
+    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
     REMOVE_INDEPENDENT_IDENTITY, checkOrphanOptions, scopedOperationOwner
 } from "./protocol.js";
@@ -84,10 +85,14 @@ function notifyIdentityRemoved(name, id) {
 
 function ownDatabase(name, start, stop) {
     // Hold admission for the entire worker generation, not merely its IndexedDB transactions.
-    if (!globalThis.navigator?.locks) throw new Error("Vault requires Web Locks to coordinate worker generations.");
+    if (!globalThis.navigator?.locks) throw storageError("vault-coordination-unavailable");
     const ready = Promise.withResolvers(), stopped = Promise.withResolvers();
     navigator.locks.request(name, {ifAvailable:true}, async lock => {
-        if (!lock) return ready.reject(new Error(INCOMPATIBLE));
+        if (!lock) {
+            const {held} = await navigator.locks.query();
+            return ready.reject(storageError(held.some(lock => lock.name === resetLockName(name) && lock.mode === "exclusive")
+                ? "vault-reset-busy" : "vault-worker-incompatible"));
+        }
         let stopping = false;
         const unwatch = watchStorageMaintenance(name, () => {
             if (stopping) return;
@@ -96,7 +101,11 @@ function ownDatabase(name, start, stop) {
             void stop().then(stopped.resolve).catch(() => {});
         });
         try {
-            ready.resolve(await start());
+            try { ready.resolve(await start()); }
+            catch (error) {
+                ready.reject(error);
+                if (!stopping) return;
+            }
             await stopped.promise;
             globalThis.close();
         } finally { unwatch(); }
@@ -160,6 +169,7 @@ export class VaultWorkerHost {
         this.#stopping = true;
         this.#ownerGeneration.abort();
         for (const client of this.#clients) this.#close(client, true);
+        this.#core?.lock();
         await Promise.allSettled(this.#active);
         this.#core?.dispose();
         this.#core = undefined;
@@ -211,17 +221,17 @@ export class VaultWorkerHost {
                 message.url !== this.#url || typeof message.basePath !== "string" || !validProfileId(message.profileId) ||
                 (message.basePath !== "" && (!/^\/(?!\/)[^?#\\\s]*$/u.test(message.basePath) ||
                     normalizeUrlPrefix(message.basePath).slice(0, -1) !== message.basePath.replace(/\/+$/, "")))) {
-                throw new Error(INCOMPATIBLE);
+                throw storageError("vault-worker-incompatible");
             }
             const {basePath, profileId} = message;
             const database = indexedDBName("vault", basePath, profileId);
-            if (database !== this.#name) throw new Error(INCOMPATIBLE);
+            if (database !== this.#name) throw storageError("vault-worker-incompatible");
             if (!this.#startup) {
                 this.#startup = this.#claimDatabase(database, async () => {
                     // A late worker startup cannot reopen deleted storage. Check under the same generation lock as maintenance.
                     if (profileId !== DEFAULT_PROFILE) {
-                        const profile = await new ProfilesRegistry(basePath).get(profileId);
-                        if (!profile || profile.status) throw new Error("Vault profile is no longer available.");
+                        const profile = await new ProfilesRegistry(basePath).get(profileId, {existingOnly:true});
+                        if (!profile || profile.status) throw storageError("vault-context-invalid");
                     }
                     // Derive the localhost exception from the worker's own framework generation, never from a port message.
                     const allowHttpLocalhost = /\/_assets\/xshell\/[^/]+\.dev\/services\/vault\/worker\.js$/u.test(new URL(this.#url).pathname);
@@ -236,7 +246,12 @@ export class VaultWorkerHost {
                         invalidate:(reason, changed) => this.#invalidate(reason, changed), allowHttpLocalhost, identityDatabase, ownerRegistry,
                         notifyIdentityRemoved:id => notifyIdentityRemoved(identityDatabase, id)
                     });
-                    await this.#core.ready();
+                    // Release partial startup resources before releasing the generation lock.
+                    try { await this.#core.ready(); }
+                    catch (error) {
+                        this.#core.dispose();
+                        throw error;
+                    }
                 }, () => this.#stop());
             }
             // Share only the current startup attempt. A later handshake can reopen storage after a failed attempt.
@@ -510,6 +525,7 @@ export class VaultWorkerHost {
             controller.abort();
         }
         client.requests.clear();
+        client.challenges?.clear();
         for (const {finish} of client.interactions.values()) finish(new DOMException("Vault connection closed.", "AbortError"));
         if (notify) {
             try { client.port.postMessage({type:"closed", instance:this.#instance, error:{name:"Error", message:DISCONNECTED}}); }

@@ -289,6 +289,8 @@ test("worker resume grants are single-use, session-specific, scoped, and only is
     assert.equal(vault.records("secrets").length, 0);
     await port.invoke("initialize", [{password}]).result;
     const resume = (id, params = args) => port.invoke("secrets.set", params, {scoped:true, resume:id}).result;
+    port.post({type:"request-cancel", id:stale.id});
+    assert.equal((await resume(stale.id)).type, "failure");
     assert.equal((await resume(attempt.id)).type, "result");
     assert.equal((await resume(attempt.id)).type, "failure");
     assert.equal((await resume(other.id, ["secret", 42, {identityId:second.id}])).type, "failure");
@@ -296,6 +298,117 @@ test("worker resume grants are single-use, session-specific, scoped, and only is
     await port.invoke("unlock", [{password}]).result;
     assert.equal((await resume(stale.id)).type, "failure");
     assert.deepEqual(vault.records("secrets").map(item => [item.identityId, item.revision]), [[first.id, 1]]);
+});
+
+test("abandoned authentication grants are revoked by request without exhausting the port", async () => {
+    const {first} = ownershipDatabases();
+    const messages = [];
+    const environment = createWorkerEnvironment(setGlobal, (_, message) => messages.push(message));
+    dispose.push(() => environment.close());
+    const missingPage = new Vault();
+    await assert.rejects(missingPage.secrets.get("missing"), /No Vault authentication Page/);
+    await flush();
+    const grants = () => messages.filter(message => message.error?.code === "authentication-required").map(message => message.id);
+    const cancellations = () => messages.filter(message => message.type === "request-cancel").map(message => message.id);
+    assert.deepEqual(cancellations(), grants());
+    messages.length = 0;
+
+    let flight, opened;
+    const vault = new Vault({dialog:{open() { opened.resolve(); return flight.promise; }}}, {pageUnlock:"/unlock.js"});
+    const runtime = identityRuntime(() => vault), handle = await runtime.service.get(first.id);
+    for (let attempt = 0; attempt < 257; attempt++) {
+        flight = Promise.withResolvers();
+        opened = Promise.withResolvers();
+        const access = assert.rejects(handle.secrets.get("missing"), {name:"AbortError"});
+        await opened.promise;
+        flight.resolve();
+        await access;
+    }
+    await flush();
+    assert.equal(grants().length, 257);
+    assert.deepEqual(cancellations(), grants());
+
+    // Aborting a signal and disposing an Identity runtime revoke only their requests in a shared flight.
+    messages.length = 0;
+    flight = Promise.withResolvers();
+    opened = Promise.withResolvers();
+    const disposed = identityRuntime(() => vault), abandoned = await disposed.service.get(first.id);
+    const signal = new AbortController();
+    const writes = [
+        assert.rejects(abandoned.secrets.set("disposed", 1), {code:"identity-context-invalid"}),
+        assert.rejects(vault.connections.fetch("https://example.test/", {signal:signal.signal}), {name:"AbortError"})
+    ];
+    const survivor = handle.secrets.set("survivor", 1);
+    await opened.promise;
+    while (grants().length < 3) await flush();
+    const revoked = grants().slice(0, 2);
+    disposed.dispose();
+    signal.abort();
+    await Promise.all(writes);
+    await flush();
+    assert.deepEqual(cancellations().sort((a, b) => a - b), revoked);
+    await vault.initialize({password});
+    flight.resolve();
+    await survivor;
+    assert.equal(await handle.secrets.get("survivor"), 1);
+    assert.equal(await handle.secrets.has("disposed"), false);
+});
+
+test("reset validates exact authorization and holds maintenance through deletion settlement", async () => {
+    setGlobal("SharedWorker", undefined);
+    const name = "xshell-vault";
+    let request, calls = 0, events = [];
+    const submitted = Promise.withResolvers();
+    setGlobal("indexedDB", {deleteDatabase(database) {
+        assert.equal(database, name);
+        calls++;
+        request = {};
+        submitted.resolve();
+        return request;
+    }});
+    const vault = new Vault({bus:{emit(event, detail) { if (event === "vault:reset-changed") events.push(detail); }}});
+    const options = [
+        undefined, null, [], true, {}, {confirm:false}, {confirm:1}, {confirm:true, profileId:"work"},
+        {confirm:true, database:"other"}, {confirm:true, [Symbol()]:true}, Object.create({confirm:true}),
+        Object.defineProperty({confirm:true}, "hidden", {value:true}),
+        Object.defineProperty({}, "confirm", {value:true}),
+        Object.defineProperty({}, "confirm", {enumerable:true, get() { assert.fail("confirmation accessor was called"); }})
+    ];
+    for (const value of options) await assert.rejects(vault.reset(value), TypeError);
+    assert.equal(calls, 0);
+
+    const outcome = vault.reset(Object.assign(Object.create(null), {confirm:true}));
+    await submitted.promise;
+    request.onblocked();
+    assert.deepEqual(events.map(item => item.phase), ["preparing", "deleting", "blocked"]);
+    assert.equal(vault.resetProgress, "blocked");
+    assert.equal(events.at(-1).code, "vault-reset-blocked");
+    await assert.rejects(vault.reset({confirm:true}), {code:"vault-reset-busy"});
+    const other = new Vault();
+    await assert.rejects(other.reset({confirm:true}), {code:"vault-reset-busy"});
+    vault.dispose();
+    assert.equal(await navigator.locks.request(name, {ifAvailable:true}, lock => !!lock), false);
+    request.onsuccess();
+    await outcome;
+    assert.equal(events.at(-1).phase, "completed");
+    assert.equal(calls, 1);
+    await assert.rejects(vault.reset({confirm:true}), {code:"vault-context-invalid"});
+
+    const failure = other.reset({confirm:true});
+    while (calls < 2) await flush();
+    request.error = new Error("private diagnostic");
+    request.onerror();
+    await assert.rejects(failure, {code:"vault-reset-failed", message:"Vault database deletion failed. The reset could not be confirmed."});
+
+    // Runtime suspension before submission aborts preparation even when the generation lock is free.
+    events = [];
+    const obsolete = new Vault({bus:{emit(event, detail) {
+        if (event === "vault:reset-changed") events.push(detail.phase);
+        if (detail.phase === "preparing") obsolete.dispose();
+    }}});
+    await assert.rejects(obsolete.reset({confirm:true}), {code:"vault-context-invalid"});
+    assert.deepEqual(events, ["preparing", "failed"]);
+    assert.equal(calls, 2);
 });
 
 test("scoped Fetch waits for authenticated handoff and a scoped mutation is never replayed after lost acknowledgement", async () => {
@@ -1000,7 +1113,8 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
         const rejected = await rawPort(worker).open(options);
         assert.equal(rejected.type, "hello-error");
         assert.equal(rejected.error.message, INCOMPATIBLE);
-        assert.deepEqual(Object.keys(rejected.error).sort(), ["message", "name"]);
+        assert.deepEqual(Object.keys(rejected.error).sort(), ["code", "message", "name"]);
+        assert.equal(rejected.error.code, "vault-worker-incompatible");
     }
 
     const first = a.invoke("initialize", [{password}]);

@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault-password-policy.js";
 
 export default {
@@ -43,15 +45,16 @@ export default {
         return {
             async load() {
                 // Do not display credential inputs without an unlocked session.
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration())) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
-                    if (!alive || closing) return;
+                    if (!alive || closing || invalidated) return;
                     observing = true;
                     if (vault.status !== "unlocked") return this.onStatusChanged();
                     state.ready = true;
                 } catch {
-                    if (alive && !closing) state.error = "Unable to open the Vault password editor.";
+                    if (alive && !closing && !invalidated) state.error = "Unable to open the Vault password editor.";
                 }
             },
 
@@ -94,6 +97,15 @@ export default {
                 if (locked && state.busy) return; // Only the RPC acknowledgement can confirm this submission committed.
                 invalidated = true;
                 state.error = locked ? "Vault is locked. Unlock it and reopen the editor." : "The Vault session changed. Reopen the editor.";
+            },
+
+            invalidateGeneration() {
+                // Suppress late acknowledgements and release all credential inputs.
+                if (!alive || closing || invalidated) return;
+                invalidated = true;
+                this.clearPasswords();
+                state.ready = state.busy = false;
+                state.error = "The Vault storage session ended. Reopen the editor.";
             },
 
             async save() {

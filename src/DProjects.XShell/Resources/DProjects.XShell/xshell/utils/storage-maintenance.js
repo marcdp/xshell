@@ -37,6 +37,16 @@ export function watchStorageMaintenance(name, stop) {
     return () => { watching = false; channel.close(); };
 }
 
+export function deleteDatabase(name, onBlocked) {
+    // A blocked request cannot be canceled. Keep awaiting its real outcome under the maintenance locks.
+    return new Promise((resolve, reject) => {
+        const request = globalThis.indexedDB.deleteDatabase(name);
+        request.onblocked = onBlocked;
+        request.onsuccess = resolve;
+        request.onerror = () => reject(request.error ?? new Error("IndexedDB deletion failed."));
+    });
+}
+
 export async function maintainStorage(names, signal, operation, prepareFailed, {vault, identities} = {}) {
     // Queue the Vault generation barrier before taking any lock the draining worker can need.
     const failure = new AbortController();

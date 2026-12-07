@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 export default {
     contract: {
         description:"Create or edit a Vault Connection without retrieving its saved provider configuration.",
@@ -77,6 +79,7 @@ export default {
                 // Load declarative metadata from the service, never a provider implementation or stored credentials.
                 const {identityId, connectionId} = state;
                 state.editing = Boolean(connectionId);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration())) return;
                 events.on(bus, "vault:status-changed", "onStatusChanged");
                 events.on(bus, "vault:changed", "onChanged");
                 events.on(bus, "identities:changed", "onIdentityChanged");
@@ -259,6 +262,11 @@ export default {
                 if (!alive || closing || invalid) return;
                 const status = event?.detail?.status ?? vault.status;
                 if (status !== "unlocked" || sessionActive) this.invalidate("The Vault session changed. Reopen the Connection editor.");
+            },
+
+            invalidateGeneration() {
+                // A reset invalidates the Connection and any in-flight draft test.
+                if (alive && !closing && !invalid) this.invalidate("The Vault storage session ended. Reopen the editor.");
             },
 
             async onIdentityChanged({detail} = {}) {

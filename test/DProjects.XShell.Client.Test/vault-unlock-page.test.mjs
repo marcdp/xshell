@@ -13,7 +13,7 @@ function deferred() {
     return {promise, resolve, reject};
 }
 
-function createPage({status = "locked", sessionMinutes = 60} = {}) {
+function createPage({status = "locked", sessionMinutes = 60, context} = {}) {
     // Create lightweight service and Page doubles while retaining observable lifecycle calls.
     const state = structuredClone(VaultUnlockPage.state);
     const calls = {get:0, initialize:[], addPasskey:[], unlock:[], unlockWithPasskey:[], postRender:[], close:[], lock:0};
@@ -40,7 +40,7 @@ function createPage({status = "locked", sessionMinutes = 60} = {}) {
         state,
         vault,
         postRender(name) { calls.postRender.push(name); },
-        page:{async close(result) { calls.close.push(result); }},
+        page:{context, async close(result) { calls.close.push(result); }},
         bus:{},
         events:{on(target, event, method) { listeners.set(event, method); }}
     });
@@ -48,8 +48,34 @@ function createPage({status = "locked", sessionMinutes = 60} = {}) {
         vault.sessionMinutes = minutes;
         controller[listeners.get("vault:settings-changed")]();
     };
-    return {state, vault, calls, controller, changeSettings};
+    return {state, vault, calls, controller, changeSettings,
+        invalidateGeneration() { listeners.get("vault:generation-invalidated")(); }};
 }
+
+test("Obsolete authentication Pages discard input and cannot initialize or unlock a new Vault", async () => {
+    const delayed = new AbortController();
+    delayed.abort();
+    const old = createPage({status:"uninitialized", context:{vaultGeneration:delayed.signal}});
+    await old.controller.load();
+    assert.equal(old.state.obsolete, true);
+
+    const {state, vault, calls, controller, invalidateGeneration} = await loadInitializationPage();
+    const initializing = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    vault.initialize = () => { entered.resolve(); return initializing.promise; };
+    const pending = controller.initialize();
+    await entered.promise;
+    invalidateGeneration();
+    vault.status = "unlocked";
+    initializing.resolve();
+    await pending;
+    await controller.authenticate();
+    await controller.enrollPasskey();
+    assert.equal(state.obsolete, true);
+    assert.equal(state.password, "");
+    assert.deepEqual(state.credentials, []);
+    assert.deepEqual([calls.unlock, calls.addPasskey, calls.close], [[], [], []]);
+});
 
 async function withWebAuthn(callback, {create = true, get = true} = {}) {
     // Install only the browser capabilities relevant to Page feature detection.

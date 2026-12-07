@@ -25,19 +25,20 @@ function createPage({secretName = "", value = "decrypted value", status = "unloc
             async rename(...args) { calls.rename.push(args); }
         }
     };
-    let onStatusChanged;
+    const listeners = new Map();
     const controller = SecretPage.controller({
         state, vault,
         page:{async close(result) { calls.close.push(result); }},
         bus:{},
-        events:{on(target, event, listener) { onStatusChanged = listener; }}
+        events:{on(target, event, listener) { listeners.set(event, listener); }}
     });
     return {
         state, vault, calls, controller,
         changeStatus(status) {
             vault.status = status;
-            onStatusChanged({detail:{status}});
-        }
+            listeners.get("vault:status-changed")({detail:{status}});
+        },
+        invalidateGeneration() { listeners.get("vault:generation-invalidated")(); }
     };
 }
 
@@ -59,6 +60,21 @@ test("secret editor creates Text and JSON secrets with optional metadata", async
         assert.deepEqual(calls.close, [undefined]);
         assert.equal(state.editorValue, "");
     }
+});
+
+test("Secret editor discards a late read and cannot write to a replacement Vault", async () => {
+    const {state, vault, calls, controller, invalidateGeneration} = createPage({secretName:"token"});
+    const reading = Promise.withResolvers(), value = Promise.withResolvers();
+    vault.secrets.get = () => { reading.resolve(); return value.promise; };
+    const loading = controller.load();
+    await reading.promise;
+    invalidateGeneration();
+    value.resolve("obsolete secret");
+    await loading;
+    await controller.save();
+    assert.equal(state.editorValue, "");
+    assert.equal(state.ready, false);
+    assert.deepEqual(calls.set, []);
 });
 
 test("secret editor loads and updates a JSON value and its metadata", async () => {

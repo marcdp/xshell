@@ -40,6 +40,8 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
     let onStatusChanged;
     let onChanged;
     let onSettingsChanged;
+    let onResetChanged;
+    let onGenerationInvalidated;
     let keys = [key];
     let certificates = [certificate];
     const dispatch = async (listener, detail) => {
@@ -95,7 +97,10 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
     };
     const bus = {};
     const page = {id:"vault-manager"};
-    const navigation = {async navigate(options) { calls.navigate.push(options); }};
+    const navigation = {async navigate({context, ...options}) {
+        assert.ok(context.vaultGeneration instanceof AbortSignal);
+        calls.navigate.push(options);
+    }};
     controller = VaultPage.controller({
         state, vault, dialog, bus, navigation, page,
         events:{on(target, event, listener) {
@@ -104,6 +109,8 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             if (event === "vault:status-changed") onStatusChanged = listener;
             else if (event === "vault:changed") onChanged = listener;
             else if (event === "vault:settings-changed") onSettingsChanged = listener;
+            else if (event === "vault:reset-changed") onResetChanged = listener;
+            else if (event === "vault:generation-invalidated") onGenerationInvalidated = listener;
             else assert.fail(`Unexpected event '${event}'.`);
         }}
     });
@@ -118,6 +125,8 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             return dispatch(onSettingsChanged, {sessionMinutes:minutes});
         },
         change(kind = "secret", action = "saved") { return dispatch(onChanged, {kind, action}); },
+        resetChanged(phase) { return dispatch(onResetChanged, {phase}); },
+        invalidateGeneration() { return dispatch(onGenerationInvalidated, {}); }
     };
 }
 
@@ -135,6 +144,58 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
             assert.equal(Object.hasOwn(definition.contract.properties[property], "context"), false);
         }
     }
+});
+
+test("Vault recovery requires affirmative current confirmation even when Vault discovery fails", async () => {
+    const {controller, calls, state, vault, dialog, invalidateGeneration} = createPage({confirmResult:"no"});
+    let resets = 0;
+    vault.ready = async () => { throw new Error("Unsupported Vault format version."); };
+    vault.reset = async () => { resets++; };
+    await controller.load();
+    assert.match(state.error, /Unsupported Vault format/);
+    assert.equal(state.available, false);
+    await controller.resetVault();
+    assert.equal(resets, 0);
+    assert.match(calls.confirm[0].message, /Profile 'default'.*Independent Identities/);
+
+    const choice = Promise.withResolvers();
+    dialog.confirm = () => choice.promise;
+    const pending = controller.resetVault();
+    await invalidateGeneration();
+    choice.resolve("yes");
+    await pending;
+    assert.equal(resets, 0);
+});
+
+test("Vault recovery suppresses duplicate submissions and clears old lists until deletion settles", async () => {
+    const {controller, calls, state, vault, resetChanged} = createPage({status:"unlocked"});
+    const deletion = Promise.withResolvers();
+    let resets = 0;
+    vault.reset = async options => {
+        assert.deepEqual(options, {confirm:true});
+        resets++;
+        await resetChanged("preparing");
+        await resetChanged("blocked");
+        await deletion.promise;
+        vault.status = "uninitialized";
+        await resetChanged("completed");
+    };
+    await controller.load();
+    assert.equal(state.items.length, 1);
+    const pending = controller.resetVault();
+    while (state.resetPhase !== "blocked") await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([state.items, state.keys, state.passkeys, state.certificates], [[], [], [], []]);
+    assert.equal(state.busy, true);
+    await Promise.all([controller.resetVault(), controller.add(), controller.lock()]);
+    assert.equal(resets, 1);
+    assert.equal(calls.confirm.length, 1);
+    assert.deepEqual(calls.navigate, []);
+    assert.equal(calls.lock, 0);
+    deletion.resolve();
+    await pending;
+    assert.equal(state.resetPhase, null);
+    assert.equal(state.status, "uninitialized");
+    assert.equal(state.available, true);
 });
 
 // Read complete opening tags so quoted X Template expressions can contain greater-than signs.
@@ -301,7 +362,9 @@ test("management delegates creation or unlock to the configured authentication P
         const {state, calls, controller} = createPage({status, dialogResult:{unlocked:true}, pageUnlock:"/_assets/custom/unlock.js"});
         await controller.load();
         await controller.openUnlock();
-        assert.deepEqual(calls.open, [{href:"/_assets/custom/unlock.js", context:{}}]);
+        assert.equal(calls.open.length, 1);
+        assert.equal(calls.open[0].href, "/_assets/custom/unlock.js");
+        assert.ok(calls.open[0].context.vaultGeneration instanceof AbortSignal);
         assert.equal(state.status, "unlocked");
         assert.equal(calls.list, 1);
         assert.equal(calls.listPasskeys, 1);

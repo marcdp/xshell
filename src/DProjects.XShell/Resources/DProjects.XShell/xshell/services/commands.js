@@ -1,3 +1,4 @@
+// consts
 const JSON_TYPES = {
     string: "string",
     number: "number",
@@ -7,6 +8,7 @@ const JSON_TYPES = {
     array: "array"
 };
 
+// class
 export default class Commands {
 
     // options schema

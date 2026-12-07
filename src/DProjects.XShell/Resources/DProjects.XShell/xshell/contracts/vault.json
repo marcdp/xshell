@@ -21,6 +21,21 @@
       "description": "Current vault lifecycle state.",
       "schema": { "enum": ["uninitialized", "locked", "unlocked"] }
     },
+    "resetProgress": {
+      "type": "any",
+      "description": "Locally observed maintenance progress. Null means no reset is currently observed. Progress is separate from authentication status and is a notification, not a storage lock.",
+      "schema": { "enum": [null, "preparing", "deleting", "blocked"] }
+    },
+    "resetOptions": {
+      "type": "object",
+      "description": "Explicit programmatic authorization. The only accepted own field is the enumerable data property confirm with the value true.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirm"],
+        "properties": { "confirm": { "const": true } }
+      }
+    },
     "sessionMinutes": {
       "type": "integer",
       "description": "Configured session duration in minutes, measured from successful authentication. Zero disables automatic expiration.",
@@ -1134,6 +1149,7 @@
       "description": "Stable, frozen Connection management and authenticated Fetch API.",
       "readonly": true
     },
+    "resetProgress": {"ref": "resetProgress", "readonly": true},
     "orphans": {"ref": "orphansApi", "readonly": true},
     "passkeys": {
       "ref": "passkeysApi",
@@ -1142,8 +1158,13 @@
   },
   "methods": {
     "ready": {
-      "description": "Waits for the worker handshake and Vault metadata discovery without authenticating, synchronizes the local snapshot, and returns the current status.",
+      "description": "Waits for the worker handshake and Vault metadata discovery without authenticating, synchronizes the local snapshot, and returns the current status. Incompatible schemas, unsupported formats, damaged metadata, blocked or unavailable storage, and worker or coordination problems use structured error codes.",
       "returns": { "ref": "status" }
+    },
+    "reset": {
+      "description": "With explicit confirmation, permanently deletes the local Vault database for the current application's admitted Profile. No password, passkey, or working worker handshake is required. Independent Identities and all other Profile data are preserved. Discards the previous Vault worker generation and invalidates its protected operations and previously admitted Identity resource handles. Resolves only after IndexedDB confirms deletion. While blocked it remains pending and holds maintenance admission. Consult vault:reset-changed for progress. Invalid confirmation rejects with TypeError. Structured errors distinguish vault-context-invalid, vault-coordination-unavailable, vault-reset-busy, vault-reset-preparation-failed, and vault-reset-failed. No automatic retries.",
+      "parameters": [{ "name": "options", "ref": "resetOptions", "required": true }],
+      "returns": { "type": "void" }
     },
     "initialize": {
       "description": "Creates a V2 vault with a random 256-bit data encryption key, wraps it with a master password of at least 12 Unicode code points, and unlocks the shared Vault in worker memory. Never overwrites existing metadata.",
@@ -1176,6 +1197,17 @@
     }
   },
   "events": {
+    "vault:generation-invalidated": {
+      "description": "The local Service lost its previous worker generation. Discard its confidential view state and all delayed actions.",
+      "detail": {}
+    },
+    "vault:reset-changed": {
+      "description": "Reset progress or settlement for the same application and Profile. Completed follows native deletion success. Blocked leaves deletion pending. Idle means a cross-document reset lock was released without local confirmation of the outcome.",
+      "detail": {
+        "phase": { "type": "string", "required": true, "schema": { "enum": ["preparing", "deleting", "blocked", "completed", "failed", "idle"] } },
+        "code": { "type": "string", "description": "Structured diagnostic when available, including vault-reset-blocked for a pending native deletion." }
+      }
+    },
     "vault:changed": {
       "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate, or Connection is successfully saved or removed, including a committed orphan removal.",
       "detail": {

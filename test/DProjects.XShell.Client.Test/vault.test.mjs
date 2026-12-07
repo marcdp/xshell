@@ -174,13 +174,14 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.equal(contracts.getContractById("vault"), contract);
 
     // Match the exact public Service surface and reject assignment through read-only getters.
-    const lifecycle = ["changePassword", "initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
-    const properties = ["certificates", "connections", "keys", "options", "orphans", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
+    const lifecycle = ["changePassword", "initialize", "lock", "ready", "reset", "setSessionMinutes", "unlock", "unlockWithPasskey"];
+    const properties = ["certificates", "connections", "keys", "options", "orphans", "passkeys", "resetProgress", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
     for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
     assert.deepEqual(Object.keys(contract.properties).sort(), properties);
-    assert.deepEqual(Object.keys(descriptors).filter(name => name !== "constructor" && typeof descriptors[name].value === "function").sort(), lifecycle);
+    assert.deepEqual(Object.keys(descriptors).filter(name => !["constructor", "dispose"].includes(name) &&
+        typeof descriptors[name].value === "function").sort(), lifecycle);
     assert.deepEqual(Object.keys(descriptors).filter(name => descriptors[name].get).sort(), properties);
     assert.deepEqual(contract.types.options.schema.required, ["pageUnlock", "pageManager"]);
     assert.equal(contract.types.options.schema.additionalProperties, false);
@@ -247,7 +248,8 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.equal("authInfo" in connectionSchema.properties, false);
     assert.equal("identities" in vault, false);
 
-    assert.deepEqual(Object.keys(contract.events), ["vault:changed", "vault:settings-changed", "vault:status-changed"]);
+    assert.deepEqual(Object.keys(contract.events), ["vault:generation-invalidated", "vault:reset-changed",
+        "vault:changed", "vault:settings-changed", "vault:status-changed"]);
     assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "connection"]);
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);
 });
@@ -492,7 +494,9 @@ test("secrets.get transparently shares one configured authentication dialog and 
     await vault.lock();
 
     assert.deepEqual(await Promise.all([vault.secrets.get("first"), vault.secrets.get("second")]), ["one", "two"]);
-    assert.deepEqual(calls, [{href:"page:x:/pages/preferences/vault-unlock.js", context:{}}]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].href, "page:x:/pages/preferences/vault-unlock.js");
+    assert.ok(calls[0].context.vaultGeneration instanceof AbortSignal);
 });
 
 test("secrets.get distinguishes authentication cancellation, retries later, and honors non-interactive policy", async () => {
@@ -542,7 +546,7 @@ test("secrets.get supports dialog initialization without creating a missing secr
         return {unlocked:true};
     }}});
     assert.equal(await vault.secrets.get("missing"), undefined);
-    assert.deepEqual(received.context, {});
+    assert.ok(received.context.vaultGeneration instanceof AbortSignal);
     assert.equal(JSON.stringify(received).includes("synthetic master passphrase"), false);
 
     await vault.lock();

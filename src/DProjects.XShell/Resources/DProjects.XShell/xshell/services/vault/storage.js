@@ -1,6 +1,7 @@
 // IndexedDB storage for the fresh Vault layout.
 
 import {STORES, vaultSchema} from "./storage-schema.js";
+import {storageError} from "./protocol.js";
 export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
 
 function abort(transaction) {
@@ -23,11 +24,12 @@ export default class VaultStorage {
     open(onVersionChange) {
         // Create the stores on first use and preserve incompatible existing databases.
         return new Promise((resolve, reject) => {
-            if (!globalThis.indexedDB) {
-                reject(new Error("Vault requires IndexedDB and Web Crypto."));
+            let request;
+            try { request = globalThis.indexedDB.open(this.#name, vaultSchema.version); }
+            catch {
+                reject(storageError("vault-storage-unavailable"));
                 return;
             }
-            const request = indexedDB.open(this.#name, vaultSchema.version);
             let blocked = false;
             let incompatible = false;
             request.onupgradeneeded = event => {
@@ -43,10 +45,11 @@ export default class VaultStorage {
                 }
             };
             request.onerror = () => reject(incompatible || request.error?.name === "VersionError"
-                ? new Error("Vault database uses an incompatible storage version.") : request.error || new Error("Vault database could not be opened."));
+                ? storageError("vault-schema-incompatible", "Vault database uses an incompatible storage version.")
+                : storageError("vault-storage-unavailable"));
             request.onblocked = () => {
                 blocked = true;
-                reject(new Error("Opening the Vault database is blocked by another tab."));
+                reject(storageError("vault-storage-blocked"));
             };
             request.onsuccess = () => {
                 const database = request.result;
@@ -67,7 +70,7 @@ export default class VaultStorage {
                     }
                 } catch {
                     database.close();
-                    reject(new Error("Vault database has an incompatible store or index layout."));
+                    reject(storageError("vault-schema-incompatible", "Vault database has an incompatible store or index layout."));
                     return;
                 }
                 this.#database = database;

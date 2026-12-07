@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 export default {
     contract: {
         description: "Add or edit an individual secret.",
@@ -67,6 +69,7 @@ export default {
                 // Read the query identity once and require an existing unlocked session.
                 const name = state.secretName;
                 state.editing = Boolean(name);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
@@ -116,12 +119,12 @@ export default {
                 this.clear();
             },
 
-            onStatusChanged(event) {
+            onStatusChanged(event, obsolete = false) {
                 // Invalidate this editor on lock, including while the Page is still loading.
-                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
+                if (!alive || closing || locked || (!obsolete && (event?.detail?.status ?? vault.status) === "unlocked")) return;
                 locked = true;
                 this.clear();
-                state.error = "The vault is locked. Unlock it and reopen the editor.";
+                state.error = obsolete ? "The Vault storage session ended. Reopen the editor." : "The vault is locked. Unlock it and reopen the editor.";
             },
 
             async save() {

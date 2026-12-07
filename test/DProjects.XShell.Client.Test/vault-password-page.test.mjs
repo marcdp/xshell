@@ -24,7 +24,7 @@ function createPage(status = "unlocked", mounted = true) {
             get refs() { if (!this.host) throw new Error("Page is not mounted."); return refs; },
             async close(...args) { calls.close.push({args, status:vault.status}); }
         },
-        events:{on(target, event, listener) { assert.equal(event, "vault:status-changed"); statusListener = listener; }}
+        events:{on(target, event, listener) { if (event === "vault:status-changed") statusListener = listener; }}
     });
     return {
         state, refs, calls, pending, controller,

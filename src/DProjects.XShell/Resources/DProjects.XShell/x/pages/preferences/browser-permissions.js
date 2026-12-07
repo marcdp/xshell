@@ -157,7 +157,6 @@ export default {
             },
             async request({event}) {
                 // Invoke the feature API directly from the user's click, so browsers can show a native prompt.
-                debugger
                 const name = event.target.dataset.permission;
                 const permission = state.permissions.find(item => item.name === name);
                 if (!alive || !permission?.canRequest || state.loading || state.busyName) return;

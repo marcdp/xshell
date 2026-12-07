@@ -1,6 +1,7 @@
 import { matchesPathPrefix, normalizeUrlPrefix } from "../utils/urls.js";
 import { compileRoute } from "../utils/route.js";
 
+// consts
 const defaultGlobalPrefix = "/global";
 
 // class

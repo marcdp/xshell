@@ -23,18 +23,18 @@ export default {
     template: `
         <x-notice x-if="state.error" type="error" label="Error" x-attr:message="state.error"></x-notice>
 
-        <x-toolbar slot="header-actions" x-if="state.ready">
+        <x-toolbar slot="header-actions" x-if="state.ready && state.available && !state.resetPhase">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
             
             <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
-        <x-datafields x-if="state.ready">
+        <x-datafields x-if="state.ready && state.available && !state.resetPhase">
 
             <x-datafield label="Session" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
                     <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, keys, and certificates.">
-                        <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock"></x-button>
+                        <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
                     </x-empty>                    
                 </p>
                 <p x-if="state.status == 'locked'">
@@ -181,12 +181,21 @@ export default {
                 </x-empty>
             </x-datafield>
         </x-datafields>
+
+        <x-details label="Vault recovery" description="Permanently remove confidential Vault data and local authentication registrations for this Profile. Independent Identities and other Profile data are preserved.">
+            <x-notice x-if="state.resetPhase == 'blocked'" type="warning" label="Vault reset is still pending"
+                message="Close tabs or tools holding the Vault database open. The original reset can finish once they close."></x-notice>
+            <x-notice x-if="state.resetPhase && state.resetPhase != 'blocked'" type="working" label="Resetting vault"></x-notice>
+            <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy || state.resetPhase != null"></x-button>
+        </x-details>
     `,
 
     state: {
         ready: false,
+        available: false,
         busy: false,
         error: "",
+        resetPhase: null,
         status: "locked",
         sessionExpiresAt: null,
         sessionDurations: [],
@@ -201,10 +210,11 @@ export default {
         passkeySupported: false
     },
 
-    controller({state, vault, dialog, bus, events, navigation, page}) {
+    controller({state, vault, dialog, bus, events, navigation, page, profiles}) {
         let alive = true;
         let refreshRevision = 0;
         let lockRevision = 0;
+        let generation = new AbortController();
 
         return {
             async load() {
@@ -212,6 +222,9 @@ export default {
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 events.on(bus, "vault:changed", "onChanged");
                 events.on(bus, "vault:settings-changed", () => this.syncSettings());
+                events.on(bus, "vault:generation-invalidated", () => this.invalidateGeneration());
+                events.on(bus, "vault:reset-changed", "onResetChanged");
+                state.resetPhase = vault.resetProgress ?? null;
                 const credentials = globalThis.navigator?.credentials;
                 state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
                 await this.refresh();
@@ -220,6 +233,7 @@ export default {
             unload() {
                 // Discard restricted list data and ignore pending results.
                 alive = false;
+                generation.abort();
                 this.clearLists();
             },
 
@@ -230,6 +244,49 @@ export default {
                 state.keysError = "";
                 state.certificates = [];
                 state.certificatesError = "";
+            },
+
+            invalidateGeneration() {
+                // Invalidate delayed confirmations, navigations and refresh results from this generation.
+                generation.abort();
+                generation = new AbortController();
+                refreshRevision++;
+                lockRevision++;
+                state.available = false;
+                this.clearLists();
+            },
+
+            async onResetChanged({detail:{phase}}) {
+                // Never display an authentication state or resource list while maintenance is active.
+                if (!alive) return;
+                if (["preparing", "deleting", "blocked"].includes(phase)) {
+                    if (!state.resetPhase) this.invalidateGeneration();
+                    state.error = "";
+                    state.resetPhase = phase;
+                } else {
+                    this.invalidateGeneration();
+                    state.resetPhase = null;
+                    if (phase !== "failed" || !state.busy) await this.refresh();
+                }
+            },
+
+            async resetVault() {
+                // Obtain informed confirmation outside maintenance admission, then verify the Page and its generation.
+                await this.runAction(async () => {
+                    const {signal} = generation;
+                    const profile = profiles?.current;
+                    const profileName = profile?.id ?? "default";
+                    const result = await dialog.confirm({title:"Reset vault?", variant:"yesno",
+                        message:`Permanently remove all Secrets, Keys, Certificates, Connections, and local Vault authentication registrations for Profile '${profileName}'? Independent Identities and other Profile data are preserved. This cannot be undone.`});
+                    if (result !== "yes" || !alive || signal.aborted || state.resetPhase || profile?.id !== profiles?.current?.id) return;
+                    try { await vault.reset({confirm:true}); }
+                    catch (error) {
+                        await this.refresh();
+                        if (alive) state.error = error?.message || "Unable to reset the vault.";
+                        return;
+                    }
+                    if (alive && !state.available) await this.refresh();
+                });
             },
 
             syncStatus() {
@@ -302,13 +359,14 @@ export default {
 
             async refresh() {
                 // Only the newest refresh may publish metadata from the current session.
-                if (!alive) return;
+                if (!alive || state.resetPhase) return;
                 const revision = ++refreshRevision;
                 const current = () => alive && revision === refreshRevision;
                 state.error = "";
                 try {
                     await vault.ready();
                     if (!current()) return;
+                    state.available = true;
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
@@ -345,6 +403,7 @@ export default {
                     state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
                 } catch (error) {
                     if (!current()) return;
+                    state.available = false;
                     this.syncStatus();
                     this.clearLists();
                     state.error = error?.message || "Unable to load the vault.";
@@ -355,13 +414,14 @@ export default {
 
             async runAction(action) {
                 // Serialize management dialogs and mutations independently of status refreshes.
-                if (!alive || state.busy) return;
+                if (!alive || state.busy || state.resetPhase) return;
+                const {signal} = generation;
                 state.busy = true;
                 state.error = "";
                 try {
                     await action();
                 } catch (error) {
-                    if (alive) state.error = error?.message || "The operation failed.";
+                    if (alive && !signal.aborted) state.error = error?.message || "The operation failed.";
                 } finally {
                     if (alive) state.busy = false;
                 }
@@ -373,8 +433,9 @@ export default {
                 await this.runAction(async () => {
                     const href = vault.options.pageUnlock;
                     if (!href) throw new Error("Vault unlock Page is not configured.");
-                    const result = await dialog.open({href, context:{}});
-                    if (alive && result?.unlocked === true && vault.status === "unlocked") await this.refresh();
+                    const {signal} = generation;
+                    const result = await dialog.open({href, context:{vaultGeneration:signal}});
+                    if (alive && !signal.aborted && result?.unlocked === true && vault.status === "unlocked") await this.refresh();
                 });
             },
 
@@ -389,10 +450,11 @@ export default {
 
             async openEditor(href, params = {}) {
                 // Open management editors as stacked Pages without waiting for close results.
-                if (!alive || vault.status !== "unlocked") return void (state.error = "Unlock the vault first.");
+                if (!alive || state.busy || state.resetPhase) return;
+                if (vault.status !== "unlocked") return void (state.error = "Unlock the vault first.");
                 state.error = "";
                 try {
-                    await navigation.navigate({href, page, open:"stack", params});
+                    await navigation.navigate({href, page, open:"stack", params, context:{vaultGeneration:generation.signal}});
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to open the Vault editor.";
                 }

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — Phases 1 through 4 implemented.
+Accepted — Phases 1 through 5 implemented.
 
 Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
 restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
@@ -15,8 +15,11 @@ during routing, credential decryption, and dispatch. Remote I/O and streams proc
 
 Phase 4 adds frozen, lazy Identity resource facades, single-use pre-execution authentication resume, verified orphan inventory and exact
 removal, and best-effort operational Identity usage. The worker now uses protocol 20; database schemas and encrypted formats are unchanged.
-Preferences retains an explicit-owner Connection editor. Reset, replacement and synchronization remain deferred, including invalidation
-for future same-version Identity storage replacement. The repository retired `x-backup` before Phase 3; no archive path was restored.
+Preferences retains an explicit-owner Connection editor. The repository retired `x-backup` before Phase 3; no archive path was restored.
+
+Phase 5 finalizes storage diagnostics and implements explicit Vault reset and authentication grant revocation. Vault schema 4, authentication
+format 2, resource format 4, Connection format 5, Identity schema 1, and worker protocol 20 remain in use. Independent Identity replacement,
+ownership-aware Preferences, and synchronization remain deferred.
 
 [ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
 UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
@@ -193,6 +196,10 @@ its existing initialization or unlock workflow. Scoped calls allow interaction b
 pre-execution challenge permits one resume against the first newly admitted session. The original owner and argument snapshots must survive
 interaction; interrupted operations are never replayed. Creating an Identity or reading its public metadata never opens a Vault workflow.
 
+The worker's grant binds the client port, method, owner, session transition, barrier, and interaction policy. The document proxy retains
+the original argument snapshot. The worker does not retain the full payload in a grant. When a waiter abandons a challenge, the proxy
+revokes that exact request on its original port. Other waiters can still use the same dialog. Consumed and revoked grants cannot resume.
+
 ## Connections and Authenticated Fetch
 
 Connections become a first-level Vault collection. They retain the following conceptual model. `authInfo` is confidential provider configuration
@@ -346,6 +353,16 @@ and handle them deliberately. Ordinary startup must never silently delete databa
 Exclude automatic export or conversion of old Vault Identities, re-encryption of existing resources to add ownership, migration of the old Connection
 layout, compatibility wrappers for `vault.identities`, long-term support for obsolete storage schemas, and migration journals or frameworks for
 this transition. Preserving existing alpha data is outside the acceptance criteria for implementation.
+
+The [Vault reset](../30-subsystems/100-vault.md#resetting-the-vault) operation explicitly deletes only the Vault database at the admitted application
+mount and Profile. It is available without successful Vault authentication or a working worker handshake. The document takes shared Profile
+admission where applicable, exclusive non-queueing reset intent, and the unchanged Vault generation barrier in that order. Identity storage
+stays available. The operation holds the generation barrier through native deletion settlement. A blocked deletion remains pending even if
+the management Page is closed. If the initiating document is destroyed, IndexedDB serializes any surviving deletion ahead of later opens
+for that database. Recovery discovers storage without an automatic retry or a persisted reset marker.
+
+Worker shutdown cancels admitted protected work and outstanding authentication grants. An Identity handle previously admitted to that worker
+must be replaced for protected work. Independent metadata access and historical usage timestamps remain available.
 
 ## Consumers and subsequent Filesystem integration
 

@@ -383,7 +383,7 @@ async function exerciseVaultOwnership() {
         gate.release();
         await maintenanceEntered.promise;
         preparing.abort();
-        await rejects(runtime.getVault().ready(), /Incompatible Vault worker|connection was lost/);
+        await rejects(runtime.getVault().ready(), /vault-worker-incompatible|connection was lost/);
         completeMaintenance.resolve();
         await maintenance;
         equal(await vault.ready(), "locked");

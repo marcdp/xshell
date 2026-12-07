@@ -158,7 +158,9 @@ export default {
         :host(.light) .button:active {background:var(--x-button-background-active-light); border-color:var(--x-color-background-xx-gray); }
         :host(.light[disabled]) .button {opacity:.5;}
         
-        :host(.small) .button {font-size:75%}
+        :host(.small) {vertical-align: bottom;}
+        :host(.small) .button {font-size:75%; border: none; aspect-ratio:1 / 1;}
+        :host(.small) .button x-icon.icon {transform: none;}
         
         :host(.plain) .button {border-radius: var(--x-datafield-border-radius); border:var(--x-datafield-border); padding:0 0 0 0; line-height:unset; width:100%; width:2em; color:var(--x-color-gray);align-items:center;justify-content: center; min-height:2.2em}
         :host(.plain) .button > div span.label {font-weight: normal; color:var(--x-color-gray);}

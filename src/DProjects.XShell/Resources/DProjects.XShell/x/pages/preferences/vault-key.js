@@ -1,3 +1,5 @@
+import {observeVaultGeneration} from "../../utils/vault-generation.js";
+
 export default {
     contract: {
         description: "Create a signing key or edit its name and descriptive metadata.",
@@ -88,6 +90,7 @@ export default {
                 // Read the query identity once and require an unlocked vault.
                 const name = state.keyName;
                 state.editing = Boolean(name);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
@@ -134,12 +137,12 @@ export default {
                 this.clear();
             },
 
-            onStatusChanged(event) {
+            onStatusChanged(event, obsolete = false) {
                 // Invalidate the editor on lock even if a load or save is pending.
-                if (!alive || closing || locked || (event?.detail?.status ?? vault.status) === "unlocked") return;
+                if (!alive || closing || locked || (!obsolete && (event?.detail?.status ?? vault.status) === "unlocked")) return;
                 locked = true;
                 this.clear();
-                state.error = "The vault is locked. Unlock it and reopen the editor.";
+                state.error = obsolete ? "The Vault storage session ended. Reopen the editor." : "The vault is locked. Unlock it and reopen the editor.";
             },
 
             creationParameters() {

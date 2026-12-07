@@ -1,6 +1,7 @@
 // Password wrapping policy for the browser-local Vault.
 
 import {ENCODER, randomBytes, sameBytes} from "./crypto.js";
+import {storageError} from "./protocol.js";
 
 const PBKDF2 = "PBKDF2-SHA-256";
 const PBKDF2_LIMITS = Object.freeze({minIterations:600_000, maxIterations:5_000_000, saltLength:16});
@@ -19,11 +20,11 @@ export function createPasswordKdf() {
 
 export function validatePasswordKdf(kdf) {
     // Reject malformed records and unsupported identifiers without echoing their contents.
-    const invalid = () => new Error("Vault password KDF metadata is damaged.");
+    const invalid = () => storageError("vault-metadata-damaged", "Vault password KDF metadata is damaged.");
     if (!kdf || typeof kdf !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(kdf))) throw invalid();
     const algorithm = dataField(kdf, "algorithm");
     if (typeof algorithm !== "string" || !algorithm) throw invalid();
-    if (algorithm !== PBKDF2) throw new Error("Unsupported Vault password KDF algorithm.");
+    if (algorithm !== PBKDF2) throw storageError("vault-format-unsupported", "Unsupported Vault password KDF algorithm.");
 
     // Require the exact PBKDF2 shape and limit cost before calling Web Crypto.
     const iterations = dataField(kdf, "iterations");

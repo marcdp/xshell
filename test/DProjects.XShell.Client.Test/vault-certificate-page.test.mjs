@@ -27,7 +27,7 @@ function createEditor(certificateName = "") {
     const controller = CertificatePage.controller({
         state, vault, page:{async close() { calls.close++; }},
         events:{on(bus, name, listener) {
-            assert.equal(name, "vault:status-changed");
+            if (name !== "vault:status-changed") return;
             onStatusChanged = listener;
         }},
         temp:{async upload() { assert.fail("Certificate file must stay local."); }}

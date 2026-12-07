@@ -21,6 +21,8 @@ export const STALE_ACCESS = "Vault was locked during access or the session chang
 export const STATUS_EVENT = "vault:status-changed";
 export const CHANGE_EVENT = "vault:changed";
 export const SETTINGS_EVENT = "vault:settings-changed";
+export const GENERATION_EVENT = "vault:generation-invalidated";
+export const RESET_EVENT = "vault:reset-changed";
 export const REMOVE_INDEPENDENT_IDENTITY = "independentIdentity.remove";
 
 const routingMessages = Object.freeze({
@@ -37,6 +39,26 @@ const routingMessages = Object.freeze({
     "connection-not-found":"No Vault Connection matches this destination.",
     "connection-ambiguous":"Multiple Vault Connections match this destination equally."
 });
+
+const storageMessages = Object.freeze({
+    "vault-schema-incompatible":"Vault database uses an incompatible storage version, store layout, or index layout.",
+    "vault-format-unsupported":"Unsupported Vault format version.",
+    "vault-metadata-damaged":"Vault authentication metadata is damaged.",
+    "vault-storage-blocked":"Opening the Vault database is blocked. Close tabs or tools holding the database open.",
+    "vault-storage-unavailable":"Vault storage is unavailable. Check this site's browser storage access.",
+    "vault-worker-incompatible":INCOMPATIBLE,
+    "vault-worker-unavailable":UNAVAILABLE,
+    "vault-coordination-unavailable":"Vault storage coordination requires a supported browser and secure context.",
+    "vault-context-invalid":"This application's Vault context is no longer active.",
+    "vault-reset-busy":"A Vault reset is already in progress. Wait for it to finish.",
+    "vault-reset-blocked":"Vault reset is still pending. Close tabs or tools holding its database open.",
+    "vault-reset-preparation-failed":"Could not prepare Vault storage for reset. Close other application tabs or restart the browser before trying again.",
+    "vault-reset-failed":"Vault database deletion failed. The reset could not be confirmed."
+});
+
+export function storageError(code, message = storageMessages[code]) {
+    return Object.assign(new Error(message), {code});
+}
 
 export function checkIdentityId(id) {
     // Validate selectors before authentication or body admission.
@@ -204,6 +226,7 @@ export function wireError(error) {
     const name = error?.name;
     if (name === "AbortError") return {name, message:"Vault operation cancelled or interrupted."};
     if (Object.hasOwn(routingMessages, error?.code)) return {name:"Error", message:routingMessages[error.code], code:error.code};
+    if (Object.hasOwn(storageMessages, error?.code)) return {name:"Error", message:String(error.message).slice(0, 1000), code:error.code};
     if (typeof name === "string" && Object.hasOwn(errorTypes, name)) return {name, message:String(error.message).slice(0, 1000)};
     if (name === "ConstraintError") return {name:"Error", message:"A Vault record with that identity already exists."};
     return {name:"Error", message:"Vault operation failed."};
@@ -215,6 +238,7 @@ export function readError(value) {
     if (value.name === "AbortError") return new DOMException(value.message, "AbortError");
     if (!Object.hasOwn(errorTypes, value.name)) return null;
     if (Object.hasOwn(routingMessages, value.code)) return routingError(value.code);
+    if (Object.hasOwn(storageMessages, value.code)) return storageError(value.code, value.message);
     return new errorTypes[value.name](value.message);
 }
 

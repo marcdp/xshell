@@ -2,8 +2,13 @@ import {serviceForConsumer} from "../services.js";
 
 // class
 export default class AuthenticatedFetch {
+
     // options schema
-    static optionsSchema = {type:"object", properties:{}, additionalProperties:false};
+    static optionsSchema = {
+        type:"object", 
+        properties:{}, 
+        additionalProperties:false
+    };
 
     // fields
     #vault;

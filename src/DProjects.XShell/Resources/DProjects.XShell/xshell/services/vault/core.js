@@ -11,7 +11,7 @@ import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION,
     NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
 import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
-import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError} from "./protocol.js";
+import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
@@ -228,15 +228,16 @@ function checkCertificateFileName(fileName) {
 
 function validateMetadataDuration(metadata) {
     // Existing records must contain the current layout's bounded plaintext setting.
-    if (!validSessionMinutes(metadata.sessionMinutes)) throw new Error("Vault metadata contains an invalid session duration.");
+    if (!validSessionMinutes(metadata.sessionMinutes)) {
+        throw storageError("vault-metadata-damaged", "Vault metadata contains an invalid session duration.");
+    }
 }
 
-function validateMetadata(metadata) {
+function validateMetadata(metadata, checkKdf = true) {
     // Validate the persisted vault metadata shape and cryptographic fields.
     if (!metadata || metadata.id !== VAULT_ID) throw new Error("Vault is not initialized.");
     if (metadata.version !== AUTH_RECORD_VERSION) {
-        const version = Number.isSafeInteger(metadata.version) ? metadata.version : "unknown";
-        throw new Error(`Unsupported Vault format version ${version}; only version 2 is supported.`);
+        throw storageError("vault-format-unsupported", `Unsupported Vault format version; only version ${AUTH_RECORD_VERSION} is supported.`);
     }
     const wrappedDek = metadata.password?.wrappedDek;
     if (typeof metadata.vaultId !== "string" || !metadata.vaultId ||
@@ -244,10 +245,10 @@ function validateMetadata(metadata) {
         typeof metadata.user?.displayName !== "string" || !metadata.user.displayName ||
         !bytes(metadata.user?.id, 32) ||
         !bytes(wrappedDek?.iv, 12) || !bytes(wrappedDek?.ciphertext, 48)) {
-        throw new Error("Vault version 2 metadata is damaged.");
+        throw storageError("vault-metadata-damaged");
     }
     validateMetadataDuration(metadata);
-    validatePasswordKdf(metadata.password?.kdf);
+    if (checkKdf) validatePasswordKdf(metadata.password?.kdf);
     return metadata;
 }
 
@@ -806,17 +807,25 @@ export default class VaultCore {
 
     async #discover() {
         // Check the cryptographic capability and open storage without authenticating.
-        if (!globalThis.crypto?.subtle) throw new Error("Vault requires IndexedDB and Web Crypto.");
+        if (!globalThis.crypto?.subtle) {
+            throw storageError("vault-coordination-unavailable", "Vault requires Web Crypto in a supported browser and secure context.");
+        }
         await this.#storage.open(() => this.#lock());
         try {
             const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
-            if (metadata) validateMetadataDuration(metadata);
+            if (metadata !== undefined && metadata !== null) validateMetadata(metadata, false);
+            else {
+                // Only an empty supported database may be initialized when its authentication metadata is absent.
+                const keys = await this.#storage.read(STORES, (_, transaction) =>
+                    STORES.map(name => transaction.objectStore(name).getAllKeys(undefined, 1)));
+                if (keys.some(store => store.length)) throw storageError("vault-metadata-damaged");
+            }
             this.#metadata = metadata ?? null;
             this.#setStatus(metadata ? "locked" : "uninitialized");
         } catch (error) {
             // Release storage before the worker allows another startup attempt.
             this.#storage.close();
-            throw error;
+            throw error.code ? error : storageError("vault-storage-unavailable");
         }
     }
 
@@ -1849,7 +1858,7 @@ export default class VaultCore {
 
     #validateNamedRecord(record, kind = "Secret", version = RESOURCE_RECORD_VERSION) {
         // Validate the UUID-backed record shape before using encrypted fields.
-        if (!record || record.version !== version) throw new Error(`${kind} uses an unsupported encrypted format.`);
+        if (!record || record.version !== version) throw storageError("vault-format-unsupported", `${kind} uses an unsupported encrypted format.`);
         if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
             typeof record.createdAt !== "string" || typeof record.modifiedAt !== "string" || !validLastUsedAt(record.lastUsedAt) ||
             !["label", "description"].every(field => bytes(record[field]?.iv, 12) && bytes(record[field]?.ciphertext)?.length >= 16)) {

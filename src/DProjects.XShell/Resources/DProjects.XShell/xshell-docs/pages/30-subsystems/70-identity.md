@@ -82,6 +82,11 @@ Disposing the Identity runtime invalidates the handle. A changed Vault worker ge
 protected access, but does not prevent independent metadata reads from a still-active Identity runtime. Obtain a fresh handle rather than
 retrying an obsolete operation. Disposal cannot undo a confirmed commit.
 
+[Resetting Vault](100-vault.md#resetting-the-vault) removes its resources and authentication registrations while preserving the independent
+Identity registry. UUIDs, metadata, claims, revisions, and all timestamps, including historical `lastUsedAt`, remain intact. A handle that
+has never been admitted for protected access can bind lazily to the current Vault generation. An abandoned authentication challenge is
+revoked for its original request while other waiters can still use the same dialog.
+
 ## Operational usage
 
 Vault records Identity usage after successful associated Secret retrieval (including stored JSON `null`), Key signing, Key verification that returns

@@ -28,7 +28,7 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
         state, vault, bus:{},
         page:{async close(...args) { calls.close.push(args); }},
         events:{on(target, event, listener) {
-            assert.equal(event, "vault:status-changed");
+            if (event !== "vault:status-changed") return;
             onStatusChanged = listener;
         }}
     });

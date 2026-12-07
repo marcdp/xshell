@@ -222,6 +222,15 @@ OPFS file sizes, and UTF-16 Web Storage payloads. Browser overhead and different
 the browser's usage figure. The Page uses read-only scans, leaves Vault locked, and displays no record contents or stored values.
 Refreshing or leaving the Page cancels the previous scan.
 
+## Resetting Vault within a profile
+
+**Reset vault** is available in [Vault recovery](100-vault.md#resetting-the-vault) for the active Profile, including Default. It deletes
+only the Vault database at the admitted application mount and Profile. Identities and claims, Preferences, logs, optional module
+selections, Filesystem definitions, OPFS, and the Profile itself stay available. Reset acquires shared Profile admission where applicable,
+then exclusive Vault reset intent and the Vault generation barrier. It rechecks that a non-default Profile is still usable.
+
+**Remove Profile** retires a selected non-default Profile and cleans up all its explicitly owned storage using the procedure below.
+
 ## Removing a profile
 
 Default and the active profile cannot be removed. Non-default profiles require Web Locks: every participating document holds shared

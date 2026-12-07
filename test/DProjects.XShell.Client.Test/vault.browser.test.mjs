@@ -10,6 +10,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
 
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
+import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
 import {signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
@@ -504,7 +505,7 @@ test("Chromium fetches and tests an HTTP Basic localhost realm in production", c
     const received = [];
     const crossOrigin = [];
     await withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
-        const localhost = origin.replace("127.0.0.1", "localhost");
+        const localhost = origin;
         const generation = "1.0.0";
         assert.equal(await setup(page, localhost, {generation}), "uninitialized");
         assert.deepEqual(await page.evaluate(`(async () => {
@@ -903,6 +904,391 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
             })()`), ["uninitialized", 6]);
         });
     }));
+
+test("Chromium resets historical Vault storage only after explicit authorization", {...chromiumOnly, timeout:30_000}, async () =>
+    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
+        await page.send("Page.navigate", {url:origin + "/"});
+        await eventually(() => page.evaluate('document.querySelector("#activity") !== null'), "Vault document did not load");
+        const results = await page.evaluate(`(async () => {
+            const {default: Vault} = await import("/_assets/xshell/${version}/services/vault/vault.js");
+            const {vaultSchema} = await import("/_assets/xshell/${version}/services/vault/storage-schema.js");
+            const results = [];
+            for (const [label, schema, corruption] of [
+                ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["future", 5],
+                ["stores", 4, "store"], ["indexes", 4, "index"], ["format", 4, "format"], ["metadata", 4, "metadata"]
+            ]) {
+                const name = "/" + label + ":xshell-vault";
+                const db = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open(name, schema);
+                    request.onerror = () => reject(request.error);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onupgradeneeded = () => {
+                        for (const layout of vaultSchema.stores) {
+                            if (corruption === "store" && layout.name === "secrets") continue;
+                            const store = request.result.createObjectStore(layout.name, layout);
+                            for (const index of layout.indexes) {
+                                if (corruption === "index" && layout.name === "secrets") continue;
+                                store.createIndex(index.name, index.keyPath, index);
+                            }
+                            if (layout.name === "metadata") store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
+                        }
+                    };
+                });
+                db.close();
+                let prompts = 0;
+                const vault = new Vault({config:{app:{basePath:"/" + label}}, dialog:{open() { prompts++; }}}, {pageUnlock:"/unlock.js"});
+                const code = await vault.ready().then(() => null, error => error.code);
+                const preserved = (await indexedDB.databases()).find(entry => entry.name === name).version;
+                await vault.reset({confirm:true});
+                const deleted = !(await indexedDB.databases()).some(entry => entry.name === name);
+                const status = await vault.ready();
+                const replacement = (await indexedDB.databases()).find(entry => entry.name === name).version;
+                results.push({label, code, preserved, deleted, status, replacement, prompts});
+                vault.dispose();
+            }
+            const empty = new Vault({config:{app:{basePath:"/fresh"}}});
+            if (await empty.ready() !== "uninitialized") throw new Error("Expected fresh storage.");
+            await empty.reset({confirm:true});
+            if ((await indexedDB.databases()).some(db => db.name === "/fresh:xshell-vault")) throw new Error("Empty Vault was not deleted.");
+            empty.dispose();
+            return results;
+        })()`);
+        assert.deepEqual(results.map(item => item.code), [...Array(6).fill("vault-schema-incompatible"),
+            "vault-format-unsupported", "vault-metadata-damaged"]);
+        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 5, 4, 4, 4, 4]);
+        assert.ok(results.every(item => item.deleted && item.status === "uninitialized" && item.replacement === 4 && item.prompts === 0));
+    })));
+
+test("Chromium reset preparation preserves storage held by a noncooperating generation", {...chromiumOnly, timeout:20_000}, async () =>
+    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
+        await page.send("Page.navigate", {url:origin + "/"});
+        await eventually(() => page.evaluate('document.querySelector("#activity") !== null'), "Vault document did not load");
+        const result = await page.evaluate(`(async () => {
+            const name = "xshell-vault";
+            const legacy = Promise.withResolvers(), release = Promise.withResolvers();
+            const generation = navigator.locks.request(name, async () => {
+                const db = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open(name, 1);
+                    request.onupgradeneeded = () => request.result.createObjectStore("legacy");
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                legacy.resolve();
+                await release.promise;
+                db.close();
+            });
+            await legacy.promise;
+            const {default: Vault} = await import("/_assets/xshell/${version}/services/vault/vault.js");
+            const events = [];
+            const vault = new Vault({bus:{emit(event, {phase}) { if (event === "vault:reset-changed") events.push(phase); }}});
+            try {
+                const startup = await vault.ready().catch(error => error.code);
+                const reset = await vault.reset({confirm:true}).catch(error => error.code);
+                return [startup, reset, events, (await indexedDB.databases()).find(db => db.name === name).version];
+            } finally { release.resolve(); await generation; }
+        })()`);
+        assert.deepEqual(result, ["vault-worker-incompatible", "vault-reset-preparation-failed", ["preparing", "failed"], 1]);
+    })));
+
+test("Chromium drains a shared Vault, rejects duplicate resets, and preserves other Profile storage", {...chromiumOnly, timeout:30_000}, async () =>
+    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
+        const b = await a.createPage();
+        const mount = "/apps/reset", database = mount + ":xshell-vault@work";
+        const install = async page => {
+            await page.send("Page.navigate", {url:origin + "/"});
+            await eventually(() => page.evaluate('document.querySelector("#activity") !== null'), "Vault document did not load");
+            return page.evaluate(`(async () => {
+                const prefix = "/_assets/xshell/${version}";
+                const {default: Vault} = await import(prefix + "/services/vault/vault.js");
+                const {default: Identities} = await import(prefix + "/services/identities/identities.js");
+                const {default: Registry, newProfileRecord} = await import(prefix + "/services/profiles/registry.js");
+                const {initializeProfile, writeTabProfile} = await import(prefix + "/services/profiles/startup.js");
+                const {tabProfileKey} = await import(prefix + "/utils/storage-names.js");
+                const registry = new Registry(${literal(mount)});
+                await registry.edit("work", (record, store) => {
+                    if (!record) store.add(newProfileRecord({id:"work", label:"Work", description:""}));
+                });
+                writeTabProfile(tabProfileKey(${literal(mount)}), "work");
+                const {profile} = await initializeProfile(${literal(mount)});
+                const config = {app:{basePath:${literal(mount)}}};
+                const services = {has:name => name === "profiles", resolve:name => name === "profiles" ? {current:profile} : vault};
+                const events = [], bus = {emit(event, detail) { events.push({event, ...detail}); }};
+                const vault = new Vault({config, services, bus});
+                const identities = new Identities({config, services, bus});
+                const open = (name, version, setup) => new Promise((resolve, reject) => {
+                    const request = version ? indexedDB.open(name, version) : indexedDB.open(name);
+                    request.onupgradeneeded = () => setup?.(request.result);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                Object.assign(window, {vault, identities, open, events});
+                return vault.ready();
+            })()`);
+        };
+        assert.equal(await install(a), "uninitialized");
+        const untouched = ["xshell-vault@work", mount + ":xshell-vault", mount + ":xshell-vault@other",
+            mount + ":xshell-preferences@work", mount + ":xshell-logs@work", mount + ":xshell-x-identity@work"];
+        const original = await a.evaluate(`(async () => {
+            await vault.initialize({password:${literal(password)}});
+            const identity = await identities.create({label:"Work principal", claims:[{type:"team", value:"Example"}]});
+            await identity.secrets.set("token", "original");
+            await identity.secrets.get("token");
+            await vault.secrets.set("standalone", true);
+            await identity.keys.create("key");
+            await identity.certificates.import("certificate", Uint8Array.of(1,2), {type:"public", format:"der", fileName:"fixture.der"});
+            await identity.connections.create("connection", {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}});
+            await vault.setSessionMinutes(15);
+            const orphanOwner = await identities.create({label:"Missing fixture owner"});
+            await orphanOwner.secrets.set("orphan", "local");
+            const registry = await open(${literal(mount + ":xshell-identities@work")});
+            await new Promise((resolve, reject) => {
+                const tx = registry.transaction("identities", "readwrite");
+                tx.objectStore("identities").delete(orphanOwner.id);
+                tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+            });
+            registry.close();
+            if ((await vault.orphans.list()).length !== 1) throw new Error("Expected a verified orphan.");
+            const native = await open(${literal(database)});
+            await new Promise((resolve, reject) => {
+                const tx = native.transaction("passkeys", "readwrite");
+                tx.objectStore("passkeys").put({id:"synthetic-passkey", credentialId:"synthetic-credential"});
+                tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+            });
+            native.close();
+            for (const name of ${literal(untouched)}) {
+                const db = await open(name, 1, db => db.createObjectStore("sentinel").put("preserved", "key"));
+                db.close();
+            }
+            const directory = await navigator.storage.getDirectory();
+            await directory.getDirectoryHandle("unrelated-fixture", {create:true});
+            return identity.getInfo();
+        })()`);
+        assert.equal(await install(b), "unlocked");
+        assert.equal(await b.evaluate(`(async () => {
+            window.handle = await identities.get(${literal(original.id)});
+            window.blocker = await open(${literal(database)});
+            return handle.secrets.get("token");
+        })()`), "original");
+        const identityDatabase = mount + ":xshell-identities@work";
+        await b.evaluate(`(async () => {
+            const entered = Promise.withResolvers();
+            const release = window.releaseIdentityStorage = Promise.withResolvers();
+            window.identityStorage = navigator.locks.request(${literal(identityDatabase)}, () => {
+                entered.resolve();
+                return release.promise;
+            });
+            await entered.promise;
+            window.oldWrite = handle.secrets.set("pending", "obsolete").then(() => "committed", error => error.message);
+        })()`);
+        await eventually(() => a.evaluate(`navigator.locks.query().then(({pending}) =>
+            pending.some(lock => lock.name === ${literal(identityDatabase)} && lock.mode === "shared"))`),
+        "Protected write did not wait for Identity storage");
+        await a.evaluate(`(window.outcome = null, void vault.reset({confirm:true}).then(() => outcome = "completed", error => outcome = error.code), true)`);
+        await eventually(() => a.evaluate("vault.resetProgress === 'blocked'"), "Deletion did not become blocked");
+        await eventually(() => b.evaluate("vault.resetProgress === 'blocked'"), "Other tab did not receive blocked progress");
+        assert.equal(await a.evaluate("outcome"), null);
+        assert.equal(await b.evaluate("navigator.locks.request(" + literal(database) + ", {ifAvailable:true}, lock => !!lock)"), false);
+        assert.equal(await a.evaluate("vault.reset({confirm:true}).catch(error => error.code)"), "vault-reset-busy");
+        assert.equal(await b.evaluate("vault.reset({confirm:true}).catch(error => error.code)"), "vault-reset-busy");
+        assert.equal(await b.evaluate(`(async () => {
+            const {default: Vault} = await import("/_assets/xshell/reset-next.dev/services/vault/vault.js");
+            const next = new Vault({config:{app:{basePath:${literal(mount)}}},
+                services:{has:name => name === "profiles", resolve:() => ({current:{id:"work"}})}});
+            try { return await next.ready(); } catch (error) { return error.code; } finally { next.dispose(); }
+        })()`), "vault-reset-busy");
+        await b.evaluate("(blocker.close(), true)");
+        await eventually(() => a.evaluate("outcome"), "Deletion did not settle");
+        assert.equal(await a.evaluate("outcome"), "completed");
+        assert.match(await b.evaluate("oldWrite"), /connection was lost|cancelled/);
+        await b.evaluate("(releaseIdentityStorage.resolve(), identityStorage)");
+        assert.deepEqual(await a.evaluate("events.filter(event => event.event === 'vault:reset-changed').map(event => event.phase)"),
+            ["preparing", "deleting", "blocked", "completed"]);
+        assert.equal(await a.evaluate(`indexedDB.databases().then(dbs => dbs.some(db => db.name === ${literal(database)}))`), false);
+        assert.equal(await b.evaluate("vault.ready()"), "uninitialized");
+        assert.deepEqual(await b.evaluate("handle.getInfo()"), original);
+        assert.equal(await b.evaluate('handle.secrets.get("token").catch(error => error.code)'), "identity-context-invalid");
+        assert.deepEqual(await a.evaluate(`(async () => {
+            const result = [];
+            for (const name of ${literal(untouched)}) {
+                const db = await open(name);
+                const request = db.transaction("sentinel").objectStore("sentinel").get("key");
+                result.push(await new Promise(resolve => request.onsuccess = () => resolve(request.result)));
+                db.close();
+            }
+            await (await navigator.storage.getDirectory()).getDirectoryHandle("unrelated-fixture");
+            return result;
+        })()`), untouched.map(() => "preserved"));
+        assert.equal(await b.evaluate(`(async () => {
+            await vault.initialize({password:${literal(password)}});
+            const fresh = await identities.get(${literal(original.id)});
+            await fresh.secrets.set("token", "replacement");
+            return fresh.secrets.get("token");
+        })()`), "replacement");
+        assert.equal(await a.evaluate('vault.secrets.has("standalone")'), false);
+        assert.equal(await b.evaluate(`vault.secrets.has("pending", {identityId:${literal(original.id)}})`), false);
+    })));
+
+async function exerciseInterruptedReset(version, password) {
+    // Removing the initiating frame destroys its document and releases its Web Locks.
+    const root = "/_assets/xshell/" + version;
+    const {default: Vault} = await import(root + "/services/vault/vault.js");
+    const frame = Object.assign(document.createElement("iframe"), {src:"/"});
+    const loaded = new Promise(resolve => frame.onload = resolve);
+    document.body.append(frame);
+    await loaded;
+    await frame.contentWindow.eval(`(async () => {
+        const {default: Vault} = await import("${root}/services/vault/vault.js");
+        window.vault = new Vault({bus:{emit(event, {phase}) {
+            if (event === "vault:reset-changed" && phase === "blocked") window.blocked?.();
+        }}});
+        await vault.initialize({password:${JSON.stringify(password)}});
+        await vault.secrets.set("old", "preserved unless deletion commits");
+    })()`);
+    const blocker = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("xshell-vault");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const blocked = Promise.withResolvers();
+    frame.contentWindow.blocked = blocked.resolve;
+    frame.contentWindow.eval("void vault.reset({confirm:true}).catch(() => {})");
+    await blocked.promise;
+    frame.remove();
+
+    // A surviving deletion stays ahead of later opens in the native connection queue.
+    await navigator.locks.request("xshell:vault-reset:xshell-vault", {mode:"shared"}, () => {});
+    const fresh = new Vault();
+    const discovered = (async () => {
+        for (let attempt = 0; attempt < 20; attempt++) {
+            try { return await fresh.ready(); }
+            catch (error) {
+                if (!["vault-worker-incompatible", "vault-worker-unavailable"].includes(error.code)) throw error;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+        }
+        throw new Error("Vault did not recover after the initiating frame was destroyed.");
+    })();
+    const beforeClose = await Promise.race([discovered, new Promise(resolve => setTimeout(() => resolve("pending"), 250))]);
+    blocker.close();
+    const status = await discovered;
+    if (status === "locked") {
+        await fresh.unlock({password});
+        if (await fresh.secrets.get("old") !== "preserved unless deletion commits") throw new Error("Preserved Vault data changed.");
+    } else if (status === "uninitialized") await fresh.initialize({password});
+    else throw new Error("Unexpected authentication state " + status);
+    await fresh.secrets.set("replacement", "persistent");
+    const persisted = await fresh.secrets.get("replacement");
+    fresh.dispose();
+    return {beforeClose, status, persisted};
+}
+
+test("Chromium reset closes pending authenticated requests, active streams, and Connection tests",
+    {...chromiumOnly, timeout:30_000}, async () => {
+    const active = new Set(), closed = new Set();
+    await withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
+        const localhost = origin.replace("127.0.0.1", "localhost");
+        assert.equal(await setup(a, localhost), "uninitialized");
+        await a.evaluate(`(async () => {
+            const {vault} = fixture;
+            await vault.initialize({password:${literal(password)}});
+            await fixture.createOwner("native reset");
+            const realm = location.origin + "/reset-active";
+            const authInfo = {username:"fixture", password:"sample"};
+            const connection = await fixture.connections.create("endpoint", {authType:"httpBasic", realm, authInfo});
+            const outcome = promise => promise.then(() => "unexpected completion", error => error.name);
+            fixture.pending = outcome(vault.connections.fetch(realm + "/fetch"));
+            fixture.saved = outcome(fixture.connections.test({name:"endpoint", url:realm + "/saved",
+                expectedId:connection.id, expectedRevision:connection.revision}));
+            fixture.draft = outcome(fixture.connections.test({authType:"httpBasic", realm, url:realm + "/draft", authInfo}));
+            const response = await vault.connections.fetch(realm + "/stream");
+            const reader = response.body.getReader();
+            await reader.read();
+            fixture.stream = outcome(reader.read());
+            return true;
+        })()`);
+        await eventually(() => active.size === 4, "All native operations did not reach the server");
+        const b = await a.createPage();
+        assert.equal(await setup(b, localhost), "unlocked");
+        await b.evaluate("fixture.vault.reset({confirm:true})");
+        const outcomes = await a.evaluate("Promise.all([fixture.pending, fixture.saved, fixture.draft, fixture.stream])");
+        assert.ok(outcomes.every(outcome => outcome === "Error" || outcome === "AbortError"));
+        await eventually(() => closed.size === 4, "Reset did not close all authenticated network activity");
+        assert.equal(await b.evaluate("fixture.vault.ready()"), "uninitialized");
+    }), {serve(request, response) {
+        if (!request.url.startsWith("/reset-active/")) return false;
+        const expected = "Basic " + Buffer.from("fixture:sample").toString("base64");
+        if (request.headers.authorization !== expected) {
+            response.writeHead(401).end();
+            return true;
+        }
+        active.add(request.url);
+        response.on("close", () => { closed.add(request.url); });
+        if (request.url.endsWith("/stream")) response.writeHead(200, {"Content-Type":"text/plain"}).write("first");
+        return true;
+    }});
+});
+
+test("Chromium reset invalidates a passkey interaction and a pending authentication challenge",
+    {...chromiumOnly, timeout:30_000}, async () =>
+    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
+        assert.equal(await setup(a, origin), "uninitialized");
+        const b = await a.createPage();
+        await a.evaluate(`(async () => {
+            const {vault} = fixture;
+            await vault.initialize({password:${literal(password)}});
+            const pending = Promise.withResolvers();
+            navigator.credentials.create = ({signal}) => {
+                fixture.enrollmentSignal = signal;
+                pending.resolve();
+                return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once:true}));
+            };
+            fixture.enrollment = vault.passkeys.add({id:"old", label:"Old", password:${literal(password)}})
+                .then(() => false, () => true);
+            await pending.promise;
+        })()`);
+        assert.equal(await setup(b, origin), "unlocked");
+        await b.evaluate("fixture.vault.reset({confirm:true})");
+        assert.equal(await a.evaluate("fixture.enrollment.then(rejected => rejected && fixture.enrollmentSignal.aborted)"), true);
+        await b.evaluate(`(async () => {
+            await fixture.vault.initialize({password:${literal(password)}});
+            await fixture.vault.lock();
+        })()`);
+        await a.evaluate(`(async () => {
+            const opened = Promise.withResolvers();
+            fixture.dialog = Promise.withResolvers();
+            const vault = new fixture.Vault({dialog:{open({context}) {
+                fixture.authenticationSignal = context.vaultGeneration;
+                opened.resolve();
+                return fixture.dialog.promise;
+            }}}, {pageUnlock:"/unlock.js"});
+            fixture.challenge = vault.secrets.get("old").then(() => false, () => true);
+            await opened.promise;
+        })()`);
+        await b.evaluate("fixture.vault.reset({confirm:true})");
+        assert.equal(await a.evaluate(`(async () => {
+            fixture.dialog.resolve({unlocked:true});
+            return await fixture.challenge && fixture.authenticationSignal.aborted;
+        })()`), true);
+        assert.equal(await b.evaluate("fixture.vault.ready()"), "uninitialized");
+    })));
+
+for (const [browser, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOnly]]) {
+    test(`${browser} orders replacement Vault storage after an interrupted blocked reset`, {...options, timeout:30_000}, async () =>
+        withVaultBrowserFixture(async ({origin, profile}) => {
+            const run = async page => {
+                await eventually(() => page.evaluate('document.querySelector("#activity") !== null'), "Vault document did not load");
+                const result = await page.evaluate(`(${exerciseInterruptedReset})(${literal(version)}, ${literal(password)})`);
+                assert.ok(["pending", "locked"].includes(result.beforeClose));
+                assert.ok(["uninitialized", "locked"].includes(result.status));
+                assert.equal(result.persisted, "persistent");
+            };
+            if (browser === "Firefox") await withFirefoxPage(profile, origin + "/", run);
+            else await withChromiumPage(profile, async page => {
+                await page.send("Page.navigate", {url:origin + "/"});
+                await run(page);
+            });
+        }));
+}
 
 test("Chromium shares the worker-owned Vault across tabs, not applications, generations or browser restarts", chromiumOnly, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => {

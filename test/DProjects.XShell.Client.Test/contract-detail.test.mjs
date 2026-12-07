@@ -228,7 +228,7 @@ test("Diagnostics displays Vault lifecycle, settings and entity methods in their
     await controller.load();
     assert.equal(state.error, "");
     assert.deepEqual(section(state.detail, "Methods").map(entry => entry.name),
-        ["ready()", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "changePassword(options)", "setSessionMinutes(minutes)", "lock()"]);
+        ["ready()", "reset(options)", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "changePassword(options)", "setSessionMinutes(minutes)", "lock()"]);
     assert.deepEqual(section(state.detail, "Type methods").map(entry => entry.name), [
         "secretsApi.set(name, value, options)", "secretsApi.has(name, options)", "secretsApi.get(name, options)", "secretsApi.getInfo(name, options)",
         "secretsApi.list(options)", "secretsApi.rename(oldName, newName, options)", "secretsApi.remove(name, options)",

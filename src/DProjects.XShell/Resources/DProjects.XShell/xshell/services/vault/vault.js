@@ -6,9 +6,10 @@ import {activeProfileId} from "../profiles/startup.js";
 import {vaultAuthentication} from "./authentication.js";
 import {checkConnectionArguments} from "./connections/options.js";
 import {prepareFetch, readResponse} from "./connections/transport.js";
+import {resetLockName, resetVaultStorage} from "./reset.js";
 import {
-    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
-    AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
+    VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, DISCONNECTED,
+    AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT, GENERATION_EVENT, RESET_EVENT, storageError, isRecord,
     record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, binaryView, validSnapshot, validConnectionTestResult,
     wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
 } from "./protocol.js";
@@ -17,6 +18,7 @@ const workerUrl = new URL("./worker.js", import.meta.url);
 const identityRemovers = new WeakMap();
 const identityAccessors = new WeakMap();
 const identityBindings = new WeakMap();
+const resetPhases = ["preparing", "deleting", "blocked", "completed", "failed"];
 
 export async function accessIdentityResource(vault, database, method, args, access) {
     // Keep generation-bearing access internal to the two Services and check their admitted storage scope.
@@ -111,8 +113,16 @@ export default class Vault {
     #state = null;
     #lastSessionMinutes = DEFAULT_SESSION_MINUTES;
     #unlock = null;
-    #openDialog = null;
     #suspended = false;
+    #disposed = false;
+    #lifetime = new AbortController();
+    #activity = new AbortController();
+    #resetting = null;
+    #resetChannel;
+    #remoteReset;
+    #resetWatch;
+    #resetProgress = null;
+    #resetRevision = 0;
 
     // ctor
     constructor({bus, dialog, config, logger, services} = {}, options) {
@@ -124,6 +134,11 @@ export default class Vault {
         this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
         this.#profileId = activeProfileId(services);
         this.#databaseName = indexedDBName("vault", this.#basePath, this.#profileId);
+        // Reset progress is local to the same storage scope. The locks remain authoritative.
+        if (globalThis.window === globalThis && typeof globalThis.BroadcastChannel === "function") try {
+            this.#resetChannel = new BroadcastChannel(resetLockName(this.#databaseName));
+            this.#resetChannel.onmessage = ({data}) => this.#observeReset(data);
+        } catch { /* Local reset and worker coordination remain available independently of refresh hints. */ }
         identityRemovers.set(this, (id, revision, signal) => this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal));
         identityAccessors.set(this, (database, method, args, access) => {
             if (database !== indexedDBName("identities", this.#basePath, this.#profileId)) {
@@ -140,20 +155,26 @@ export default class Vault {
                 if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
+        services?.addDisposable?.(this);
+        const lifetime = {signal:this.#lifetime.signal};
         globalThis.addEventListener?.("pagehide", () => {
             this.#suspended = true;
+            this.#activity.abort(storageError("vault-context-invalid"));
             if (this.#connection) this.#disconnect(this.#connection, new Error(DISCONNECTED));
-        });
+        }, lifetime);
         globalThis.addEventListener?.("pageshow", event => {
-            if (!event.persisted) return;
+            if (!event.persisted || this.#disposed) return;
+            this.#activity = new AbortController();
             this.#suspended = false;
+            if (this.#resetProgress) this.#waitForResetLock();
             void this.#connect().catch(() => {});
-        });
+        }, lifetime);
         void this.#connect().catch(() => {});
     }
 
     // props
     get status() { return this.#state?.status ?? "locked"; }
+    get resetProgress() { return this.#resetProgress; }
     get options() { return this.#options; }
     get sessionMinutes() { return this.#state?.sessionMinutes ?? this.#lastSessionMinutes; }
     get sessionExpiresAt() { return this.#state?.sessionExpiresAt ?? null; }
@@ -173,19 +194,102 @@ export default class Vault {
     async lock() { return this.#invoke("lock", []); }
     async setSessionMinutes(minutes) { return this.#invoke("setSessionMinutes", [minutes]); }
 
+    async reset(options) {
+        // Require an explicit own data property before acquiring any destructive admission.
+        const confirm = isRecord(options) && Object.getOwnPropertyDescriptor(options, "confirm");
+        if (!confirm?.enumerable || confirm.value !== true || Reflect.ownKeys(options).length !== 1) {
+            throw new TypeError("Vault reset requires exactly {confirm:true}.");
+        }
+        const {signal} = this.#activity;
+        signal.throwIfAborted();
+        if (this.#resetting) throw storageError("vault-reset-busy");
+        const attempt = this.#resetting = {started:false};
+        const id = globalThis.crypto?.randomUUID?.();
+        const revision = this.#resetRevision;
+        let failure;
+        try {
+            await resetVaultStorage(this.#databaseName, this.#basePath, this.#profileId, signal, phase => {
+                if (!attempt.started) {
+                    if (revision !== this.#resetRevision) throw storageError("vault-reset-busy");
+                    attempt.started = true;
+                    if (this.#connection) this.#disconnect(this.#connection, new Error(DISCONNECTED));
+                }
+                this.#publishReset(id, phase);
+            });
+        } catch (error) {
+            failure = error;
+            throw error;
+        } finally {
+            this.#resetting = null;
+            if (attempt.started) this.#publishReset(id, failure ? "failed" : "completed", failure?.code);
+        }
+    }
+
+    dispose() {
+        // End runtime admission without canceling a submitted IndexedDB deletion.
+        this.#disposed = this.#suspended = true;
+        this.#lifetime.abort();
+        this.#activity.abort(storageError("vault-context-invalid"));
+        this.#resetChannel?.close();
+        if (this.#connection) this.#disconnect(this.#connection, new Error(DISCONNECTED));
+    }
+
     // methods private
+    #publishReset(id, phase, code) {
+        // Locally report the native outcome; other documents receive scoped refresh hints.
+        const detail = {phase, ...(phase === "blocked" && {code:"vault-reset-blocked"}), ...(code && {code})};
+        this.#setResetProgress(detail);
+        if (id) try { this.#resetChannel?.postMessage({id, phase}); } catch { /* The storage outcome is already determined. */ }
+    }
+
+    #observeReset(message) {
+        // Resolve abandoned cross-document hints when the initiating context releases reset admission.
+        if (this.#disposed || !record(message, ["id", "phase"]) || typeof message.id !== "string" ||
+            !resetPhases.includes(message.phase)) return;
+        const {id, phase} = message;
+        if (id !== this.#remoteReset) {
+            if ((phase === "completed" || phase === "failed") && this.#remoteReset && this.#resetProgress) return;
+            this.#remoteReset = id;
+        }
+        if (!this.#resetting?.started) this.#setResetProgress({phase, ...(phase === "blocked" && {code:"vault-reset-blocked"})});
+        else if (phase === "preparing" || phase === "completed") this.#resetRevision++;
+        if (this.#resetProgress) this.#waitForResetLock();
+    }
+
+    #waitForResetLock() {
+        // A shared observation never performs maintenance. It clears stale progress if the initiator disappeared.
+        if (this.#resetWatch || !globalThis.navigator?.locks || this.#suspended) return;
+        this.#resetWatch = navigator.locks.request(resetLockName(this.#databaseName), {mode:"shared", signal:this.#activity.signal}, () => {
+            if (!this.#resetting?.started && this.#resetProgress) this.#setResetProgress({phase:"idle"});
+        }).catch(() => {}).finally(() => { this.#resetWatch = undefined; });
+    }
+
+    #setResetProgress(detail) {
+        // Keep maintenance separate from the worker's authentication snapshot.
+        const {phase} = detail;
+        if (phase === "preparing" || phase === "completed") this.#resetRevision++;
+        this.#resetProgress = ["preparing", "deleting", "blocked"].includes(phase) ? phase : null;
+        this.#emit(RESET_EVENT, detail);
+    }
+
     async #connect() {
         // A new connection always starts with a handshake; prior requests are never replayed.
-        if (this.#suspended) throw new Error(DISCONNECTED);
+        if (this.#suspended) throw storageError("vault-context-invalid");
+        if (this.#resetting) throw storageError("vault-reset-busy");
         if (this.#connection) return this.#connection.startup.promise;
         try {
-            if (typeof globalThis.SharedWorker !== "function") throw new Error("Vault requires browser support for module SharedWorker.");
-            if (!["http:", "https:"].includes(workerUrl.protocol) || workerUrl.origin !== globalThis.location?.origin) throw new Error(UNAVAILABLE);
+            if (typeof globalThis.SharedWorker !== "function") {
+                throw storageError("vault-worker-unavailable", "Vault requires browser support for module SharedWorker.");
+            }
+            if (!["http:", "https:"].includes(workerUrl.protocol) || workerUrl.origin !== globalThis.location?.origin) {
+                throw storageError("vault-worker-unavailable");
+            }
             const worker = new SharedWorker(workerUrl, {type:"module", name:this.#databaseName, extendedLifetime:true});
             const connection = {worker, port:worker.port, startup:Promise.withResolvers(), sequence:0, highestInteraction:0,
-                instance:null, requests:new Map(), interactions:new Map()};
+                instance:null, requests:new Map(), interactions:new Map(), lifetime:new AbortController()};
             this.#connection = connection;
-            const onError = connection.onError = () => this.#disconnect(connection, new Error(connection.instance ? DISCONNECTED : UNAVAILABLE));
+            const onError = connection.onError = () => this.#disconnect(connection, connection.instance
+                ? new Error(DISCONNECTED) : storageError("vault-worker-unavailable"));
             connection.timer = timeout(onError, STARTUP_TIMEOUT);
             worker.addEventListener("error", onError);
             connection.port.onmessage = event => this.#receive(connection, event.data);
@@ -199,11 +303,11 @@ export default class Vault {
         } catch (error) {
             if (this.#connection) {
                 const connection = this.#connection;
-                this.#disconnect(connection, new Error(UNAVAILABLE));
+                this.#disconnect(connection, storageError("vault-worker-unavailable"));
                 return connection.startup.promise;
             }
             this.#diagnostic("error", "Vault: SharedWorker startup failed");
-            throw new Error(typeof globalThis.SharedWorker !== "function" ? error.message : UNAVAILABLE);
+            throw error.code ? error : storageError("vault-worker-unavailable");
         }
     }
 
@@ -215,6 +319,7 @@ export default class Vault {
         this.#lastSessionMinutes = this.sessionMinutes;
         this.#state = null;
         this.#cancelUnlock(error);
+        connection.lifetime.abort(error);
         clearTimeout(connection.timer);
         connection.startup.reject(error);
         for (const {reject, timer, dispose} of connection.requests.values()) {
@@ -230,6 +335,7 @@ export default class Vault {
         connection.port.removeEventListener("close", connection.onError);
         connection.port.onmessage = connection.port.onmessageerror = null;
         connection.port.close();
+        if (connection.instance) this.#emit(GENERATION_EVENT, {});
         if (wasUnlocked) this.#emit(STATUS_EVENT, {status:"locked", sessionExpiresAt:null});
         if (!this.#suspended) this.#diagnostic("error", connection.instance ? "Vault: worker connection lost" : "Vault: SharedWorker startup failed");
     }
@@ -250,10 +356,11 @@ export default class Vault {
     async #admit(observed, revision, method, input, interactive, access, protectedOperation = true) {
         // Keep a single operation snapshot and only resume on a worker-issued pre-execution challenge.
         const signal = input.signal ?? input.network?.signal;
+        let connection, challenge;
         try {
             signal?.throwIfAborted();
             const startup = observed?.startup.promise ?? this.#connect();
-            const connection = await (signal ? waitForAccess(startup, signal) : startup);
+            connection = await (signal ? waitForAccess(startup, signal) : startup);
             if (access) {
                 // Only the handshake establishes the worker generation associated with the opaque handle binding.
                 const instance = identityBindings.get(access.binding);
@@ -266,8 +373,10 @@ export default class Vault {
             const scoped = access?.interactive;
             const canChallenge = interactive && !(this.status === "unlocked" && this.#state?.revision === expected);
             const response = await this.#request(connection, method, input, expected, scoped, undefined, canChallenge);
+            challenge = response.challenge;
             signal?.throwIfAborted();
-            if (!response.challenge) return response;
+            if (this.#connection !== connection) throw new Error(STALE_ACCESS);
+            if (!challenge) return response;
             if (!interactive) throw new Error("Vault is locked.");
             if (this.#options.pageUnlock === null) throw new Error("Vault is locked. No Vault authentication Page is configured.");
             const {barrier} = response.state;
@@ -276,13 +385,24 @@ export default class Vault {
             const unlocked = await (signal ? waitForAccess(flight, signal) : flight);
             signal?.throwIfAborted();
             if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-            const resumed = await this.#request(connection, method, input, unlocked, scoped, response.challenge);
+            const resumed = await this.#request(connection, method, input, unlocked, scoped, challenge);
+            challenge = undefined;
             signal?.throwIfAborted();
+            if (this.#connection !== connection) throw new Error(STALE_ACCESS);
             return resumed;
         } finally {
+            // Cancel the original challenged request on its own port without affecting other dialog waiters.
+            if (challenge) this.#cancelRequest(connection, challenge);
             // A request eligible for a challenge copies binary input; only a non-resumable request may transfer it.
             for (const index of input.indexes ?? []) binaryView(input.args[index])?.fill(0);
         }
+    }
+
+    #cancelRequest(connection, id, type = "request-cancel") {
+        // A disconnected port's grants are retired by the worker.
+        if (connection !== this.#connection) return;
+        try { connection.port.postMessage({type, instance:connection.instance, id}); }
+        catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
     }
 
     #request(connection, method, {args, indexes = [], network, signal = network?.signal}, revision, scoped, resume, retain = false) {
@@ -295,8 +415,7 @@ export default class Vault {
                 if (!connection.requests.delete(id)) return;
                 dispose();
                 reject(error);
-                try { connection.port.postMessage({type:network ? "fetch-cancel" : "request-cancel", instance:connection.instance, id}); }
-                catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
+                this.#cancelRequest(connection, id, network ? "fetch-cancel" : "request-cancel");
             };
             const abort = () => cancel(signal.reason);
             const timer = timeout(() => network ? cancel(new Error("Connection request admission timed out."))
@@ -322,10 +441,18 @@ export default class Vault {
         // Reject stale instance messages and settle only known request identifiers.
         if (connection !== this.#connection) return;
         if (!connection.instance) {
-            if (message?.type === "hello-error") return this.#disconnect(connection, readError(message.error) ?? new Error(INCOMPATIBLE));
+            if (message?.type === "hello-error" || message?.type === "closed") {
+                const error = readError(message.error) ?? storageError("vault-worker-incompatible");
+                this.#disconnect(connection, error);
+                if (error.code === "vault-reset-busy" && !this.#resetProgress) {
+                    this.#setResetProgress({phase:"preparing"});
+                    this.#waitForResetLock();
+                }
+                return;
+            }
             if (!record(message, ["type", "version", "instance", "state"]) || message.type !== "welcome" || message.version !== VERSION ||
                 typeof message.instance !== "string" || !message.instance || !validSnapshot(message.state)) {
-                return this.#disconnect(connection, new Error(INCOMPATIBLE));
+                return this.#disconnect(connection, storageError("vault-worker-incompatible"));
             }
             clearTimeout(connection.timer);
             connection.instance = message.instance;
@@ -384,6 +511,7 @@ export default class Vault {
             return this.#disconnect(connection, error);
         }
         if (this.#state && message.state.revision < this.#state.revision) {
+            if (message.error?.code === AUTH_REQUIRED) this.#cancelRequest(connection, message.id);
             if (pending.network) return pending.cancel(new Error(STALE_ACCESS));
             connection.requests.delete(message.id);
             pending.dispose();
@@ -424,7 +552,10 @@ export default class Vault {
             if (message.error?.code === AUTH_REQUIRED && pending.canChallenge && !pending.handedOff &&
                 message.state.status !== "unlocked" && message.state.revision === pending.revision) {
                 pending.resolve({challenge:message.id, state:message.state});
-            } else pending.reject(error);
+            } else {
+                if (message.error?.code === AUTH_REQUIRED) this.#cancelRequest(connection, message.id);
+                pending.reject(error);
+            }
         }
     }
 
@@ -510,14 +641,14 @@ export default class Vault {
             if (this.status === "unlocked") return this.#state.revision;
             if (typeof this.#dialog?.open !== "function") throw new Error("Vault authentication requires the Dialog service.");
             // An invalidated waiter does not create a second dialog while the first is still visible.
-            if (!this.#openDialog) {
-                this.#openDialog = Promise.resolve().then(() => {
+            if (!connection.openDialog) {
+                connection.openDialog = Promise.resolve().then(() => {
                     if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
                     if (this.status === "unlocked") return;
-                    return this.#dialog.open({href:this.#options.pageUnlock, context:{}});
-                }).finally(() => { this.#openDialog = null; });
+                    return this.#dialog.open({href:this.#options.pageUnlock, context:{vaultGeneration:connection.lifetime.signal}});
+                }).finally(() => { connection.openDialog = null; });
             }
-            const result = await this.#openDialog;
+            const result = await connection.openDialog;
             if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
             if (result === null || this.status !== "unlocked") throw new DOMException("Vault access cancelled.", "AbortError");
             return flight.revision ?? this.#state.revision;
@@ -564,7 +695,8 @@ export default class Vault {
     #emit(type, detail) {
         try { this.#bus?.emit(type, detail); }
         catch { this.#diagnostic("warn", type === CHANGE_EVENT ? "Vault: change notification failed" :
-            type === SETTINGS_EVENT ? "Vault: settings notification failed" : "Vault: status notification failed"); }
+            type === SETTINGS_EVENT ? "Vault: settings notification failed" :
+                type === RESET_EVENT ? "Vault: reset notification failed" : "Vault: status notification failed"); }
     }
 
     #diagnostic(level, message) {
