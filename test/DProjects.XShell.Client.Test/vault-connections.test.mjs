@@ -2032,7 +2032,14 @@ test("an incompatible five-store database is not migrated, and a lock can abort 
     setGlobal("indexedDB", old.indexedDB);
     await assert.rejects(new VaultCore({storage:new VaultStorage("old")}).ready(), /incompatible storage version/);
     assert.equal(Object.keys(old.schema()).length, 5);
-    const incorrect = createIndexedDB({version:2, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, identities:{}, connections:{}}});
+    const previousMetadata = {id:"vault", version:2};
+    const previous = createIndexedDB({version:2, stores:{metadata:{records:[previousMetadata]}}});
+    setGlobal("indexedDB", previous.indexedDB);
+    await assert.rejects(new VaultCore({storage:new VaultStorage("previous")}).ready(), /incompatible storage version/);
+    assert.deepEqual(previous.records("metadata"), [previousMetadata]);
+    assert.deepEqual(Object.keys(previous.schema()), ["metadata"]);
+
+    const incorrect = createIndexedDB({version:3, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, identities:{}, connections:{}}});
     setGlobal("indexedDB", incorrect.indexedDB);
     await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible store or index layout/);
 

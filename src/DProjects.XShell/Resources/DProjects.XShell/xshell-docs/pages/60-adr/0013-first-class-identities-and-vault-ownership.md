@@ -2,10 +2,13 @@
 
 ## Status
 
-Accepted — Phase 1 implemented.
+Accepted — Phases 1 and 2 implemented.
 
-The [Identity subsystem](../30-subsystems/70-identity.md) documents the independent metadata registry and lifecycle locks. Vault ownership,
-authenticated routing, and the remaining roadmap continue under the existing implementation until their transition phases.
+Phase 2 implements optional independent Identity ownership for Secrets, Keys, and Certificates, scoped naming, authenticated ownership,
+and worker-side owner validation. Essential restricted deletion and dependency-aware maintenance moved forward from Phase 4 because these
+resources can acquire independent owners in Phase 2. See [Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md)
+for the current APIs, storage formats, and lock ordering. The transitional Vault database retains encrypted Vault Identities and existing
+Connections. Current Vault backups preserve owner UUIDs without including the independent registry.
 
 This record specifies the target architecture. [ADR-0010](0010-vault-identities.md) remains the reference for the implemented Vault Identity model
 until the transition. This decision supersedes its Identity persistence, its Vault Identity ownership and lifecycle model for Connections, and
@@ -20,7 +23,7 @@ database. The worker authenticates each Connection's owner and can atomically re
 `vault.identities` for authenticated Identity access. `authenticatedFetch` delegates to `vault.identities.fetch()`.
 
 Encrypting Identity metadata prevents consumers from listing principals, reading informational claims, or selecting an Identity without Vault access.
-Secrets, Keys, and Certificates also have no Identity association today. Filesystems, DataSets, Modules, Pages, and other Services need to select
+Before Phase 2, Secrets, Keys, and Certificates had no Identity association. Filesystems, DataSets, Modules, Pages, and other Services need to select
 principals as ordinary application context independently of the credentials they may use later. See the [current Identity model](../30-subsystems/70-identity.md)
 and [Vault subsystem](../30-subsystems/100-vault.md).
 
@@ -125,7 +128,8 @@ or the intentionally unassociated scope. Two Identities and the unassociated sco
 `signing-key`. Each record retains an immutable internal UUID. Ownership is immutable after creation. Normal metadata edits and supported resource
 renames preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
 
-Define the ownership indexes during implementation. IndexedDB does not index `null` as a valid key component. A unique compound index using
+Phase 2 indexes the canonical `ownerScope` and the tuple `[ownerScope, name]`. The internal scope is an owner UUID or the empty string
+for an unassociated resource. IndexedDB does not index `null` as a valid key component. A unique compound index using
 nullable `identityId` alone would leave unassociated names outside the uniqueness check. The implementation must enforce uniqueness in both
 scopes and keep intentionally unassociated records distinct from records whose owners cannot be resolved.
 
@@ -381,11 +385,12 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
 1. **Independent Identities Service.** Register the Service and contract, define the entity and metadata operations, add independent IndexedDB
    persistence, and establish Profile admission and foundational lifecycle coordination.
 2. **Vault resource ownership.** Add optional ownership of Secrets, Keys, and Certificates. Define scoped naming and indexes, authenticated record
-   formats, and protected Vault APIs.
+   formats, and protected Vault APIs. Enforce restricted independent Identity deletion for all three collections and drain dependent Vault
+   generations before maintenance acquires Identity locks.
 3. **Connections decoupling.** Expose Connections as a first-level Vault collection owned by independent Identities. Update worker-side Identity
    validation, request admission, and authenticated routing.
 4. **Identity convenience APIs and lifecycle.** Add scoped handles and finalize restricted deletion, cross-database coordination, orphan
-   administration, and best-effort usage tracking.
+   administration, and best-effort usage tracking. Phase 2 supplies the initial deletion and maintenance safeguards.
 5. **Storage format transition.** Finalize storage and encrypted record versions, worker protocol and compatibility rules, and the explicitly
    authorized alpha reset workflow. No data-preserving migration is required.
 6. **Preferences.** Add independent Identity management and ownership-aware Vault management using the existing UI infrastructure.

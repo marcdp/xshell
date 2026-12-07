@@ -5,7 +5,11 @@ import {afterEach, test} from "node:test";
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
-import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
+    REMOVE_INDEPENDENT_IDENTITY} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+import IdentitiesRegistry, {identityChangeChannelName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities-registry.js";
+import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity-lifecycle.js";
+import {validVaultOwnership} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 
 const origin = "https://vault.test";
 const url = origin + "/_assets/xshell/generation/services/vault/worker.js";
@@ -50,7 +54,7 @@ function rawPort(host, receive) {
     const post = data => left.postMessage({instance, ...data});
     const invoke = (method, args = [], extra) => {
         const id = ++sequence;
-        const request = {type:"request", id, method, args, ...(requiresSession(method) && {revision}), ...extra};
+        const request = {type:"request", id, method, args, ...(requiresSession(method, args[1]) && {revision}), ...extra};
         if (request.revision === undefined) delete request.revision;
         post(request);
         return {id, result:next(message => message.id === id && ["result", "failure"].includes(message.type))};
@@ -64,6 +68,197 @@ function host(database = createIndexedDB()) {
     setGlobal("indexedDB", database.indexedDB);
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
 }
+
+function ownershipDatabases() {
+    // Keep the worker's two databases distinct and seed only the independent registry via the fixture.
+    const now = new Date().toISOString();
+    const owner = label => ({id:crypto.randomUUID(), label, description:"", issuer:null, subject:null, claims:[],
+        createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
+    const first = owner("First"), second = owner("Second"), spare = owner("Spare");
+    const vault = createIndexedDB();
+    const identities = createIndexedDB({version:1, stores:{identities:{records:[first, second, spare]}}});
+    const worker = host(vault);
+    setGlobal("indexedDB", {open(name, ...args) {
+        if (name === "xshell-vault") return vault.indexedDB.open(name, ...args);
+        assert.equal(name, "xshell-identities");
+        return identities.indexedDB.open(name, ...args);
+    }});
+    return {vault, identities, worker, first, second, spare};
+}
+
+test("the worker authenticates ownership independently of index entries and encrypted Vault Identities", async () => {
+    const {vault, identities, worker, first, second, spare} = ownershipDatabases();
+    const port = rawPort(worker);
+    const call = (method, ...args) => port.invoke(method, args).result;
+    await port.open();
+    assert.equal((await call("initialize", {password})).type, "result");
+    const oldIdentity = (await call("identities.create", {realm:"legacy", subject:"legacy"})).value.id;
+    const selected = {identityId:first.id}, other = {identityId:second.id};
+    const file = Uint8Array.of(0xff, 1);
+    const collections = [
+        ["secrets", (name, options) => call("secrets.set", name, "synthetic", options)],
+        ["keys", (name, options) => call("keys.create", name, options)],
+        ["certificates", (name, options) => call("certificates.import", name, file, {type:"public", format:"der", fileName:"fixture.der", ...options})]
+    ];
+    for (const [store, create] of collections) {
+        assert.equal((await create("legacy", {identityId:oldIdentity})).error.code, "identity-not-found");
+        assert.equal((await create("original", selected)).type, "result");
+        assert.equal((await create("same scope", selected)).type, "result");
+        assert.equal((await create("unassociated", {identityId:null})).type, "result");
+        const records = vault.records(store);
+        const original = records.find(record => record.name === "original");
+        const misplaced = [
+            [{...original, identityId:second.id, ownerScope:second.id}, other, "original"],
+            [{...original, identityId:null, ownerScope:""}, {identityId:null}, "original"],
+            [{...original, ownerScope:""}, {identityId:null}, "original"],
+            [{...original, identityId:second.id}, selected, "original"],
+            [{...original, name:"tampered"}, selected, "tampered"],
+            [{...original, id:crypto.randomUUID()}, selected, "original"],
+            [{...original, version:3}, selected, "original"],
+            [{...original, authenticatedName:records.find(record => record.name === "same scope").authenticatedName}, selected, "original"]
+        ];
+        if (store === "keys") misplaced.push([{...original, namedCurve:"P-384"}, selected, "original"],
+            [{...original, fingerprint:"1".repeat(64)}, selected, "original"], [{...original, publicKey:"AAAA"}, selected, "original"]);
+        if (store === "certificates") misplaced.push([{...original, size:original.size + 1}, selected, "original"]);
+        for (const [damaged, scope, name] of misplaced) {
+            vault.deleteRecord(store, original.id);
+            vault.putRecord(store, damaged);
+            assert.equal((await call(store + ".getInfo", name, scope)).type, "failure", store);
+            assert.equal((await call(store + ".remove", name, scope)).type, "failure", store);
+            assert.notEqual((await call(REMOVE_INDEPENDENT_IDENTITY, spare.id)).type, "result");
+            vault.deleteRecord(store, damaged.id);
+            vault.putRecord(store, original);
+        }
+        const local = records.find(record => record.name === "unassociated");
+        vault.putRecord(store, {...local, identityId:first.id, ownerScope:first.id});
+        assert.equal((await call(store + ".has", local.name, selected)).type, "failure");
+        vault.putRecord(store, local);
+
+        identities.putRecord("identities", {...second, label:""});
+        assert.equal((await create("bad-owner", other)).error.code, "identity-record-invalid");
+        identities.putRecord("identities", second);
+        assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.code, "identity-owned-resources");
+        for (const options of [{identityId:""}, {identityId:1}, {identityId:{}}, {ownerScope:""},
+            {all:true, identityId:null}, {all:"yes"}]) {
+            assert.equal((await port.invoke(store + ".list", [options]).result).error.name, "TypeError");
+        }
+    }
+
+    // An authenticated orphan persists, while incompatible archive records are rejected structurally.
+    identities.deleteRecord("identities", first.id);
+    const contents = new Map(collections.map(([store]) => [store, vault.records(store).map(value => ({value}))]));
+    assert.equal(validVaultOwnership(contents), true);
+    for (const [store] of collections) {
+        assert.equal((await call(store + ".list", {all:true})).error.code, "vault-orphaned-resource");
+        assert.equal((await call(store + ".getInfo", "original", selected)).error.code, "identity-not-found");
+        const [item, ...others] = contents.get(store);
+        const damaged = value => new Map(contents).set(store, [{value}, ...others]);
+        assert.equal(validVaultOwnership(damaged({...item.value, ownerScope:"wrong"})), false);
+        assert.equal(validVaultOwnership(damaged({...item.value, version:2})), false);
+        assert.equal(validVaultOwnership(new Map(contents).set(store, [item, item, ...others])), false);
+    }
+    assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, spare.id)).type, "result");
+});
+
+test("owned writes hold admission through abort and committed Identity removal survives port loss", {timeout:10_000}, async () => {
+    const {vault, identities, worker, first, second} = ownershipDatabases();
+    const creator = rawPort(worker), remover = rawPort(worker);
+    await Promise.all([creator.open(), remover.open()]);
+    await creator.invoke("initialize", [{password}]).result;
+    const abortStarted = Promise.withResolvers(), writeStarted = Promise.withResolvers();
+    vault.beforeNextCommit("secrets", () => writeStarted.resolve());
+    vault.beforeNextAbort(finish => abortStarted.resolve(finish));
+    const creating = creator.invoke("secrets.set", ["aborted", "synthetic", {identityId:first.id}]);
+    await writeStarted.promise;
+    const deleting = remover.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id]);
+    await flush();
+    assert.ok((await navigator.locks.query()).pending.some(lock => lock.name === identityLifecycleName("xshell-identities") &&
+        lock.mode === "exclusive"));
+    await remover.invoke("lock").result;
+    const finishAbort = await abortStarted.promise;
+    assert.ok((await navigator.locks.query()).held.some(lock => lock.name === identityLifecycleName("xshell-identities") && lock.mode === "shared"));
+    finishAbort();
+    assert.equal((await creating.result).type, "failure");
+    assert.equal((await deleting.result).type, "failure");
+    assert.deepEqual(vault.records("secrets"), []);
+    assert.ok(identities.records("identities").find(({id}) => id === first.id));
+    await remover.invoke("unlock", [{password}]).result;
+
+    // Installing a new session also aborts a pending write admitted under the old epoch.
+    const replacing = Promise.withResolvers();
+    vault.beforeNextCommit("secrets", replacing.resolve);
+    const obsolete = creator.invoke("secrets.set", ["obsolete", "synthetic", {identityId:first.id}]).result;
+    await replacing.promise;
+    await remover.invoke("unlock", [{password}]).result;
+    assert.equal((await obsolete).type, "failure");
+    assert.deepEqual(vault.records("secrets"), []);
+
+    // Let the deletion commit, then disconnect before the transaction's completion callback runs.
+    const committed = Promise.withResolvers(), channel = new BroadcastChannel(identityChangeChannelName("xshell-identities"));
+    dispose.push(() => channel.close());
+    channel.onmessage = ({data}) => committed.resolve(data);
+    identities.onNextCommit("identities", () => remover.left.close());
+    remover.invoke(REMOVE_INDEPENDENT_IDENTITY, [second.id]);
+    assert.deepEqual(await committed.promise, {id:second.id, action:"removed"});
+    assert.equal(identities.records("identities").some(({id}) => id === second.id), false);
+});
+
+test("owner operations fail closed when coordination or the independent registry is unavailable", async () => {
+    const {vault, identities, worker, first} = ownershipDatabases();
+    const port = rawPort(worker);
+    const call = (method, ...args) => port.invoke(method, args).result;
+    await port.open();
+    await call("initialize", {password});
+    const registry = indexedDB;
+    setGlobal("indexedDB", {open(name, ...args) {
+        if (name === "xshell-identities") throw new Error("Unusable Identity database.");
+        return registry.open(name, ...args);
+    }});
+    const options = {identityId:first.id};
+    for (const [operation, args] of [["secrets.set", ["secret", "value", options]], ["keys.create", ["key", options]],
+        ["certificates.import", ["certificate", Uint8Array.of(1), {...options, type:"public", format:"der", fileName:"fixture.der"}]],
+        [REMOVE_INDEPENDENT_IDENTITY, [first.id]]]) {
+        const {error} = await call(operation, ...args);
+        assert.match(error.message, /Unable to open the Identity database/);
+    }
+
+    setGlobal("indexedDB", registry);
+    setGlobal("navigator", {});
+    assert.match((await call("secrets.set", "secret", "value", options)).error.message, /requires Web Locks/);
+    assert.match((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.message, /requires Web Locks/);
+    assert.equal((await call("secrets.has", "secret")).value, false);
+    for (const store of ["secrets", "keys", "certificates"]) assert.deepEqual(vault.records(store), []);
+    assert.ok(identities.records("identities").some(({id}) => id === first.id));
+});
+
+test("restricted removal rechecks the Identity revision after its authenticated Vault scan", {timeout:10_000}, async () => {
+    const {identities, worker, first} = ownershipDatabases();
+    const port = rawPort(worker);
+    await port.open();
+    await port.invoke("initialize", [{password}]).result;
+    await port.invoke("secrets.set", ["unassociated", "value"]).result;
+    const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const native = crypto;
+    setGlobal("crypto", {subtle:new Proxy(native.subtle, {get(target, property) {
+        const execute = target[property].bind(target);
+        if (property !== "decrypt") return execute;
+        return async (options, ...args) => {
+            // Pause the Vault scan after the worker has captured the independent Identity revision.
+            if (new TextDecoder().decode(options.additionalData).startsWith('xshell-vault:v2:["secret",4,"name",')) {
+                entered.resolve();
+                await proceed.promise;
+            }
+            return execute(options, ...args);
+        };
+    }})});
+    const deleting = port.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id, 1]).result;
+    await entered.promise;
+    const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
+    try { assert.equal((await registry.update(first.id, {label:"Edited"}, 1)).info.revision, 2); }
+    finally { proceed.resolve(); }
+    assert.equal((await deleting).error.code, "identity-conflict");
+    assert.equal(identities.records("identities").find(({id}) => id === first.id).label, "Edited");
+});
 
 test("password changes require an admitted revision and strict credential envelopes", async () => {
     const port = rawPort(host());
@@ -374,7 +569,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
     assert.equal(welcomeA.state.sessionMinutes, 60);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:2}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
     for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
         const rejected = await rawPort(worker).open(options);
@@ -778,6 +973,62 @@ test("remote authentication resumes a pending Secret read only in the resulting 
     assert.equal(dialogs.length, 0);
 });
 
+test("Secret authentication resumes the captured owner scope and revalidates the registry", async () => {
+    const {identities, first, second} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const dialogs = [];
+    const vault = new Vault({dialog:{open() { return new Promise(resolve => dialogs.push(resolve)); }}}, {pageUnlock:"/unlock.js"});
+    await vault.initialize({password});
+    for (const owner of [first, second]) await vault.secrets.set("token", owner.label, {identityId:owner.id});
+    await vault.secrets.set("token", "unassociated");
+    await vault.lock();
+    let read = false;
+    const accessor = Object.defineProperty({}, "identityId", {enumerable:true, get() { read = true; return first.id; }});
+    for (const options of [accessor, {identityId:first.id, [Symbol()]:1}, Object.defineProperty({}, "interactive", {value:true}),
+        {identityId:first.id, interactive:"yes"}, {identityId:first.id, ownerScope:first.id}]) {
+        await assert.rejects(vault.secrets.get("token", options), TypeError);
+    }
+    assert.equal(read, false);
+    assert.deepEqual(dialogs, []);
+    await assert.rejects(vault.secrets.get("token", {identityId:first.id, interactive:false}), /locked/);
+    const options = {identityId:first.id};
+    const pending = vault.secrets.get("token", options);
+    options.identityId = second.id;
+    await flush();
+    await vault.unlock({password});
+    dialogs.shift()();
+    assert.equal(await pending, first.label);
+
+    await vault.lock();
+    const orphaned = assert.rejects(vault.secrets.get("token", {identityId:first.id}), {code:"identity-not-found"});
+    await flush();
+    identities.deleteRecord("identities", first.id);
+    await vault.unlock({password});
+    dialogs.shift()();
+    await orphaned;
+    assert.equal(await vault.secrets.get("token"), "unassociated");
+});
+
+test("an explicitly owned ML-DSA Key signs and verifies only in its selected scope", async t => {
+    const {worker, first, second} = ownershipDatabases();
+    const port = rawPort(worker);
+    const call = (method, ...args) => port.invoke(method, args).result;
+    await port.open();
+    await call("initialize", {password});
+    const selected = {identityId:first.id}, other = {identityId:second.id};
+    const created = await call("keys.create", "signing", {...selected, algorithm:"ML-DSA-65"});
+    if (created.error?.message.includes("does not support")) return t.skip(created.error.message);
+    assert.equal(created.value.identityId, first.id);
+    assert.equal((await call("keys.create", "signing", {...other, algorithm:"ML-DSA-65"})).value.identityId, second.id);
+    const message = Uint8Array.of(1, 2, 3);
+    const {value:signature} = await call("keys.sign", "signing", message, selected);
+    assert.ok(signature instanceof ArrayBuffer);
+    assert.equal((await call("keys.verify", "signing", message, signature, selected)).value, true);
+    assert.equal((await call("keys.verify", "signing", message, signature, other)).value, false);
+    assert.equal((await call("keys.sign", "signing", message)).type, "failure");
+});
+
 test("a disconnected port discards late encryption and signing while other clients keep their requests and session", async () => {
     const database = createIndexedDB();
     setGlobal("indexedDB", database.indexedDB);
@@ -797,7 +1048,7 @@ test("a disconnected port discards late encryption and signing while other clien
         subtle:new Proxy(native.subtle, {get(target, method) {
             if (method === "encrypt") return async (params, key, data) => {
                 const result = await target.encrypt(params, key, data);
-                if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                if (new TextDecoder().decode(params.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                     const value = new TextDecoder().decode(data);
                     (value.includes("discard") ? encryption : survivingWrite).resolve(data);
                     await proceed.promise;
@@ -806,7 +1057,7 @@ test("a disconnected port discards late encryption and signing while other clien
             };
             if (method === "decrypt") return async (params, key, data) => {
                 const result = await target.decrypt(params, key, data);
-                if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                if (new TextDecoder().decode(params.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                     reading.resolve(new Uint8Array(result));
                     await proceed.promise;
                 }

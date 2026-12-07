@@ -66,6 +66,15 @@ test("invalid metadata and preconditions reject before any persistence admission
             await assert.rejects(identities.create(options), TypeError);
         }
         await assert.rejects(identities.create({label:"X", claims:new Array(1)}), TypeError);
+        const getter = () => assert.fail("Validation executed an accessor.");
+        const hidden = Object.defineProperty({label:"X"}, "description", {value:"hidden"});
+        const accessor = Object.defineProperty({}, "label", {enumerable:true, get:getter});
+        const claimAccessor = Object.defineProperty({type:"team"}, "value", {enumerable:true, get:getter});
+        const arrayAccessor = Object.defineProperty([], 0, {enumerable:true, get:getter});
+        for (const options of [hidden, accessor, {label:"X", [Symbol()]:true},
+            {label:"X", claims:[claimAccessor]}, {label:"X", claims:arrayAccessor}]) {
+            await assert.rejects(identities.create(options), TypeError);
+        }
         for (const options of [{id}, {label:null}, {description:null}, {claims:[{type:null,value:""}]}]) {
             assert.equal(validator.validate(options, updateOptions.schema).valid, false);
             await assert.rejects(identities.update(id, options), TypeError);
@@ -73,6 +82,11 @@ test("invalid metadata and preconditions reject before any persistence admission
         for (const options of [null, {}, {expectedRevision:0}, {expectedRevision:1.5}, {expectedRevision:Number.MAX_SAFE_INTEGER + 1},
             {expectedRevision:1, extra:1}, {expectedId:id}]) {
             assert.equal(validator.validate(options, revisionPreconditions.schema).valid, false);
+            await assert.rejects(identities.update(id, {}, options), TypeError);
+            await assert.rejects(identities.remove(id, options), TypeError);
+        }
+        for (const descriptor of [{value:1}, {enumerable:true, get:getter}]) {
+            const options = Object.defineProperty({}, "expectedRevision", descriptor);
             await assert.rejects(identities.update(id, {}, options), TypeError);
             await assert.rejects(identities.remove(id, options), TypeError);
         }

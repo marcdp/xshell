@@ -4,13 +4,15 @@ import {watchStorageMaintenance} from "../../utils/storage-maintenance.js";
 import {normalizeUrlPrefix} from "../../utils/urls.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
+import IdentitiesRegistry, {identityChangeChannelName} from "../identities-registry.js";
 import ProfilesRegistry from "../profiles-registry.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
-    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, interactiveAccess, checkIdentityId, binaryView, wireError, readError, timeout
+    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
+    REMOVE_INDEPENDENT_IDENTITY
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -22,29 +24,30 @@ const operations = Object.freeze({
     changePassword: [1, 1, (c, a, r) => c.changePassword(a[0], r)],
     lock: [0, 0, c => c.lock()],
     setSessionMinutes: [1, 1, (c, a, r) => c.setSessionMinutes(a[0], r)],
-    "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], a[2], r)],
-    "secrets.has": [1, 1, (c, a) => c.secrets.has(...a)],
+    "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], creationOptions(a[2]), r)],
+    "secrets.has": [1, 2, (c, a, r) => c.secrets.has(a[0], r)],
     "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r)],
-    "secrets.getInfo": [1, 1, (c, a, r) => c.secrets.getInfo(a[0], r)],
-    "secrets.list": [0, 0, (c, a, r) => c.secrets.list(r)],
-    "secrets.rename": [2, 2, (c, a, r) => c.secrets.rename(a[0], a[1], r)],
-    "secrets.remove": [1, 1, (c, a, r) => c.secrets.remove(a[0], r)],
-    "keys.create": [1, 2, (c, a, r) => c.keys.create(a[0], a[1], r)],
-    "keys.has": [1, 1, (c, a) => c.keys.has(...a)],
-    "keys.getInfo": [1, 1, (c, a, r) => c.keys.getInfo(a[0], r)],
-    "keys.list": [0, 0, (c, a, r) => c.keys.list(r)],
-    "keys.update": [2, 2, (c, a, r) => c.keys.update(a[0], a[1], r)],
-    "keys.rename": [2, 2, (c, a, r) => c.keys.rename(a[0], a[1], r)],
-    "keys.remove": [1, 1, (c, a, r) => c.keys.remove(a[0], r)],
-    "keys.sign": [2, 2, (c, a, r) => c.keys.sign(a[0], a[1], r)],
-    "keys.verify": [3, 3, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
-    "certificates.import": [3, 3, (c, a, r) => c.certificates.import(a[0], a[1], a[2], r)],
-    "certificates.has": [1, 1, (c, a) => c.certificates.has(...a)],
-    "certificates.getInfo": [1, 1, (c, a, r) => c.certificates.getInfo(a[0], r)],
-    "certificates.list": [0, 0, (c, a, r) => c.certificates.list(r)],
-    "certificates.update": [2, 2, (c, a, r) => c.certificates.update(a[0], a[1], r)],
-    "certificates.rename": [2, 2, (c, a, r) => c.certificates.rename(a[0], a[1], r)],
-    "certificates.remove": [1, 1, (c, a, r) => c.certificates.remove(a[0], r)],
+    "secrets.getInfo": [1, 2, (c, a, r) => c.secrets.getInfo(a[0], r)],
+    "secrets.list": [0, 1, (c, a, r) => c.secrets.list(r)],
+    "secrets.rename": [2, 3, (c, a, r) => c.secrets.rename(a[0], a[1], r)],
+    "secrets.remove": [1, 2, (c, a, r) => c.secrets.remove(a[0], r)],
+    "keys.create": [1, 2, (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r)],
+    "keys.has": [1, 2, (c, a, r) => c.keys.has(a[0], r)],
+    "keys.getInfo": [1, 2, (c, a, r) => c.keys.getInfo(a[0], r)],
+    "keys.list": [0, 1, (c, a, r) => c.keys.list(r)],
+    "keys.update": [2, 3, (c, a, r) => c.keys.update(a[0], a[1], r)],
+    "keys.rename": [2, 3, (c, a, r) => c.keys.rename(a[0], a[1], r)],
+    "keys.remove": [1, 2, (c, a, r) => c.keys.remove(a[0], r)],
+    "keys.sign": [2, 3, (c, a, r) => c.keys.sign(a[0], a[1], r)],
+    "keys.verify": [3, 4, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
+    "certificates.import": [3, 3, (c, a, r) => c.certificates.import(a[0], a[1], creationOptions(a[2]), r)],
+    "certificates.has": [1, 2, (c, a, r) => c.certificates.has(a[0], r)],
+    "certificates.getInfo": [1, 2, (c, a, r) => c.certificates.getInfo(a[0], r)],
+    "certificates.list": [0, 1, (c, a, r) => c.certificates.list(r)],
+    "certificates.update": [2, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
+    "certificates.rename": [2, 3, (c, a, r) => c.certificates.rename(a[0], a[1], r)],
+    "certificates.remove": [1, 2, (c, a, r) => c.certificates.remove(a[0], r)],
+    [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], a[1], r)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
@@ -66,6 +69,22 @@ const operations = Object.freeze({
     "identities.fetch": [2, 2, (c, a, r) => c.identities.fetch(a[0], a[1], r)],
     "connections.test": [2, 2, (c, a, r) => c.connections.test(a[0], a[1], r)]
 });
+
+function creationOptions(options) {
+    // Core receives ownership only through the admitted request context.
+    const {identityId, ...metadata} = options ?? {};
+    return metadata;
+}
+
+function notifyIdentityRemoved(name, id) {
+    // Post after commit independently of the requesting port's lifetime.
+    let channel;
+    try {
+        channel = new BroadcastChannel(identityChangeChannelName(name));
+        channel.postMessage({id, action:"removed"});
+    } catch { /* Notification failure cannot undo the deletion. */ }
+    finally { channel?.close(); }
+}
 
 function ownDatabase(name, start, stop) {
     // Hold admission for the entire worker generation, not merely its IndexedDB transactions.
@@ -116,6 +135,7 @@ export class VaultWorkerHost {
     #interactionId = 0;
     #active = new Set();
     #stopping = false;
+    #ownerGeneration = new AbortController();
 
     // ctor
     constructor(url, name, claimDatabase = ownDatabase) {
@@ -142,6 +162,7 @@ export class VaultWorkerHost {
     async #stop() {
         // Close admission, cancel interactions and wait for startup and admitted work before closing storage.
         this.#stopping = true;
+        this.#ownerGeneration.abort();
         for (const client of this.#clients) this.#close(client, true);
         await Promise.allSettled(this.#active);
         this.#core?.dispose();
@@ -174,10 +195,11 @@ export class VaultWorkerHost {
             case "request": this.#track(this.#request(client, message)); break;
             case "interaction-result": this.#interactionResult(client, message); break;
             case "fetch-body": this.#fetchBody(client, message); break;
+            case "request-cancel":
             case "fetch-cancel":
                 if (record(message, ["type", "instance", "id"])) {
                     const pending = client.requests.get(message.id);
-                    if (pending?.network) pending.controller.abort();
+                    if (pending && (message.type === "fetch-cancel" ? pending.network : pending.removal)) pending.controller.abort();
                 }
                 break;
             default: this.#close(client, true);
@@ -206,9 +228,16 @@ export class VaultWorkerHost {
                     }
                     // Derive the localhost exception from the worker's own framework generation, never from a port message.
                     const allowHttpLocalhost = /\/_assets\/xshell\/[^/]+\.dev\/services\/vault\/worker\.js$/u.test(new URL(this.#url).pathname);
+                    const identityDatabase = indexedDBName("identities", basePath, profileId);
+                    const ownerRegistry = new IdentitiesRegistry(identityDatabase, this.#ownerGeneration.signal, () => {
+                        // An unexpected version change invalidates every owner admission from this generation.
+                        this.#ownerGeneration.abort();
+                        this.#core?.lock();
+                    });
                     this.#core = new VaultCore({
                         storage:new VaultStorage(database), notify:(event, detail) => this.#publish(event, detail),
-                        invalidate:(reason, changed) => this.#invalidate(reason, changed), allowHttpLocalhost
+                        invalidate:(reason, changed) => this.#invalidate(reason, changed), allowHttpLocalhost, identityDatabase, ownerRegistry,
+                        notifyIdentityRemoved:id => notifyIdentityRemoved(identityDatabase, id)
                     });
                     await this.#core.ready();
                 }, () => this.#stop());
@@ -243,12 +272,13 @@ export class VaultWorkerHost {
         const fetch = method === "identities.fetch";
         const testing = method === "connections.test";
         const network = fetch || testing;
+        const removal = method === REMOVE_INDEPENDENT_IDENTITY;
         const controller = new AbortController();
         const fail = (error, code) => this.#send(client, {type:"failure", id, state:this.#snapshot(),
             error:{...wireError(error), ...(code && {code})}});
         const timer = testing ? timeout(() => controller.abort(new Error("Connection test timed out.")), CONNECTION_TEST_TIMEOUT)
             : timeout(() => network ? controller.abort() : this.#close(client, true), REQUEST_TIMEOUT);
-        const pending = {controller, timer, network};
+        const pending = {controller, timer, network, removal};
         client.requests.set(id, pending);
         const cleanup = new Set();
         const finish = () => {
@@ -270,11 +300,12 @@ export class VaultWorkerHost {
             if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume"]) || typeof method !== "string" ||
                 !Object.hasOwn(operations, method)) throw new TypeError("Unsupported Vault request.");
             const [minimum, maximum, dispatch] = operations[method];
-            const protectedOperation = requiresSession(method);
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
                 (Object.hasOwn(message, "resume") && ((!fetch && method !== "secrets.get") || resume !== true))) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
+            const scope = checkResourceOptions(method, args);
+            const protectedOperation = requiresSession(method, scope);
             if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
                 throw new TypeError("Invalid Vault request session revision.");
             }
@@ -289,15 +320,14 @@ export class VaultWorkerHost {
             // Only initial Secret retrieval and Connection Fetch can ask for authentication.
             if (method === "secrets.get") {
                 checkName(args[0]);
-                const interactive = interactiveAccess(args[1]);
-                if (epoch === null && interactive) code = AUTH_REQUIRED;
+                if (epoch === null && scope.interactive) code = AUTH_REQUIRED;
             }
             if (fetch) {
                 checkFetchMetadata(args[0]);
                 if (args[1] !== null) checkIdentityId(args[1]);
                 if (epoch === null && args[0].interactive) code = AUTH_REQUIRED;
             }
-            if (protectedOperation && epoch === null) throw new Error("Vault is locked.");
+            if (protectedOperation && !removal && epoch === null) throw new Error("Vault is locked.");
             const authentication = method === "passkeys.add" || method === "unlockWithPasskey" ? {
                 requireSupport() { /* Browser capability is checked by the initiating document. */ },
                 create: options => this.#interact(client, id, controller, "create", options),
@@ -306,23 +336,27 @@ export class VaultWorkerHost {
             const request = {epoch, authentication, signal:controller.signal, ...(network && {
                 abort:() => controller.abort(), onFinish:dispose => cleanup.add(dispose)
             }), ...(fetch && {body:() => this.#requestBody(client, id, pending, revision)})};
-            const value = await dispatch(this.#core, args, request);
-            if (controller.signal.aborted) return;
-            // Password change can return only after commit and its own global lock.
-            if (protectedOperation && method !== "changePassword") this.#core.assertSession(request);
-            if (fetch) {
-                // Keep the request owner and cancellation signal until the transferred stream finishes.
-                response = transferResponse(value, controller.signal, () => this.#core.assertSession(request), finish, args[0].method === "HEAD");
-                try {
-                    client.port.postMessage({type:"result", instance:this.#instance, id, value:response, state:this.#snapshot()},
-                        response.body ? [response.body] : []);
-                } catch {
-                    throw new TypeError("Connection response stream transfer is not supported.");
+            const run = async admitted => {
+                const value = await dispatch(this.#core, args, admitted);
+                admitted.signal.throwIfAborted();
+                // Password change can return only after commit and its own global lock.
+                if (protectedOperation && !removal && method !== "changePassword") this.#core.assertSession(admitted);
+                if (fetch) {
+                    // Keep the request owner and cancellation signal until the transferred stream finishes.
+                    response = transferResponse(value, controller.signal, () => this.#core.assertSession(request), finish, args[0].method === "HEAD");
+                    try {
+                        client.port.postMessage({type:"result", instance:this.#instance, id, value:response, state:this.#snapshot()},
+                            response.body ? [response.body] : []);
+                    } catch {
+                        throw new TypeError("Connection response stream transfer is not supported.");
+                    }
+                    pending.sent = true;
+                } else {
+                    this.#send(client, {type:"result", id, value, state:this.#snapshot()}, value instanceof ArrayBuffer ? [value] : []);
                 }
-                pending.sent = true;
-            } else {
-                this.#send(client, {type:"result", id, value, state:this.#snapshot()}, value instanceof ArrayBuffer ? [value] : []);
-            }
+            };
+            if (scope) await this.#core.withResourceScope(scope, request, run);
+            else await run(request);
         } catch (error) {
             if (!controller.signal.aborted) fail(error, code);
             if (response?.body && !pending.sent) void response.body.cancel().catch(() => {});

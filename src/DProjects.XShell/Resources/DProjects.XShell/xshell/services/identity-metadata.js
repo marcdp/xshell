@@ -3,9 +3,15 @@ const fields = ["id", ...editable, "createdAt", "modifiedAt", "lastUsedAt", "rev
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
-function hasOnlyFields(value, allowed) {
+export function hasOnlyIdentityFields(value, allowed) {
+    // Validate descriptors before reading properties, including hidden and symbol keys.
     return value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
-        Reflect.ownKeys(value).every(key => allowed.includes(key));
+        Reflect.ownKeys(value).every(key => allowed.includes(key) && dataField(value, key));
+}
+
+function dataField(value, key) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return field?.enumerable && Object.hasOwn(field, "value");
 }
 
 export function validIdentityId(id) { return typeof id === "string" && id.length === 36 && uuid.test(id); }
@@ -13,7 +19,7 @@ export function validRevision(value) { return Number.isSafeInteger(value) && val
 
 export function identityMetadata(value, creating) {
     // Pick only public editable fields and distinguish omission from explicitly clearing an external identifier.
-    if (!hasOnlyFields(value, editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
+    if (!hasOnlyIdentityFields(value, editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
     const result = creating ? {description:"", issuer:null, subject:null, claims:[]} : {};
     for (const key of editable) {
         if (!Object.hasOwn(value, key)) {
@@ -47,8 +53,9 @@ function identityClaims(value) {
     // Copy dense, ordered entries while preserving repeated types and the supplied strings.
     if (!Array.isArray(value) || Reflect.ownKeys(value).length !== value.length + 1) throw new TypeError("Identity claims must be an array.");
     return Array.from({length:value.length}, (_, index) => {
-        const claim = value[index];
-        if (!Object.hasOwn(value, index) || !hasOnlyFields(claim, ["type", "value"]) ||
+        const field = Object.getOwnPropertyDescriptor(value, index);
+        const claim = field?.enumerable && Object.hasOwn(field, "value") ? field.value : undefined;
+        if (!hasOnlyIdentityFields(claim, ["type", "value"]) ||
             !Object.hasOwn(claim, "type") || !Object.hasOwn(claim, "value")) {
             throw new TypeError("Invalid Identity claim. Supply a nonblank type and a text value.");
         }
@@ -67,7 +74,7 @@ function validTimestamp(value) {
 export function identitySnapshot(record) {
     // Project the whole record, rejecting corruption rather than defaulting or repairing persisted data.
     try {
-        if (!hasOnlyFields(record, fields) || !fields.every(key => Object.hasOwn(record, key))) throw new Error();
+        if (!hasOnlyIdentityFields(record, fields) || !fields.every(key => Object.hasOwn(record, key))) throw new Error();
         const {id, label, description, issuer, subject, claims, createdAt, modifiedAt, lastUsedAt, revision} = record;
         const metadata = identityMetadata({label, description, issuer, subject, claims}, true);
         if (!validIdentityId(id) || label !== metadata.label || !validRevision(revision) ||

@@ -8,13 +8,16 @@ The framework-owned `vault` Service manages five independent entity types in a b
 - **Certificates** store original public certificate files and personal certificate containers.
 - **Identities** represent who authenticates and own the Connections that define where and how they authenticate.
 
+Secrets, Keys, and Certificates may have an immutable owner in the [independent Identity registry](70-identity.md). The encrypted Vault
+Identity collection continues to own existing Connections and supply authenticated routing during this phase.
+
 XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault.js` and its contract is
 `xshell/contracts/vault.json`.
 
 Vault uses envelope encryption. Vault creation generates a random 256-bit data encryption key (DEK). The DEK, imported as a non-extractable
 AES-GCM key for the active session, encrypts every secret. Each secret record has a fresh random 96-bit IV, authenticated ciphertext containing the
-JSON value, and additional authenticated data that binds the ciphertext to its immutable UUID and V2 purpose. Its description and label are always
-encrypted independently with fresh IVs and distinct authenticated-data purposes, even when either string is empty. UUID-bound encryption lets a name change without
+JSON value, and additional authenticated data that binds the ciphertext to its immutable UUID, ownership, and field purpose. Its description and label are always
+encrypted independently with fresh IVs and distinct authenticated-data purposes, even when either string is empty. The encrypted name field lets a name change without
 decrypting or re-encrypting the value or other encrypted metadata.
 
 Vault initialization requires a master password of at least 12 Unicode code points. Choose a long, unique passphrase. Spaces and Unicode are
@@ -35,7 +38,7 @@ DEK. Missing or unexpected fields, malformed values, and unsupported algorithms 
 enrollment verify the persisted wrapper without upgrading it. Passkey authentication still uses WebAuthn PRF output and HKDF-SHA-256, with a
 separate wrapper for the same DEK. Password recovery remains available when passkeys are added or removed.
 
-Existing Vaults retain their metadata format and remain unlockable. Older XShell builds that require exactly 600,000 iterations may be unable
+The current layout retains the existing password and Passkey record formats. Older XShell builds that require exactly 600,000 iterations may be unable
 to authenticate a Vault with a nondefault count. The worker handshake rejects mismatched protocol generations rather than allowing tabs to
 share a worker with different KDF rules. Argon2id is a possible future native algorithm; it is not supported or accepted in stored records.
 
@@ -58,6 +61,39 @@ not a guarantee. The master password remains the permanent recovery method wheth
 The Service exposes `vault.secrets`, `vault.keys`, `vault.certificates`, and `vault.identities` through getter-only properties.
 Use `vault.passkeys` to manage the passkeys that unlock Vault.
 Each API object is stable and frozen and shares the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
+
+### Resource ownership
+
+Names are exact, case-sensitive, and unique per collection and ownership scope. The same name can occur in the unassociated scope and under
+each independent Identity. Public metadata always contains `identityId`, with `null` for unassociated resources. Renames, Secret upserts,
+metadata edits, cryptographic operations, and usage updates preserve ownership.
+
+| Collection | Signatures |
+| --- | --- |
+| Secrets | `set(name, value, options?)`, `get(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `rename(name, newName, options?)`, `remove(name, options?)` |
+| Keys | `create(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `rename(name, newName, options?)`, `sign(name, data, options?)`, `verify(name, data, signature, options?)`, `remove(name, options?)` |
+| Certificates | `import(name, data, options)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `rename(name, newName, options?)`, `remove(name, options?)` |
+
+Pass `{identityId}` in options to select an independent Identity. Omit the option or pass `{identityId:null}` for the unassociated scope.
+Named operations search exactly this scope. Secret `set()` upserts within that scope. Key and Certificate edits accept ownership only in the
+separate selector. Secret `get()` accepts `interactive:false` to disable authentication prompting and retains the original selector on resume.
+
+```js
+await vault.secrets.set("token", token, {identityId, label:"API token"});
+await vault.secrets.get("token", {identityId, interactive:false});
+await vault.keys.update("signing-key", {description:"Deployment key"}, {identityId});
+await vault.certificates.list({all:true});
+```
+
+Use `list({all:true})` to return authenticated metadata across all scopes. Combining `all:true` with an `identityId` field is invalid. All-owner
+inventories require an unlocked Vault and fail with `vault-orphaned-resource` if an authenticated owner is missing. Scoped access to a missing
+Identity fails with `identity-not-found`. The worker keeps the encrypted record and its original UUID association. Damaged ownership fails
+integrity validation before the record can be treated as an orphan.
+
+Unassociated `has()` checks the exact index entry even while locked. Identity-scoped `has()` requires an unlocked Vault and verifies both the
+owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
+work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Existing Vault Preferences uses
+the unassociated resource scope. Associated resources are available through the scoped Service APIs.
 
 ### Vault lifecycle
 
@@ -166,7 +202,7 @@ const exists = await vault.secrets.has("api-token");
 const token = await vault.secrets.get("api-token");
 const tokenWithoutPrompt = await vault.secrets.get("api-token", { interactive: false });
 const info = await vault.secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
-const entries = await vault.secrets.list(); // the same metadata for every secret
+const entries = await vault.secrets.list(); // unassociated Secret metadata
 await vault.secrets.rename("api-token", "api-token-production");
 await vault.secrets.remove("api-token-production");
 ```
@@ -185,16 +221,17 @@ shared session. An unlock in another tab can satisfy the authentication Page; a 
 every caller waiting on that dialog, and a dialog load error is propagated. A non-interactive caller neither opens nor waits for a dialog.
 Only a worker response saying that authentication is required *before* lookup can prompt. An interrupted lookup is never automatically retried.
 
-Each secret has three distinct identity fields. `id` is an immutable UUID generated with `crypto.randomUUID()` and used as the IndexedDB primary
-key and encryption identity. `name` is the required, unique, case-sensitive identifier used by the Secrets API. `label` is an optional, non-unique display value.
+Each Secret has an immutable UUID generated with `crypto.randomUUID()` as its IndexedDB primary key and encryption identity. Its
+`identityId` selects the immutable ownership scope. The required `name` is unique and case-sensitive within that scope.
+`label` is an optional display value and can repeat.
 An unset label is reported as an empty string. A custom label survives a rename.
 Labels are for display. Lookup uses the exact name. Renaming removes the old name without creating an alias, so application references to it must be updated.
 
-`vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `name`, decrypted `label`, decrypted `description`, immutable `createdAt`, latest `modifiedAt`,
+`vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `identityId`, `name`, decrypted `label`, decrypted `description`, `createdAt`, `modifiedAt`,
 nullable `lastUsedAt`, and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
 Every successful `vault.secrets.set()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
 unchanged. A successful `vault.secrets.rename()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
-name owned by another secret fails atomically without changing either record.
+name already used in the same scope fails atomically.
 
 Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `vault.secrets.set()` changes that encrypted field; omitting a field
 preserves it. An empty string clears the corresponding field.
@@ -245,14 +282,14 @@ await vault.keys.remove("production-signing");
 | `vault.keys.has(name)` | Checks the exact name in the index without reading metadata. It works while the vault is locked. |
 | `vault.keys.getInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
 | `vault.keys.list()` | Lists Key metadata in the same name order as `vault.secrets.list()`. |
-| `vault.keys.update(name, options)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
+| `vault.keys.update(name, metadata, options?)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
 | `vault.keys.rename(oldName, newName)` | Changes the name without leaving an alias. Renaming to the current name leaves the record unchanged. A collision fails atomically. |
 | `vault.keys.remove(name)` | Removes the Key and its encrypted private material if present. |
 | `vault.keys.sign(name, data)` | Signs the data with the selected private key and returns a fresh `ArrayBuffer` containing the signature. |
 | `vault.keys.verify(name, data, signature)` | Uses the selected public key and returns `true` for a valid signature or `false` for an invalid signature. |
 
-Names must contain a non-whitespace character. They are case-sensitive and unique within Keys. A Key and a Secret can share the same name. The
-returned metadata includes the immutable UUID `id`, `name`, display `label` and `description` as strings (empty by default), `algorithm`,
+Names must contain a non-whitespace character. They are case-sensitive and unique within each Key ownership scope. A Key and a Secret can
+share the same name. Returned metadata includes the immutable UUID `id`, `identityId`, `name`, display `label` and `description`, `algorithm`,
 `usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, nullable `lastUsedAt`, and `revision`. The public key is standard Base64-encoded
 DER SubjectPublicKeyInfo (SPKI). The fingerprint is the lowercase hexadecimal SHA-256 digest of the DER bytes before Base64 encoding. Both
 timestamps start with the creation time. A committed update or rename advances the revision from its initial value of 1 and sets `modifiedAt`.
@@ -260,7 +297,7 @@ ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and 
 Irrelevant parameters are omitted from storage and returned metadata. Edits preserve the UUID, algorithm and its effective parameters, key pair,
 public key, fingerprint, and creation time.
 
-Key operations use the current session, authenticated by password or passkey. Every operation except `vault.keys.has()` requires an unlocked vault.
+Key operations use the current session, authenticated by password or Passkey. Unassociated `vault.keys.has()` also works while Vault is locked.
 None opens the authentication Page. Lock or expiration invalidates in-flight Key operations and aborts active writes. Committed Key mutations
 emit `vault:changed` with `kind: "key"` and action `"saved"` or `"removed"`.
 
@@ -361,9 +398,9 @@ await vault.certificates.rename("company-ca", "production-ca");
 await vault.certificates.remove("production-ca");
 ```
 
-`has()` works while locked. All other operations require an unlocked vault and never open an authentication dialog.
+Unassociated `has()` works while locked. The other Certificate operations require an unlocked Vault and use noninteractive authentication.
 `getInfo()` returns `undefined` for missing names. `list()` returns metadata sorted by name.
-Metadata includes the immutable UUID, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
+Metadata includes the immutable UUID and owner, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
 file. The digest identifies the original file bytes. Name, label, and description can be changed. Revisions start at 1 and increment on
 committed changes, alongside `modifiedAt`. Empty updates, same-name renames, and removal of missing records are no-ops.
 Certificate processing and cryptographic operations may be added separately in the future.
@@ -372,7 +409,7 @@ Certificate processing and cryptographic operations may be added separately in t
 
 Vault stores the Identities used for Connections and authenticated routing. The [independent Identities Service](70-identity.md) has its own
 metadata registry. A Vault Identity represents who is authenticating. A Connection represents where and how that Identity authenticates. An Identity can exist without
-Connections. Secrets, Keys, and Certificates are independent Vault collections.
+Connections. Secrets, Keys, and Certificates use the independent Identity registry for ownership.
 
 | Field | Meaning |
 | --- | --- |
@@ -842,28 +879,31 @@ credential from an authenticator, alter other registrations, or change master-pa
 For Default, `/admin` and `/admin/` both use `/admin:xshell-vault`. The root application uses `xshell-vault`.
 Other profiles append their ID, as in `/admin:xshell-vault@work`. All profiles follow the same
 [database naming rules](170-profiles.md#storage-scope-and-compatibility) and storage and encryption schemas.
-Fresh databases use schema version 2 and create seven stores.
-Secrets, Keys, and Certificates each have a unique `name` index. The Connection store has a nonunique `identityId` index and unique
+Fresh databases use schema version 3 and create seven stores.
+Secrets, Keys, and Certificates each use UUID primary keys, a unique `[ownerScope, name]` index, and a nonunique `ownerScope` index.
+The internal scope is the independent Identity UUID or an empty string for unassociated resources. The worker validates its consistency
+with `identityId` and authenticates ownership before protected use. The Connection store has a nonunique `identityId` index and unique
 `[identityId, name]` and `[identityId, realm]` indexes. The `identities` store is keyed by UUID and has no secondary indexes.
 
 | Store | Contents |
 | --- | --- |
 | `metadata` | Format version, configured session duration, non-sensitive vault/WebAuthn user identity, PBKDF2 parameters, and the password-wrapped DEK with its IV. |
 | `passkeys` | XShell passkey ID as primary key, internal Base64url `credentialId`, plaintext label and description, creation, modification, and usage timestamps, current revision, PRF salt, and that credential's wrapped DEK with its IV. |
-| `secrets` | UUID primary key, plaintext indexed name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
-| `keys` | UUID primary key, plaintext indexed name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
-| `certificates` | UUID primary key, plaintext indexed name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
+| `secrets` | UUID primary key, indexed owner and name, format version, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, JSON value, description, and label. |
+| `keys` | UUID primary key, indexed owner and name, algorithm and applicable parameters, DER SPKI encoded as Base64, SHA-256 fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, PKCS#8 private key material, description, and label. |
+| `certificates` | UUID primary key, indexed owner and name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
 | `identities` | UUID primary key, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the immutable definition (realm, issuer, subject), label, description, and claims. |
 | `connections` | UUID primary key, plaintext owner UUID, indexed name and normalized realm, authentication type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, `authInfo`, label, and description. |
 
-This alpha release requires a fresh database or a supported [backup](160-backup.md). Startup rejects schema version 1 and other unsupported
+This alpha release requires a fresh database or a supported [backup](160-backup.md). Startup rejects schema versions 1 and 2 and other unsupported
 layouts without altering them. It checks all required stores, key paths, index definitions, and uniqueness constraints.
-Connection writes coordinate both stores and recheck the authenticated owner inside the transaction. Identity removal deletes the parent and
-its verified children in one transaction. Other Vault record formats and the DEK lifecycle are unchanged.
+Connection writes recheck the authenticated encrypted Vault Identity inside the transaction. Removing an encrypted Vault Identity deletes
+its verified Connections in one transaction. Resource records use encrypted format 4, encrypted Vault Identities and Connections use format 3,
+and Vault metadata and Passkeys use format 2. The worker handshake uses protocol 18.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals
-authenticate the name under the DEK before proceeding. Secret, Key, and Certificate `has()` methods check index existence while locked. Identity and Connection existence checks require authentication.
+authenticate the name under the DEK before proceeding. Unassociated Secret, Key, and Certificate `has()` calls check index existence while locked. Associated checks and existing encrypted Vault Identity and Connection checks require authentication.
 Removal verifies the name without decrypting the Secret value, private key, certificate file, or provider configuration.
 
 Secrets, Keys, Certificates, and Connections always store both `label` and `description` as independently encrypted strings. Omitted fields default to
@@ -875,30 +915,26 @@ next revision. It preserves the UUID, creation timestamp, and independently encr
 transaction compares the UUID, immutable identity, and encrypted name bytes with the verified record. Updates merge with the current
 revision so independent edits are preserved.
 
-Vault prefixes its authenticated data and passkey HKDF contexts with `xshell-vault:v2:`. The purpose binds each ciphertext to its password or
-passkey wrapping or the appropriate Secret, Key, Certificate, or Connection field. Secret names use `xshell-vault:v2:secret-name:<id>`.
-Identities use a versioned JSON tuple `["identity", 3, field, id]`. Connections use
-`["connection", 3, field, identityId, id, authType, realm]`. This authenticates the owner UUID, Connection UUID, provider, and destination as part
-of each encrypted field. The owner ciphertext and authenticated Connection name must verify before the worker relies on an indexed owner or realm.
-Identity ownership defines lifecycle and routing within one Vault session. Arbitrary same-origin code using an unlocked Vault can call the same APIs.
+Vault prefixes authenticated data and Passkey HKDF contexts with `xshell-vault:v2:`. In the current resource layout, it appends the JSON
+serialization of these fixed-order tuples.
 
-Key generation temporarily creates an extractable private key so Web Crypto can export PKCS#8 bytes. The vault DEK encrypts those bytes with
-AES-GCM before storage. Separate authenticated-data purposes bind the private key, description, label, and name to the Key UUID, algorithm, applicable
-parameters, public key, and fingerprint. Each purpose begins with `xshell-vault:v2:key-<field>:`, where `<field>` is `private`,
-`description`, `label`, or `name`. The colon-separated fields that follow are shown below.
-
-| Algorithm | Authenticated identity fields |
+| Collection | Authenticated data after the prefix |
 | --- | --- |
-| ECDSA | `id:algorithm:namedCurve:publicKey:fingerprint` |
-| Ed25519 and each ML-DSA variant | `id:algorithm:publicKey:fingerprint` |
-| RSA-PSS and RSASSA-PKCS1-v1_5 | `id:algorithm:modulusLength:hash:publicKey:fingerprint` |
+| Secrets | `["secret", 4, field, id, identityId]` |
+| Keys | `["key", 4, field, id, identityId, algorithm, parameters, publicKey, fingerprint]` |
+| Certificates | `["certificate", 4, field, id, identityId, type, format, size, fingerprint]` |
+| Encrypted Vault Identities | `["identity", 3, field, id]` |
+| Existing Connections | `["connection", 3, field, identityId, id, authType, realm]` |
 
-Edits and renames also authenticate the encrypted description before writing. Metadata reads, edits, and renames leave the
-private key ciphertext unopened. The Service clears its temporary private byte buffer after encryption.
+The Secret field is `value`, `name`, `label`, or `description`. Key fields are `private`, `name`, `label`, and `description`. Key parameters are
+`[namedCurve]` for ECDSA, `[modulusLength, hash]` for RSA, and `[]` for Ed25519 and ML-DSA. Key generation temporarily exports an extractable
+private key to PKCS#8, encrypts it with the DEK, and clears the temporary bytes. Key edits and renames authenticate the encrypted description.
 
-Each Certificate ciphertext uses `xshell-vault:v2:certificate-<field>:<id>:<type>:<format>:<size>:<fingerprint>` as authenticated data. The field
-is `data`, `filename`, `label`, `description`, or `name`. Updates and renames also authenticate the encrypted filename.
-These operations and metadata reads leave the file ciphertext unopened.
+Certificate fields are `data`, `fileName`, `name`, `label`, and `description`. Updates and renames authenticate the encrypted filename.
+Metadata operations leave private key and certificate payload ciphertext unopened. Connection ownership and the authenticated name must
+verify before the worker relies on an indexed owner or realm.
+
+Ownership provides lifecycle coordination within one Vault session. Same-origin code with access to an unlocked Vault can call the scoped APIs.
 
 Secret values, encrypted descriptive fields, passwords, raw DEKs, derived KEKs, and PRF outputs are never persisted as plaintext.
 Passkey descriptions are plaintext local metadata and must not contain sensitive information.

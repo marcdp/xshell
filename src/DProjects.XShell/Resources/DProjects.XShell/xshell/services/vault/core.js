@@ -7,15 +7,17 @@ import {
 } from "./crypto.js";
 import {createPasswordKdf, validatePasswordKdf, derivePasswordKey, samePasswordKdf, createReplacementPasswordKdf} from "./password-kdf.js";
 import {CERTIFICATE_STORE, CONNECTION_STORE, IDENTITY_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX, OWNER_INDEX} from "./storage.js";
-import {OWNED_RECORD_VERSION, UUID_PATTERN} from "./storage-schema.js";
+import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, OWNED_RECORD_VERSION, UUID_PATTERN, MAX_CERTIFICATE_SIZE,
+    NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
+import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
+import {validIdentityId, validRevision} from "../identity-metadata.js";
 import {checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, isJsonValue, record as isEnvelope} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
 import {ML_DSA_KEYS, MlDsaUnsupportedError} from "../../utils/ml-dsa.js";
 
-const FORMAT_VERSION = 2;
-const MAX_CERTIFICATE_SIZE = 10 * 1024 * 1024;
+const UNASSOCIATED = Object.freeze({identityId:null, ownerScope:""});
 const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
 const VAULT_ID = "vault";
 const MIN_PASSWORD_LENGTH = 12;
@@ -120,13 +122,13 @@ function newRecordId() {
 }
 
 function keyPurpose(record, field) {
-    // Keep the original ECDSA purpose and bind the effective parameters for each algorithm.
+    // Bind the effective parameters and public key identity to the resource and its owner.
     const parameters = record.algorithm === "ECDSA" ? [record.namedCurve]
         : record.algorithm === "Ed25519" || ML_DSA_KEYS.includes(record.algorithm) ? [] : [record.modulusLength, record.hash];
-    return [`key-${field}`, record.id, record.algorithm, ...parameters, record.publicKey, record.fingerprint].join(":");
+    return JSON.stringify(["key", record.version, field, record.id, record.identityId, record.algorithm, parameters, record.publicKey, record.fingerprint]);
 }
 
-function secretPurpose(record, field) { return `secret-${field}:${record.id}`; }
+function secretPurpose(record, field) { return JSON.stringify(["secret", record.version, field, record.id, record.identityId]); }
 function secretNamePurpose(record) { return secretPurpose(record, "name"); }
 function keyNamePurpose(record) { return keyPurpose(record, "name"); }
 function certificateNamePurpose(record) { return certificatePurpose(record, "name"); }
@@ -186,9 +188,9 @@ function encryptName(key, name, purpose) {
     return encryptText(key, JSON.stringify(name), purpose);
 }
 
-function certificatePurpose({id, type, format, size, fingerprint}, field) {
+function certificatePurpose({id, version, identityId, type, format, size, fingerprint}, field) {
     // Bind each encrypted field to the immutable file identity.
-    return `certificate-${field.toLowerCase()}:${id}:${type}:${format}:${size}:${fingerprint}`;
+    return JSON.stringify(["certificate", version, field, id, identityId, type, format, size, fingerprint]);
 }
 
 function isCertificateFormat(type, format) {
@@ -214,7 +216,7 @@ function validateMetadataDuration(metadata) {
 function validateMetadata(metadata) {
     // Validate the persisted vault metadata shape and cryptographic fields.
     if (!metadata || metadata.id !== VAULT_ID) throw new Error("Vault is not initialized.");
-    if (metadata.version !== FORMAT_VERSION) {
+    if (metadata.version !== AUTH_RECORD_VERSION) {
         const version = Number.isSafeInteger(metadata.version) ? metadata.version : "unknown";
         throw new Error(`Unsupported Vault format version ${version}; only version 2 is supported.`);
     }
@@ -239,7 +241,7 @@ function samePasswordWrapper(original, current) {
 
 function validatePasskey(record) {
     // Validate a persisted passkey registration.
-    if (!record || record.version !== FORMAT_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
+    if (!record || record.version !== AUTH_RECORD_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
         typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
         typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" || !Number.isFinite(Date.parse(record.createdAt)) ||
         typeof record.description !== "string" || !validLastUsedAt(record.lastUsedAt) ||
@@ -281,6 +283,7 @@ export default class VaultCore {
     #expiresAt = null;
     #expirationTimer = null;
     #epoch = 0;
+    #ownershipSession = new AbortController();
     #connectionRouting = 0;
     #connectionIdentities = new Map();
     #routingOwners = new Map();
@@ -288,22 +291,25 @@ export default class VaultCore {
     #connectionOperations = new Map();
     #digestNonceCounts = new Map();
     #allowHttpLocalhost;
+    #ownerRegistry;
+    #identityDatabase;
+    #notifyIdentityRemoved;
 
     // Bind stable entity APIs to this vault's session-checked operations.
     #secrets = Object.freeze({
         set: (name, value, options, request) => this.#setSecret(name, value, options, request),
-        has: name => this.#hasNamedRecord(SECRET_STORE, name, "Secret"),
+        has: (name, request) => this.#hasNamedRecord(SECRET_STORE, name, "Secret", request),
         get: (name, request) => this.#getSecret(name, request),
         getInfo: (name, request) => this.#getSecretInfo(name, request),
-        list: request => this.#listSecrets(request),
+        list: request => this.#listNamedInfo(SECRET_STORE, request, (record, session) => this.#secretInfo(record, session)),
         rename: (oldName, newName, request) => this.#renameSecret(oldName, newName, request),
         remove: (name, request) => this.#removeSecret(name, request)
     });
     #keys = Object.freeze({
         create: (name, options, request) => this.#createKey(name, options, request),
-        has: name => this.#hasNamedRecord(KEY_STORE, name, "Key"),
+        has: (name, request) => this.#hasNamedRecord(KEY_STORE, name, "Key", request),
         getInfo: (name, request) => this.#getKeyInfo(name, request),
-        list: request => this.#listKeys(request),
+        list: request => this.#listNamedInfo(KEY_STORE, request, (record, session) => this.#readKeyInfo(record, session)),
         update: (name, options, request) => this.#updateKey(name, options, request),
         rename: (oldName, newName, request) => this.#renameKey(oldName, newName, request),
         remove: (name, request) => this.#deleteKey(name, request),
@@ -312,9 +318,10 @@ export default class VaultCore {
     });
     #certificates = Object.freeze({
         import: (name, data, options, request) => this.#importCertificate(name, data, options, request),
-        has: name => this.#hasNamedRecord(CERTIFICATE_STORE, name, "Certificate"),
+        has: (name, request) => this.#hasNamedRecord(CERTIFICATE_STORE, name, "Certificate", request),
         getInfo: (name, request) => this.#getCertificateInfo(name, request),
-        list: request => this.#listCertificates(request),
+        list: request => this.#listNamedInfo(CERTIFICATE_STORE, request, async (record, session) =>
+            this.#certificateInfo(record, await this.#readCertificateInfoFields(record, session))),
         update: (name, options, request) => this.#updateCertificate(name, options, request),
         rename: (oldName, newName, request) => this.#renameCertificate(oldName, newName, request),
         remove: (name, request) => this.#removeCertificate(name, request)
@@ -347,13 +354,17 @@ export default class VaultCore {
     });
 
     // ctor
-    constructor({storage, authentication, notify = () => {}, invalidate = () => {}, allowHttpLocalhost = false}) {
+    constructor({storage, authentication, notify = () => {}, invalidate = () => {}, allowHttpLocalhost = false,
+        ownerRegistry, identityDatabase, notifyIdentityRemoved = () => {}}) {
         // Discover the persistent Vault without authenticating.
         this.#storage = storage;
         this.#authentication = authentication;
         this.#notify = notify;
         this.#invalidate = invalidate;
         this.#allowHttpLocalhost = allowHttpLocalhost;
+        this.#ownerRegistry = ownerRegistry;
+        this.#identityDatabase = identityDatabase;
+        this.#notifyIdentityRemoved = notifyIdentityRemoved;
         this.#ready = this.#discover();
     }
 
@@ -495,6 +506,71 @@ export default class VaultCore {
         this.#assertCurrent(epoch);
     }
 
+    async withResourceScope(scope, request, operation) {
+        // Take shared admission only after authentication, and keep it through commit and publication.
+        if (!scope.all && scope.identityId === null) return operation({...request, scope});
+        this.assertSession(request);
+        const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
+        const context = {...request, scope, signal};
+        return withIdentityLifecycle(this.#identityDatabase, "shared", signal, async () => {
+            this.assertSession(context);
+            if (!scope.all && !await this.#ownerRegistry.get(scope.identityId, signal)) {
+                throw routingError("identity-not-found");
+            }
+            this.assertSession(context);
+            return operation(context);
+        });
+    }
+
+    async removeIndependentIdentity(id, revision, request) {
+        // Require authentication for an initialized Vault before taking exclusive lifecycle admission.
+        if (!validIdentityId(id) || (revision !== undefined && !validRevision(revision))) throw new TypeError("Invalid Identity removal arguments.");
+        await this.ready();
+        const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
+        const context = {...request, signal};
+        const uninitialized = request.epoch === null && this.#status === "uninitialized";
+        const epoch = this.#epoch;
+        const check = () => {
+            if (!uninitialized) return this.assertSession(context);
+            signal.throwIfAborted();
+            this.#assertCurrent(epoch, false);
+            if (this.#status !== "uninitialized" || this.#attempt) throw new Error("Vault initialization is in progress or its state has changed.");
+        };
+        if (request.epoch === null && !uninitialized) throw new Error("Vault is locked.");
+        check();
+        await withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
+            check();
+            const identity = await this.#ownerRegistry.get(id, signal);
+            check();
+            if (!identity) throw routingError("identity-not-found");
+            if (revision !== undefined && identity.revision !== revision) throw routingError("identity-conflict");
+
+            // Prove absence using the primary stores, including records omitted by damaged ownership indexes.
+            if (uninitialized) {
+                const keys = await this.#storage.read(STORES, (_, transaction) =>
+                    STORES.map(name => transaction.objectStore(name).getAllKeys()), check, signal);
+                if (keys.some(store => store.length)) throw new Error("Uninitialized Vault storage is not empty.");
+            } else {
+                const session = await this.#session(context);
+                const records = await this.#readRecord(NAMED_STORES, (_, transaction) =>
+                    NAMED_STORES.map(name => transaction.objectStore(name).getAll()), session);
+                let owned = false;
+                for (const [index, store] of NAMED_STORES.entries()) {
+                    for (const record of records[index]) {
+                        await this.#authenticateResourceOwner(store, record, session);
+                        if (record.identityId === id) owned = true;
+                    }
+                }
+                if (owned) throw routingError("identity-owned-resources");
+            }
+
+            // Recheck the revision and session in the deleting transaction. Notify only after commit.
+            check();
+            await this.#ownerRegistry.remove(id, identity.revision, signal, check);
+            this.#notifyIdentityRemoved(id);
+        });
+    }
+
     // methods private
     async #authenticate(signal, run) {
         // Release a cancelled attempt immediately; its eventual completion remains guarded.
@@ -538,7 +614,7 @@ export default class VaultCore {
 
         const metadata = {
             id: VAULT_ID,
-            version: FORMAT_VERSION,
+            version: AUTH_RECORD_VERSION,
             vaultId,
             sessionMinutes: DEFAULT_SESSION_MINUTES,
             user: {
@@ -653,6 +729,7 @@ export default class VaultCore {
     #lock() {
         // Invalidate current work and abort active writes before the caller can yield.
         this.#epoch++;
+        this.#cancelOwnershipSession();
         this.#attempt = null;
         this.#key = null;
         this.#clearConnectionIdentities();
@@ -680,7 +757,7 @@ export default class VaultCore {
         const plaintext = ENCODER.encode(json);
         try {
             // Retry a concurrent creation by authenticating the newly committed record.
-            let retry;
+            let retry = false;
             do {
                 const existing = await this.#findNamedRecord(SECRET_STORE, name, session);
                 this.assertSession(session);
@@ -689,21 +766,23 @@ export default class VaultCore {
                     await this.#authenticateName(existing, session, secretNamePurpose, "Secret");
                 }
                 this.assertSession(session);
-                const id = existing?.id ?? newRecordId();
+                const identity = this.#resourceIdentity(session, existing?.id);
                 const [encrypted, fields, authenticatedName] = await Promise.all([
-                    encrypt(session.key, plaintext, `secret:${id}`),
-                    this.#encryptFields(session.key, {id}, secretPurpose, this.#metadataFields(metadata, !existing)),
-                    existing ? existing.authenticatedName : encryptName(session.key, name, secretNamePurpose({id}))
+                    encrypt(session.key, plaintext, secretPurpose(identity, "value")),
+                    this.#encryptFields(session.key, identity, secretPurpose, this.#metadataFields(metadata, !existing)),
+                    existing ? existing.authenticatedName : encryptName(session.key, name, secretNamePurpose(identity))
                 ]);
                 this.assertSession(session);
+                const retried = retry;
                 retry = false;
-                await this.#writeRecord(SECRET_STORE, session, store => store.index(NAME_INDEX).get(name), (store, current) => {
+                await this.#writeRecord(SECRET_STORE, session, store => this.#namedIndex(store, name, session), (store, current) => {
                     this.assertSession(session);
                     if (!existing && current) {
+                        if (retried) throw new Error("Secret changed repeatedly during the operation.");
                         retry = true;
                         return;
                     }
-                    const record = {id, name, version:FORMAT_VERSION, authenticatedName, ...encrypted};
+                    const record = {...identity, name, authenticatedName, ...encrypted};
                     if (current) {
                         this.#validateNamedRecord(current);
                         this.#assertNamedSnapshot(current, existing, secretNamePurpose, "Secret");
@@ -736,7 +815,7 @@ export default class VaultCore {
         this.assertSession(session);
         let plaintext, value, usedAt;
         try {
-            plaintext = await decrypt(session.key, record, `secret:${record.id}`);
+            plaintext = await decrypt(session.key, record, secretPurpose(record, "value"));
             this.assertSession(session);
             value = JSON.parse(DECODER.decode(plaintext));
             usedAt = Date.now();
@@ -763,16 +842,6 @@ export default class VaultCore {
         const info = await this.#secretInfo(record, session);
         this.assertSession(session);
         return info;
-    }
-
-    async #listSecrets(request) {
-        // List decrypted metadata for every stored secret.
-        const session = await this.#session(request);
-        const records = await this.#readRecord(SECRET_STORE, store => store.getAll(), session);
-        this.assertSession(session);
-        const items = await Promise.all(records.map(record => this.#secretInfo(record, session)));
-        this.assertSession(session);
-        return items.sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async #renameSecret(oldName, newName, request) {
@@ -818,10 +887,13 @@ export default class VaultCore {
         const {label, description} = metadata;
         const parameters = keyParameters(options, true);
         const session = await this.#session(request);
-        const existing = await this.#namedRecordId(KEY_STORE, name, session);
+        const existing = await this.#findNamedRecord(KEY_STORE, name, session);
         this.assertSession(session);
-        if (existing !== undefined) throw new Error(`A key named '${name}' already exists.`);
-        const record = { id:newRecordId(), name, version:FORMAT_VERSION, ...parameters };
+        if (existing) {
+            await this.#authenticateKeyName(existing, session);
+            throw new Error(`A key named '${name}' already exists.`);
+        }
+        const record = {...this.#resourceIdentity(session), name, ...parameters};
 
         // Export the public identity, then encrypt and clear the temporary PKCS#8 bytes.
         let publicKey, privateKey;
@@ -871,16 +943,6 @@ export default class VaultCore {
         const info = await this.#readKeyInfo(record, session);
         this.assertSession(session);
         return info;
-    }
-
-    async #listKeys(request) {
-        // Read metadata for all Keys and sort using the same ordering as Secrets.
-        const session = await this.#session(request);
-        const records = await this.#readRecord(KEY_STORE, store => store.getAll(), session);
-        this.assertSession(session);
-        const items = await Promise.all(records.map(record => this.#readKeyInfo(record, session)));
-        this.assertSession(session);
-        return items.sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async #updateKey(name, options, request) {
@@ -1028,9 +1090,14 @@ export default class VaultCore {
             // Encrypt the original bytes with authenticated file identity.
             session = await this.#session(request);
             this.assertSession(session);
+            const existing = await this.#findNamedRecord(CERTIFICATE_STORE, name, session);
+            if (existing) {
+                await this.#authenticateResourceOwner(CERTIFICATE_STORE, existing, session);
+                throw new Error(`A certificate named '${name}' already exists.`);
+            }
             const fingerprint = await sha256Hex(plaintext);
             this.assertSession(session);
-            record = {id:newRecordId(), name, version:FORMAT_VERSION, type, format, size:plaintext.length, fingerprint};
+            record = {...this.#resourceIdentity(session), name, type, format, size:plaintext.length, fingerprint};
             record.data = await encrypt(session.key, plaintext, certificatePurpose(record, "data"));
             this.assertSession(session);
         } finally {
@@ -1062,17 +1129,6 @@ export default class VaultCore {
         const fields = await this.#readCertificateInfoFields(record, session);
         this.assertSession(session);
         return this.#certificateInfo(record, fields);
-    }
-
-    async #listCertificates(request) {
-        // Read certificate metadata and sort it by name.
-        const session = await this.#session(request);
-        const records = await this.#readRecord(CERTIFICATE_STORE, store => store.getAll(), session);
-        this.assertSession(session);
-        const items = await Promise.all(records.map(async record => this.#certificateInfo(record,
-            await this.#readCertificateInfoFields(record, session))));
-        this.assertSession(session);
-        return items.sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async #updateCertificate(name, options, request) {
@@ -1802,7 +1858,7 @@ export default class VaultCore {
         const record = {
             id,
             credentialId,
-            version: FORMAT_VERSION,
+            version: AUTH_RECORD_VERSION,
             label,
             description,
             prfSalt,
@@ -1880,7 +1936,7 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    #validateNamedRecord(record, kind = "Secret", version = FORMAT_VERSION) {
+    #validateNamedRecord(record, kind = "Secret", version = RESOURCE_RECORD_VERSION) {
         // Validate the UUID-backed record shape before using encrypted fields.
         if (!record || record.version !== version) throw new Error(`${kind} uses an unsupported encrypted format.`);
         if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
@@ -1888,6 +1944,7 @@ export default class VaultCore {
             !["label", "description"].every(field => bytes(record[field]?.iv, 12) && bytes(record[field]?.ciphertext)?.length >= 16)) {
             throw new Error(`${kind} identity metadata is damaged.`);
         }
+        if (version === RESOURCE_RECORD_VERSION && !validResourceScope(record)) throw new Error(`${kind} ownership metadata is damaged.`);
         recordRevision(record, kind);
         return record;
     }
@@ -1899,6 +1956,7 @@ export default class VaultCore {
         const [label, description] = await this.#readFields(record, session, secretPurpose, ["label", "description"], "Secret");
         return {
             id: record.id,
+            identityId: record.identityId,
             name: record.name,
             label,
             description,
@@ -1909,22 +1967,81 @@ export default class VaultCore {
         };
     }
 
-    #findNamedRecord(storeName, name, session) {
-        // Resolve an exact, case-sensitive name.
-        return this.#readRecord(storeName, store => store.index(NAME_INDEX).get(name), session);
+    #resourceIdentity(session, id = newRecordId()) {
+        // Persist only the validated selector and the independent encrypted record version.
+        const {identityId, ownerScope} = session.scope;
+        return {id, identityId, ownerScope, version:RESOURCE_RECORD_VERSION};
     }
 
-    #namedRecordId(storeName, name, session) {
-        // Read only the indexed primary key, with a session guard for protected callers.
-        const read = store => store.index(NAME_INDEX).getKey(name);
-        return session ? this.#readRecord(storeName, read, session) : this.#storage.read(storeName, read);
+    #namedIndex(store, name, session) {
+        return store.index(NAME_INDEX).get([session.scope.ownerScope, name]);
     }
 
-    async #hasNamedRecord(storeName, name, kind) {
-        // Indexed existence checks do not require authentication.
+    async #findNamedRecord(storeName, name, session) {
+        // A hit must match the requested name and scope before any authenticated use.
+        const record = await this.#readRecord(storeName, store => this.#namedIndex(store, name, session), session);
+        if (record && (record.name !== name || record.identityId !== session.scope.identityId || record.ownerScope !== session.scope.ownerScope)) {
+            throw new Error("Vault resource index returned an inconsistent name or ownership scope.");
+        }
+        return record;
+    }
+
+    async #listNamedInfo(storeName, request, project) {
+        // Scan the full store for all-owner requests so malformed or unindexed records cannot be hidden.
+        const session = await this.#session(request);
+        const {all, ownerScope, identityId} = session.scope;
+        const records = await this.#readRecord(storeName, store => all ? store.getAll() : store.index(RESOURCE_OWNER_INDEX).getAll(ownerScope), session);
+        if (!all && records.some(record => record.ownerScope !== ownerScope || record.identityId !== identityId)) {
+            throw new Error("Vault resource index returned an inconsistent ownership scope.");
+        }
+
+        // Settle all projections while admission is still held and preserve integrity errors.
+        const results = await Promise.allSettled(records.map(record => project(record, session)));
+        const items = results.map(result => {
+            if (result.status === "rejected") throw result.reason;
+            return result.value;
+        });
+        await this.#assertInventoryOwners(records, session);
+        return items.sort((left, right) => left.name.localeCompare(right.name));
+    }
+
+    async #assertInventoryOwners(records, session) {
+        // Take the owner snapshot after reading Vault so a concurrent new Identity cannot look orphaned.
+        this.assertSession(session);
+        if (!session.scope.all) return;
+        const identities = await this.#ownerRegistry.list(session.signal);
+        this.assertSession(session);
+        const owners = new Set(identities.map(({id}) => id));
+        if (records.some(record => record.identityId !== null && !owners.has(record.identityId))) {
+            throw routingError("vault-orphaned-resource");
+        }
+    }
+
+    async #hasNamedRecord(storeName, name, kind, request) {
         checkName(name, kind);
-        await this.#ready;
-        return await this.#namedRecordId(storeName, name) !== undefined;
+        if (request?.scope?.identityId == null) {
+            // Unassociated existence is an informational index lookup, even while locked.
+            await this.#ready;
+            request?.signal?.throwIfAborted();
+            return await this.#storage.read(storeName, store => store.index(NAME_INDEX).getKey(["", name]),
+                undefined, request?.signal) !== undefined;
+        }
+        const session = await this.#session(request);
+        const record = await this.#findNamedRecord(storeName, name, session);
+        if (!record) return false;
+        await this.#authenticateResourceOwner(storeName, record, session);
+        return true;
+    }
+
+    async #authenticateResourceOwner(storeName, record, session) {
+        // The encrypted name proves ownership without opening confidential payloads.
+        if (storeName === KEY_STORE) return this.#authenticateKeyName(record, session);
+        if (storeName === CERTIFICATE_STORE) {
+            this.#validateCertificateRecord(record);
+            return this.#authenticateName(record, session, certificateNamePurpose, "Certificate");
+        }
+        this.#validateNamedRecord(record);
+        await this.#authenticateName(record, session, secretNamePurpose, "Secret");
     }
 
     async #authenticateName(record, session, purpose, kind) {
@@ -1943,7 +2060,7 @@ export default class VaultCore {
     #assertNamedSnapshot(current, verified, purpose, kind) {
         // Reject replacement or rename while allowing independently committed metadata changes.
         if (!current || current.id !== verified.id || current.name !== verified.name || current.version !== verified.version ||
-            current.createdAt !== verified.createdAt || purpose(current) !== purpose(verified) ||
+            current.createdAt !== verified.createdAt || current.ownerScope !== verified.ownerScope || purpose(current) !== purpose(verified) ||
             !sameBytes(verified.authenticatedName.iv, current.authenticatedName?.iv) ||
             !sameBytes(verified.authenticatedName.ciphertext, current.authenticatedName?.ciphertext)) {
             throw new Error(`${kind} '${verified.name}' changed during the operation.`);
@@ -1965,7 +2082,7 @@ export default class VaultCore {
 
     #updateNamedRecord(storeName, record, fields, purpose, session, kind, validate) {
         // Merge with the current revision only after confirming the immutable identity.
-        return this.#writeRecord(storeName, session, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
+        return this.#writeRecord(storeName, session, store => this.#namedIndex(store, record.name, session), (store, current) => {
             this.#assertNamedSnapshot(current, record, purpose, kind);
             validate(current);
             return store.put({...current, ...fields, ...this.#nextNamedRevision(current, kind)});
@@ -1974,7 +2091,7 @@ export default class VaultCore {
 
     #deleteNamedRecord(storeName, record, purpose, session, kind) {
         // Delete only the identity whose name was authenticated before this transaction.
-        return this.#writeRecord(storeName, session, store => store.index(NAME_INDEX).get(record.name), (store, current) => {
+        return this.#writeRecord(storeName, session, store => this.#namedIndex(store, record.name, session), (store, current) => {
             this.assertSession(session);
             this.#assertNamedSnapshot(current, record, purpose, kind);
             this.#validateNamedRecord(current, kind);
@@ -2019,8 +2136,8 @@ export default class VaultCore {
 
     #keyInfo(record, parameters, label, description) {
         // Project only contract fields and return a fresh usages array.
-        const { id, name, publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision } = record;
-        return { id, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision };
+        const { id, identityId, name, publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision } = record;
+        return { id, identityId, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision };
     }
 
     #validateKeyRecord(record) {
@@ -2080,8 +2197,8 @@ export default class VaultCore {
 
     #certificateInfo(record, [fileName, label, description]) {
         // Project metadata without exposing internal encrypted fields.
-        const {id, name, type, format, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision} = record;
-        return {id, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision};
+        const {id, identityId, name, type, format, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        return {id, identityId, name, label, description, type, format, fileName, size, fingerprint, createdAt, modifiedAt, lastUsedAt, revision};
     }
 
     async #changeCertificate(name, unchanged, change, request) {
@@ -2145,6 +2262,7 @@ export default class VaultCore {
     #startSession(dek) {
         // Invalidate the old session and establish the new deadline when the key is installed.
         this.#epoch++;
+        this.#cancelOwnershipSession();
         this.#clearConnectionIdentities();
         this.#digestNonceCounts.clear();
         this.#storage.abortProtected();
@@ -2213,7 +2331,7 @@ export default class VaultCore {
         this.assertSession(context);
         await this.#ready;
         this.assertSession(context);
-        return {key:this.#key, epoch:context.epoch, signal:context.signal};
+        return {...context, key:this.#key, scope:context.scope ?? UNASSOCIATED};
     }
 
     #assertCurrent(epoch, requireKey = true) {
@@ -2222,6 +2340,11 @@ export default class VaultCore {
         if (epoch !== this.#epoch || (requireKey && (this.#status !== "unlocked" || !this.#key))) {
             throw new Error("Vault was locked during the operation.");
         }
+    }
+
+    #cancelOwnershipSession() {
+        this.#ownershipSession.abort(new Error("Vault was locked during the operation."));
+        this.#ownershipSession = new AbortController();
     }
 
     #readRecord(storeName, read, session) {
@@ -2233,12 +2356,25 @@ export default class VaultCore {
         // Skip the transaction entirely when the available snapshot already covers this minute.
         if (!shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) return;
         try {
+            if (storeName === SECRET_STORE) {
+                // A concurrent rename preserves the UUID and owner. Authenticate the latest name before marking usage.
+                const current = await this.#readRecord(storeName, store => store.get(record.id), session);
+                if (!current || current.id !== record.id || current.createdAt !== record.createdAt || current.ownerScope !== record.ownerScope ||
+                    secretPurpose(current, "name") !== secretPurpose(record, "name")) return;
+                this.#validateNamedRecord(current);
+                await this.#authenticateName(current, session, secretNamePurpose, "Secret");
+                record = current;
+            }
             await this.#writeRecord(storeName, session, store => store.get(record.id), (store, current) => {
                 // Use the stable UUID, or match the original registration when the ID is caller-assigned.
                 if (!current || current.id !== record.id || current.version !== record.version || current.createdAt !== record.createdAt) return;
                 if (storeName === PASSKEY_STORE && (current.credentialId !== record.credentialId ||
                     !sameBytes(current.prfSalt, record.prfSalt) || !sameBytes(current.wrappedDek?.iv, record.wrappedDek.iv) ||
                     !sameBytes(current.wrappedDek?.ciphertext, record.wrappedDek.ciphertext))) return;
+
+                // Match the authenticated name and owner before applying usage to the current resource.
+                if (storeName === SECRET_STORE) this.#assertNamedSnapshot(current, record, secretNamePurpose, "Secret");
+                if (storeName === KEY_STORE) this.#assertNamedSnapshot(current, record, keyNamePurpose, "Key");
 
                 // Recheck against committed data and preserve all current configuration and ciphertext.
                 if (!validLastUsedAt(current.lastUsedAt) || !shouldUpdateLastUsedAt(current.lastUsedAt, usedAt)) return;

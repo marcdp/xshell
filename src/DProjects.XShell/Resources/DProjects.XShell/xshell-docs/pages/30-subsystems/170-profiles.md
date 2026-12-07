@@ -231,7 +231,11 @@ a history entry that still holds a lock. Removal also requires the capabilities 
 [cooperative IndexedDB maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md).
 
 After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
-maintenance. It obtains exclusive database locks and stops a retained Vault worker using the existing maintenance handshake.
+maintenance. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
+work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity lifecycle admission
+(`xshell:identity-lifecycle:<identity database name>`), takes the exclusive Identity database lock, and finally acquires the remaining
+database locks in stable name order. The worker needs the Identity locks to finish protected work, so maintenance waits for the worker
+before taking either of them. Preparation failure preserves the Profile's stores for retry.
 Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
@@ -242,7 +246,8 @@ It does not evict shared ZIPs or mappings. A stale ID may remain in Session Stor
 or recreated after removal.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
-the native requests are unresolved. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
+the native requests are unresolved. New Vault generations cannot reopen the stores during maintenance.
+Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
 partially fails, **Incomplete removals** offers a retry; the profile stays unavailable. Completed removals retain only a private
 retirement marker; this implementation never reuses a removed ID, including after reload or interrupted cleanup.
 Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their

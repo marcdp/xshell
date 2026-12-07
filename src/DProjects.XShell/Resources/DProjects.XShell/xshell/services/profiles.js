@@ -201,16 +201,15 @@ export default class Profiles {
                 return value;
             });
             this.#notify();
-            try { removeProfileModuleSelections(this.#basePath, id); }
-            catch (cause) {
-                throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
-            }
-
             // Reconstruct exact owned names, including custom log stores used under a previous configuration.
             const names = profileDatabaseNames(this.#basePath, record);
             // Include the retired Identity key database only in explicit profile removal and retries.
             names.push(indexedDBName("x-identity", this.#basePath, id));
             await maintainStorage(names, undefined, async () => {
+                try { removeProfileModuleSelections(this.#basePath, id); }
+                catch (cause) {
+                    throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
+                }
                 const blocked = () => outcome.reject(Object.assign(
                     new Error("Profile removal is still pending. Close tabs or tools holding its databases open, then check Incomplete removals."),
                     {code:"profile-removal-pending"}
@@ -227,7 +226,9 @@ export default class Profiles {
                 // Keep a minimal retirement marker; never admit stale clients or reattach an ID to unresolved prior storage.
                 await this.#registry.edit(id, (_, store) => store.put({id, status:"retired"}));
                 this.#notify();
-            }, () => new Error("Could not prepare profile storage for removal. Close other tabs and retry removal."));
+            }, () => new Error("Could not prepare profile storage for removal. Close other tabs and retry removal."), {
+                vault:indexedDBName("vault", this.#basePath, id), identities:indexedDBName("identities", this.#basePath, id)
+            });
         }).then(outcome.resolve, outcome.reject);
         return outcome.promise;
     }

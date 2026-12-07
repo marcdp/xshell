@@ -8,11 +8,19 @@ import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
-    record, sequence, requiresSession, checkCredentials, interactiveAccess, binaryView, isJsonValue, validSnapshot, validConnectionTestResult,
-    checkIdentityId, wireError, readError, timeout
+    record, sequence, requiresSession, checkCredentials, checkResourceOptions, binaryView, isJsonValue, validSnapshot, validConnectionTestResult,
+    checkIdentityId, wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
+const identityRemovers = new WeakMap();
+
+export async function removeIndependentIdentity(vault, id, revision, signal) {
+    // The public Service surface exposes removal through the Identities Service.
+    const remove = identityRemovers.get(vault);
+    if (!remove) throw new Error("Identity removal requires the Vault Service.");
+    await remove(id, revision, signal);
+}
 
 function effectiveOptions(options = {}) {
     // Accept canonical Page references and paths produced by manifest URL normalization.
@@ -109,6 +117,7 @@ export default class Vault {
         this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
         this.#profileId = activeProfileId(services);
         this.#databaseName = indexedDBName("vault", this.#basePath, this.#profileId);
+        identityRemovers.set(this, (id, revision, signal) => this.#submit(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal));
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
@@ -229,38 +238,40 @@ export default class Vault {
         return Object.freeze({id, connections});
     }
 
-    async #submit(method, args) {
+    async #submit(method, args, signal) {
         // Capture the session and port before cloning inputs or yielding to any worker messages.
         const observed = this.#connection;
         const revision = this.#state?.revision;
         if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
-        const interactive = method === "secrets.get" && interactiveAccess(args[1]);
+        const scope = checkResourceOptions(method, args);
+        const interactive = method === "secrets.get" && scope.interactive;
         const input = snapshotArguments(method, args);
+        input.signal = signal;
         const connection = await (observed ? observed.startup.promise : this.#connect());
-        const expected = requiresSession(method) ? revision ?? connection.initialRevision : undefined;
+        const expected = requiresSession(method, scope) ? revision ?? connection.initialRevision : undefined;
         const response = await this.#request(connection, method, input, expected);
         return {connection, input, interactive, response};
     }
 
-    #request(connection, method, {args, indexes = [], network}, revision, resume = false) {
+    #request(connection, method, {args, indexes = [], network, signal = network?.signal}, revision, resume = false) {
         // Correlate results with this connection and do not replay on a timeout or transport failure.
         if (this.#connection !== connection) return Promise.reject(new Error(DISCONNECTED));
         const id = ++connection.sequence;
         return new Promise((resolve, reject) => {
-            network?.signal.throwIfAborted();
+            signal?.throwIfAborted();
             const cancel = error => {
                 if (!connection.requests.delete(id)) return;
                 dispose();
                 reject(error);
-                try { connection.port.postMessage({type:"fetch-cancel", instance:connection.instance, id}); }
+                try { connection.port.postMessage({type:network ? "fetch-cancel" : "request-cancel", instance:connection.instance, id}); }
                 catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
             };
-            const abort = () => cancel(network.signal.reason);
+            const abort = () => cancel(signal.reason);
             const timer = timeout(() => network ? cancel(new Error("Connection request admission timed out."))
                 : this.#disconnect(connection, new Error(DISCONNECTED)), REQUEST_TIMEOUT);
-            const dispose = () => { clearTimeout(timer); network?.signal.removeEventListener("abort", abort); };
+            const dispose = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
             connection.requests.set(id, {resolve, reject, timer, method, network, revision, cancel, dispose});
-            network?.signal.addEventListener("abort", abort, {once:true});
+            signal?.addEventListener("abort", abort, {once:true});
             try {
                 connection.port.postMessage({type:"request", instance:connection.instance, id, method, args,
                     ...(revision !== undefined && {revision}), ...(resume && {resume})}, indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));

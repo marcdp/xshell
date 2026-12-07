@@ -11,28 +11,35 @@ import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
     import Identities from "/services/identities.js";
+    import Vault from "/services/vault.js";
     import {indexedDBName} from "/utils/storage-names.js";
     window.fixture = (mount, initialProfile = "default") => {
-        let scope = initialProfile, cleanup;
+        let scope = initialProfile, cleanup, vault;
         const events = [];
         const profiles = {get current() { return {id:scope}; }};
+        const config = {app:{basePath:mount}};
+        const getVault = () => vault ??= new Vault({config, services:{
+            has:name => name === "profiles", resolve:() => ({current:{id:initialProfile}})
+        }});
         const service = new Identities({
-            config:{app:{basePath:mount}},
+            config,
             bus:{emit(event, detail) { events.push({event, ...detail}); }},
             services:{
                 has(name) { if (name === "profiles") return true; throw Error("Unexpected dependency " + name); },
-                resolve(name) { if (name === "profiles") return profiles; throw Error("Unexpected dependency " + name); },
+                resolve(name) {
+                    if (name === "profiles") return profiles;
+                    if (name === "vault") return getVault();
+                    throw Error("Unexpected dependency " + name);
+                },
                 addDisposable(resource) { cleanup = () => resource.dispose(); }
             }
         });
-        return {service, events, dispose:cleanup, select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
+        return {service, events, getVault, dispose:cleanup, select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
     };
 </script>`;
 
 async function exerciseIdentities() {
-    const [{identityLifecycleName, withIdentityLifecycle}, {maintainStorage}] = await Promise.all([
-        import("/utils/identity-lifecycle.js"), import("/utils/storage-maintenance.js")
-    ]);
+    const {identityLifecycleName, withIdentityLifecycle} = await import("/utils/identity-lifecycle.js");
     function equal(actual, expected) {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(JSON.stringify({actual, expected}));
     }
@@ -142,6 +149,7 @@ async function exerciseIdentities() {
     equal(updated.lastUsedAt, null);
     equal(await service.update(id, {claims:updated.claims}, {expectedRevision:4}), updated);
     await rejects(service.update(id, {}, {expectedRevision:3}), /identity-conflict/);
+    equal((await indexedDB.databases()).some(db => db.name.includes("vault")), false);
     await rejects(service.remove(id, {expectedRevision:3}), /identity-conflict/);
     updated = await service.update(id, {issuer:null, subject:null, claims:[...updated.claims].reverse()});
     equal([updated.issuer, updated.subject, updated.claims[0].value, updated.revision], [null, null, "B", 5]);
@@ -172,50 +180,25 @@ async function exerciseIdentities() {
     await seen(peer, ...expected);
     await seen(owner, ...expected);
 
-    // Hold a real deletion transaction open across disposal, queued maintenance and later admission.
-    const entered = Promise.withResolvers(), releaseMaintenance = Promise.withResolvers();
-    const remove = IDBObjectStore.prototype.delete;
-    let continueDeletion = true;
-    IDBObjectStore.prototype.delete = function(key) {
-        const pending = remove.call(this, key);
-        const keepAlive = () => { if (continueDeletion) this.get(key).onsuccess = keepAlive; };
-        pending.onsuccess = () => { keepAlive(); entered.resolve(); };
-        return pending;
-    };
-    const removing = rejects(service.remove(id, {expectedRevision:5}), /identity-context-invalid/);
+    // A worker waits for exclusive admission and publishes one committed event per live document.
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const holding = withIdentityLifecycle(name, "shared", undefined, async () => {
+        entered.resolve();
+        await release.promise;
+    });
+    await entered.promise;
+    const removing = peer.service.remove(id, peerInput({expectedRevision:5}));
     try {
-        await entered.promise;
-        const lifecycle = identityLifecycleName(name);
-        const {held} = await navigator.locks.query();
-        equal(held.some(lock => lock.name === lifecycle && lock.mode === "exclusive"), true);
-        equal(held.some(lock => lock.name === name && lock.mode === "shared"), true);
-        let ownerAdmitted = false, maintained = false, readFinished = false;
-        const otherOwner = withIdentityLifecycle(name, "shared", undefined, () => { ownerAdmitted = true; });
-        await withIdentityLifecycle(work.name, "exclusive", undefined, () => {});
-        const maintenance = maintainStorage([name], undefined, async () => {
-            maintained = true;
-            await releaseMaintenance.promise;
-        }, () => new Error("Maintenance failed."));
-        await eventually(async () => (await navigator.locks.query()).pending.some(lock => lock.name === name && lock.mode === "exclusive"));
-        const lateRead = peer.service.getInfo(id).then(value => { readFinished = true; return value; });
-        owner.dispose();
-        equal([maintained, ownerAdmitted, readFinished], [false, false, false]);
+        await eventually(async () => (await navigator.locks.query()).pending.some(lock =>
+            lock.name === identityLifecycleName(name) && lock.mode === "exclusive"));
+        equal(await service.has(id), true);
         equal([peer.events, owner.events], [expected, expected]);
-        continueDeletion = false;
-        await removing;
-        await otherOwner;
-        await eventually(() => maintained);
-        equal(readFinished, false);
-        releaseMaintenance.resolve();
-        await maintenance;
-        equal(await lateRead, undefined);
-        await seen(peer, ...expected, event(id, "removed"));
-        equal(owner.events, expected);
-    } finally {
-        continueDeletion = false;
-        releaseMaintenance.resolve();
-        IDBObjectStore.prototype.delete = remove;
-    }
+        owner.dispose();
+    } finally { release.resolve(); }
+    await Promise.all([holding, removing]);
+    await seen(peer, ...expected, event(id, "removed"));
+    equal(owner.events, expected);
+    equal(await peer.getVault().ready(), "uninitialized");
     await rejects(handle.getInfo(), /identity-context-invalid/);
     equal(await peer.service.get(id), undefined);
     equal(await peer.service.has(id), false);
@@ -231,7 +214,6 @@ async function exerciseIdentities() {
     try {
         Object.defineProperty(navigator, "locks", {configurable:true, value:undefined});
         await rejects(unavailable.service.list(), /requires Web Locks/);
-        await rejects(unavailable.service.remove(id), /requires Web Locks/);
     } finally { delete navigator.locks; unavailable.dispose(); }
     equal((await indexedDB.databases()).some(db => db.name === unavailable.name), false);
 
@@ -255,8 +237,184 @@ async function exerciseIdentities() {
         db.close();
         incompatible.dispose();
     }
-    if ((await indexedDB.databases()).some(db => db.name.includes("vault"))) throw new Error("Vault storage was opened.");
     for (const runtime of [peer, work, mount]) runtime.dispose();
+    frame.remove();
+    return "passed";
+}
+
+async function exerciseVaultOwnership() {
+    const [{identityLifecycleName}, {maintainStorage}, {indexedDBName}] = await Promise.all([
+        import("/utils/identity-lifecycle.js"), import("/utils/storage-maintenance.js"), import("/utils/storage-names.js")
+    ]);
+    function equal(left, right) {
+        if (JSON.stringify(left) !== JSON.stringify(right)) throw new Error(JSON.stringify({left, right}));
+    }
+    async function rejects(work, pattern) {
+        try { await work; } catch (error) {
+            if (pattern.test(error.code ?? error.message)) return;
+            throw error;
+        }
+        throw new Error("Expected rejection: " + pattern);
+    }
+    async function lockState(state, name, mode) {
+        for (let attempt = 0; attempt < 160; attempt++) {
+            if ((await navigator.locks.query())[state].some(lock => lock.name === name && lock.mode === mode)) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error(`Missing ${state} ${mode} lock ${name}`);
+    }
+    function holdDatabase(name) {
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        const done = navigator.locks.request(name, async () => { entered.resolve(); await release.promise; });
+        return {entered:entered.promise, release:release.resolve, done};
+    }
+    const mount = "/phase-2", runtime = fixture(mount);
+    const {service, name} = runtime, vault = runtime.getVault();
+    const lifecycle = identityLifecycleName(name), vaultName = indexedDBName("vault", mount);
+    const password = "phase two synthetic password";
+    await vault.initialize({password});
+
+    // Both documents select the same authored owner through the real worker and compound indexes.
+    const frame = document.createElement("iframe"), ready = Promise.withResolvers();
+    frame.onload = ready.resolve;
+    frame.src = "/";
+    document.body.append(frame);
+    await ready.promise;
+    const peer = frame.contentWindow.fixture(mount);
+    const peerVault = peer.getVault(), peerOptions = id => frame.contentWindow.JSON.parse(JSON.stringify({identityId:id}));
+    const first = await service.create({label:"First"}), second = await service.create({label:"Second"});
+    const missing = crypto.randomUUID(), file = new Uint8Array([0x30, 0x00]);
+    const scopes = [null, first.id, second.id].map(identityId => ({identityId}));
+    const collections = [
+        ["secrets", (name, options) => vault.secrets.set(name, options?.identityId ?? "local", options)],
+        ["keys", (name, options) => vault.keys.create(name, options)],
+        ["certificates", (name, options) => vault.certificates.import(name, file, {type:"public", format:"der", fileName:"fixture.der", ...options})]
+    ];
+    for (const [kind, create] of collections) {
+        const api = vault[kind];
+        await create("default");
+        for (const scope of scopes) await create("shared", scope);
+        equal(await peerVault[kind].has("shared", peerOptions(first.id)), true);
+        equal((await api.getInfo("shared")).identityId, null);
+        equal((await api.getInfo("shared", scopes[1])).identityId, first.id);
+        equal((await api.list()).map(({name}) => name), ["default", "shared"]);
+        equal((await api.list(scopes[2])).map(({identityId}) => identityId), [second.id]);
+        equal((await api.list({all:true})).map(({identityId}) => identityId).sort(), [null, null, first.id, second.id].sort());
+        await rejects(create("missing", {identityId:missing}), /identity-not-found/);
+        await rejects(create("invalid", {identityId:""}), /UUID/);
+        await rejects(api.list({all:true, identityId:null}), /single ownership selector/);
+        await rejects(api.has("shared", {all:true}), /unknown property/);
+        if (kind === "secrets") {
+            await api.set("shared", 42, scopes[1]);
+            equal(await api.get("shared", scopes[1]), 42);
+            equal(await api.get("shared"), "local");
+            if (!(await api.getInfo("shared", scopes[1])).lastUsedAt) throw new Error("Secret usage was not recorded.");
+        } else {
+            await rejects(create("shared", scopes[1]), /already exists/);
+            await rejects(api.update("shared", {identityId:second.id}, scopes[1]), /unknown/);
+            await api.update("shared", {label:"Edited"}, scopes[1]);
+            equal((await api.getInfo("shared", scopes[1])).label, "Edited");
+        }
+        await create("collision", scopes[1]);
+        await rejects(api.rename("shared", "collision", scopes[1]), /already exists/);
+        await api.rename("shared", "default", scopes[1]);
+        equal(await api.has("shared", scopes[1]), false);
+        equal((await api.getInfo("default", scopes[1])).identityId, first.id);
+        const soleOwner = await service.create({label:kind});
+        await create("only", {identityId:soleOwner.id});
+        await rejects(service.remove(soleOwner.id), /identity-owned-resources/);
+        await api.remove("only", {identityId:soleOwner.id});
+        await service.remove(soleOwner.id);
+    }
+    const message = new Uint8Array([1, 2, 3]);
+    const signature = await vault.keys.sign("default", message, scopes[1]);
+    equal(await vault.keys.verify("default", message, signature, scopes[1]), true);
+    equal(await vault.keys.verify("default", message, signature), false);
+    await vault.lock();
+    equal(await vault.secrets.has("shared"), true);
+    await rejects(vault.secrets.has("default", scopes[1]), /locked/);
+    await rejects(vault.secrets.get("default", {...scopes[1], interactive:false}), /locked/);
+    await rejects(service.remove(first.id), /locked/);
+    await vault.unlock({password});
+    await rejects(service.remove(first.id, {expectedRevision:2}), /identity-conflict/);
+
+    // Force both orderings with actual registry and lifecycle locks across two documents.
+    const createFirst = await service.create({label:"Creation first"});
+    let gate = holdDatabase(name);
+    await gate.entered;
+    const creating = vault.secrets.set("race", "saved", {identityId:createFirst.id});
+    try {
+        await lockState("held", lifecycle, "shared");
+        const removing = rejects(peer.service.remove(createFirst.id), /identity-owned-resources/);
+        await lockState("pending", lifecycle, "exclusive");
+        gate.release();
+        await Promise.all([creating, removing, gate.done]);
+    } finally { gate.release(); }
+    const removeFirst = await service.create({label:"Removal first"});
+    gate = holdDatabase(name);
+    await gate.entered;
+    const removing = peer.service.remove(removeFirst.id);
+    try {
+        await lockState("held", lifecycle, "exclusive");
+        const missingOwner = rejects(vault.secrets.set("race", "cannot commit", {identityId:removeFirst.id}), /identity-not-found/);
+        await lockState("pending", lifecycle, "shared");
+        gate.release();
+        await Promise.all([removing, missingOwner, gate.done]);
+    } finally { gate.release(); }
+
+    // Stop the worker while it waits on Identity storage, and observe the Vault restart barrier before releasing that storage.
+    gate = holdDatabase(name);
+    const maintenanceEntered = Promise.withResolvers(), completeMaintenance = Promise.withResolvers();
+    const preparing = new AbortController();
+    await gate.entered;
+    const cancelled = rejects(vault.secrets.set("pending", "cannot commit", scopes[1]), /connection was lost|cancelled/);
+    let maintenance;
+    try {
+        await lockState("pending", name, "shared");
+        maintenance = maintainStorage([name, vaultName], preparing.signal, async () => {
+            maintenanceEntered.resolve();
+            await completeMaintenance.promise;
+        }, () => new Error("Maintenance failed."), {vault:vaultName, identities:name});
+        await lockState("held", vaultName, "exclusive");
+        await lockState("held", lifecycle, "exclusive");
+        await lockState("pending", name, "exclusive");
+        await cancelled;
+        gate.release();
+        await maintenanceEntered.promise;
+        preparing.abort();
+        await rejects(runtime.getVault().ready(), /Incompatible Vault worker|connection was lost/);
+        completeMaintenance.resolve();
+        await maintenance;
+        equal(await vault.ready(), "locked");
+        await vault.unlock({password});
+        equal(await vault.secrets.has("pending", scopes[1]), false);
+    } finally {
+        gate.release();
+        completeMaintenance.resolve();
+        await Promise.allSettled([maintenance, gate.done, cancelled]);
+    }
+
+    // Both an expired and a cancelled preparation leave storage intact and release their barriers.
+    for (const cancel of [true, false]) {
+        gate = holdDatabase(name);
+        const abort = new AbortController();
+        await gate.entered;
+        const reason = cancel ? /cancelled preparation/ : /timed out preparing storage/;
+        const attempt = rejects(maintainStorage([name, vaultName], abort.signal, () => {
+            throw new Error("Unexpected maintenance writes.");
+        }, () => new Error("timed out preparing storage"), {vault:vaultName, identities:name}), reason);
+        try {
+            await lockState("pending", name, "exclusive");
+            if (cancel) abort.abort(new Error("cancelled preparation"));
+            await attempt;
+        } finally { gate.release(); }
+        await gate.done;
+        equal(await vault.ready(), "locked");
+        await vault.unlock({password});
+        equal(await vault.secrets.get("default", scopes[1]), 42);
+    }
+    runtime.dispose();
+    peer.dispose();
     frame.remove();
     return "passed";
 }
@@ -278,10 +436,11 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 for (let attempt = 0; attempt < 80 && !await page.evaluate("typeof fixture === 'function'"); attempt++) {
                     await new Promise(resolve => setTimeout(resolve, 50));
                 }
-                if (!await page.evaluate("!!(navigator.locks && indexedDB && crypto.randomUUID && globalThis.BroadcastChannel)")) {
+                if (!await page.evaluate("!!(navigator.locks && indexedDB && crypto.randomUUID && globalThis.BroadcastChannel && globalThis.SharedWorker)")) {
                     return t.skip("Browser lacks native Identity storage coordination capabilities.");
                 }
                 assert.equal(await page.evaluate(`(${exerciseIdentities})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
             };
             const profile = join(temp, "profile");
             if (name === "Firefox") await withFirefoxPage(profile, url, run);

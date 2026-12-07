@@ -195,9 +195,9 @@ export default class VaultStorage {
                 };
                 collect(read(store, transaction), accept);
             } catch (error) {
-                cleanup();
-                fail(error);
-                reject(error);
+                // Once admitted, keep the caller's lifecycle lock until the transaction settles.
+                if (transaction) fail(error);
+                else reject(error);
             }
         });
     }

@@ -16,10 +16,10 @@ import {mlDsaPublicKey, mlDsaVectors, verifySignature} from "./fixtures/vault-ht
 async function verifyXShellWorkflow() {
     const load = path => import("/resources/" + path);
     const [
-        {default: Contracts}, {default: Services}, {default: Commands}, {default: Tasks}, {default: JsonValidator},
+        {default: Contracts}, {default: Services}, {default: Commands}, {default: Tasks}, {default: JsonValidator}, {default: Queries},
         {default: Menus}, {default: Areas}, {default: CommandLoader}, {default: renderer}, {default: stateEngine}, {default: Events}, {default: Timer},
         {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}
-    ] = await Promise.all(["services/contracts.js", "services.js", "services/commands.js", "services/tasks.js", "services/json-validator.js",
+    ] = await Promise.all(["services/contracts.js", "services.js", "services/commands.js", "services/tasks.js", "services/json-validator.js", "services/queries.js",
         "services/menus.js", "services/areas.js", "loaders/command-js.js", "render-engines/x-client.js", "state-engines/proxy.js",
         "services/events.js", "services/timer.js",
         "loaders/page-js.js", "loaders/component-js.js"].map(path => load("xshell/" + path)));
@@ -74,7 +74,8 @@ async function verifyXShellWorkflow() {
     const resolver = {resolve: resource => ({url: resource.slice(4), definition: {moduleId: "x-backup"}})};
     const root = new Services({config, loader, contracts, resolver});
     const commands = new Commands({config, logger, loader, tasks, jsonValidator: new JsonValidator()});
-    const services = {config, logger, bus, tasks, commands, navigation, loader, resolver, services: root, modules: {}, i18n: {}, temp: {}, dialog: {}};
+    const queries = new Queries({config, loader, jsonValidator:new JsonValidator()});
+    const services = {config, logger, bus, tasks, commands, queries, navigation, loader, resolver, services: root, modules: {}, i18n: {}, temp: {}, dialog: {}};
     for (const [name, service] of Object.entries(services)) root.register(name, service);
     root.register("events", null, {lifetime: "scoped", implementationItem: {class: Events}});
     root.register("timer", null, {lifetime: "scoped", implementationItem: {class: Timer}});
@@ -131,7 +132,7 @@ async function verifyXShellWorkflow() {
     const eventData = [];
     for (const event of ["command", "change", "datafield:change", "input"]) document.addEventListener(event, e => eventData.push(e.detail), true);
     const {default: Preferences} = await load("xshell/services/preferences.js");
-    const preferences = new Preferences({config, bus, logger});
+    let preferences = new Preferences({config, bus, logger});
     localStorage.setItem("backup-scope-fixture", "unrelated");
 
     const main = await mount("preferences/backup");
@@ -148,6 +149,7 @@ async function verifyXShellWorkflow() {
     await preferencesOnly.page.unload();
 
     const {default: VaultStorage} = await load("xshell/services/vault/storage.js");
+    const {indexedDBName} = await load("xshell/utils/storage-names.js");
     const vault = new VaultStorage("xshell-vault");
     await vault.open(() => {});
     vault.close();
@@ -177,16 +179,17 @@ async function verifyXShellWorkflow() {
     check(revoked, "Export Page did not release its Blob URL");
 
     const transfer = new DataTransfer(), mapped = location.search.includes("mapping");
-    let incoming = archive;
+    const resources = ["preferences", "vault"];
+    const combined = (await backup.export({resources, password})).file;
     if (mapped) {
-        const {default: Backup} = await load("x-backup/services/backup.js");
-        const oldConfig = {...config, app:{basePath:"/archive-source"}};
-        const source = new Preferences({config:oldConfig, bus, logger}), oldBackup = new Backup({config:oldConfig, resolver});
-        await source.set("backup-test-record", privateRecord);
-        const [resource] = (await oldBackup.list()).resources;
-        incoming = (await oldBackup.export({resources:[resource.id], password})).file;
+        // A root archive can restore to an authorized mounted destination.
+        config.app.basePath = "/archive-destination";
+        preferences = new Preferences({config, bus, logger});
+        const destination = new VaultStorage(indexedDBName("vault", config.app.basePath));
+        await destination.open(() => {});
+        destination.close();
     }
-    transfer.items.add(new File([incoming], "backup.xbackup"));
+    transfer.items.add(new File([archive], "backup.xbackup"));
     await preferences.set("backup-test-record", "dirty");
     const preparePage = async () => {
         const importing = await mount("import");
@@ -229,7 +232,10 @@ async function verifyXShellWorkflow() {
 
     // Cancel preparation via the button or Page unload, while a shared owner prevents any writes.
     const held = Promise.withResolvers(), release = Promise.withResolvers();
-    const guard = navigator.locks.request("xshell-preferences", {mode:"shared"}, () => { held.resolve(); return release.promise; });
+    const guard = navigator.locks.request(indexedDBName("preferences", config.app.basePath), {mode:"shared"}, () => {
+        held.resolve();
+        return release.promise;
+    });
     await held.promise;
     try {
         importing.host.querySelector("#restore-backup-password").value = password;
@@ -257,11 +263,9 @@ async function verifyXShellWorkflow() {
     check(localStorage.getItem("backup-scope-fixture") === "unrelated", "Restore changed unrelated Local Storage");
 
     // Task cancellation rejects getResult(), but an independent callback keeps the partial report.
-    const resources = ["preferences", "vault"];
-    const file = (await backup.export({resources, password})).file;
     await preferences.set("backup-test-record", "changed before cancel test");
     let report;
-    const task = await commands.run({id: "x-backup.import", args: {file, resources, takePassword: () => password,
+    const task = await commands.run({id: "x-backup.import", args: {file:combined, resources, takePassword: () => password,
         authorizeReplacement: true, onReport: value => { report = value; }}});
     task.addEventListener("change", () => { if (task.progress?.max === 2 && task.progress?.value === 1 && task.description.startsWith("Restoring")) void task.cancel(); });
     let canceled = false;
@@ -285,7 +289,7 @@ async function storageRoundTrip() {
     const {default: Backup} = await import("/resources/x-backup/services/backup.js");
     const {indexedDBName} = await import("/resources/xshell/utils/storage-names.js");
     const {resourceId} = await import("/resources/x-backup/utils/resources.js");
-    const config = {app: {basePath: "/app-settings"}, xshell: {assets: {path: "/resources/xshell"}}};
+    const config = {app: {basePath: ""}, xshell: {assets: {path: "/resources/xshell"}}};
     const resolver = {resolve: resource => ({url: resource.slice(4)})};
     const backup = new Backup({config, resolver}), password = "native storage backup password";
     const id = name => resourceId("indexeddb", null, name);
@@ -316,6 +320,7 @@ async function storageRoundTrip() {
     }
     const {basePath} = config.app;
     const names = {complex: indexedDBName("preferences", basePath), empty: indexedDBName("vault", basePath),
+        mounted: indexedDBName("vault", "/app-settings"),
         spare: indexedDBName("preferences", "/another-app"), data: "application-data"};
     const buffer = new ArrayBuffer(16);
     const value = {tenant: "🌎", sequence: 3, tags: ["a", "a", "b"], buffer, view: new DataView(buffer, 3, 5),
@@ -328,6 +333,9 @@ async function storageRoundTrip() {
     const vault = new VaultStorage(names.empty);
     await vault.open(() => {});
     vault.close();
+    const mounted = new VaultStorage(names.mounted);
+    await mounted.open(() => {});
+    mounted.close();
     (await open(names.spare, 1, db => db.createObjectStore("s").add("must stay", 1))).close();
     (await open(names.data, 1, db => db.createObjectStore("s").add("application data", 1))).close();
     localStorage.setItem("extra", "outside backup");
@@ -340,6 +348,10 @@ async function storageRoundTrip() {
     }
 
     const encrypted = (await backup.export({password, resources: ["preferences", "vault"]})).file;
+    // The existing archive reader recognizes root source databases and leaves mounted sources unsupported.
+    const mountedBackup = new Backup({config:{...config, app:{basePath:"/app-settings"}}, resolver});
+    const mountedFile = (await mountedBackup.export({password, resources:["vault"]})).file;
+    check((await mountedBackup.inspect(mountedFile, {password})).resources[0].restorable === false, "Mounted source was accepted");
     await preferences.set("graph", "dirty");
     await drop(names.empty);
     check(!(await backup.list()).resources.find(item => item.id === "vault").available, "Missing Vault was reported available");
@@ -395,7 +407,7 @@ async function storageRoundTrip() {
         roundTrip.file.name === "📄.bin" && roundTrip.file.lastModified === 101 && new Uint8Array(await roundTrip.file.arrayBuffer())[1] === 255,
         "Complex IndexedDB record did not round trip");
     let db = await open(names.empty);
-    check(db.version === 2 && db.objectStoreNames.length === 7, "Vault version or stores changed");
+    check(db.version === 3 && db.objectStoreNames.length === 7, "Vault version or stores changed");
     db.close();
 
     // A forged same-mount schema must not create the missing database.
@@ -403,7 +415,7 @@ async function storageRoundTrip() {
     const vaultEntry = manifest.resources.find(resource => resource.name === names.empty);
     const schemaEntry = vaultEntry.entries.find(entry => entry.path.endsWith("schema.json"));
     const schema = readJson(payloads.get(schemaEntry.path));
-    schema.version = 9;
+    schema.version = 2;
     const incompatibleSchema = jsonBytes(schema);
     schemaEntry.size = incompatibleSchema.length;
     payloads.set(schemaEntry.path, incompatibleSchema);
@@ -745,6 +757,25 @@ function passwordWrapperBytes({password:{kdf, wrappedDek}}) {
         ciphertext:[...new Uint8Array(wrappedDek.ciphertext)]};
 }
 
+async function vaultResourceBytes() {
+    // Compare the exact persisted layout and every encrypted byte across the backup round trip.
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open("xshell-vault");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const names = ["secrets", "keys", "certificates"], tx = db.transaction(names, "readonly");
+            const requests = names.map(name => tx.objectStore(name).getAll());
+            tx.onabort = () => { db.close(); reject(tx.error); };
+            tx.oncomplete = () => {
+                db.close();
+                resolve(JSON.stringify(requests.map(request => request.result), (_, value) =>
+                    value instanceof ArrayBuffer ? [...new Uint8Array(value)] : value instanceof Uint8Array ? [...value] : value));
+            };
+        };
+    });
+}
+
 test("A stronger Vault password wrapper survives a clean Chromium restore and a live mapped replacement", chromiumOnly, async () => {
     const vaultPassword = "source vault password, never the backup password";
     const backupPassword = "separate test backup password 💾";
@@ -757,12 +788,21 @@ test("A stronger Vault password wrapper survives a clean Chromium restore and a 
             await navigate(page);
             transfer = await page.evaluate(`(async () => {
                 const {default: Vault} = await import("/resources/xshell/services/vault.js");
+                const {default: Identities} = await import("/resources/xshell/services/identities.js");
                 const {default: Backup} = await import("/resources/x-backup/services/backup.js");
                 const vault = new Vault();
                 if (await vault.ready() !== "uninitialized") throw new Error("Vault not clean");
                 await vault.initialize({password: ${JSON.stringify(vaultPassword)}});
                 await vault.secrets.set("token", "portable encrypted token");
                 await vault.secrets.set("settings", {nested: [1, true, "🔒"]});
+                const independent = new Identities({config:{app:{}}, bus:{emit() {}}});
+                const owner = await (await independent.create({label:"Original owner"})).getInfo();
+                const scope = {identityId:owner.id};
+                await vault.secrets.set("token", "owned encrypted token", scope);
+                await vault.keys.create("owner-key", scope);
+                await vault.certificates.import("owner-certificate", new Uint8Array([0x30, 0]), {
+                    ...scope, type:"public", format:"der", fileName:"fixture.der"
+                });
                 const identity = await vault.identities.create({realm:"accounts", issuer:"Local issuer", subject:"backup-subject",
                     claims:[{type:"role", value:"tester"}]});
                 await identity.connections.create("backup-connection", {authType:"httpBasic", realm:"http://localhost:" + location.port + "/owned-test/",
@@ -783,6 +823,7 @@ test("A stronger Vault password wrapper survives a clean Chromium restore and a 
                 const resources = (await backup.list()).resources.filter(item => item.available).map(item => item.id);
                 if (resources.join() !== "preferences,vault") throw new Error("Unexpected backup resource inventory");
                 const {file} = await backup.export({resources, password: ${JSON.stringify(backupPassword)}});
+                const records = await (${vaultResourceBytes.toString()})();
                 // Simulate an invalid external archive with the same schema and one orphan.
                 await new Promise((resolve, reject) => {
                     const open = indexedDB.open("xshell-vault");
@@ -796,7 +837,7 @@ test("A stronger Vault password wrapper survives a clean Chromium restore and a 
                     };
                 });
                 const orphan = await backup.export({resources:["vault"], password:${JSON.stringify(backupPassword)}});
-                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:"vault", identityId:identity.id, wrapper,
+                return {bytes:Array.from(new Uint8Array(await file.arrayBuffer())), id:"vault", identityId:identity.id, wrapper, owner, records,
                     orphan:Array.from(new Uint8Array(await orphan.file.arrayBuffer()))};
             })()`);
             assert.equal(transfer.wrapper.iterations, 1_200_000);
@@ -816,11 +857,40 @@ test("A stronger Vault password wrapper survives a clean Chromium restore and a 
                 if (report.resources.length !== 2 || report.resources.some(item => item.status !== "completed")) throw new Error(JSON.stringify(report));
                 const readMetadata = ${vaultPasswordMetadata.toString()}, wrapperBytes = ${passwordWrapperBytes.toString()};
                 const restored = wrapperBytes(await readMetadata());
+                if (await (${vaultResourceBytes.toString()})() !== source.records) throw new Error("Vault record bytes changed during restore");
+                if ((await indexedDB.databases()).some(db => db.name === "xshell-identities")) throw new Error("Identity registry was restored");
                 // Start the real Vault worker only after the database has committed.
                 const {default: Vault} = await import("/resources/xshell/services/vault.js");
                 const vault = new Vault();
                 if (await vault.ready() !== "locked") throw new Error("Restored Vault did not start locked");
                 await vault.unlock({password: ${JSON.stringify(vaultPassword)}});
+                const scope = {identityId:source.owner.id};
+                for (const [collection, name] of [["secrets", "token"], ["keys", "owner-key"], ["certificates", "owner-certificate"]]) {
+                    const api = vault[collection];
+                    const missing = await api.getInfo(name, scope).then(() => "", error => error.code);
+                    const orphan = await api.list({all:true}).then(() => "", error => error.code);
+                    if (missing !== "identity-not-found" || orphan !== "vault-orphaned-resource") throw new Error("Wrong orphan semantics");
+                }
+
+                // Simulate the original owner being independently recovered, using an internal fixture and a new Vault generation.
+                const {maintainStorage} = await import("/resources/xshell/utils/storage-maintenance.js");
+                await maintainStorage(["xshell-vault", "xshell-identities"], undefined, () => new Promise((resolve, reject) => {
+                    const open = indexedDB.open("xshell-identities");
+                    open.onerror = () => reject(open.error);
+                    open.onsuccess = () => {
+                        const db = open.result, tx = db.transaction("identities", "readwrite");
+                        tx.objectStore("identities").add(source.owner);
+                        tx.oncomplete = () => { db.close(); resolve(); };
+                        tx.onabort = () => { db.close(); reject(tx.error); };
+                    };
+                }), () => new Error("Maintenance failed"), {vault:"xshell-vault", identities:"xshell-identities"});
+                if (await vault.ready() !== "locked") throw new Error("Vault did not replace its generation");
+                await vault.unlock({password: ${JSON.stringify(vaultPassword)}});
+                const scopedKey = await vault.keys.getInfo("owner-key", scope);
+                const scopedCertificate = await vault.certificates.getInfo("owner-certificate", scope);
+                if (scopedKey.identityId !== source.owner.id || scopedCertificate.identityId !== source.owner.id ||
+                    await vault.secrets.get("token", {...scope, interactive:false}) !== "owned encrypted token" ||
+                    (await vault.secrets.getInfo("token")).identityId !== null) throw new Error("Original ownership did not recover");
                 const identity = await vault.identities.get(source.identityId);
                 const info = await vault.identities.getInfo(source.identityId);
                 const connection = await identity.connections.getInfo("backup-connection");

@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys, Certificates, and Identities with owned Connections, with Passkeys for vault authentication. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names, Identity definitions, and Connection ownership where applicable. The pageUnlock option configures transparent authentication for secrets.get() and identities.fetch(); null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates with optional independent Identity ownership. A separate encrypted Vault Identity collection owns existing Connections. Passkeys authenticate access to Vault. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names and resource ownership, encrypted Vault Identity definitions, and Connection ownership where applicable. The pageUnlock option configures transparent authentication for secrets.get() and identities.fetch(); null disables prompting. pageManager is for explicit management navigation.",
   "types": {
     "options": {
       "type": "object",
@@ -116,14 +116,15 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "required": ["id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "id": {
             "type": "string",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "description": "Immutable UUID generated when the secret is created."
           },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique, case-sensitive logical identifier used by application code." },
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive logical identifier unique within the Secret ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
@@ -148,6 +149,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "label": { "type": "string", "description": "Optional custom display label. Empty clears the custom label." },
           "description": { "type": "string" }
         }
@@ -159,10 +161,11 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "required": ["id", "identityId", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Key ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] },
@@ -194,6 +197,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "label": { "type": "string", "default": "" },
           "description": { "type": "string", "default": "" },
           "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"], "default": "ECDSA" },
@@ -223,6 +227,30 @@
         }
       }
     },
+    "resourceScope": {
+      "type": "object",
+      "description": "Selects one independent Identity by UUID. Omission or null selects unassociated resources.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." }
+        }
+      }
+    },
+    "resourceInventory": {
+      "type": "object",
+      "description": "Selects one ownership scope or explicitly requests all normal scopes. Omitting both selectors lists unassociated resources.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
+          "all": { "type": "boolean", "default": false }
+        },
+        "not": { "required": ["identityId", "all"], "properties": { "all": { "const": true } } }
+      }
+    },
     "secretAccess": {
       "type": "object",
       "description": "Options controlling transparent authentication for one get() call.",
@@ -230,6 +258,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "interactive": { "type": "boolean", "default": true, "description": "Whether a locked or uninitialized vault may open the configured authentication Page." }
         }
       }
@@ -252,7 +281,7 @@
       "description": "Confidential value management operations.",
       "methods": {
         "set": {
-          "description": "Creates or updates a secret by unique case-sensitive name. Values, descriptions, and labels use fresh IVs and UUID-bound authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked vault.",
+          "description": "Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "value", "ref": "secret", "required": true },
@@ -261,7 +290,7 @@
           "returns": { "type": "void" }
         },
         "has": {
-          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
+          "description": "Checks existence for the exact name in one scope. Unassociated checks use the plaintext index even while locked. Identity-scoped checks require an unlocked Vault and authenticate ownership.",
           "parameters": [
             {
               "name": "name",
@@ -271,7 +300,8 @@
                 "minLength": 1,
                 "pattern": "\\S"
               }
-            }
+            },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": {
             "type": "boolean"
@@ -286,12 +316,13 @@
           "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
         },
         "getInfo": {
-          "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked Vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
         },
         "list": {
-          "description": "Lists immutable ids, names, labels, timestamps, and current revisions without exposing values. Requires an unlocked vault.",
+          "description": "Lists immutable ids, names, labels, timestamps, and current revisions without exposing values. Omission lists unassociated resources. Use all:true for all scopes. An orphan prevents a complete all-owner inventory. Requires an unlocked Vault.",
+          "parameters": [{ "name": "options", "ref": "resourceInventory", "required": false }],
           "returns": {
             "type": "array",
             "schema": {
@@ -299,8 +330,9 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+                "required": ["id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
+                  "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
                   "id": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -330,13 +362,14 @@
           "description": "Atomically changes a secret's unique case-sensitive name and its authentication ciphertext while preserving the immutable id, value ciphertext, and other metadata. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the secret with the supplied name if present. Requires an unlocked vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "description": "Removes the secret with the supplied name if present. Requires an unlocked Vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "type": "void" }
         }
       }
@@ -346,7 +379,7 @@
       "description": "Asymmetric Key management, signing, and signature verification.",
       "methods": {
         "create": {
-          "description": "Generates an ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, or ML-DSA Key and returns its metadata with effective parameters. Rejects duplicate names. Requires an unlocked vault.",
+          "description": "Generates an ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, or ML-DSA Key and returns its metadata with effective parameters. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "keyCreation", "required": false }
@@ -354,17 +387,18 @@
           "returns": { "ref": "keyInfo" }
         },
         "has": {
-          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "description": "Checks existence for the exact name in one scope. Unassociated checks use the plaintext index even while locked. Identity-scoped checks require an unlocked Vault and authenticate ownership.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "type": "boolean" }
         },
         "getInfo": {
-          "description": "Returns public and descriptive metadata for a named Key, or undefined if absent. Requires an unlocked vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "description": "Returns public and descriptive metadata for a named Key, or undefined if absent. Requires an unlocked Vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "ref": "keyInfo", "description": "Key metadata or undefined." }
         },
         "list": {
-          "description": "Lists Key metadata in name order. Requires an unlocked vault.",
+          "description": "Lists Key metadata in name order. Omission lists unassociated resources. Use all:true for all scopes. An orphan prevents a complete all-owner inventory. Requires an unlocked Vault.",
+          "parameters": [{ "name": "options", "ref": "resourceInventory", "required": false }],
           "returns": {
             "type": "array",
             "schema": {
@@ -372,10 +406,11 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+                "required": ["id", "identityId", "name", "label", "description", "algorithm", "usages", "publicKey", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
+                  "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Keys." },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Key ownership scope." },
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] },
@@ -403,40 +438,44 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked vault.",
+          "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "keyMetadata", "required": true }
+            { "name": "metadata", "ref": "keyMetadata", "required": true },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "rename": {
-          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use. Renaming to the current name is a no-op. Requires an unlocked vault.",
+          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }],
+          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked Vault.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "type": "void" }
         },
         "sign": {
-          "description": "Signs bytes with the private key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked vault.",
+          "description": "Signs bytes with the private key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." }
+            { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "any", "description": "Fresh JavaScript ArrayBuffer containing the signature in native Web Crypto format." }
         },
         "verify": {
-          "description": "Verifies a signature with the public key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked vault.",
+          "description": "Verifies a signature with the public key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." },
-            { "name": "signature", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the native Web Crypto signature bytes." }
+            { "name": "signature", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the native Web Crypto signature bytes." },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "boolean", "description": "True for a valid signature and false for an invalid signature." }
         }
@@ -448,10 +487,11 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "required": ["id", "identityId", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
+          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Certificate ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
@@ -477,6 +517,7 @@
         "additionalProperties": false,
         "required": ["type", "format", "fileName"],
         "properties": {
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
           "format": { "type": "string", "enum": ["pem", "der", "pkcs12"], "description": "User-selected file format." },
           "fileName": { "type": "string", "minLength": 1, "description": "Safe original filename with no directory components." },
@@ -502,7 +543,7 @@
       "description": "Non-exportable encrypted storage and metadata management for opaque certificate files.",
       "methods": {
         "import": {
-          "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names. Requires an unlocked vault.",
+          "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or typed-array view of the original file bytes." },
@@ -511,21 +552,24 @@
           "returns": { "ref": "certificateInfo" }
         },
         "has": {
-          "description": "Checks the exact plaintext name index, including while locked. The check does not authenticate the name or prompt.",
+          "description": "Checks existence for the exact name in one scope. Unassociated checks use the plaintext index even while locked. Identity-scoped checks require an unlocked Vault and authenticate ownership.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "boolean" }
         },
         "getInfo": {
-          "description": "Reads certificate metadata without opening the file. Requires an unlocked vault.",
+          "description": "Reads certificate metadata without opening the file. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "ref": "certificateInfo", "description": "Certificate metadata or undefined if absent." }
         },
         "list": {
-          "description": "Lists certificate metadata in name order. Requires an unlocked vault.",
+          "description": "Lists certificate metadata in name order. Omission lists unassociated resources. Use all:true for all scopes. An orphan prevents a complete all-owner inventory. Requires an unlocked Vault.",
+          "parameters": [{ "name": "options", "ref": "resourceInventory", "required": false }],
           "returns": {
             "type": "array",
             "schema": {
@@ -533,10 +577,11 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+                "required": ["id", "identityId", "name", "label", "description", "type", "format", "fileName", "size", "fingerprint", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
                 "properties": {
+                  "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Unique case-sensitive name within Certificates." },
+                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Certificate ownership scope." },
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
@@ -557,25 +602,28 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked vault.",
+          "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "certificateMetadata", "required": true }
+            { "name": "metadata", "ref": "certificateMetadata", "required": true },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "rename": {
-          "description": "Changes the name while preserving the original file and UUID. Rejects collisions. Renaming to the current name is a no-op. Requires an unlocked vault.",
+          "description": "Changes the name while preserving the original file and UUID. Rejects collisions within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked vault.",
+          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         }

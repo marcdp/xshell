@@ -233,7 +233,7 @@
       "returns": {"ref": "identityInfo"}
     },
     "remove": {
-      "description": "Remove an independent Identity under exclusive lifecycle admission. A missing Identity or a stale revision rejects the operation.",
+      "description": "Remove an independent Identity only after the Vault worker verifies it owns no Secret, Key, or Certificate. An initialized Vault must be unlocked. A missing Identity or stale revision rejects the operation.",
       "parameters": [
         {"name": "id", "ref": "identityId", "required": true},
         {"name": "preconditions", "ref": "revisionPreconditions", "required": false}

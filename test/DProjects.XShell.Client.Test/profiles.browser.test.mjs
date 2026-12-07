@@ -39,7 +39,7 @@ const fixture = `<!doctype html><script type="module">
     const profiles = new Profiles({config, bus});
     const resolver = {resolve: key => ({url:key.slice("esm:".length)})};
     const dependencies = {config, resolver, bus, logger};
-    dependencies.services = {has:id => id === "profiles", resolve:id => id === "profiles" ? profiles : dependencies[id]};
+    dependencies.services = {has:id => id === "profiles", resolve:id => id === "profiles" ? profiles : id === "vault" ? fixture.vault : dependencies[id]};
     const request = req => new Promise((resolve, reject) => {
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -288,15 +288,14 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         const workIdentity = await sibling.evaluate('fixture.identities.create({label:"Work Identity"}).then(handle => handle.id)');
         await eventually(workPeer, 'fixture.signals.includes("identities:changed")');
         assert.equal(await workPeer.evaluate(`fixture.identities.has(${JSON.stringify(workIdentity)})`), true);
-        await sibling.evaluate(`(async () => {
-            const temporary = await fixture.identities.create({label:"Temporary"});
-            await fixture.identities.remove(temporary.id, {expectedRevision:1});
-        })()`);
+        const temporary = await sibling.evaluate('fixture.identities.create({label:"Temporary"}).then(handle => handle.id)');
+        assert.match(await sibling.evaluate(`fixture.capture(fixture.identities.remove(${JSON.stringify(temporary)}, {expectedRevision:1}))`), /locked/);
         assert.equal(await sibling.evaluate("fixture.vault.status"), "locked");
         assert.equal(await root.evaluate('fixture.signals.filter(event => event === "identities:changed").length'), 1);
         assert.equal(await root.evaluate("fixture.vault.status"), "unlocked");
         assert.match(await workPeer.evaluate(`fixture.capture(fixture.vault.unlock(${JSON.stringify(defaultPassword)}))`), /password|unlock/i);
         await workPeer.evaluate(`fixture.vault.unlock(${JSON.stringify(workPassword)})`);
+        await sibling.evaluate(`fixture.identities.remove(${JSON.stringify(temporary)}, {expectedRevision:1})`);
         assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
         for (const [tab, prefix] of [[root, "default"], [workPeer, "work"]]) {
             assert.deepEqual(await eventually(tab, `(async () => {
@@ -333,10 +332,13 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         // Connect a raw port with no application lease, to keep the worker alive beyond the last work tab.
         assert.deepEqual(await root.evaluate(`(async () => {
             const url = new URL("/resources/xshell/services/vault/worker.js", location.href);
-            const handshake = (basePath, profileId) => new Promise(resolve => {
+            const handshake = window.workHandshake = (basePath, profileId) => new Promise(resolve => {
                 const worker = new SharedWorker(url, {type:"module", name:${JSON.stringify(workVault)}, extendedLifetime:true});
                 worker.port.onmessage = ({data}) => {
-                    if (data.type === "welcome") window.retained = worker;
+                    if (data.type === "welcome") {
+                        window.retained = worker;
+                        window.retainedSession = data;
+                    }
                     else worker.port.close();
                     resolve(data.type);
                 };
@@ -348,9 +350,28 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await close(sibling);
         await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
 
-        // Native blocked deletion must reject visibly but retain both the tombstone and the actual barrier until completion.
+        // Keep a protected request waiting for the Identity database when Profile removal starts.
+        await root.evaluate(`(async () => {
+            const entered = Promise.withResolvers(), held = Promise.withResolvers();
+            window.releaseIdentityStorage = held.resolve;
+            void navigator.locks.request(${JSON.stringify(workIdentities)}, async () => { entered.resolve(); await held.promise; });
+            await entered.promise;
+            window.retainedResult = new Promise(resolve => { retained.port.onmessage = ({data}) => resolve(data.type); });
+            retained.port.postMessage({type:"request", instance:retainedSession.instance, revision:retainedSession.state.revision,
+                id:1, method:"secrets.set", args:["pending", "synthetic", {identityId:${JSON.stringify(workIdentity)}}]});
+        })()`);
+        await eventually(root, `navigator.locks.query().then(({pending}) => pending.some(lock =>
+            lock.name === ${JSON.stringify(workIdentities)} && lock.mode === "shared"))`);
+
+        // Native blocked deletion must reject visibly but retain the tombstone and Vault restart barrier until completion.
         await root.evaluate(`fixture.request(indexedDB.open(${JSON.stringify(workIdentities)})).then(db => { window.blocker = db; })`);
-        assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /still pending/);
+        await root.evaluate('window.removal = fixture.capture(fixture.profiles.remove("work")); true');
+        assert.equal(await root.evaluate("retainedResult"), "closed");
+        await eventually(root, `navigator.locks.query().then(({pending}) => pending.some(lock =>
+            lock.name === ${JSON.stringify(workIdentities)} && lock.mode === "exclusive"))`);
+        await root.evaluate("releaseIdentityStorage()");
+        assert.match(await root.evaluate("removal"), /still pending/);
+        assert.equal(await root.evaluate('workHandshake("/apps/demo", "work")'), "hello-error");
         assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
         assert.equal(await root.evaluate('fixture.profiles.get("work")'), null);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
@@ -360,6 +381,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
         await root.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
+        assert.equal(await root.evaluate('workHandshake("/apps/demo", "work")'), "hello-error");
         const names = await root.evaluate(databaseNames);
         for (const name of owned) assert.ok(!names.includes(name), name);
         for (const name of preserved) assert.ok(names.includes(name), name);

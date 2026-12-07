@@ -116,10 +116,18 @@ the same next generated key as on the source.
 
 ### Vault and authentication portability
 
-Vault backups use the schema-version 2 layout with encrypted Identity metadata and separate, owned Connection records. Restore validates the
-store and compound index definitions, supported Identity and Connection record versions, and the presence of a parent Identity for each Connection
-before it modifies destination storage. The Vault worker authenticates encrypted ownership when the restored records are used. Use the original
-Vault master password after restoration. Backups with the former root-level Connections layout are preserved as archives and rejected for restore.
+Vault backups use schema version 3 with ownership-aware Secrets, Keys, and Certificates, plus encrypted Vault Identities and their
+existing Connections. Restore validates layouts, record structure, scope consistency, and per-scope uniqueness before writing. It preserves
+the exact ciphertext, UUIDs, and `null` ownership. The archive validator checks structure and the Vault worker authenticates encrypted ownership
+when the restored Vault is used. Earlier layouts are incompatible.
+
+Configuration backups do not include the independent Identity registry. An associated resource restored without its original Identity retains
+its UUID association and remains unusable through normal scoped access. All-owner inventory fails explicitly when it encounters an authenticated
+orphan. Legacy encrypted Vault Identities and their Connections travel together in the supported Vault archive.
+
+Vault replacement stops and drains the current worker and holds the exclusive Vault database lock throughout replacement. Subsequent
+authentication uses the restored records. Future Identity-only restoration requires invalidation of dependent Vault generations and stale
+Identity handles even when the Vault database is left in place.
 
 Vault export and restore copy the password wrapper, including exact KDF parameters, salt, IV, and ciphertext, without deriving a Vault password
 key or rewriting its protection. Vault validates the stored KDF when authenticating after restore. A backup with a supported nondefault

@@ -274,6 +274,7 @@ export function createIndexedDB(seed = {}) {
             queueMicrotask(() => {
                 const database = {
                     onversionchange: null,
+                    get version() { return version; },
                     objectStoreNames: { length:stores.size, contains(name) { return stores.has(name); } },
                     createObjectStore(name, { keyPath }) {
                         if (!stores.has(name)) stores.set(name, { keyPath, records: new Map(), indexes: new Map(), failNextPut: false, failNextDelete: false, nextAdd:null, beforeCommit:null, nextCommit:null });

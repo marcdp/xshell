@@ -1613,20 +1613,28 @@ async function verifyConcurrentProfiles(packages) {
                 const canResolve = resource => { try { return Boolean(resolver.resolve(resource)); } catch { return false; } };
                 const identities = ${resolve("identities")};
                 if (${seed}) await identities.create({label:"${id}"});
-                const identityLabels = (await identities.list()).map(identity => identity.label);
+                const identityRecords = await identities.list();
+                const identityLabels = identityRecords.map(identity => identity.label);
+                const scope = {identityId:identityRecords[0].id};
                 const prefs = ${resolve("preferences")}, vault = ${resolve("vault")};
                 const password = "profile composition browser passphrase";
                 if (${seed}) {
                     await prefs.set("profile-test", "${id}");
                     await vault.initialize({password});
                     await vault.secrets.set("profile-test", "${id}");
+                    await vault.secrets.set("profile-test", "${id}-owned", scope);
+                    const restriction = await identities.remove(scope.identityId).then(() => null, error => error.code);
+                    if (restriction !== "identity-owned-resources") throw new Error("Packed Vault did not restrict Identity removal.");
+                    const temporary = await identities.create({label:"Temporary"});
+                    await identities.remove(temporary.id, {expectedRevision:1});
                 }
                 if (await vault.ready() === "locked") await vault.unlock({password});
                 return {id:${resolve("profiles")}.current.id, modules:app.installedModules, version:modules["x-logs"].version,
                     path:modules["x-logs"].assets.path, zip:modules["x-logs"].assets.url,
                     logs:canResolve("page:x-logs:/pages/logs.js"), docs:canResolve("page:xshell-docs:/pages/index.md"),
                     logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"), identityLabels,
-                    secret:await vault.secrets.get("profile-test", {interactive:false}), workers:testVaultWorkers,
+                    secret:await vault.secrets.get("profile-test", {interactive:false}),
+                    ownedSecret:await vault.secrets.get("profile-test", {...scope, interactive:false}), workers:testVaultWorkers,
                     databases:(await indexedDB.databases()).map(db => db.name)};
             })()`);
             assert.equal(state.id, id);
@@ -1640,6 +1648,7 @@ async function verifyConcurrentProfiles(packages) {
             assert.equal(state.preference, id);
             assert.deepEqual(state.identityLabels, [id]);
             assert.equal(state.secret, id);
+            assert.equal(state.ownedSecret, id + "-owned");
             assert.ok(state.databases.includes(`xshell-preferences@${id}`));
             assert.ok(state.databases.includes(`xshell-identities@${id}`));
             assert.ok(state.databases.includes(`xshell-vault@${id}`));

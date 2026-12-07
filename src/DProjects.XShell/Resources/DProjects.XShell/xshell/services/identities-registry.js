@@ -5,6 +5,9 @@ const STORE = "identities";
 const VERSION = 1;
 const OPEN_TIMEOUT = 8000;
 
+export const IDENTITIES_CHANGED = "identities:changed";
+export const identityChangeChannelName = name => "xshell:" + IDENTITIES_CHANGED + ":" + name;
+
 function schemaError() {
     return Object.assign(new Error("Unsupported Identity database schema."), {code:"identity-schema-unsupported"});
 }
@@ -43,8 +46,8 @@ export default class IdentitiesRegistry {
         return this.#run("readwrite", store => store.add(record));
     }
 
-    get(id) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value)); }
-    list() { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot)); }
+    get(id, signal) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value), signal); }
+    list(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal); }
 
     update(id, fields, expectedRevision) {
         return this.#edit(id, expectedRevision, (current, store) => {
@@ -59,41 +62,55 @@ export default class IdentitiesRegistry {
         });
     }
 
-    remove(id, expectedRevision) {
-        return this.#edit(id, expectedRevision, (_, store) => { store.delete(id); });
+    remove(id, expectedRevision, signal, checkCurrent) {
+        return this.#edit(id, expectedRevision, (_, store, guard) => guard(store.delete(id)), signal, checkCurrent);
     }
 
     // methods private
-    #edit(id, expectedRevision, operation) {
-        return this.#run("readwrite", store => store.get(id), (value, store) => {
+    #edit(id, expectedRevision, operation, signal, checkCurrent) {
+        return this.#run("readwrite", store => store.get(id), (value, store, guard) => {
             const current = value === undefined ? undefined : identitySnapshot(value);
             requireCurrent(current, expectedRevision);
-            return operation(current, store);
-        });
+            return operation(current, store, guard);
+        }, signal, checkCurrent);
     }
 
-    #open() {
+    #open(signal) {
         // Only a new database may be initialized. A timed-out open can never perform a late upgrade.
         return new Promise((resolve, reject) => {
-            let stale = false, request;
+            let stale = false, upgrading = false, request;
+            const cancel = () => {
+                // Once the upgrade has begun, its abort or completion must settle before releasing admission.
+                if (upgrading) {
+                    try { request.transaction?.abort(); } catch { /* The upgrade may have committed. */ }
+                } else fail(signal.reason);
+            };
+            const cleanup = () => {
+                clearTimeout(timer);
+                signal.removeEventListener("abort", cancel);
+            };
             const fail = error => {
                 stale = true;
-                clearTimeout(timer);
+                cleanup();
                 reject(error);
             };
             const timer = setTimeout(() => fail(new Error("Timed out opening the Identity database.")), OPEN_TIMEOUT);
             try { request = globalThis.indexedDB.open(this.#name, VERSION); }
             catch (cause) { return fail(new Error("Unable to open the Identity database.", {cause})); }
+            signal.addEventListener("abort", cancel, {once:true});
             request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
             request.onerror = () => fail(request.error?.name === "VersionError" ? schemaError() :
                 new Error("Unable to open the Identity database.", {cause:request.error}));
             request.onupgradeneeded = ({oldVersion}) => {
                 clearTimeout(timer);
-                if (stale || this.#signal.aborted || oldVersion !== 0) request.transaction.abort();
-                else request.result.createObjectStore(STORE, {keyPath:"id"});
+                if (stale || signal.aborted || oldVersion !== 0) request.transaction.abort();
+                else {
+                    upgrading = true;
+                    request.result.createObjectStore(STORE, {keyPath:"id"});
+                }
             };
             request.onsuccess = () => {
-                clearTimeout(timer);
+                cleanup();
                 const database = request.result;
                 if (stale) return database.close();
                 database.onversionchange = () => {
@@ -105,32 +122,48 @@ export default class IdentitiesRegistry {
         });
     }
 
-    async #run(mode, request, project = () => undefined) {
+    async #run(mode, request, project = () => undefined, requestSignal, checkCurrent) {
         // A queued request can time out or be canceled. Once granted, hold admission through complete or abort and connection closure.
-        const signal = this.#signal;
+        const signal = requestSignal ? AbortSignal.any([this.#signal, requestSignal]) : this.#signal;
+        const check = () => { signal.throwIfAborted(); checkCurrent?.(); };
         signal.throwIfAborted();
         if (typeof globalThis.indexedDB?.open !== "function") throw new Error("IndexedDB is unavailable for Identities.");
         const deadline = AbortSignal.timeout(5000);
         try {
             return await useStorage(this.#name, async () => {
-                signal.throwIfAborted();
-                const database = await this.#open();
+                check();
+                const database = await this.#open(signal);
                 try {
-                    signal.throwIfAborted();
+                    check();
                     if (database.version !== VERSION || database.objectStoreNames.length !== 1 ||
                         !database.objectStoreNames.contains(STORE)) throw schemaError();
                     return await new Promise((resolve, reject) => {
                         const transaction = database.transaction(STORE, mode);
                         let result, failure;
-                        transaction.oncomplete = () => resolve(result);
-                        transaction.onabort = () => reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
-                        const abort = error => { failure = error; transaction.abort(); };
+                        const cleanup = () => signal.removeEventListener("abort", cancel);
+                        const abort = error => {
+                            failure ??= error;
+                            try { transaction.abort(); } catch { /* The transaction may have committed. */ }
+                        };
+                        const cancel = () => abort(signal.reason);
+                        transaction.oncomplete = () => { cleanup(); resolve(result); };
+                        transaction.onabort = () => {
+                            cleanup();
+                            reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
+                        };
+                        signal.addEventListener("abort", cancel, {once:true});
+                        const guard = write => {
+                            // Check again while a successful write can still be aborted.
+                            write.onsuccess = () => {
+                                try { check(); } catch (error) { abort(error); }
+                            };
+                        };
                         try {
                             const store = transaction.objectStore(STORE);
                             if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length) throw schemaError();
                             const pending = request(store);
                             pending.onsuccess = () => {
-                                try { result = project(pending.result, store); }
+                                try { check(); result = project(pending.result, store, guard); }
                                 catch (error) { abort(error); }
                             };
                         } catch (error) { abort(error); }

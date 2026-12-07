@@ -1,6 +1,8 @@
 // Cooperative IndexedDB admission within a browser storage partition.
 // Keep the lock name equal to the database name so earlier Vault worker generations also block replacement.
 
+import {identityLifecycleName} from "./identity-lifecycle.js";
+
 const channelName = name => "xshell:storage-maintenance:" + name;
 const preparationTimeout = 5000;
 
@@ -35,12 +37,13 @@ export function watchStorageMaintenance(name, stop) {
     return () => { watching = false; channel.close(); };
 }
 
-export async function maintainStorage(names, signal, operation, prepareFailed) {
-    // Acquire in a fixed order. Cancellation and the deadline apply to preparation, never to the work holding the locks.
+export async function maintainStorage(names, signal, operation, prepareFailed, {vault, identities} = {}) {
+    // Queue the Vault generation barrier before taking any lock the draining worker can need.
     const failure = new AbortController();
     const preparation = AbortSignal.any([AbortSignal.timeout(preparationTimeout), failure.signal, ...(signal ? [signal] : [])]);
     let ready = false;
-    const queue = [...new Set(names)].sort();
+    const priority = [...(vault ? [vault] : []), ...(identities ? [identityLifecycleName(identities), identities] : [])];
+    const queue = [...new Set([...priority, ...[...names].sort()])];
     async function acquire(index) {
         preparation.throwIfAborted();
         if (index === queue.length) { ready = true; return operation(); }

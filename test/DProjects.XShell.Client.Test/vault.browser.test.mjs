@@ -968,7 +968,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 const original = SubtleCrypto.prototype.decrypt;
                 SubtleCrypto.prototype.decrypt = async function (params, ...args) {
                     const value = await original.call(this, params, ...args);
-                    if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                    if (new TextDecoder().decode(params.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                         testStarted.resolve();
                         await testGate.promise;
                     }
@@ -1051,7 +1051,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 };
                 SubtleCrypto.prototype.encrypt = async function (params, key, data) {
                     const value = await encrypt.call(this, params, key, data);
-                    if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+                    if (new TextDecoder().decode(params.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                         globalThis.mutationPlaintext = data;
                         mutationStarted.resolve(true);
                         await releaseMutation.promise;

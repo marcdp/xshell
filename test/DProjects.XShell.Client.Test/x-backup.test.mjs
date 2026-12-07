@@ -290,13 +290,13 @@ test("decoding large entries yields to an abort before reconstructing records", 
     await assert.rejects(decodeRecords(data, 1, newBudget(), controller.signal), {name: "AbortError"});
 });
 
-test("logical selection rejects physical IDs, ambiguity, forged sources and unsupported layouts", async () => {
+test("logical selection rejects physical IDs, duplicate resources, forged sources and unsupported layouts", async () => {
     const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
     const config = {app:{basePath:"/destination"}, xshell:{assets:{path:"/xshell"}}};
     const backup = new Backup({config, resolver:{resolve: resource => ({url:new URL(resource.slice("esm:/xshell/".length), framework).href})}});
     const {indexedDBName} = await import(new URL("utils/storage-names.js", framework));
     const id = name => resourceId("indexeddb", null, name);
-    const first = indexedDBName("preferences", "/first//nested%20path"), second = indexedDBName("preferences", "/second");
+    const first = indexedDBName("preferences", ""), mounted = indexedDBName("preferences", "/first//nested%20path");
     const local = indexedDBName("preferences", config.app.basePath), forged = "%2f-xshell-preferences";
     const archive = async (...sources) => {
         const entries = new Map(), resources = [];
@@ -314,23 +314,24 @@ test("logical selection rejects physical IDs, ambiguity, forged sources and unsu
             compatibility:{scope:"origin-storage-partition", crossResourceAtomic:false, portableCredentials:false}}));
         return encrypt(await writeZip(entries), password);
     };
-    const file = await archive([first, 1], [forged, 1]);
+    const file = await archive([first, 1], [forged, 1], [mounted, 1]);
     const options = {password, authorizeReplacement:true};
-    const [item, forgedItem] = (await backup.inspect(file, {password})).resources;
+    const [item, forgedItem, mountedItem] = (await backup.inspect(file, {password})).resources;
     assert.equal(item.id, "preferences");
     assert.equal(item.label, "Preferences");
     assert.ok(!("name" in item) && !("destination" in item));
     assert.deepEqual([forgedItem.id, forgedItem.restorable], [null, false]);
+    assert.deepEqual([mountedItem.id, mountedItem.restorable], [null, false]);
     for (const resources of [[id(first)], ["preferences", "preferences"], ["unknown"]]) {
         await assert.rejects(backup.restore(file, {...options, resources}), {code:"selection"});
         await assert.rejects(backup.export({password, resources}), {code:"selection"});
     }
-    const ambiguous = await archive([first, 1], [second, 1]);
-    await assert.rejects(backup.inspect(ambiguous, {password}), /same configuration/);
-    await assert.rejects(backup.restore(ambiguous, {...options, resources:["preferences"]}), /same configuration/);
+    const duplicate = await archive([first, 1], [first, 1]);
+    await assert.rejects(backup.inspect(duplicate, {password}), /Duplicate resource/);
+    await assert.rejects(backup.restore(duplicate, {...options, resources:["preferences"]}), /Duplicate resource/);
     await assert.rejects(backup.inspect(await archive([first, 1, id(local)]), {password}), {code:"invalid"});
-    for (const name of [first, local, indexedDBName("vault", "/first")]) {
-        const layout = await archive([name, name.endsWith("-vault") ? 1 : 9]);
+    for (const [name, version] of [[first, 9], [indexedDBName("vault", ""), 2]]) {
+        const layout = await archive([name, version]);
         const [resource] = (await backup.inspect(layout, {password})).resources;
         assert.match(resource.reason, /not use a supported .* layout/);
         const report = await backup.restore(layout, {...options, resources:[resource.id]});

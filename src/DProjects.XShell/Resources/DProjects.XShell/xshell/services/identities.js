@@ -1,10 +1,10 @@
-import {identityMetadata, validIdentityId, validRevision} from "./identity-metadata.js";
-import IdentitiesRegistry from "./identities-registry.js";
+import {hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./identity-metadata.js";
+import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from "./identities-registry.js";
 import {activeProfileId} from "./profile-startup.js";
-import {withIdentityLifecycle} from "../utils/identity-lifecycle.js";
 import {indexedDBName} from "../utils/storage-names.js";
+import {removeIndependentIdentity} from "./vault.js";
 
-const changed = "identities:changed";
+const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];
 
 function identityId(id) {
@@ -14,7 +14,7 @@ function identityId(id) {
 
 function expectedRevision(value) {
     if (value === undefined) return undefined;
-    if (!value || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Reflect.ownKeys(value).length !== 1 ||
+    if (!hasOnlyIdentityFields(value, ["expectedRevision"]) ||
         !Object.hasOwn(value, "expectedRevision")) {
         throw new TypeError("Invalid Identity preconditions. Supply expectedRevision.");
     }
@@ -33,14 +33,16 @@ export default class Identities {
     #name;
     #bus;
     #channel;
+    #services;
     #generation = new AbortController();
     #writes = 0;
 
     // ctor
     constructor({bus, config, services}) {
-        // Capture the admitted storage scope once. No operation resolves Vault or rereads tab selection.
+        // Capture the admitted storage scope once and defer Vault resolution until restricted removal.
         this.#name = indexedDBName("identities", config.app.basePath ?? "", activeProfileId(services));
         this.#bus = bus;
+        this.#services = services;
         const {signal} = this.#generation;
         this.#registry = new IdentitiesRegistry(this.#name, signal, this.#dispose);
         services?.addDisposable?.({dispose:this.#dispose});
@@ -48,7 +50,7 @@ export default class Identities {
 
         // Broadcasts are refresh hints and carry only the fields accepted by the local event contract.
         if (typeof globalThis.BroadcastChannel === "function") try {
-            this.#channel = new BroadcastChannel(`xshell:${changed}:${this.#name}`);
+            this.#channel = new BroadcastChannel(identityChangeChannelName(this.#name));
             this.#channel.onmessage = ({data}) => {
                 if (!signal.aborted && validIdentityId(data?.id) && actions.includes(data.action)) {
                     this.#bus.emit(changed, {id:data.id, action:data.action});
@@ -105,11 +107,10 @@ export default class Identities {
     async remove(id, preconditions) {
         identityId(id);
         const revision = expectedRevision(preconditions);
-        await this.#write(id, "removed", () => withIdentityLifecycle(this.#name, "exclusive", this.#generation.signal, async () => {
-            // Future ownership checks belong inside this exclusive admission, ahead of the deletion transaction.
-            await this.#registry.remove(id, revision);
-            return {changed:true};
-        }));
+        const {signal} = this.#generation;
+        signal.throwIfAborted();
+        // The worker owns admission, both database checks, and the post-commit notification.
+        await removeIndependentIdentity(this.#services?.resolve?.("vault"), id, revision, signal);
     }
 
     // methods private

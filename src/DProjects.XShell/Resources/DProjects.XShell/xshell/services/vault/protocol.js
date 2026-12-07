@@ -1,9 +1,10 @@
 // Vault-specific wire constants and structured-clone validation.
 
 import {UUID_PATTERN} from "./storage-schema.js";
+import {validIdentityId} from "../identity-metadata.js";
 
-// Older worker generations reject supported nondefault password KDF configurations.
-export const VERSION = 17;
+// Older worker generations use globally scoped resource names.
+export const VERSION = 18;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -20,9 +21,15 @@ export const STALE_ACCESS = "Vault was locked during access or the session chang
 export const STATUS_EVENT = "vault:status-changed";
 export const CHANGE_EVENT = "vault:changed";
 export const SETTINGS_EVENT = "vault:settings-changed";
+export const REMOVE_INDEPENDENT_IDENTITY = "independentIdentity.remove";
 
 const routingMessages = Object.freeze({
-    "identity-not-found":"Vault Identity was not found.",
+    "identity-not-found":"Identity not found.",
+    "identity-conflict":"The Identity changed. Refresh its metadata and retry.",
+    "identity-owned-resources":"Remove this Identity's Vault resources before deleting it.",
+    "identity-record-invalid":"The Identity registry contains an invalid record.",
+    "identity-schema-unsupported":"Unsupported Identity database schema.",
+    "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
     "connection-not-found":"No Vault Connection matches this destination.",
     "connection-ambiguous":"Multiple Vault Connections match this destination equally."
 });
@@ -75,9 +82,10 @@ export function sequence(value) { return Number.isSafeInteger(value) && value >=
 
 const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "identities.listConnectionProviders"]);
 
-export function requiresSession(method) {
+export function requiresSession(method, scope) {
     // Credential and settings changes, like protected entity operations, require the current session.
-    return method === "changePassword" || method === "setSessionMinutes" || (method.includes(".") && !lockedEntityMethods.has(method));
+    if (lockedEntityMethods.has(method)) return scope?.identityId != null;
+    return method === "changePassword" || method === "setSessionMinutes" || method.includes(".");
 }
 
 export function validSessionMinutes(minutes) {
@@ -99,15 +107,39 @@ export function checkCredentials(method, options = {}) {
     if (Reflect.ownKeys(options).some(key => !fields.includes(key))) throw new TypeError(`${label} options contain an unknown property.`);
 }
 
-export function interactiveAccess(options) {
-    // Validate access options on both sides of the port.
-    if (options === undefined) return true;
-    if (!isRecord(options)) throw new TypeError("Secret access options must be an object.");
-    if (!record(options, [], ["interactive"])) throw new TypeError("Secret access options contain an unknown property.");
-    if (options.interactive !== undefined && typeof options.interactive !== "boolean") {
-        throw new TypeError("Secret access interactive must be a boolean.");
+const resourceOptions = Object.freeze({
+    "secrets.set":[2, ["label", "description"]], "secrets.get":[1, ["interactive"]], "secrets.has":[1],
+    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.rename":[2], "secrets.remove":[1],
+    "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
+    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2], "keys.rename":[2], "keys.remove":[1], "keys.sign":[2], "keys.verify":[3],
+    "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
+    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2], "certificates.rename":[2], "certificates.remove":[1]
+});
+
+export function checkResourceOptions(method, args) {
+    // Validate before document cloning and independently before worker admission.
+    if (!Object.hasOwn(resourceOptions, method)) return;
+    const [index, fields = []] = resourceOptions[method];
+    if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Vault request arguments.");
+    if (method === "keys.update" || method === "certificates.update") {
+        if (!record(args[1], [], ["label", "description"]) || !isJsonValue(args[1])) {
+            throw new TypeError("Resource metadata contains invalid or unknown properties.");
+        }
     }
-    return options.interactive !== false;
+    const options = args[index] === undefined ? {} : args[index];
+    if (!isRecord(options)) throw new TypeError("Vault resource options must be an object.");
+    if (!record(options, [], ["identityId", ...fields]) || !isJsonValue(options)) {
+        throw new TypeError("Vault resource options contain an invalid or unknown property.");
+    }
+    const identityId = Object.hasOwn(options, "identityId") ? options.identityId : null;
+    const all = Object.hasOwn(options, "all") ? options.all : false;
+    const interactive = Object.hasOwn(options, "interactive") ? options.interactive : true;
+    if (identityId !== null && !validIdentityId(identityId)) throw new TypeError("Vault resource owner must be an Identity UUID or null.");
+    if (typeof interactive !== "boolean") throw new TypeError("Secret access interactive must be a boolean.");
+    if (typeof all !== "boolean" || (all && Object.hasOwn(options, "identityId"))) {
+        throw new TypeError("Vault inventory requires a single ownership selector.");
+    }
+    return {identityId, ownerScope:identityId ?? "", all, interactive};
 }
 
 export function binaryView(value) {

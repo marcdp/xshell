@@ -170,8 +170,9 @@ export default class Backup {
             const report = await navigator.locks.request("xshell:x-backup:restore", {ifAvailable: true}, lock => {
                 requireBackup(lock, "busy", "Another backup restoration is running in this storage partition.");
                 progress(onProgress, "preparing");
+                const vault = items.find(item => item.id === "vault" && !item.reason)?.target.name;
                 return maintenance.maintainStorage(names, signal, run, () => new BackupError("maintenance-blocked",
-                    "Storage consumers did not stop in time. Close other XShell tabs and older Vault workers, then retry."));
+                    "Storage consumers did not stop in time. Close other XShell tabs and older Vault workers, then retry."), {vault});
             });
             if (report.reloadRequired) {
                 this.#lastReport = structuredClone(report);
@@ -254,7 +255,7 @@ export default class Backup {
                         if (schemaShape(payload.schema) !== layouts[id]) {
                             reason = `This backup does not use a supported ${label} layout.`;
                         } else if (id === "vault" && !validVaultOwnership(payload.contents)) {
-                            reason = "This backup contains incompatible Vault Identity or Connection records.";
+                            reason = "This backup contains incompatible Vault resource, Identity, or Connection records.";
                         } else if (!target) {
                             reason = `The local ${label} database name exceeds the backup limits.`;
                         } else if (!selection || selection.has(id)) data = payload;

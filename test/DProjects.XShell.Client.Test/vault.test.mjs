@@ -330,9 +330,9 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     const vault = makeCore({ logger, bus: { emit(name, detail) { events.push({ name, detail }); } } });
 
     assert.equal(await vault.ready(), "uninitialized");
-    const namedStore = {keyPath:"id", indexes:{name:{keyPath:"name", unique:true}}};
+    const namedStore = {keyPath:"id", indexes:{name:{keyPath:["ownerScope", "name"], unique:true}, ownerScope:{keyPath:"ownerScope", unique:false}}};
     const store = {keyPath:"id", indexes:{}};
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:2}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
     assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore, identities:store,
         connections:{keyPath:"id", indexes:{identityId:{keyPath:"identityId", unique:false},
             name:{keyPath:["identityId", "name"], unique:true}, realm:{keyPath:["identityId", "realm"], unique:true}}}});
@@ -371,7 +371,7 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
 
     const storedSecrets = database.records("secrets");
     assert.equal(storedSecrets.length, 2);
-    assert.ok(storedSecrets.every(record => record.version === 2 && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
+    assert.ok(storedSecrets.every(record => record.version === 4 && record.identityId === null && record.ownerScope === "" && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
     assert.ok(storedSecrets.every(record => record.label.iv.byteLength === 12 && record.label.ciphertext.byteLength === 16));
     assert.equal(storedSecrets.some(record => JSON.stringify(record).includes("sensitive value")), false);
     assert.notDeepEqual([...storedSecrets[0].iv], [...storedSecrets[1].iv]);
@@ -456,7 +456,7 @@ test("Vault namespaces independent databases by normalized application base path
         installEnvironment(database);
         const vault = makeCore({logger, config:{app:{basePath}}});
         assert.equal(await vault.ready(), "uninitialized");
-        assert.deepEqual(database.opens, [{name, version:2}]);
+        assert.deepEqual(database.opens, [{name, version:3}]);
         assert.equal(database.hasIndex("secrets", "name"), true);
     }
     assert.notEqual(cases[1][1], cases[3][1]);
@@ -577,6 +577,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     const originalRecord = database.records("secrets")[0];
     assert.deepEqual(originalInfo, {
         id:originalRecord.id,
+        identityId:null,
         name:"api-token",
         label:"Production token",
         description:"Production API token",
@@ -589,7 +590,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     assert.equal(await vault.secrets.get("api-token"), "first", "secrets.get() continues to return only the decrypted value");
     assert.equal(JSON.stringify(originalRecord).includes("Production API token"), false);
     assert.equal(JSON.stringify(originalRecord).includes("Production token"), false);
-    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "iv", "label", "lastUsedAt", "modifiedAt", "name", "revision", "version"]);
+    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "identityId", "iv", "label", "lastUsedAt", "modifiedAt", "name", "ownerScope", "revision", "version"]);
 
     now = Date.parse("2026-11-17T10:05:00.000Z");
     await vault.secrets.set("api-token", "first");
@@ -635,6 +636,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     const recreated = await vault.secrets.getInfo("api-token");
     assert.deepEqual(recreated, {
         id:recreated.id,
+        identityId:null,
         name:"api-token",
         label:"",
         description:"",
@@ -1219,6 +1221,13 @@ function interceptCrypto(overrides) {
     setGlobal("crypto", {subtle, randomUUID:native.randomUUID.bind(native), getRandomValues:native.getRandomValues.bind(native)});
 }
 
+function keyRecordPurpose(record, field) {
+    // Construct AAD independently to inspect the encrypted records and manually build fixtures.
+    const {id, identityId, algorithm, namedCurve, modulusLength, hash, publicKey, fingerprint} = record;
+    const parameters = namedCurve ? [namedCurve] : modulusLength ? [modulusLength, hash] : [];
+    return JSON.stringify(["key", 4, field, id, identityId, algorithm, parameters, publicKey, fingerprint]);
+}
+
 function vaultCipher(field, purpose) {
     // Construct the exact persisted AES-GCM context independently of the service.
     return {name:"AES-GCM", iv:field.iv, additionalData:new TextEncoder().encode("xshell-vault:v2:" + purpose)};
@@ -1251,7 +1260,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
     let privateBuffer;
     interceptCrypto({
         encrypt(encrypt, algorithm, key, data) {
-            if (decoder.decode(algorithm.additionalData).startsWith("xshell-vault:v2:key-private:")) privateBuffer = data;
+            if (decoder.decode(algorithm.additionalData).startsWith('xshell-vault:v2:["key",4,"private",')) privateBuffer = data;
             return encrypt(algorithm, key, data);
         }
     });
@@ -1306,9 +1315,8 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
         }
         assert.equal(new Set(["privateKey", "description", "label"].map(field => Buffer.from(record[field].iv).toString("hex"))).size, 3);
 
-        const identity = [info.id, algorithm, namedCurve ?? modulusLength, hash, info.publicKey, info.fingerprint]
-            .filter(part => part !== undefined).join(":");
-        const pkcs8 = new Uint8Array(await decryptField(record.privateKey, "key-private:" + identity));
+        const purpose = (field, overrides) => keyRecordPurpose({...record, ...overrides}, field);
+        const pkcs8 = new Uint8Array(await decryptField(record.privateKey, purpose("private")));
         try {
             // Import the persisted pair and verify a signature using the algorithm's native parameters.
             const importAlgorithm = {name:algorithm};
@@ -1336,19 +1344,19 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
             assert.equal(record.privateKey.ciphertext.byteLength, pkcs8.byteLength + 16);
             assert.equal(Buffer.from(record.privateKey.ciphertext).includes(Buffer.from(pkcs8)), false);
         } finally { pkcs8.fill(0); }
-        assert.equal(decoder.decode(await decryptField(record.label, "key-label:" + identity)), info.label);
-        assert.equal(decoder.decode(await decryptField(record.description, "key-description:" + identity)), info.description);
+        assert.equal(decoder.decode(await decryptField(record.label, purpose("label"))), info.label);
+        assert.equal(decoder.decode(await decryptField(record.description, purpose("description"))), info.description);
         for (const field of [info.label, info.description]) assert.equal(JSON.stringify(record).includes(field), false);
-        await assert.rejects(decryptField(record.privateKey, "key-description:" + identity));
-        await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(record.id, crypto.randomUUID())));
-        await assert.rejects(decryptField(record.privateKey, "key-private:" + identity.replace(info.publicKey, "other-public-key")));
+        await assert.rejects(decryptField(record.privateKey, purpose("description")));
+        await assert.rejects(decryptField(record.privateKey, purpose("private", {id:crypto.randomUUID()})));
+        await assert.rejects(decryptField(record.privateKey, purpose("private", {publicKey:"other-public-key"})));
         assert.equal(info.lastUsedAt, null);
         infos.push({...info, lastUsedAt:new Date().toISOString()});
     }
 
     // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:2}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
     await vault.lock();
     await vault.unlock({password});
     const listed = await vault.keys.list();
@@ -1397,7 +1405,7 @@ for (const {name, signatureLength} of mlDsaVectors) test(`${name} Keys persist R
     assert.deepEqual(publicKey.export({format:"der", type:"spki"}), spki);
     assert.equal(nativeVerify(null, data, publicKey, Buffer.from(signature)), true);
     const record = database.records("keys").find(record => record.id === info.id);
-    const purpose = `key-private:${record.id}:${name}:${record.publicKey}:${record.fingerprint}`;
+    const purpose = keyRecordPurpose(record, "private");
     const plain = Buffer.from(await crypto.subtle.decrypt(vaultCipher(record.privateKey, purpose), dek, record.privateKey.ciphertext));
     try {
         const privateKey = createPrivateKey({key:plain, type:"pkcs8", format:"der"});
@@ -1467,11 +1475,10 @@ test("unsupported ML-DSA operations leave authenticated Keys manageable", async 
     const record = {...original, id:crypto.randomUUID(), name:"pq", algorithm,
         publicKey:spki.toString("base64"), fingerprint:createHash("sha256").update(spki).digest("hex")};
     delete record.namedCurve;
-    const identity = `${record.id}:${algorithm}:${record.publicKey}:${record.fingerprint}`;
     for (const [field, stored, data] of [["name", "authenticatedName", JSON.stringify(record.name)], ["label", "label", ""],
         ["description", "description", ""], ["private", "privateKey", "opaque fixture"]]) {
         const payload = {iv:crypto.getRandomValues(new Uint8Array(12))};
-        payload.ciphertext = await crypto.subtle.encrypt(vaultCipher(payload, `key-${field}:${identity}`), dek, new TextEncoder().encode(data));
+        payload.ciphertext = await crypto.subtle.encrypt(vaultCipher(payload, keyRecordPurpose(record, field)), dek, new TextEncoder().encode(data));
         record[stored] = payload;
     }
     database.putRecord("keys", record);
@@ -1674,7 +1681,7 @@ test("Key signing and verification reject unauthenticated identity and verificat
     const imports = [];
     interceptCrypto({
         decrypt(decrypt, algorithm, ...args) {
-            purposes.push(new TextDecoder().decode(algorithm.additionalData).split(":")[2]);
+            purposes.push(new TextDecoder().decode(algorithm.additionalData).slice("xshell-vault:v2:".length));
             return decrypt(algorithm, ...args);
         },
         importKey(importKey, format, bytes, algorithm, extractable, usages) {
@@ -1683,7 +1690,7 @@ test("Key signing and verification reject unauthenticated identity and verificat
         }
     });
     assert.equal(await vault.keys.verify("selected", data, signature), true);
-    assert.deepEqual(purposes, ["key-name"]);
+    assert.deepEqual(purposes.map(purpose => JSON.parse(purpose).slice(0, 3)), [["key", 4, "name"]]);
     assert.deepEqual(imports, [["spki", false, ["verify"]]]);
 });
 
@@ -1826,13 +1833,13 @@ test("ECDSA P-256 records use the documented authenticated identity", async () =
     const spki = await crypto.subtle.exportKey("spki", publicKey);
     const timestamp = new Date().toISOString();
     const record = {
-        id:crypto.randomUUID(), name:"previous", version:2, algorithm:"ECDSA", namedCurve:"P-256",
+        id:crypto.randomUUID(), name:"previous", version:4, identityId:null, ownerScope:"", algorithm:"ECDSA", namedCurve:"P-256",
         publicKey:Buffer.from(spki).toString("base64"), fingerprint:Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"),
         createdAt:timestamp, modifiedAt:timestamp, lastUsedAt:null, revision:1
     };
     const encryptField = async (field, bytes) => {
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const purpose = ["key-" + field, record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":");
+        const purpose = keyRecordPurpose(record, field);
         return {iv, ciphertext:await crypto.subtle.encrypt(vaultCipher({iv}, purpose), dek, bytes)};
     };
     const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
@@ -1883,7 +1890,7 @@ test("Changing a persisted algorithm identity cannot re-authenticate it through 
     const changed = {...original, hash:"SHA-512"};
     interceptCrypto({
         encrypt(encrypt, algorithm, key, data) {
-            if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-vault:v2:key-label:")) database.putRecord("keys", changed);
+            if (new TextDecoder().decode(algorithm.additionalData).startsWith('xshell-vault:v2:["key",4,"label",')) database.putRecord("keys", changed);
             return encrypt(algorithm, key, data);
         }
     });
@@ -2190,7 +2197,7 @@ test("Key operations reject late generation and metadata from a locked or expire
 const pemOptions = {type:"public", format:"pem", fileName:"original.pem"};
 const opaqueFile = Uint8Array.of(0xff, 0x00, 0x42, 0x13);
 const certificatePurpose = (record, field) =>
-    ["certificate-" + field, record.id, record.type, record.format, record.size, record.fingerprint].join(":");
+    JSON.stringify(["certificate", 4, field, record.id, record.identityId, record.type, record.format, record.size, record.fingerprint]);
 
 test("Named records always encrypt both metadata fields and merge independent edits", async () => {
     const database = createIndexedDB();
@@ -2205,9 +2212,8 @@ test("Named records always encrypt both metadata fields and merge independent ed
     await vault.certificates.import(name, opaqueFile, pemOptions);
 
     for (const [store, update, purpose] of [
-        ["secrets", options => vault.secrets.set(name, "value", options), (record, field) => `secret-${field}:${record.id}`],
-        ["keys", options => vault.keys.update(name, options), (record, field) =>
-            [`key-${field}`, record.id, record.algorithm, record.namedCurve, record.publicKey, record.fingerprint].join(":")],
+        ["secrets", options => vault.secrets.set(name, "value", options), (record, field) => JSON.stringify(["secret", 4, field, record.id, record.identityId])],
+        ["keys", options => vault.keys.update(name, options), keyRecordPurpose],
         ["certificates", options => vault.certificates.update(name, options), certificatePurpose]
     ]) {
         const api = vault[store];
@@ -2291,7 +2297,7 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
         const {iv, ciphertext} = record[field];
         ivs.add(Buffer.from(iv).toString("hex"));
         assert.equal(iv.byteLength, 12);
-        const plaintext = await crypto.subtle.decrypt(vaultCipher(record[field], certificatePurpose(record, field.toLowerCase())), dek, ciphertext);
+        const plaintext = await crypto.subtle.decrypt(vaultCipher(record[field], certificatePurpose(record, field)), dek, ciphertext);
         assert.deepEqual(new Uint8Array(plaintext), typeof expected === "string" ? new TextEncoder().encode(expected) : expected);
     }
     assert.equal(ivs.size, 4);
@@ -2466,7 +2472,7 @@ for (const interruption of ["lock", "expiration"]) {
         const resumeEncryption = Promise.withResolvers();
         interceptCrypto({
             async encrypt(encrypt, algorithm, key, data) {
-                if (new TextDecoder().decode(algorithm.additionalData).startsWith("xshell-vault:v2:certificate-data:")) {
+                if (new TextDecoder().decode(algorithm.additionalData).startsWith('xshell-vault:v2:["certificate",4,"data",')) {
                     encrypting.resolve(data);
                     await resumeEncryption.promise;
                 }
@@ -2822,7 +2828,7 @@ test("suspended timers cannot permit late data disclosure or revive an expired s
     const gate = Promise.withResolvers();
     interceptCrypto({
         async decrypt(method, params, ...args) {
-            if (new TextDecoder().decode(params.additionalData).startsWith("xshell-vault:v2:secret:")) {
+            if (new TextDecoder().decode(params.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                 started.resolve();
                 await gate.promise;
             }
@@ -2928,7 +2934,8 @@ test("Secrets, Keys, and Certificates authenticate exact names for every protect
         }
     });
     for (const {store} of collections) await vault[store].remove(newName);
-    assert.deepEqual(purposes.map(purpose => purpose.split(":")[2]), ["secret-name", "key-name", "certificate-name"]);
+    assert.deepEqual(purposes.map(purpose => JSON.parse(purpose.slice("xshell-vault:v2:".length)).slice(0, 3)),
+        [["secret", 4, "name"], ["key", 4, "name"], ["certificate", 4, "name"]]);
 });
 
 test("named mutations reject stale authenticated-name ciphertext and replacement identities", async () => {
@@ -2955,7 +2962,7 @@ test("named mutations reject stale authenticated-name ciphertext and replacement
         interceptCrypto({
             async decrypt(method, params, ...args) {
                 const pending = suspend;
-                if (pending && new TextDecoder().decode(params.additionalData).includes("-name:")) {
+                if (pending && new TextDecoder().decode(params.additionalData).includes('",4,"name",')) {
                     suspend = null;
                     const plaintext = await method(params, ...args);
                     pending.started.resolve();
@@ -3326,7 +3333,7 @@ test("an aborted core request clears a late Secret plaintext and retains the sha
     interceptCrypto({
         async decrypt(method, parameters, ...args) {
             const result = await method(parameters, ...args);
-            if (!new TextDecoder().decode(parameters.additionalData).startsWith("xshell-vault:v2:secret:")) return result;
+            if (!new TextDecoder().decode(parameters.additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) return result;
             decrypted.resolve(new Uint8Array(result));
             await resume.promise;
             return result;
@@ -3412,7 +3419,7 @@ test("Secret usage merges concurrent edits by UUID and cannot mark an entity rec
     interceptCrypto({
         async decrypt(decrypt, ...args) {
             const value = await decrypt(...args);
-            if (entered && new TextDecoder().decode(args[0].additionalData).startsWith("xshell-vault:v2:secret:")) {
+            if (entered && new TextDecoder().decode(args[0].additionalData).startsWith('xshell-vault:v2:["secret",4,"value",')) {
                 entered.resolve();
                 await resume.promise;
             }
