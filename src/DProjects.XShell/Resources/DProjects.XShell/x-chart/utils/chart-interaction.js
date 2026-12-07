@@ -56,6 +56,11 @@ function reconcileFocus(previous, key, current) {
     return current.observations[0];
 }
 
+function suspendFocusOrder(observations) {
+    // Keep source identities, not detached SVG nodes or relationship graphs, across a layout gap.
+    return {observations: observations.map(({key, table, row, serie: {identity}}) => ({key, table, row, serie: {identity}}))};
+}
+
 function selectionAddress(value) {
     // Ignore malformed programmatic descriptors before looking up an observation.
     if (!value || ![value.plot, value.series, value.table].every(name => typeof name === "string")
@@ -123,7 +128,18 @@ export class ChartInteraction {
         const {regions, legends, focusPaint, navigators = new Map()} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
         if (focusPaint) {
             const sources = regions.filter(region => region.interactive).flatMap(region => region.observations);
-            snapshot.observations = sources.filter(item => item.geometry?.anchor);
+            snapshot.observations = regions.filter(region => region.interactive).flatMap(({observations}) => {
+                // Relational paint order serves hit testing; keyboard order instead follows each source table.
+                const visible = observations.filter(item => item.geometry?.anchor);
+                if (!visible.some(item => item.kind)) return visible;
+                const order = new Map();
+                for (const item of visible) {
+                    if (!order.has(item.serie)) order.set(item.serie, []);
+                    order.get(item.serie).push(item);
+                }
+                return [...order.values()].flatMap(items => items[0].kind
+                    ? items.sort((a, b) => Number(a.kind === "edge") - Number(b.kind === "edge") || a.rowIndex - b.rowIndex) : items);
+            });
             snapshot.keys = new Map(snapshot.observations.map(item => [item.key, item]));
             if (snapshot.selections.length) {
                 snapshot.selectionKeys = new Map(sources.map(item => [item.key, item]));
@@ -149,7 +165,7 @@ export class ChartInteraction {
             if (snapshot.observations?.length) {
                 this.#fromKeyboard(reconcileFocus(this.#suspendedOrder ?? previous, keyboard, snapshot));
             } else {
-                this.#suspendedOrder ??= previous?.observations?.length ? {observations: previous.observations} : null;
+                this.#suspendedOrder ??= previous?.observations?.length ? suspendFocusOrder(previous.observations) : null;
                 this.#setActive(null);
             }
         } else if (this.#pointer) this.#fromPointer();
@@ -176,7 +192,7 @@ export class ChartInteraction {
         this.#cancelViewports();
         const layers = this.#snapshot?.layers;
         if (this.#navigation === "keyboard" && this.#snapshot?.observations?.length) {
-            this.#suspendedOrder = {observations: this.#snapshot.observations};
+            this.#suspendedOrder = suspendFocusOrder(this.#snapshot.observations);
         }
         this.#snapshot = null;
         if (layers?.crosshair) {

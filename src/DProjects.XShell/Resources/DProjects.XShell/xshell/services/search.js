@@ -1,6 +1,8 @@
+// consts
 const PROVIDER_RESULT_PROPERTIES = new Set(["id", "type", "label", "description", "icon", "category", "href", "open", "tags"]);
 const OPEN_MODES = new Set(["top", "stack", "dialog", "dock"]);
 
+// class
 export default class Search {
 
     // options schema

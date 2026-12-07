@@ -23,6 +23,12 @@ import rangeAreaComponent from "../../src/DProjects.XShell/Resources/DProjects.X
 import {angularProjection, polarContext, radians, turn} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-polar.js";
 import {colorDomain, colorMapping} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-color.js";
 
+import {inheritedGridTicks, prepareGridTicks} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-grid-ticks.js";
+import {prepareHierarchy, prepareNetwork, weightShare} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-relationships.js";
+import {sunburstLayout, treemapLayout, treeLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-hierarchy-layout.js";
+import {networkLayout, quadraticPoint, sankeyLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-network-layout.js";
+import {quadraticDistance} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-relational-geometry.js";
+
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
     values.forEach(value => scale.values.add(scale.parse(value)));
@@ -942,4 +948,224 @@ test("heatmap color domains retain explicit, constant and extreme source magnitu
     assert.equal(map(Number.MAX_VALUE), "rgba(100,200,80,1)");
     assert.equal(colorMapping([0, 0], palette)(0), map(0));
     assert.equal(colorMapping([0, 1], palette)(5), map(Number.MAX_VALUE));
+});
+
+test("polar nearest activation and matching use the transformed screen metric", () => {
+    const rect = radius => ({x: 0, y: 0, width: radius * 2, height: radius * 2});
+    const frame = (radius, sweep) => polarContext({start: 0, sweep, direction: 1, full: sweep === turn, padding: 0}, rect(radius), [], {});
+    const matrices = [
+        {a: 1, b: 0, c: 0, d: 0.1},
+        {a: 0.4, b: 0, c: 0, d: 0.4},
+        {a: 0, b: .4, c: -.4, d: 0},
+        {a: -.4, b: 0, c: 0, d: .4},
+        {a: .2, b: 0, c: .3, d: .1},
+        {a: -.2, b: .08, c: .28, d: .01}
+    ];
+    for (const sweep of [turn, radians(300)]) for (const reverse of [false, true]) {
+        const angle = scale("linear", [], {domain: [0, 360], reverse}), dimension = "angle", part = {scale: angle, dimension, match: "nearest"};
+        const serie = {scales: {angle}}, source = frame(100, sweep), polar = frame(50, sweep);
+        const observations = [0, 60, 120, 270, 350].map((value, rowIndex) => ({serie, rowIndex, row: {value}, coordinates: {angle: value}}));
+        const region = {polar, observations};
+        region.indexes = indexObservations(region);
+        const offsets = [radians(90), radians(280), .001];
+        for (const matrix of matrices) for (const offset of offsets) {
+            const pointer = {...source.at(offset, 50), matrix};
+            const active = activateScale({polar: source}, part, pointer, null, [region]);
+            const value = source.project(angle, dimension).invert(offset);
+            const nearest = radius => {
+                const exact = source.at(offset, radius);
+                const candidates = observations.map(observation => {
+                    const projected = source.project(angle, dimension).map(observation.row.value);
+                    const {x, y} = source.at(projected, radius), dx = x - exact.x, dy = y - exact.y;
+                    return {observation, distance: sweep !== turn && Math.abs(projected - offset) > Math.PI ? Infinity
+                        : Math.hypot(matrix.a * dx + matrix.c * dy, matrix.b * dx + matrix.d * dy)};
+                }).sort((a, b) => Math.abs(a.distance - b.distance) < 1e-10
+                    ? a.observation.row.value - b.observation.row.value : a.distance - b.distance);
+                return candidates[0].distance <= 12 ? candidates[0].observation : null;
+            };
+            assert.equal(active, nearest(50)?.row.value ?? null);
+            const matched = matchingObservations(region, part, value, {pointer, source});
+            const expected = nearest(25);
+            assert.deepEqual(matched, expected ? [expected] : []);
+        }
+        if (!reverse && sweep === turn) {
+            const pointer = {...source.at(radians(90), 50), matrix: matrices[0]};
+            assert.equal(activateScale({polar: source}, part, pointer, null, [region]), 270);
+            assert.deepEqual(matchingObservations({...region, polar: source}, part, 90, {pointer, source}), [observations[3]]);
+            assert.deepEqual(matchingObservations(region, {...part, tolerance: 29}, 90, {pointer, source}), []);
+            assert.deepEqual(matchingObservations(region, {...part, tolerance: 30}, 90, {pointer, source}), [observations[1]]);
+            assert.deepEqual(matchingObservations(region, {...part, tolerance: 0}, 270, {pointer, source}), [observations[3]]);
+        }
+    }
+});
+
+test("grid inheritance validates only the highest-priority scope and shares tick arrays", () => {
+    for (const [dimension, label] of [["x", "Grid"], ["angle", "Polar grid"]]) {
+        const domain = scale("linear", [], {domain: [0, 12]}), part = {scale: domain, dimension, element: {}};
+        const axis = (element, values) => ({scale: domain, dimension, element, values});
+        const local = axis({tickCount: 6}, [0, 2, 4, 6, 8, 10, 12]), compatible = axis({}, [...local.values]);
+        const shared = axis({tickInterval: 3}, [0, 3, 6, 9, 12]), conflict = axis({tickInterval: 4}, [0, 4, 8, 12]);
+        assert.equal(inheritedGridTicks(part, [local, compatible], [shared, conflict], label), local.values);
+        assert.equal(inheritedGridTicks(part, [], [shared], label), shared.values);
+        assert.throws(() => inheritedGridTicks(part, [local, conflict], [shared], label), /incompatible tick settings/);
+        assert.throws(() => inheritedGridTicks(part, [], [shared, conflict], label), /incompatible tick settings/);
+        assert.deepEqual(inheritedGridTicks(part, [], [], label), tickValues(domain));
+        part.element.tickInterval = 2;
+        part.explicitTicks = prepareGridTicks(part, label);
+        assert.equal(inheritedGridTicks(part, [local, conflict], [shared, conflict], label), part.explicitTicks);
+    }
+});
+
+const hierarchyFields = {fieldId: "id", fieldParent: "parent", fieldLabel: "name", fieldValue: "v"};
+const relationalRect = {x: 10, y: 20, width: 300, height: 200};
+const hierarchy = (rows, weighted = true) => prepareHierarchy({name: "hierarchy", rows}, hierarchyFields, weighted);
+
+test("hierarchies keep typed identities, validate forest relationships and walk deeply without recursion", () => {
+    const rows = Object.freeze([Object.freeze({id: 1}), Object.freeze({id: "1", parent: 1, v: 2, name: null}), Object.freeze({id: 2, v: 0})]);
+    const graph = hierarchy(rows);
+    assert.deepEqual(graph.nodes.map(node => node.id), [1, "1", 2]);
+    assert.deepEqual(graph.roots.map(node => node.id), [1, 2]);
+    assert.equal(graph.nodes[1].parentNode, graph.nodes[0]);
+    assert.equal(graph.nodes[1].observationSource.row, rows[1]);
+    assert.equal(graph.nodes[1].text, "1");
+    assert.deepEqual(hierarchy([]).order, []);
+    for (const [invalid, error] of [
+        [[{id: ""}], /Invalid node identifier/], [[{id: 1}, {id: 1}], /Duplicate node/],
+        [[{id: "a", parent: "ghost"}], /Unknown parent/], [[{id: "a", parent: "a"}], /own parent/],
+        [[{id: 1, parent: 2}, {id: 2, parent: 1}], /cycle/], [[{id: 1, v: null}], /Missing magnitude/],
+        [[{id: 1}], /Missing magnitude/], [[{id: 1, v: -1}], /finite nonnegative/],
+        [[{id: 1, v: 0}, {id: 2, parent: 1, v: 1}], /Internal node/]
+    ]) assert.throws(() => hierarchy(invalid), error);
+    const deep = hierarchy(Array.from({length: 15000}, (_, id) => id ? {id, parent: id - 1} : {id}), false);
+    assert.equal(deep.order.at(-1).depth, 14999);
+    assert.equal(treeLayout(deep, relationalRect, Infinity, true, 6).items.size, 15000);
+});
+
+test("treemap and sunburst partition extreme weights, preserve containment and handle zero and depth limits", () => {
+    const graph = hierarchy([{id: "r"}, {id: "a", parent: "r", v: Number.MAX_VALUE}, {id: "b", parent: "r", v: Number.MAX_VALUE},
+        {id: "c", parent: "r", v: 0}, {id: "tiny", v: Number.MIN_VALUE}]);
+    assert.equal(graph.weight.scale, Number.MAX_VALUE);
+    assert.equal(graph.weight.units, 2);
+    assert.equal(weightShare(graph.nodes[1].weight, graph.weight), 0.5);
+    assert.equal(graph.nodes.at(-1).weight.scale, Number.MIN_VALUE);
+    const spacing = {gap: 0, header: 0, padding: 0};
+    const layout = treemapLayout(graph, relationalRect, Infinity, spacing);
+    const [root, a, b] = layout.map(item => item.box);
+    assert.deepEqual(root, relationalRect);
+    assert.equal(a.width * a.height, root.width * root.height / 2);
+    assert.equal(a.x + a.width, b.x);
+    assert.equal(b.x + b.width, root.x + root.width);
+    assert.deepEqual(treemapLayout(graph, relationalRect, Infinity, spacing), layout);
+    assert.equal(treemapLayout(graph, relationalRect, 0, spacing).length, 1);
+    const padded = treemapLayout(graph, relationalRect, Infinity, {gap: 4, header: 12, padding: 6});
+    assert.ok(padded[1].box.x > padded[0].box.x && padded[1].box.y > padded[0].box.y && padded[1].box.width < a.width);
+    const ring = sunburstLayout(graph, Infinity, 15, 75);
+    assert.deepEqual(ring.map(({from, to, inner, outer}) => [from, to, inner, outer]), [
+        [0, turn, 15, 45], [0, Math.PI, 45, 75], [Math.PI, turn, 45, 75]]);
+    for (const direction of [1, -1]) {
+        const options = {cx: 80, cy: 80, start: radians(300), direction};
+        const annulus = sectorGeometry({...ring[0], ...options}, {x: 0, y: 0, width: 160, height: 160});
+        const sector = sectorGeometry({...ring[1], ...options}, {x: 0, y: 0, width: 160, height: 160});
+        assert.ok(!/NaN|Infinity/.test(annulus.path + sector.path));
+        assert.ok(!annulus.hit(80, 80) && sector.hit(sector.anchor.x, sector.anchor.y) && !sector.hit(80, 95));
+    }
+    assert.equal(sunburstLayout(graph, 0, 15, 75)[0].outer, 75);
+    const forest = hierarchy([{id: "left", v: 1}, {id: "right", v: 3}]);
+    assert.deepEqual(treemapLayout(forest, relationalRect, Infinity, spacing).map(({box}) => box.width), [75, 225]);
+    assert.deepEqual(sunburstLayout(forest, Infinity, 15, 75).map(({to}) => to), [Math.PI / 2, turn]);
+    for (const input of [[], [{id: 1, v: 0}], [{id: 1, v: Number.MIN_VALUE}]]) {
+        const data = hierarchy(input), count = input[0]?.v ? 1 : 0;
+        assert.equal(treemapLayout(data, {x: 0, y: 0, width: 1, height: 1}, 0, {gap: 4, header: 10, padding: 3}).length, count);
+        assert.equal(sunburstLayout(data, 0, 0, 1).length, count);
+    }
+});
+
+test("layered tree preserves sibling order and chooses finite positions for both orientations", () => {
+    const forest = hierarchy([{id: "root"}, {id: "x", parent: "root"}, {id: "z", parent: "x"}, {id: "y", parent: "root"}, {id: "other"}], false);
+    for (const vertical of [true, false]) {
+        const {items} = treeLayout(forest, relationalRect, Infinity, vertical, 10);
+        const [root, x, z, y, other] = [...items.values()];
+        const a = vertical ? "cy" : "cx", b = vertical ? "cx" : "cy";
+        assert.ok(root[a] < x[a] && x[a] < z[a] && x[a] === y[a] && root[a] === other[a]);
+        assert.ok(root[b] > x[b] && root[b] < y[b] && other[b] > y[b]);
+        assert.equal(treeLayout(forest, relationalRect, 1, vertical, 10).items.size, 4);
+    }
+});
+
+const graphFields = {edgeTable: "edges", fieldId: "id", fieldSource: "a", fieldTarget: "b", fieldLabel: "name", fieldValue: "v", fieldX: "x", fieldY: "y"};
+function graphData(rows, edges, sankey, options) {
+    const table = {name: "nodes", rows}, dataset = {tables: [table, {name: "edges", rows: edges}]};
+    return prepareNetwork(dataset, table, {...graphFields, ...options}, sankey);
+}
+
+test("graph bindings validate independently and preserve parallel, reciprocal and disconnected source records", () => {
+    const rows = [{id: 1, x: 0, y: .5}, {id: "1", x: 1, y: .5}, {id: "isolated", x: .5, y: 0}];
+    const edges = [{a: 1, b: "1"}, {a: 1, b: "1"}, {a: "1", b: 1}];
+    const graph = graphData(rows, edges, false, {layout: "fixed"});
+    assert.equal(graph.edges.length, 3);
+    assert.equal(graph.edges[0].observationSource.row, edges[0]);
+    assert.equal(graph.edges[0].from.observationSource.row, rows[0]);
+    assert.throws(() => graphData(rows, edges.map(edge => ({...edge, v: 0})), true), /acyclic/);
+    assert.throws(() => graphData(rows, [{a: 1, b: "unknown", v: -5}], true), /Unknown edge target/);
+    assert.throws(() => graphData(rows, [{a: "unknown", b: 1, v: -5}], true), /Unknown edge source/);
+    assert.throws(() => graphData(rows, [{a: 1, b: 1}], false), /Self-links/);
+    assert.throws(() => graphData(rows, edges, false, {edgeTable: "nodes"}), /different DataSet tables/);
+    assert.throws(() => graphData(rows, edges, false, {edgeTable: "missing"}), /Unknown DataSet table/);
+    assert.throws(() => graphData(rows, edges, false, {edgeTable: ""}), /edgeTable binding/);
+    assert.throws(() => graphData(rows, edges, false, {layout: "fixed", fieldY: ""}), /column name/);
+    assert.throws(() => graphData([{...rows[0], x: 1.2}, ...rows.slice(1)], edges, false, {layout: "fixed"}), /finite numbers in/);
+});
+
+test("Sankey uses topological stages and one width ratio even with extreme, unequal and parallel flows", () => {
+    const v = Number.MAX_VALUE, rows = [1, 2, 3, 4, 5].map(id => ({id}));
+    const edges = [{a: 1, b: 2, v}, {a: 1, b: 2, v}, {a: 1, b: 3, v: v / 2}, {a: 2, b: 4, v}, {a: 3, b: 4, v: 0}];
+    const graph = graphData(rows, edges, true);
+    assert.deepEqual(graph.nodes.map(node => node.stage), [0, 1, 1, 2, 0]);
+    assert.throws(() => graphData(rows, [{a: 1, b: 2, v: -1}], true), /nonnegative/);
+    for (const vertical of [true, false]) {
+        const {items, ribbons} = sankeyLayout(graph, relationalRect, vertical, 16, 10);
+        assert.equal(items.size, 4);
+        assert.equal(ribbons.length, 4);
+        assert.ok(ribbons.every(ribbon => !/NaN|Infinity/.test(ribbon.d)));
+        assert.equal(ribbons[0].thickness, ribbons[1].thickness);
+        assert.equal(ribbons[1].thickness, ribbons[3].thickness);
+        assert.equal(ribbons[2].thickness, ribbons[0].thickness / 2);
+        const cross = vertical ? "x" : "y", depth = vertical ? "y" : "x";
+        assert.ok(Math.abs(ribbons[1].from[cross] - ribbons[0].from[cross] - ribbons[0].thickness) < 1e-10);
+        assert.ok(Math.abs(ribbons[1].to[cross] - ribbons[0].to[cross] - ribbons[0].thickness) < 1e-10);
+        assert.ok(ribbons.every(ribbon => ribbon.from[depth] < ribbon.to[depth]));
+        assert.equal(items.get(graph.nodes[1]).incoming.units, 2);
+        assert.equal(items.get(graph.nodes[1]).outgoing.units, 1);
+    }
+});
+
+test("network layouts distinguish curve offsets and measure edge proximity in CSS pixels", () => {
+    const graph = graphData([{id: 1, x: .2, y: .5}, {id: 2, x: .8, y: .5}], [{a: 1, b: 2}, {a: 1, b: 2}, {a: 2, b: 1}], false, {layout: "fixed"});
+    for (const mode of ["circle", "fixed"]) {
+        const layout = networkLayout(graph, relationalRect, mode, 6, 20, 0);
+        assert.deepEqual(layout, networkLayout(graph, relationalRect, mode, 6, 20, 0));
+        assert.equal(new Set(layout.links.map(link => JSON.stringify(quadraticPoint(link, .5)))).size, 3);
+        const [link] = layout.links, center = layout.items.get(link.edge.to);
+        assert.ok(Math.abs(Math.hypot(center.x - link.p2.x, center.y - link.p2.y) - layout.radius) < 1e-10);
+        const mid = quadraticPoint(link, .5);
+        assert.ok(quadraticDistance({...mid, matrix: {a: 1.5, b: .2, c: 0, d: .35}}, link) <= .25);
+    }
+    const graphSingle = graphData([{id: 1}], [], false);
+    assert.deepEqual(networkLayout(graphSingle, relationalRect, "circle", 4, 20, 0).items.get(graphSingle.nodes[0]), {x: 160, y: 120});
+});
+
+test("relational descriptors keep actual table and kind without exposing private layout or derived totals", () => {
+    const graph = graphData([{id: 1}, {id: 2, name: "B"}], [{a: 1, b: 2, v: 5}], true);
+    const region = {plot: {id: "plot"}, observations: []}, serie = {id: "flow", identity: 1};
+    contributeObservation(region, serie, graph.nodes[0], null, 0, {details: () => [{label: "Derived", format: "total", value: {scale: Number.MAX_VALUE, units: 2}}]});
+    contributeObservation(region, serie, graph.edges[0], null);
+    const [node, edge] = region.observations;
+    assert.notEqual(node.key, edge.key);
+    assert.deepEqual([node.table, edge.table, node.rowIndex, edge.rowIndex], ["nodes", "edges", 0, 0]);
+    assert.deepEqual(observationDescriptor(edge), {plot: "plot", series: "flow", table: "edges", rowIndex: 0,
+        row: {a: 1, b: 2, v: 5}, values: {source: 1, target: 2, value: 5}, normalizedValues: {source: 1, target: 2, value: 5}, kind: "edge"});
+    observationDescriptor(node).row.id = false;
+    assert.equal(node.row.id, 1);
+    assert.deepEqual(edge.coordinates, {});
+    assert.equal(observationFormatting("en").observationFields(node).at(-1).value, "Outside the numerical range");
 });

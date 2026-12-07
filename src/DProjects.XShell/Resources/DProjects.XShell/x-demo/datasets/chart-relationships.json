@@ -1,0 +1,26 @@
+{
+    "tables": [
+        {"name": "nodes", "rows": [
+            {"id": "gateway", "name": "Gateway", "x": 0.1, "y": 0.5},
+            {"id": "queue", "name": "Queue", "x": 0.38, "y": 0.18},
+            {"id": "workers", "name": "Workers", "x": 0.48, "y": 0.65},
+            {"id": "archive", "name": "Archive", "x": 0.86, "y": 0.45},
+            {"id": "monitor", "name": "Monitor", "x": 0.82, "y": 0.88}
+        ]},
+        {"name": "flows", "rows": [
+            {"source": "gateway", "target": "queue", "amount": 60},
+            {"source": "gateway", "target": "workers", "amount": 20},
+            {"source": "queue", "target": "workers", "amount": 35},
+            {"source": "queue", "target": "archive", "amount": 15},
+            {"source": "workers", "target": "archive", "amount": 50}
+        ]},
+        {"name": "dependencies", "rows": [
+            {"source": "gateway", "target": "queue"},
+            {"source": "gateway", "target": "queue"},
+            {"source": "queue", "target": "gateway"},
+            {"source": "queue", "target": "workers"},
+            {"source": "workers", "target": "gateway"},
+            {"source": "workers", "target": "archive"}
+        ]}
+    ]
+}

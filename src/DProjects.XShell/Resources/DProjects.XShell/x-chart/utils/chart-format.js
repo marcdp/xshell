@@ -65,13 +65,22 @@ export function observationFormatting(locale, translate = text => text) {
         observationFields(observation) {
             // Share the same source labels and formatted values with the tooltip and keyboard announcement.
             if (!fields.has(observation)) {
-                const {serie: {columns, scales, fieldScales = scales}, values, normalizedValues, presentation} = observation;
-                const result = Object.entries(columns).filter(([key]) => key !== presentation?.omitField).map(([key, column]) => {
-                    const scale = fieldScales[key], value = scale?.type === "time" ? normalizedValues[key] : values[key];
+                const {serie: {scales, fieldScales = scales}, columns = observation.serie.columns, values, normalizedValues, presentation} = observation;
+                const result = Object.entries(columns).filter(([key]) => key !== presentation?.omitField
+                    && !presentation?.omitFields?.includes(key)).map(([key, column]) => {
+                    const scale = fieldScales?.[key], value = scale?.type === "time" ? normalizedValues[key] : values[key];
                     return {label: column.label || column.name, value: formatObservationValue(scale, value)};
                 });
                 if (presentation?.share != null) {
                     result.push({label: translate("Share"), value: formatNumber({style: "percent", maximumFractionDigits: 2})(presentation.share)});
+                }
+                // Derived presentation stays outside source values and uses the same locale as source fields.
+                for (const {label, value, format} of presentation?.details?.() ?? []) {
+                    const formatted = format === "total" ? Number.isFinite(value.scale * value.units)
+                        ? formatObservationValue(null, value.scale * value.units) : translate("Outside the numerical range")
+                        : format === "percent" ? formatNumber({style: "percent", maximumFractionDigits: 2})(value)
+                        : formatObservationValue(null, value);
+                    result.push({label: translate(label), value: formatted});
                 }
                 fields.set(observation, result);
             }

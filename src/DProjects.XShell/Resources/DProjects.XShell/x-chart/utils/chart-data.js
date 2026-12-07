@@ -60,12 +60,12 @@ export function contributeCoordinates({scales, points}) {
     }
 }
 
-export function bindField(table, name, scale) {
+export function bindField(table, name, scale, {allowSparse = false} = {}) {
     // Validate the column declaration and its compatibility with the chosen scale.
     if (typeof name !== "string" || !name.trim()) throw new Error("Every chart field binding needs a column name.");
     if (!table) return {name};
     const column = table.columns?.find(column => column.name === name);
-    if (!column && (table.columns?.length || (table.rows.length && !table.rows.some(row => Object.hasOwn(row, name))))) {
+    if (!column && (table.columns?.length || (!allowSparse && table.rows.length && !table.rows.some(row => Object.hasOwn(row, name))))) {
         throw new Error(`Unknown field '${name}' in DataSet table '${table.name}'.`);
     }
     const type = column?.type;

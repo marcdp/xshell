@@ -20,6 +20,8 @@
                 {"day":"Fri","hour":9,"amount":15},{"day":"Fri","hour":15,"amount":85}]},
         {"name":"constant","rows":[{"day":"Mon","hour":9,"amount":0},{"day":"Tue","hour":9,"amount":0},{"day":"Tue","hour":12,"amount":0}]},
         {"name":"scores","rows":[{"category":"Safety","score":86},{"category":"Availability","score":72},{"category":"Speed","score":91},{"category":"Support","score":65}]},
-        {"name":"distribution","rows":[{"category":"API","amount":65},{"category":"Web","amount":25},{"category":"Other","amount":10}]}
+        {"name":"distribution","rows":[{"category":"API","amount":65},{"category":"Web","amount":25},{"category":"Other","amount":10}]},
+        {"name":"operations","rows":[{"id":"operations","name":"Operations"},{"id":"compute","parent":"operations","name":"Compute","amount":60},
+            {"id":"storage","parent":"operations","name":"Storage","amount":25},{"id":"delivery","parent":"operations","name":"Delivery","amount":15}]}
     ]
 }

@@ -1,0 +1,12 @@
+{
+    "tables": [
+        {"name": "organization", "rows": [
+            {"id": "company", "name": "Company"},
+            {"id": "engineering", "parent": "company", "name": "Engineering"},
+            {"id": "platform", "parent": "engineering", "name": "Platform", "amount": 45},
+            {"id": "applications", "parent": "engineering", "name": "Applications", "amount": 35},
+            {"id": "operations", "parent": "company", "name": "Operations", "amount": 20},
+            {"id": "partners", "name": "Partners", "amount": 15}
+        ]}
+    ]
+}

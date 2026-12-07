@@ -179,10 +179,10 @@ function plotCoordinate(element, parts, root) {
         throw new Error("Polar axes require a polar plot.");
     }
     if (coordinate === "none") {
-        if (parts.series.length > 1) throw new Error("Only one radial series is allowed in a non-Cartesian plot.");
+        if (parts.series.length > 1) throw new Error("Only one independent-layout series is allowed in a coordinate-independent plot.");
         const {scale, axis, graphic, crosshair, tooltip, viewport, navigator} = element ? parts : root;
         if (scale.length || axis.length || graphic.length || crosshair.length || viewport.length || navigator.length || tooltip.some(element => element.mode === "scale")) {
-            throw new Error("A non-Cartesian plot cannot contain scales or Cartesian scale consumers.");
+            throw new Error("A coordinate-independent plot cannot contain scales or positional scale consumers.");
         }
     }
     return coordinate;
@@ -344,7 +344,7 @@ function prepareSeries(element, scope, dataset, defaultTable, palette, categoryP
     const serie = {element, table, scales: {}, label: element.label || (hidden ? "" : element.name), hidden, style, paint, columnLabel, ...configurations.get(element)};
     if (typeof serie.draw !== "function") throw new Error(`Chart series <${element.localName}> has no drawing implementation.`);
     serie.present?.(serie);
-    if (!hidden || serie.prepareHidden) serie.prepare?.(serie, {rows: table?.rows ?? [], scale: name => scaleReference(scope, name),
+    if (!hidden || serie.prepareHidden) serie.prepare?.(serie, {dataset, rows: table?.rows ?? [], scale: name => scaleReference(scope, name),
         bind: (field, scale) => bindField(table, field, scale), categoryPalette: categories => categoryPaletteFor(element, categories)});
     return serie;
 }

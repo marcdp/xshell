@@ -1,3 +1,4 @@
+// class
 export default class Runtime {
 
     // options schema for runtime service configuration

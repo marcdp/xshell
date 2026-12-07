@@ -19,7 +19,8 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
-const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap"];
+const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
+    "treemap", "sunburst", "tree", "sankey", "network"];
 const chartConsumers = ["viewport", "navigator", "polar-axis", "polar-grid", "color-legend"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
@@ -156,10 +157,11 @@ async function verifyRepository() {
             assert.equal(owner.files.some(file => file.path === "/pages/02-pages/02-html-page.html"), false);
             if (scenario === "charts") {
                 for (const path of ["/datasets/chart-market.json", "/datasets/chart-statistics.json",
-                    "/datasets/chart-capabilities.json", "/datasets/chart-specialized.json",
+                    "/datasets/chart-capabilities.json", "/datasets/chart-specialized.json", "/datasets/chart-hierarchy.json", "/datasets/chart-relationships.json",
                     "/pages/09-charts/14-market-dashboard.js", "/pages/09-charts/15-financial-marks.js", "/pages/09-charts/16-statistical-dashboard.js",
                     "/pages/09-charts/17-radar-comparison.js", "/pages/09-charts/18-polar-charts.js", "/pages/09-charts/19-gauges.js",
-                    "/pages/09-charts/20-heatmaps.js", "/pages/09-charts/21-operational-dashboard.js"]) {
+                    "/pages/09-charts/20-heatmaps.js", "/pages/09-charts/21-operational-dashboard.js",
+                    "/pages/09-charts/22-hierarchies.js", "/pages/09-charts/23-relationships.js"]) {
                     assert.ok(owner.files.some(file => file.path === path), path);
                 }
             }
@@ -940,7 +942,8 @@ async function observeChartCsp(page) {
 const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"],
     ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"],
     ["market-dashboard", ".candle-wick"], ["financial-marks", ".candle-body"], ["statistical-dashboard", ".histogram-bin"], ["radar-comparison", ".radar-fill"],
-    ["polar-charts", ".polar-bar"], ["gauges", ".gauge-progress"], ["heatmaps", ".color-swatch"], ["operational-dashboard", ".gauge-needle"]];
+    ["polar-charts", ".polar-bar"], ["gauges", ".gauge-progress"], ["heatmaps", ".color-swatch"], ["operational-dashboard", ".gauge-needle"],
+    ["hierarchies", ".sunburst .relational-mark"], ["relationships", ".network .relational-arrow"]];
 
 async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
@@ -1040,9 +1043,19 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && charts[0]?.querySelectorAll(".color-swatch").length === 32 && charts[1]?.querySelectorAll(".color-swatch").length === 1;
             if (scenario === "operational-dashboard") {
                 const [mixed] = charts;
-                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll(".plot").length === 4
-                    && [".heatmap-cell", ".color-swatch", ".radar-fill", ".gauge-progress", ".sector"].every(selector => mixed.querySelector(selector))
+                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll(".plot").length === 5
+                    && [".heatmap-cell", ".color-swatch", ".radar-fill", ".gauge-progress", ".sector", ".treemap rect", ".chart-navigator"].every(selector => mixed.querySelector(selector))
                     && mixed.host.querySelector("x-chart-selection")?.mode === "multiple";
+            }
+            if (scenario === "hierarchies") return charts[0]?.querySelectorAll(".treemap rect").length === 6
+                && charts[0]?.querySelectorAll(".sunburst path").length === 6 && charts[0]?.querySelectorAll(".tree circle").length === 6
+                && charts[0]?.querySelectorAll(".tree line").length === 4;
+            if (scenario === "relationships") {
+                if (binding === "switch") return buttons.find(button => button.textContent.includes("Toggle circular")).click();
+                const chart = charts[0];
+                return chart?.querySelectorAll(".sankey .relational-ribbon").length === 5 && chart.querySelectorAll(".network circle").length === 5
+                    && chart.querySelectorAll(".network .relational-arrow").length === 6
+                    && (binding !== "fixed" || chart.host.querySelector("x-chart-serie-network").layout === "fixed");
             }
             if (scenario === "statistical-dashboard") return charts[0]?.querySelectorAll(".serie .boxplot-median").length === 3
                 && charts[0]?.querySelectorAll(".scatter circle").length === 3 && charts[1]?.querySelectorAll(".histogram-bin").length === 6
@@ -1164,7 +1177,21 @@ async function verifyPackedCharts(packages, name, prefix) {
             }
             if (pageName === "gauges") await verifyCompoundChartInput(page, ".gauge-needle", "utilization", "value");
             if (pageName === "heatmaps") await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
-            if (pageName === "operational-dashboard") await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
+            if (pageName === "operational-dashboard") {
+                await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
+                await verifyOperationalRelationalViewport(page);
+            }
+            if (pageName === "hierarchies") {
+                await verifyRelationalInput(page, ".treemap rect:nth-of-type(3)", "allocation", "organization", "node");
+                await verifyRelationalInput(page, ".sunburst path", "distribution", "organization", "node");
+                await verifyRelationalInput(page, ".tree circle", "structure", "organization", "node");
+            }
+            if (pageName === "relationships") {
+                await verifyRelationalInput(page, ".sankey .relational-ribbon", "flows", "flows", "edge");
+                await page.evaluate(`(${chartsReady})("relationships", "switch")`);
+                await waitFor(page, `(${chartsReady})("relationships", "fixed")`, "The production network did not switch to fixed coordinates");
+                await verifyRelationalInput(page, ".network .relational-arrow", "dependencies", "dependencies", "edge");
+            }
             if (pageName === "statistical-dashboard") {
                 await verifyCompoundChartInput(page, ".boxplot-median", "summaries", "median");
                 await verifyCompoundChartInput(page, ".histogram-bin", "counts", "value");
@@ -1196,6 +1223,72 @@ async function verifyPackedCharts(packages, name, prefix) {
             .map(event => event.params.request.url).filter(url => /^https?:/.test(url) && new URL(url).origin !== app), []);
         assertBrowserHealthy(page);
     });
+}
+
+async function verifyOperationalRelationalViewport(page) {
+    // Resize the Cartesian day range with trusted keyboard input without moving relational geometry.
+    const focused = await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) for (const element of root.querySelectorAll("*")) {
+            if (element.shadowRoot) roots.push(element.shadowRoot);
+            if (!element.matches("x-chart.operations-chart")) continue;
+            const root = element.shadowRoot, slider = [...root.querySelectorAll(".chart-navigator [role=slider]")].at(-1);
+            const viewport = element.querySelector("x-chart-viewport"), treemap = () => [...root.querySelectorAll(".treemap rect")].map(node => node.outerHTML);
+            if (slider?.getAttribute("aria-valuetext") !== "Thu") return false;
+            window.operationalViewport = {viewport, treemap, initial: treemap()};
+            slider.focus();
+            return root.activeElement === slider;
+        }
+    })()`);
+    assert.ok(focused, "The existing operational navigator did not expose its authored end handle");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key: "ArrowRight"});
+    await waitFor(page, `operationalViewport.viewport.value?.at(-1) === "Fri"`, "The operational navigator did not change its Cartesian viewport");
+    assert.ok(await page.evaluate("JSON.stringify(operationalViewport.treemap()) === JSON.stringify(operationalViewport.initial)"),
+        "Cartesian viewport navigation moved relational geometry");
+}
+
+async function verifyRelationalInput(page, selector, series, table, kind) {
+    // Find an interior SVG point and drive the ordinary coordinator with trusted mouse and keyboard events.
+    const point = await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) for (const element of root.querySelectorAll("*")) {
+            if (element.shadowRoot) roots.push(element.shadowRoot);
+            if (element.localName !== "x-chart") continue;
+            const mark = element.shadowRoot.querySelector(${JSON.stringify(selector)});
+            if (!mark) continue;
+            mark.scrollIntoView({block: "center", behavior: "instant"});
+            const box = mark.getBBox();
+            let point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2);
+            if (!mark.isPointInFill(point)) {
+                let found = false;
+                for (let i = 2; i < 9 && !found; i++) for (let j = 1; j < 10 && !found; j++) {
+                    point = new DOMPoint(box.x + box.width * i / 10, box.y + box.height * j / 10);
+                    found = mark.isPointInFill(point);
+                }
+                if (!found) return null;
+            }
+            window.relationalCheck = {svg: mark.ownerSVGElement, mark, observation: null};
+            element.addEventListener("pointclick", event => relationalCheck.observation = event.detail.observation);
+            const {x, y} = point.matrixTransform(mark.getScreenCTM());
+            return {x, y};
+        }
+    })()`);
+    assert.ok(point, selector);
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...point});
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", {type, ...point, button: "left", clickCount: 1});
+    }
+    await waitFor(page, `relationalCheck.mark.isConnected && relationalCheck.observation?.series === ${JSON.stringify(series)}
+        && relationalCheck.observation?.table === ${JSON.stringify(table)} && relationalCheck.observation.kind === ${JSON.stringify(kind)}
+        && relationalCheck.svg.querySelector(".selection-indicator")`, "Packed relational pointer input did not resolve the source: " + selector);
+    await page.evaluate("relationalCheck.observation = null; relationalCheck.svg.focus()");
+    for (const key of ["Home", "Enter"]) {
+        await page.send("Input.dispatchKeyEvent", {type: "keyDown", key});
+        await page.send("Input.dispatchKeyEvent", {type: "keyUp", key});
+    }
+    await waitFor(page, `relationalCheck.observation?.kind === "node" && relationalCheck.observation.rowIndex === 0
+        && relationalCheck.svg.querySelector(".observation-focus")`, "Packed relational keyboard input lost the first source node");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key: "Escape"});
 }
 
 async function verifyCompoundChartInput(page, selector, series, field) {

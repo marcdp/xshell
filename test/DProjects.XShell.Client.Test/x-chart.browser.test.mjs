@@ -1171,10 +1171,10 @@ async function verifyCharts() {
         await until(() => bad(/innerRadius/), "Invalid doughnut radius was accepted");
         doughnut.innerRadius = 0;
         const axis = add(ring, "x-chart-axis", {scale: "x"});
-        await until(() => bad(/non-Cartesian plot cannot/), "Radial plot accepted a Cartesian axis");
+        await until(() => bad(/coordinate-independent plot cannot/), "Radial plot accepted a Cartesian axis");
         axis.remove();
         const extraPie = add(ring, "x-chart-serie-pie", {"field-category": "category", "field-value": "value"});
-        await until(() => bad(/Only one radial/), "Two radial series occupied one plot");
+        await until(() => bad(/Only one independent-layout/), "Two radial series occupied one plot");
         extraPie.remove();
         ring.coordinate = "cartesian";
         await until(() => bad(/incompatible with plot coordinate/), "A radial series was placed in a Cartesian plot");
@@ -1922,8 +1922,21 @@ async function verifyCharts() {
         check(click?.series === "scatter" && click.values.angle === "N" && click.values.radius === 8 && !("x" in click.values)
             && selection.value[0]?.rowIndex === 0 && find(".radar-fill") === radar && find(".polar-scatter circle") === dot,
             "Polar interaction changed source values, failed selection or rebuilt SVG");
+        const sharedOne = add(chart, "x-chart-polar-axis", {scale: "level", dimension: "radius", "tick-interval": "3"});
+        const sharedTwo = add(chart, "x-chart-polar-axis", {scale: "level", dimension: "radius", "tick-interval": "2"});
+        const compatible = add(full, "x-chart-polar-axis", {scale: "level", dimension: "radius", "tick-interval": "5"});
+        await until(() => all(".polar-axis[data-dimension=radius]").length >= 4 && all(".polar-grid polygon").length === 2,
+            "Compatible local axes did not win over conflicting shared axes");
+        compatible.tickInterval = 4;
+        await until(() => /Polar grid.*incompatible tick settings/.test(find("[role=status]").textContent), "A polar grid accepted incompatible local axes");
+        compatible.remove();
+        full.querySelector("x-chart-polar-axis").visible = false;
+        await until(() => /Polar grid.*incompatible tick settings/.test(find("[role=status]").textContent), "A polar grid accepted incompatible shared axes");
+        sharedTwo.tickInterval = 3;
+        await until(() => all(".polar-grid polygon").length === 3, "Compatible shared axes were not inherited");
+        sharedOne.tickInterval = 4;
         grid.tickInterval = 2;
-        await until(() => all(".polar-grid polygon").length === 5, "Explicit polar grid interval did not override the axis");
+        await until(() => all(".polar-grid polygon").length === 5, "Explicit polar grid interval did not override both scopes");
         full.sweepAngle = 180;
         await until(() => /full sweep/.test(find("[role=status]").textContent), "Partial polygonal grid was accepted");
         full.sweepAngle = 360;
@@ -1931,6 +1944,28 @@ async function verifyCharts() {
         add(wrong, "x-chart-scale", {name: "y"});
         add(wrong, "x-chart-serie-scatter", {"scale-x": "az", "scale-y": "y", "field-x": "az", "field-y": "level"});
         await until(() => /incompatible positional roles/.test(find("[role=status]").textContent), "A scale was accepted in incompatible coordinate systems");
+        chart.remove();
+    }
+
+    // Reproduce the CSS-space angular miss in a real non-uniformly transformed SVG.
+    {
+        const chart = add(document.body, "x-chart", {class: "anisotropic"});
+        chart.value = data([0, 60, 120, 270, 350].map(angle => ({angle, radius: 100})));
+        const plot = add(chart, "x-chart-plot", {coordinate: "polar", "start-angle": "0"});
+        add(plot, "x-chart-scale", {name: "angle", min: "0", max: "360"});
+        add(plot, "x-chart-scale", {name: "radius", min: "0", max: "100"});
+        add(plot, "x-chart-serie-polar-scatter", {class: "indexed-only", "scale-angle": "angle", "scale-radius": "radius",
+            "field-angle": "angle", "field-radius": "radius"});
+        add(plot, "x-chart-tooltip", {mode: "scale", scale: "angle", dimension: "angle"});
+        const grid = add(plot, "x-chart-polar-grid", {scale: "angle", dimension: "angle", "tick-interval": "90"});
+        const get = selector => chart.shadowRoot.querySelector(selector);
+        await until(() => get(".polar-grid line"), "Angular regression fixture did not render");
+        const svg = get("svg"), frame = get("clipPath circle");
+        check(near(svg.getScreenCTM().d, .1) && !get(".polar-scatter circle"), "Expected anisotropic screen matrix and no direct graphical marks");
+        const pointer = new DOMPoint(attr(frame, "cx"), attr(frame, "cy") + 50).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new PointerEvent("pointermove", {clientX: pointer.x, clientY: pointer.y, pointerType: "mouse", isPrimary: true}));
+        await until(() => get(".chart-tooltip text")?.textContent === "270", "Non-uniform screen-space activation missed the source at 270°");
+        grid.remove();
         chart.remove();
     }
 
@@ -1979,6 +2014,152 @@ async function verifyCharts() {
         await until(() => !find(".heatmap-cell, .color-swatch") && find(".gauge-track"), "A hidden heatmap kept a color legend");
         chart.remove();
     }
+
+    // Exercise actual geometry, multi-table source identities and overlay-only interactions under CSP.
+    {
+        await Promise.all(["treemap", "sunburst", "tree", "sankey", "network"].map(type => register("x-chart-serie-" + type)));
+        const chart = add(document.body, "x-chart", {class: "sized relational-fixture", layout: "horizontal"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector), all = selector => [...root.querySelectorAll(selector)];
+        const literal = '<image href="/unexpected">', hierarchy = {name: "forest", rows: [
+            {id: "root"}, {id: literal, parent: "root", name: literal, val: 3}, {id: 1, parent: "root", val: 1}, {id: "zero", parent: "root", val: 0}]};
+        const nodes = {name: "nodes", rows: [{id: literal, x: .15, y: .5}, {id: 1, x: .85, y: .5}, {id: "1", x: .5, y: .15}]};
+        const flows = {name: "flows", rows: [{a: literal, b: 1, val: 5}, {a: literal, b: 1, val: 5}, {a: 1, b: "1", val: 3}, {a: literal, b: "1", val: 0}]};
+        const links = {name: "links", rows: [{a: literal, b: 1}, {a: 1, b: literal}, {a: literal, b: 1}]};
+        chart.value = {tables: [hierarchy, nodes, flows, links]};
+        const hierarchyFields = {table: "forest", "field-id": "id", "field-parent": "parent", "field-label": "name"};
+        const graphFields = {table: "nodes", "field-id": "id", "field-source": "a", "field-target": "b"};
+        const parts = {};
+        for (const [type, fields] of Object.entries({
+            treemap: {...hierarchyFields, "field-value": "val"}, sunburst: {...hierarchyFields, "field-value": "val"},
+            tree: hierarchyFields, sankey: {...graphFields, "edge-table": "flows", "field-value": "val"},
+            network: {...graphFields, "edge-table": "links", "field-x": "x", "field-y": "y", layout: "fixed", directed: ""}
+        })) {
+            const plot = add(chart, "x-chart-plot", {coordinate: "none", name: type});
+            parts[type] = add(plot, "x-chart-serie-" + type, {name: type, ...fields});
+        }
+        add(chart, "x-chart-tooltip");
+        add(chart, "x-chart-legend", {interactive: ""});
+        const selection = add(chart, "x-chart-selection", {mode: "multiple"});
+        await until(() => all(".relational-mark").length === 19 && all(".network .relational-arrow").length === 3,
+            "Relational SVG did not render: " + find("[role=status]").textContent);
+        const [parent, large, small] = all(".treemap rect"), tree = all(".tree circle"), ribbons = all(".relational-ribbon");
+        check(near(attr(large, "width") * attr(large, "height"), 3 * attr(small, "width") * attr(small, "height"))
+            && near(attr(large, "y"), attr(parent, "y") + 18)
+            && (near(attr(large, "x") + attr(large, "width"), attr(small, "x"))
+                || near(attr(large, "y") + attr(large, "height"), attr(small, "y"))), "Treemap paint did not preserve its weighted subdivision");
+        check(all(".sunburst path").every(path => path.getTotalLength() > 0) && !/NaN|Infinity/.test(find("svg").innerHTML)
+            && getComputedStyle(find(".sunburst path")).fill !== "none", "Sunburst did not render finite filled sectors");
+        check(tree.length === 4 && all(".tree line").length === 3 && attr(tree[0], "cy") < attr(tree[1], "cy"), "Tree did not render its real connectors");
+        check(ribbons.length === 3 && getComputedStyle(ribbons[0]).fill !== "none", "Sankey did not draw positive filled ribbons only");
+        check(new Set(all(".network .relational-edge").map(path => path.getAttribute("d"))).size === 3, "Parallel or reciprocal paths collapsed");
+        check(!find("image") && all(".legend-item").length === 5, "Data was interpreted as SVG or created per-node legends");
+
+        const svg = find("svg"), pointAt = (x, y) => new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+        const mouse = (type, x, y) => {
+            const point = pointAt(x, y), detail = {clientX: point.x, clientY: point.y, pointerType: "mouse", isPrimary: true};
+            svg.dispatchEvent(type === "pointermove" ? new PointerEvent(type, detail) : new MouseEvent(type, detail));
+        };
+        const keyboard = key => svg.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true}));
+        let click, published;
+        chart.addEventListener("pointclick", event => {published = event.detail.observation; click = JSON.parse(JSON.stringify(published));});
+        mouse("pointermove", center(large), center(large, true));
+        await until(() => find(".chart-tooltip")?.textContent.includes("Derived"), "Hierarchy tooltip did not show derived data");
+        mouse("click", center(large), center(large, true));
+        check(click?.kind === "node" && click.row.id === literal && click.table === "forest" && click.rowIndex === 1,
+            "The containing parent intercepted its child or lost source data");
+        published.row.id = "changed";
+        check(chart.value.tables[0].rows[1].id === literal && selection.value[0].row.id === literal,
+            "Mutating a point event leaked to the source or selection");
+        mouse("click", center(parent), attr(parent, "y") + 2);
+        check(click?.row.id === "root" && click.normalizedValues.value === null, "Exposed parent did not retain its source identity");
+
+        let inside, outside;
+        for (const [index, ribbon] of ribbons.entries()) {
+            const box = ribbon.getBBox();
+            for (let i = 2; i < 9; i++) for (let j = 1; j < 10; j++) {
+                const point = new DOMPoint(box.x + i * box.width / 10, box.y + j * box.height / 10);
+                if (index === 0 && ribbon.isPointInFill(point) && !ribbons[1].isPointInFill(point)) inside ??= point;
+                if (ribbons.every(node => !node.isPointInFill(point)) && !all(".sankey rect").some(node => node.isPointInFill(point))) outside ??= point;
+            }
+        }
+        check(inside && outside, "Ribbon test did not find an inside/outside pair");
+        click = null;
+        mouse("click", outside.x, outside.y);
+        check(click === null, "An empty part of the Sankey ribbon bounding box was clickable");
+        mouse("click", inside.x, inside.y);
+        check(click?.kind === "edge" && click.table === "flows" && click.rowIndex === 0 && click.values.value === 5, "Filled ribbon hit lost its edge row");
+        const networkEdge = find(".network path.relational-edge"), mid = networkEdge.getPointAtLength(networkEdge.getTotalLength() / 2);
+        mouse("click", mid.x, mid.y);
+        check(click?.kind === "edge" && click.table === "links" && click.rowIndex === 0 && !("value" in click.values), "Curved network edge hit was lost");
+        const node = find(".network circle");
+        mouse("click", attr(node, "cx"), attr(node, "cy"));
+        check(click?.kind === "node" && click.table === "nodes" && click.rowIndex === 0, "An edge took precedence over its endpoint");
+        check(selection.value.some(item => item.table === "links" && item.rowIndex === 0)
+            && selection.value.some(item => item.table === "nodes" && item.rowIndex === 0), "Node and edge selection addresses collided");
+        selection.value = [{plot: "sankey", series: "sankey", table: "flows", rowIndex: 1}, {plot: "sankey", series: "sankey", table: "nodes", rowIndex: 1}];
+        await until(() => all(".selection-indicator").length === 2, "Programmatic multi-table selection did not reconcile");
+        svg.focus();
+        keyboard("Home");
+        keyboard("Enter");
+        check(click?.series === "treemap" && click?.rowIndex === 0 && find(".observation-focus rect"), "Keyboard did not follow original node row order");
+        keyboard("End");
+        keyboard("Enter");
+        check(click?.series === "network" && click?.kind === "edge" && click?.rowIndex === 2, "Keyboard did not include source edges");
+        check(find(".treemap rect") === parent && find(".tree circle") === tree[0] && find(".relational-ribbon") === ribbons[0]
+            && find(".network path.relational-edge") === networkEdge, "Interaction rebuilt static relational SVG");
+
+        const color = getComputedStyle(large).fill;
+        chart.value = {tables: [{...hierarchy, rows: [hierarchy.rows[0], hierarchy.rows[2], hierarchy.rows[1], hierarchy.rows[3]]}, nodes, flows, links]};
+        await until(() => find(".treemap rect") !== parent && all(".treemap rect").length === 3 && !selection.value.length, "Replacement did not invalidate selection");
+        check(getComputedStyle(all(".treemap rect")[2]).fill === color, "Reordered hierarchy changed surviving branch paint");
+        // In-place reordering/removal and depth changes cannot silently move an existing selection.
+        const address = {plot: "treemap", series: "treemap", table: "forest", rowIndex: 2};
+        selection.value = [address];
+        await until(() => selection.value[0]?.row.id === literal, "A reordered row could not be selected at its new address");
+        const rows = chart.value.tables[0].rows;
+        [rows[1], rows[2]] = [rows[2], rows[1]];
+        chart.refresh();
+        await until(() => !selection.value.length, "In-place row reordering incorrectly preserved the selected index");
+        selection.value = [{...address, rowIndex: 1}];
+        await until(() => selection.value[0]?.row.id === literal, "A hierarchy row could not be selected");
+        parts.treemap.maxDepth = 0;
+        await until(() => all(".treemap rect").length === 1 && !selection.value.length, "Depth-hidden row remained selected");
+        parts.treemap.maxDepth = null;
+        rows.splice(1, 1);
+        chart.refresh();
+        await until(() => all(".treemap rect").length === 2, "Removed source row still had graphical area");
+        const light = getComputedStyle(find(".treemap rect")).fill, palette = find(".treemap rect").dataset.palette;
+        chart.classList.add("dark");
+        await until(() => find(".treemap rect") && getComputedStyle(find(".treemap rect")).fill !== light, "Relational palette did not follow the theme");
+        check(find(".treemap rect").dataset.palette === palette, "A theme change reassigned a surviving branch");
+        parts.sunburst.innerRadius = 1;
+        await until(() => /innerRadius/.test(find("[role=status]").textContent), "Invalid Sunburst inner radius was accepted");
+        parts.sunburst.innerRadius = .3;
+        rows.splice(1, 0, hierarchy.rows[1]);
+        chart.refresh();
+        parts.treemap.maxDepth = 0;
+        parts.tree.orientation = "horizontal";
+        parts.network.directed = false;
+        parts.sankey.orientation = "vertical";
+        await until(() => all(".treemap rect").length === 1 && all(".network .relational-arrow").length === 0
+            && all(".tree circle").length === 4 && attr(all(".tree circle")[0], "cx") < attr(all(".tree circle")[1], "cx"), "Relational property updates did not redraw");
+        selection.value = [{plot: "network", series: "network", table: "nodes", rowIndex: 0}];
+        await until(() => selection.value[0]?.kind === "node", "Network node could not be selected");
+        parts.network.classList.add("transparent-relational");
+        await until(() => find(".network circle") && !selection.value.length, "A transparent series kept a graphical target");
+        parts.network.visible = false;
+        await until(() => !find(".network") && find('.legend-item[aria-label="network"][aria-pressed=false]'), "Hidden relational series lost its legend");
+        chart.remove();
+
+        // Independent layouts infer a compatible implicit plot and reject overlapping composition.
+        const implicit = add(document.body, "x-chart", {class: "sized"});
+        implicit.value = {tables: [hierarchy]};
+        add(implicit, "x-chart-serie-treemap", {...hierarchyFields, "field-value": "val"});
+        await until(() => implicit.shadowRoot.querySelector(".treemap rect"), "Implicit relational plot failed");
+        add(implicit, "x-chart-serie-tree", hierarchyFields);
+        await until(() => /one independent-layout/.test(implicit.shadowRoot.querySelector("[role=status]").textContent), "Overlapping independent layouts were accepted");
+        implicit.remove();
+    }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
@@ -1992,6 +2173,9 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
             if (request.url === "/chart-fixture.css") {
                 response.writeHead(200, {"Content-Type": "text/css"}).end(`.sized {width: 660px} .narrow {width: 480px} .zero {width: 0; height: 0}
                     .scaled {width: 660px; transform: scale(.75); transform-origin: top left}
+                    .anisotropic {width: 660px; transform: scale(1, .1); transform-origin: top left}
+                    .indexed-only {--x-chart-polar-scatter-radius: 0}
+                    .transparent-relational {--x-chart-serie-opacity: 0}
                     .tiny {width: 8px; height: 8px} .dark {color-scheme: dark; --x-font-size-subtitle: 20px}
                     .colored {--x-chart-serie-color: rebeccapurple; --x-chart-marker-radius: 5px} .updated {--x-chart-serie-color: teal}
                     .bad-paint {--x-chart-serie-color: url(/unexpected); --x-chart-bar-radius: -7px}
@@ -2001,6 +2185,8 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                         --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
                     .bubble-style {--x-chart-bubble-min-radius: 2px; --x-chart-bubble-max-radius: 10px; --x-chart-bubble-stroke: url(/unexpected)}
                     .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
+                    .relational-fixture {--x-chart-treemap-gap: 0; --x-chart-treemap-padding: 0; --x-chart-network-edge-color: url(/unexpected);
+                        --x-chart-treemap-stroke: url(/unexpected); --x-chart-sunburst-label-color: url(/unexpected)}
                     .custom-heat {--x-chart-heatmap-low-color: blue; --x-chart-heatmap-high-color: red}
                     .bad-financial {--x-chart-financial-up-color: url(/unexpected); --x-chart-financial-width-ratio: 2}
                     .bad-navigator {--x-chart-navigator-track-color: url(/unexpected); --x-chart-navigator-handle-size: -1px}

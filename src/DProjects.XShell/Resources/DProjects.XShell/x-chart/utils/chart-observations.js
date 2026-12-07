@@ -127,7 +127,7 @@ export function graphicalHit(observations, pointer, tolerance) {
         const observation = observations[i], {geometry} = observation;
         if (!geometry?.anchor) continue;
         if (geometry.hit?.(pointer.x, pointer.y, pointer.matrix)) return observation;
-        const d = geometry.distance?.(pointer);
+        const d = geometry.distance?.(pointer, tolerance);
         if (d <= tolerance && d < distance) {
             distance = d;
             nearest = observation;
@@ -142,20 +142,21 @@ export function identifier(plot, series, table, rowIndex) {
 
 export function observationDescriptor(observation) {
     // Application code receives fresh JSON snapshots, including nested row values.
-    const {region: {plot}, serie, table, row, rowIndex, values, normalizedValues} = observation;
-    return JSON.parse(JSON.stringify({plot: plot.id, series: serie.id, table, rowIndex, row, values, normalizedValues}));
+    const {region: {plot}, serie, table, row, rowIndex, values, normalizedValues, kind} = observation;
+    return JSON.parse(JSON.stringify({plot: plot.id, series: serie.id, table, rowIndex, row, values, normalizedValues, kind}));
 }
 
 export function contributeObservation(region, serie, point, geometry, presentationIndex = 0, presentation) {
     // Data fields and optional geometry are independent. The series can also supply snapshot presentation.
-    const {row, rowIndex} = point, table = serie.table.name;
-    const dimensions = Object.keys(serie.columns);
-    const values = Object.fromEntries(dimensions.map(key => [key, row[serie.columns[key].name]]));
-    const normalizedValues = Object.fromEntries(dimensions.map(key => [key, point[key]]));
+    const source = point.observationSource ?? point, {row, rowIndex, kind} = source;
+    const table = (source.table ?? serie.table).name, columns = source.columns ?? serie.columns;
+    const dimensions = Object.keys(columns);
+    const values = Object.fromEntries(dimensions.map(key => [key, Object.hasOwn(row, columns[key].name) ? row[columns[key].name] : undefined]));
+    const normalizedValues = source.normalizedValues ?? Object.fromEntries(dimensions.map(key => [key, point[key]]));
     const entry = serie.legendEntries?.[presentationIndex];
-    const observation = {region, serie, table, row, rowIndex, values, normalizedValues, geometry, presentation,
-        coordinates: point.coordinates ?? normalizedValues,
-        symbol: entry && presentation?.symbolPaint ? {...entry, paint: {...entry.paint, ...presentation.symbolPaint}} : entry,
+    const observation = {region, serie, table, row, rowIndex, kind, columns, values, normalizedValues, geometry, presentation,
+        coordinates: kind ? {} : point.coordinates ?? normalizedValues,
+        symbol: entry && presentation?.symbolPaint ? {...entry, symbolClass: presentation.symbolClass, paint: {...entry.paint, ...presentation.symbolPaint}} : entry,
         key: JSON.stringify([serie.identity, table, rowIndex]),
         address: identifier(region.plot.id, serie.id, table, rowIndex)};
     region.observations.push(observation);
@@ -245,6 +246,15 @@ function polarNeighbors(sorted, projection, position, circular) {
     return adjacent.filter(value => value !== undefined);
 }
 
+function polarCandidates(sorted, projection, position, circular, dimension, matrix = identityMatrix) {
+    // Angular neighbors are sufficient only when the linear transform maps circles to circles.
+    const {a, b, c, d} = matrix, first = Math.hypot(a, b), second = Math.hypot(c, d);
+    const epsilon = 8 * Number.EPSILON;
+    const similarity = first > 0 && second > 0 && Math.abs(first - second) <= epsilon * Math.max(first, second)
+        && Math.abs((a / first) * (c / second) + (b / first) * (d / second)) <= epsilon;
+    return dimension === "angle" && !similarity ? sorted : polarNeighbors(sorted, projection, position, circular);
+}
+
 function activatePolar(polar, scale, dimension, pointer, scope) {
     const anchor = polar.coordinates(pointer), position = anchor[dimension];
     if (position == null) return null;
@@ -254,7 +264,7 @@ function activatePolar(polar, scale, dimension, pointer, scope) {
     let best = null, distance = Infinity;
     for (const target of scope) {
         for (const {sorted} of target.indexes?.get(scale)?.get(dimension)?.values() ?? []) {
-            for (const candidate of polarNeighbors(sorted, projection, position, polar.full && dimension === "angle")) {
+            for (const candidate of polarCandidates(sorted, projection, position, polar.full && dimension === "angle", dimension, pointer.matrix)) {
                 const delta = polarDistance(polar, dimension, projection.map(candidate), position, anchor, pointer.matrix);
                 const tie = Math.abs(delta - distance) <= 1e-9;
                 if (delta <= 12 && (delta < distance - 1e-9 || tie && (candidate === canonical || best !== canonical && candidate < best))) {
@@ -286,6 +296,7 @@ export function matchingObservations(region, {scale, dimension, match, tolerance
             if (polar) {
                 const position = project.map(value), circular = polar.full && dimension === "angle";
                 const source = cssScale.source, pointer = cssScale.pointer, anchor = source.coordinates(pointer);
+                if (dimension === "angle" && tolerance == null && anchor.angle == null) continue;
                 anchor.radius *= polar.outer / (source.outer || 1);
                 const distance = item => {
                     if (tolerance == null) return polarDistance(polar, dimension, project.map(item), position, anchor, pointer.matrix);
@@ -295,14 +306,17 @@ export function matchingObservations(region, {scale, dimension, match, tolerance
                     return 2 * Math.min(half, Math.abs(hi / 2 - lo / 2 - half));
                 };
                 let nearest, best = Infinity;
-                for (const item of polarNeighbors(sorted, project, position, circular)) {
+                const graphical = tolerance == null, limit = tolerance ?? 12, epsilon = graphical ? 1e-9 : 0;
+                const candidates = graphical ? polarCandidates(sorted, project, position, circular, dimension, pointer.matrix)
+                    : polarNeighbors(sorted, project, position, circular);
+                for (const item of candidates) {
                     const d = distance(item);
-                    if (d < best || d === best && item < nearest) {
+                    if (d <= limit && (d < best - epsilon || Math.abs(d - best) <= epsilon && item < nearest)) {
                         nearest = item;
                         best = d;
                     }
                 }
-                if (best <= (tolerance ?? 12)) matches.push(...exact.get(nearest));
+                if (nearest !== undefined) matches.push(...exact.get(nearest));
             } else {
                 const nearest = closest(sorted, value);
                 const allowed = tolerance == null ? Math.abs(project.map(nearest) - project.map(value)) * cssScale <= 12

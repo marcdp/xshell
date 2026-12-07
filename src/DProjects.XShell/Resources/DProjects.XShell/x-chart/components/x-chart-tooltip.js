@@ -50,7 +50,8 @@ function draw(part, {group, observations, value, anchor, context}) {
     const room = width - 2 * (padding + inset);
     const slots = Math.floor((height - 2 * (padding + inset) + gap) / step);
     if (slots < 2 || room < measure("…").width) return;
-    const count = observations.reduce((total, {serie}) => total + 1 + (serie.structuredFields ? Object.keys(serie.columns).length : 0), 0);
+    const count = observations.reduce((total, observation) => total + 1
+        + (observation.serie.structuredFields ? observationFields(observation).length : 0), 0);
     const overflow = count + 1 > slots, capacity = slots - (overflow ? 2 : 1);
     const rows = [{text: fitText(heading, room, measure), start: 0}];
     for (const observation of observations) {
@@ -97,7 +98,7 @@ function draw(part, {group, observations, value, anchor, context}) {
     svgElement("rect", {class: "tooltip-background", x, y, width: boxWidth, height: boxHeight, ...paint}, tip);
     rows.forEach((row, index) => {
         const tx = x + padding, ty = y + padding + rowHeight / 2 + index * step;
-        if (row.entry) row.entry.symbol(svgElement("g", {class: "legend-symbol series-paint", ...row.entry.paint}, tip), tx, ty, symbolSize);
+        if (row.entry) row.entry.symbol(svgElement("g", {class: `legend-symbol series-paint${row.entry.symbolClass ? " " + row.entry.symbolClass : ""}`, ...row.entry.paint}, tip), tx, ty, symbolSize);
         svgText(tip, {x: tx + row.start, y: ty, fill: ink, "font-size": font}, row.text);
     });
 }

@@ -3,16 +3,18 @@ import { base64UrlEncode, base64UrlDecode } from "../utils/base64.js";
 import { compileRoute } from "../utils/route.js";
 import { DEFAULT_PROFILE } from "../utils/profile-id.js";
 
+// consts
 const safeModeParameter = "xshell.safe";
-
-function withStackClasses(item, classes) {
-    // Snapshot caller classes and keep entries without classes in the existing format.
-    const names = Array.isArray(classes) ? classes.filter(name => typeof name === "string" && name.length) : [];
-    return names.length ? { ...item, classes: names } : item;
-}
 
 // class
 export default class Navigation {
+
+    // static
+    static #withStackClasses(item, classes) {
+        // Snapshot caller classes and keep entries without classes in the existing format.
+        const names = Array.isArray(classes) ? classes.filter(name => typeof name === "string" && name.length) : [];
+        return names.length ? { ...item, classes: names } : item;
+    }
 
     // options
     static optionsSchema = {
@@ -321,7 +323,7 @@ export default class Navigation {
                 } else if (indexPage != -1) {
                     this.#logger.debug("Navigation: mode selected", {mode: "stack"});
                     const stack = [...this.#stack];
-                    stack[indexPage] = withStackClasses(this.parseUrl(hrefAbsolute), classes);
+                    stack[indexPage] = Navigation.#withStackClasses(this.parseUrl(hrefAbsolute), classes);
                     await this.#stackToBrowser(stack, { replace });
                 } else {
                     this.#logger.debug("Navigation: mode selected", {mode: "in-place"});
@@ -333,7 +335,7 @@ export default class Navigation {
                 await this.#stackToBrowser([ this.parseUrl(hrefAbsolute) ], { replace });
             } else if (open == "stack") {
                 this.#logger.debug("Navigation: mode selected", {mode: "stack"});
-                await this.#stackToBrowser([...this.#stack, withStackClasses(this.parseUrl(hrefAbsolute), classes)], { replace });
+                await this.#stackToBrowser([...this.#stack, Navigation.#withStackClasses(this.parseUrl(hrefAbsolute), classes)], { replace });
             } else if (open == "dialog") {
                 this.#logger.debug("Navigation: mode selected", {mode: "dialog"});
                 const hrefFinal = this.#buildUrlFinal(this.parseUrl(hrefAbsolute));
@@ -535,7 +537,7 @@ export default class Navigation {
                     break;
                 }
                 const { classes, ...item } = child;
-                stack.push(withStackClasses(item, classes));
+                stack.push(Navigation.#withStackClasses(item, classes));
             }
         }
 

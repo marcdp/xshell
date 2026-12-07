@@ -1,8 +1,10 @@
 
+// constants
 const MAX_OUTPUT_ENTRIES = 5000;
 const MAX_OUTPUT_PAGE = 1000;
 const TERMINAL_STATUSES = new Set(["finished", "error", "canceled"]);
 
+// class
 class Task extends EventTarget {
 
     // fields

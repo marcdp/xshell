@@ -1,5 +1,8 @@
+
+// consts
 const filters = ["moduleId", "category", "query"];
 
+// class
 export default class Queries {
 
     // options schema

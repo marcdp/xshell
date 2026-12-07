@@ -1,5 +1,5 @@
 import {choice, configuration, polarDimensions, prop, scaleName} from "../utils/chart-context.js";
-import {tickValues} from "../utils/chart-scales.js";
+import {inheritedGridTicks, prepareGridTicks} from "../utils/chart-grid-ticks.js";
 import {polarLine} from "../utils/chart-polar.js";
 import {color, dashArray, length, opacity, svgElement} from "../utils/svg.js";
 
@@ -17,12 +17,12 @@ function prepare(part, resolve) {
     }
 }
 
+function prepareTicks(graphic) {
+    graphic.explicitTicks = prepareGridTicks(graphic, "Polar grid");
+}
+
 function ticks(part, local, shared) {
-    // Honor explicit grid settings and otherwise share the exact matching axis tick array.
-    const {element, scale, dimension} = part;
-    const matches = axis => axis.scale === scale && axis.dimension === dimension;
-    return (element.tickCount == null && element.tickInterval == null
-        && (local.find(matches) ?? shared.find(matches))?.values) || tickValues(scale, element.tickCount, element.tickInterval, "Polar grid");
+    return inheritedGridTicks(part, local, shared, "Polar grid");
 }
 
 function draw(part, {group, polar, style}) {
@@ -45,5 +45,5 @@ export default {
         scale: scaleName, dimension: prop("string", "", {required: true, enum: polarDimensions}), shape: prop("string", "circle", {enum: shapes}),
         angleScale: prop("string", ""), tickCount: prop("integer", null, {attributeParser: "json"}), tickInterval: prop("number", null), visible: prop("boolean", true)
     }},
-    controller: configuration("graphic", {coordinate: "polar", layer: "grid", className: "polar-grid", prepare, ticks, draw})
+    controller: configuration("graphic", {coordinate: "polar", layer: "grid", className: "polar-grid", prepare, prepareTicks, ticks, draw})
 };

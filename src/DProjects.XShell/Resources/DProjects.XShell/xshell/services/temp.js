@@ -1,9 +1,3 @@
-// utils
-function toAbsoluteUrl(url) {
-    if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(url)) return url;
-    return new URL(url, document.baseURI).href;
-}
-
 // class
 export default class Temp {
 
@@ -23,7 +17,7 @@ export default class Temp {
     // ctor
     constructor(services, options) {
         // Keep a root endpoint at the document's origin even when the application is mounted below it.
-        this.#url = options.url === "/" ? new URL("/", document.baseURI).origin : toAbsoluteUrl(options.url.replace(/\/+$/, ""));
+        this.#url = options.url === "/" ? new URL("/", document.baseURI).origin : this.#toAbsoluteUrl(options.url.replace(/\/+$/, ""));
     }
 
     // methods
@@ -75,5 +69,9 @@ export default class Temp {
             formData.append("file", file);
             xhr.send(formData);
         });
+    }
+    #toAbsoluteUrl(url) {
+        if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(url)) return url;
+        return new URL(url, document.baseURI).href;
     }
 }

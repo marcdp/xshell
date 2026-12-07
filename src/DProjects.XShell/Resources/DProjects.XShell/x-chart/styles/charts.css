@@ -22,9 +22,17 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .series-paint:not([color])[data-palette="6"] {color: light-dark(#af4165, #ef90b0);}
 .series-paint:not([color])[data-palette="7"] {color: light-dark(#5f7122, #bbcb6c);}
 .series-paint rect, .serie circle {fill: currentColor;}
-.serie path:not(.area-fill, .sector, .polar-bar, .gauge-track, .gauge-progress) {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+.serie path:not(.area-fill, .sector, .polar-bar, .gauge-track, .gauge-progress, .relational-mark, .relational-edge, .relational-arrow) {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
 .serie .area-fill, .serie .sector {fill: currentColor;}
 .legend-symbol line {stroke-linecap: round;}
+.relational-label {dominant-baseline: central; pointer-events: none;}
+.relational-label:not([fill]) {fill: var(--x-color-text, light-dark(#202934, #f3f5f7));}
+.relational-mark:is(rect, circle):not([stroke]), .sunburst .relational-mark:not([stroke]), .relational-divider {
+    stroke: var(--x-color-background-page, light-dark(#fff, #20252c));
+}
+.relational-edge:not([stroke]) {stroke: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));}
+.relational-arrow:not([fill]) {fill: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));}
+.series-paint.relational-neutral:not([color]) {color: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));}
 
 .chart-title text, .chart-legend text, .reference-label, .annotation text, .chart-tooltip text {dominant-baseline: central;}
 .chart-title text:not([fill]), .chart-legend text:not([fill]), .reference-label:not([fill]), .annotation text:not([fill]) {fill: currentColor;}

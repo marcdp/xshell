@@ -1,29 +1,17 @@
 import { getEventShortcut, parseShortcut } from "../utils/keyboard-shortcut.js";
 
+// consts
 const changeEvents = ["xshell:area:change", "xshell:menus:change"];
 const editingKeys = /^[abciuvxyz ]$/i;
 
-function composedParent(node) {
-    // Follow rendered ancestry, including slots and shadow hosts.
-    return node.assignedSlot || node.parentNode || node.host;
-}
-
-function isConnectedTo(host, document) {
-    return host.isConnected && host.ownerDocument === document;
-}
-
-function isEligible(host, document) {
-    // Test the live control and its rendered ancestors, including slots and shadow hosts.
-    if (!isConnectedTo(host, document) || host.disabled || host.matches?.(":disabled")) return false;
-    if (host.checkVisibility?.({visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true}) === false) return false;
-    for (let node = host; node; node = composedParent(node)) {
-        if (node.hidden || node.inert) return false;
-    }
-    return true;
-}
-
 // class
 export default class Shortcuts {
+
+    // static
+    static #composedParent(node) {
+        // Follow rendered ancestry, including slots and shadow hosts.
+        return node.assignedSlot || node.parentNode || node.host;
+    }
 
     // options schema
     static optionsSchema = {
@@ -109,7 +97,7 @@ export default class Shortcuts {
         const snapshot = [];
         for (const [key, entries] of this.#getMenuCandidates()) {
             for (const {item, scope, context} of entries) {
-                const hasPresenter = () => Array.from(this.#presenters.get(item)?.keys() ?? []).some(host => isConnectedTo(host, this.#document));
+                const hasPresenter = () => Array.from(this.#presenters.get(item)?.keys() ?? []).some(host => this.#isConnectedToDocument(host));
                 snapshot.push({key, scope, context, label: item.label || item.id || item.command || item.path || item.href || "",
                     description: item.description || item.tooltip || "", icon: item.icon || "",
                     available: Boolean(active && (item.command || item.path || item.href || hasPresenter())), conflict: entries.length > 1});
@@ -123,9 +111,9 @@ export default class Shortcuts {
             const owner = this.#getOwner(host, binding);
             const page = owner?.page;
             if (!page) continue;
-            const eligible = isEligible(host, this.#document);
+            const eligible = this.#isEligible(host);
             let inActiveTree = false;
-            for (let node = owner; node; node = composedParent(node)) {
+            for (let node = owner; node; node = Shortcuts.#composedParent(node)) {
                 if (node === active) {
                     inActiveTree = true;
                     break;
@@ -163,6 +151,20 @@ export default class Shortcuts {
     }
 
     // methods private
+    #isConnectedToDocument(host) {
+        return host.isConnected && host.ownerDocument === this.#document;
+    }
+
+    #isEligible(host) {
+        // Test the live control and its rendered ancestors, including slots and shadow hosts.
+        if (!this.#isConnectedToDocument(host) || host.disabled || host.matches?.(":disabled")) return false;
+        if (host.checkVisibility?.({visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true}) === false) return false;
+        for (let node = host; node; node = Shortcuts.#composedParent(node)) {
+            if (node.hidden || node.inert) return false;
+        }
+        return true;
+    }
+
     #getMenuCandidates(diagnostics) {
         // Discover the same actionable menu items for activation and for the read-only snapshot.
         const candidates = new Map();
@@ -236,7 +238,7 @@ export default class Shortcuts {
             for (const [host, binding] of this.#controls) {
                 if (!binding.keys.has(key)) continue;
                 const owner = this.#getOwner(host, binding);
-                if (owner === pageHost && isEligible(host, this.#document)) matches.push(binding);
+                if (owner === pageHost && this.#isEligible(host)) matches.push(binding);
             }
             if (matches.length > 1) {
                 this.#logger.warn("Conflicting Page shortcut.", {shortcut: key, page: pageHost.page?.src, count: matches.length});
@@ -258,7 +260,7 @@ export default class Shortcuts {
         // Prefer visible presenters and use the focused Page to break ties between copies.
         const presenters = [];
         for (const [host, activate] of this.#presenters.get(item) ?? []) {
-            if (!isConnectedTo(host, this.#document)) continue;
+            if (!this.#isConnectedToDocument(host)) continue;
             const visible = host.checkVisibility?.({visibilityProperty: true}) ?? true;
             const samePage = this.#navigation.getXPageFromElement(host) === pageHost;
             presenters.push({activate, priority: Number(visible) * 2 + Number(samePage)});

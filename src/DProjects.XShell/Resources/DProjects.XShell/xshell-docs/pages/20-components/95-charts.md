@@ -40,13 +40,13 @@ same way. A chart-level axis along the aligned dimension can sit outside the plo
 axis in the other dimension needs exactly one participating plot. In that case it draws with that plot's axes. A plot can use any compatible set of
 available scales. Hidden plots consume no space and contribute no observations.
 
-Use `coordinate="none"` for an explicit pie or doughnut plot. It receives the same weighted layout rectangle as a Cartesian plot and derives
-its circle from that rectangle. Put at most one radial series in each plot. Local scales, axes, grids, references, coordinate annotations,
-crosshairs and scale-mode tooltips require a Cartesian plot. Shared scale graphics apply only to participating Cartesian plots. Chart titles,
-legends, point tooltips and selection can span both coordinate systems.
+Use `coordinate="none"` for a pie, doughnut, or relational plot. Each receives the common weighted layout rectangle and calculates geometry
+without positional scales. Use at most one independent-layout series per plot. Do not put local scales, axes, grids, references, coordinate
+annotations, crosshairs, navigators, viewports or scale-mode tooltips in a coordinate-independent plot. Shared scale graphics apply only to
+participating scale-based plots. Titles, legends, point tooltips and selection work across coordinate systems.
 
-An implicit plot infers `none` from its radial series. A simple pie chart can contain a pie, tooltip and legend directly. Mixing Cartesian
-and radial series requires separate explicit plots within one chart.
+An implicit plot infers `none` from its series. A simple independent chart can contain one series, a tooltip and a legend directly.
+Use separate explicit plots to mix Cartesian, polar and independent layouts in one chart.
 
 ## Public Component properties
 
@@ -227,7 +227,7 @@ scatter series for authored outliers.
 A candlestick uses a wick and a body. Rising bodies have a hollow outline, falling bodies have a filled body, and equal opening and
 closing prices produce a horizontal doji. OHLC uses a high-to-low stem and opening and closing ticks, always drawn to the graphical
 left and right respectively. Direction is determined by comparing close with open, so reversing Y preserves the direction paint.
-Constant-price rows retain a horizontal indication. A boxplot uses whiskers and caps, a Q1�Q3 box, and a median stroke. A collapsed
+Constant-price rows retain a horizontal indication. A boxplot uses whiskers and caps, a Q1�Q3 box, and a median stroke. A collapsed
 box is indicated by its median stroke.
 
 Financial marks and boxplots on band and point scales use the available band or point spacing multiplied by the configured width
@@ -287,8 +287,9 @@ A shared scale can serve Cartesian positioning, angle, or radius. Its participat
 | `x-chart-serie-polar-scatter` | Point, band, linear or time angle and linear or logarithmic radius. Coincident observations retain their source identities. |
 | `x-chart-serie-gauge` | Requires `scaleAngle` and `fieldValue`. `track`, `needle` and `showValue` default to true. The scale must have explicit linear or logarithmic bounds. |
 
-Shared polar axes draw inside each participating plot. A grid uses explicit ticks, then a matching visible local axis, a shared
-axis, or default ticks. Angular grids draw spokes. Radial grids draw circles, arcs or polygons. Reference lines and areas accept
+Shared polar axes draw inside each participating plot. Cartesian and polar grids both use explicit ticks first, then visible matching local axes,
+visible matching shared axes, or default ticks. Matching means the same resolved scale and dimension. At the winning scope, incompatible tick
+settings are an error; an explicit grid setting resolves the ambiguity. Compatible inheritance reuses the axis's exact tick values. Angular grids draw spokes. Radial grids draw circles, arcs or polygons. Reference lines and areas accept
 `angle` and `radius` and draw spokes, rings, sectors or annuli. Categorical angular areas include the selected category slots.
 Continuous intervals are clipped in ascending mathematical order. Reference graphics contribute no domain values.
 
@@ -305,7 +306,113 @@ Polar series use the authored `clip` setting and circle or sector clips. Guides 
 Point events keep the existing descriptor envelope and source values, with `angle` and `radius` for two-dimensional series and
 `value` for a gauge. Tooltips and crosshairs accept `angle` and `radius`. Non-snapped crosshairs invert the pointer, and
 shared crosshairs draw independent spokes or rings from the synchronized mathematical value. Viewports, navigators and
-coordinate annotations remain Cartesian. General polar navigation and explicit seam-crossing intervals are deferred.
+coordinate annotations remain Cartesian. Continuous angular snapping and default nearest matching compare CSS-pixel distances. Uniform scale,
+rotation and reflection can use angular neighbors; skew or non-uniform transforms scan all eligible indexed angular coordinates. An explicit
+matching tolerance stays in mathematical units. Exact hits, canonical seam inversion and partial-sweep restrictions are unchanged.
+General polar navigation and explicit seam-crossing intervals are deferred.
+
+## Hierarchical and network series
+
+These series use ordinary named DataSet tables. They occupy `coordinate="none"` plots, including sunburst: its angles are calculated proportions,
+not an angular scale. Put at most one independent-layout series in each plot. All five accept optional string `name`, `label`, `table` and
+`fieldLabel` (defaults: empty), required string `fieldId`, and booleans `visible` and `labels` (both default to true).
+The table defaults to the plot's table or the DataSet's first table. When a label binding or value is missing or null, the identifier supplies the
+plain-text graphical label. HTML attributes use kebab-case.
+
+| Component | Additional properties |
+| --- | --- |
+| `x-chart-serie-treemap` | Required string `fieldParent` and `fieldValue`; nullable integer `maxDepth` (default null, no limit). |
+| `x-chart-serie-sunburst` | Required string `fieldParent` and `fieldValue`; `maxDepth` as above; finite `startAngle` (default −90°), boolean `clockwise` (true), numeric `innerRadius` in [0, 1) (0.15). |
+| `x-chart-serie-tree` | Required string `fieldParent`; `maxDepth` as above; `orientation` is `vertical` (default) or `horizontal`. No magnitude field. |
+| `x-chart-serie-sankey` | Required strings `edgeTable`, `fieldSource`, `fieldTarget`, `fieldValue`; `orientation` is `horizontal` (default) or `vertical`. |
+| `x-chart-serie-network` | Required strings `edgeTable`, `fieldSource`, `fieldTarget`; boolean `directed` (false); `layout` is `circle` (default) or `fixed`. Strings `fieldX` and `fieldY` default to empty and are required for fixed positioning. |
+
+### Hierarchical source rows
+
+One row describes a node and, except at a root, its parent. IDs must be unique nonempty strings or finite numbers. ID comparisons preserve
+primitive type: the number `1` and string `"1"` identify different nodes. Null or missing parents create authored roots at depth zero,
+including in a forest with several roots. A non-null parent must exist in the table. Self-parenting and cycles are errors. Deep trees are
+traversed iteratively; no synthetic root participates in focus, selection or publication.
+
+```json
+{"tables":[{"name":"organization","rows":[
+    {"id":"company","name":"Company"},
+    {"id":"platform","parent":"company","name":"Platform","amount":45},
+    {"id":"operations","parent":"company","name":"Operations","amount":20}
+]}]}
+```
+
+```html
+<x-chart src="dataset:x-demo:chart-hierarchy">
+    <x-chart-serie-treemap table="organization" field-id="id" field-parent="parent" field-label="name"
+        field-value="amount"></x-chart-serie-treemap>
+    <x-chart-tooltip></x-chart-tooltip>
+</x-chart>
+```
+
+For treemap and sunburst, leaf values are required finite nonnegative numbers. Internal values must be missing or null: their graphical
+weights come only from descendants. Zero-valued leaves get no area or sector. Empty tables and all-zero hierarchies draw no magnitude
+geometry. Subtree sums use weights scaled by their largest magnitude, avoiding overflow in proportional geometry. At extreme ratios,
+positive shares can be too small to represent graphically. Derived totals that overflow display **Outside the numerical range** rather than
+Infinity or a clamped finite value. Derived totals, parent shares and hierarchy shares stay out of public source values.
+Depth limits are nonnegative; they do not change totals. The last visible internal mark keeps its original source identity.
+
+- **Treemap** uses deterministic slice-and-dice: subdivide the longer side in source order, in proportion to each sibling's subtree weight.
+  Multiple roots divide the outer rectangle. Padding, gaps and the parent header are cosmetic and reduce drawable space after proportional
+  division. Child rectangles paint above their parents; exposed parent areas can be hit, but visible descendants win where they cover a parent.
+- **Sunburst** places roots in the innermost ring, divides angles in proportion to subtree weights and uses equal radial thickness per visible
+  depth. Each child span stays inside its parent's span. The hole is not a hit target. The origin and direction affect geometry only.
+- **Tree** lays out roots at the top or left, places visible leaves in ordered slots, and centers each internal node between its first and last
+  child positions. Circles shrink in dense layouts. Connectors meet node boundaries and are not separate observations.
+
+### Node and edge tables
+
+For Sankey and network, `table` and `edgeTable` must resolve to two different tables in the same DataSet. Node IDs follow the same rules as
+hierarchy IDs. The source and target bindings independently resolve typed IDs. Each edge row remains a distinct observation, including
+parallel and reciprocal rows; neither series supports self-links. There is no separate DataSet load or graph schema.
+
+```json
+{"tables":[
+    {"name":"nodes","rows":[{"id":"api","name":"API"},{"id":"store","name":"Store"}]},
+    {"name":"flows","rows":[{"source":"api","target":"store","amount":25}]}
+]}
+```
+
+**Sankey** requires a directed acyclic graph and a finite nonnegative magnitude per edge. A node is assigned its longest predecessor
+depth; nodes within each stage follow source-table order. Its size represents the greater of its incoming and outgoing totals; unequal
+flows leave unused attachment space. One normalized ratio controls thickness throughout the diagram. Parallel flows keep separate
+attachment offsets and filled cubic ribbons. Zero-width flows and nodes without positive drawable flow have no hit target. There are no
+invented balancing flows, and crossings are not optimized.
+
+**Network** accepts cycles, disconnected groups and isolated nodes. Circle layout follows source-node order and centers a single node.
+Fixed layout maps finite coordinates in [0, 1] into the available graphical rectangle without mathematical scales. Coincident authored
+positions are permitted. Parallel and reciprocal edges use separate quadratic offsets where room permits; arrowheads follow the target
+tangent in directed mode, with no external SVG resources. Edges have no weight binding.
+
+### Interaction and presentation
+
+Point tooltips, events, selection, focus and legends reuse the chart controls. A relational observation adds optional `kind: "node"` or
+`kind: "edge"` to the ordinary descriptor. Its `table` and `rowIndex` refer to the authentic source table and index, so a node and edge at index
+zero can both be selected in one series. Programmatic selection still uses `plot`, `series`, `table` and `rowIndex`. Source replacement and
+reordering follow the ordinary invalidation rules; hiding a mark or limiting its depth can clear its selection. Keyboard navigation follows source
+node order, then source edge order, omitting marks without visible anchors. No new keyboard widget or relationship-selection state is introduced.
+
+Tooltips use source values and clearly labeled derived rows: hierarchy parent, bounded path, total and shares; incoming and outgoing Sankey
+totals; and labeled edge endpoints. Private link references, derived metadata and geometry are never published in descriptor snapshots.
+Rectangles and sectors use exact hits, circles take precedence over edges, and filled ribbons use the native SVG fill test. The painted ribbon
+wins an overlapping hit according to draw order. Network edges test painted strokes and arrow fills directly, then use an 8 CSS-pixel proximity tolerance and bounded quadratic subdivision
+(normally within 0.25 CSS px; depth is capped for extreme transforms). All hits are limited to the plot.
+
+Default hierarchy colors follow the authored roots in a forest, or the children of a single root (and the root itself). Descendants inherit
+their branch's color. Networks assign a stable category slot per node ID; Sankey ribbons use source-node color and network edges are neutral.
+Surviving IDs keep their slots through data, theme and depth changes. The per-Component map retains only the latest prepared IDs, reusing
+the existing weak registry; the finite palette repeats if necessary. Series-color overrides and ordinary interactive series legends still
+apply. Dense or small marks omit labels when text cannot fit. Labels and IDs are data only; no authored link or resource attributes are emitted.
+
+The Cookbook **Hierarchies** and **Flows and networks** examples show the five series, depth and layout changes, and source event snapshots.
+**Operational dashboard** combines scale-limited activity, heatmap color encoding, polar plots, a doughnut and a treemap in one SVG. Cartesian
+viewport changes do not change the relational geometry. Drill-down, graph editing, force simulation, automatic adjacent-node highlighting and
+large-graph virtualization are not supported.
 
 ## Heatmaps and color legends
 
@@ -535,7 +642,7 @@ clamped to the mathematical bounds, and can display a different coordinate from 
 | `x-chart-selection` | `clearOnBackground` | `true` | Activating background inside the owning plot clears selection. |
 | `x-chart-selection` | `visible` | `true` | Enables selection input and draws its indicators. |
 | `x-chart-selection` | `clear()` | | Clears the value programmatically. |
-| `x-chart-legend` | `interactive` | `false` | Exposes focusable entries that toggle Cartesian `visible` or radial `hiddenCategories`. |
+| `x-chart-legend` | `interactive` | `false` | Exposes focusable entries that toggle series `visible` or pie and doughnut `hiddenCategories`. |
 | `x-chart-legend` | `showHidden` | `true` | Includes hidden entries so users can activate them again. If false, applications must restore omitted entries through the series' visibility binding or property. |
 
 Use one chart-level selection or independent plot-level selections. A chart-level selection cannot coexist with plot-level selections.
@@ -570,7 +677,7 @@ has visible geometry again. Programmatic selection of a new source still require
 | `pointhover` | Chart | `{observation}` on a logical mark transition. `observation: null` clears the previous mark. |
 | `pointclick` | Chart | `{observation}` after a pointer hit is clicked or a focused observation is activated through the keyboard. |
 | `selectionchange` | Selection | `{value}` with the full selection after a user action changes it. |
-| `legendchange` | Legend | `{plot, series, visible}` after a user toggles a Cartesian series. Radial category toggles add `category` with its original primitive type. |
+| `legendchange` | Legend | `{plot, series, visible}` after a user toggles a series. Pie and doughnut category toggles add `category` with its original primitive type. |
 | `viewportchange` | Viewport | `{plot, scale, dimension, value, domain}` after a user changes the effective range. `plot` is null for a chart-level owner. `domain` is the full domain. |
 
 Selection and legend events bubble through the root chart once. Setting properties, calling `clear()` or reconciling after a redraw emits no
@@ -689,6 +796,18 @@ Variables on the chart inherit through Light DOM. Set them on individual chart C
 ```
 
 Other variables are `--x-chart-serie-opacity` (0 to 1), `--x-chart-bar-radius`, `--x-chart-bar-stroke`, and `--x-chart-bar-stroke-width`.
+Relational lengths accept bounded nonnegative numbers or px, and paints accept validated CSS colors, not URLs or paint servers. Prefix the
+following suffixes with `--x-chart-` and the series type (for example `--x-chart-treemap-padding`). All five use `label-color` and
+`label-font-size` in addition to the entries below. Use the common `--x-chart-serie-color` and `--x-chart-serie-opacity` for uniform paint.
+
+| Type | Additional CSS suffixes |
+| --- | --- |
+| `treemap` | `padding`, `gap`, `header-size`, `stroke`, `stroke-width` |
+| `sunburst` | `padding`, `stroke`, `stroke-width` |
+| `tree` | `node-radius`, `node-stroke`, `node-stroke-width`, `edge-color`, `edge-width`, `edge-opacity`, `label-gap` |
+| `sankey` | `node-size`, `node-gap`, `node-stroke`, `node-stroke-width`, `link-opacity`, `label-gap` |
+| `network` | `node-radius`, `node-stroke`, `node-stroke-width`, `edge-color`, `edge-width`, `edge-opacity`, `arrow-size`, `label-gap`, `parallel-gap` |
+
 Presentation Components support the following CSS custom properties.
 
 | Component | Custom properties |

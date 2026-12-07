@@ -12,8 +12,9 @@ Applications already use DataSets and compose XShell Components in Light DOM. Th
 ## Decision
 
 Use definition-based Light DOM Components from the `x-chart` module for chart composition. A plot owns a weighted graphical region. A Cartesian
-plot projects positional scales into its local range. A plot with `coordinate="none"` supplies its rectangle to one pie or doughnut series,
-which derives sector geometry directly from that rectangle. An implicit plot infers its coordinate system from the series requirements.
+plot projects positional scales into its local range. A plot with `coordinate="none"` supplies its rectangle to one independent-layout series
+such as pie, doughnut, treemap, sunburst, tree, Sankey or network. Its private layout derives geometry from that rectangle without positional
+scales. An implicit plot infers its coordinate system from the series requirements.
 A shared chart scale supplies one domain across participating Cartesian plots. An axis shows a named scale at a local edge or an aligned chart
 range. Axes have no domain of their own.
 
@@ -42,6 +43,13 @@ A series can bind a numerical field to a non-positional encoding. A heatmap owns
 mapping. Its cells, tooltip symbols and numerical color legend consume that snapshot. Only X/Y or angle/radius enter positional
 matching. Chart layout allocates the color legend as an ordinary participant.
 
+Relationships connect original DataSet observations. Hierarchies resolve parent IDs from the node table; networks and Sankey diagrams resolve
+edges from a second table in the same DataSet. Validation and traversal operate on private Maps with type-preserving IDs. Layout calculation is
+part of the existing draw lifecycle and is separate from row identity and tooltip presentation. A series can contribute observations from
+different tables. Identity includes the owning series, actual source table and original row index; a relational descriptor adds a node or edge kind.
+Synthetic roots, derived connectors, graph objects and aggregate magnitudes are not published as source observations. Relational series have
+no coordinates in shared-scale indexes but use the same point tooltips, keyboard, selection and outlines as other series.
+
 Declarative interaction Components draw into passive SVG overlay layers above the ordinary content. Shared-scale indexes include only
 observations with resolved positional scales. Exact sector hits and data-only observations use the same private protocol as Cartesian marks.
 Legends share series presentation and use public visibility properties for series and radial categories.
@@ -52,7 +60,7 @@ indicator while the source identity stays valid. Scale matching uses the effecti
 
 A series can extend the rendered output by registering a private drawing implementation. Plot-local and shared scales support Cartesian combinations and
 aligned timelines without a separate Chart Definition object. Composition size and label measurement determine layout. Chart redraws rebuild the
-SVG groups, while pointer and keyboard activity updates only the overlays. Cartesian and radial plots share chart layout, selection and the same SVG.
+SVG groups, while pointer and keyboard activity updates only the overlays. Cartesian, polar and coordinate-independent plots share chart layout, selection and the same SVG.
 Viewport input coalesces range changes before normal chart redraws. Source data, full-domain series calculations and authored bounds stay
 independent of the current view.
 See [Charts](../20-components/95-charts.md) for the supported contracts
