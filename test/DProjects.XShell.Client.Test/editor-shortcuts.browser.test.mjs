@@ -238,7 +238,43 @@ async function verifyEditorShortcuts() {
     await expectWrites(6, "/second.txt", "foreground-save");
     shortcuts.dispose();
     check(!press(input, "s"), "The disposed service handled a Page shortcut");
+
+    // Close the real Stack layout and restore it from browser history with both durations.
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = "/resources/x/styles/index.css";
+    await new Promise((resolve, reject) => {
+        stylesheet.onload = resolve;
+        stylesheet.onerror = reject;
+        document.head.append(stylesheet);
+    });
+    const panelFor = host => host.shadowRoot.querySelector("x-layout-stack")?.shadowRoot.querySelector(".panel");
+    const hasNav = () => new URLSearchParams(location.search).has("nav");
+    let stacked = second;
+    for (const animations of ["reduced", "default"]) {
+        if (animations === "reduced") document.documentElement.setAttribute("data-animations", "reduced");
+        else document.documentElement.removeAttribute("data-animations");
+        const panel = await waitFor(() => {
+            const panel = panelFor(stacked);
+            return panel?.classList.contains("expanded") && panel;
+        }, "The Stack panel did not expand");
+        check(getComputedStyle(panel).transitionDuration === (animations === "reduced" ? "0s, 0s" : "0.25s, 0.25s"),
+            "The Stack panel did not use the requested transition duration");
+        await stacked.close();
+        await waitFor(() => !hasNav(), "Closing the Stack did not clear nav from the URL");
+        if (animations === "default") {
+            await waitFor(() => !panel.classList.contains("expanded") && panel.getAnimations().some(animation => animation.transitionProperty === "transform"),
+                "The Stack was removed before its closing transition");
+        }
+        history.back();
+        await waitFor(hasNav, "Browser Back did not restore nav in the URL");
+        const closed = stacked;
+        stacked = await waitFor(() => {
+            const active = navigation.getActiveXPage();
+            return !closed.isConnected && active?.layout === "stack" && panelFor(active)?.classList.contains("expanded") && active;
+        }, "Browser Back restored the URL without reopening the " + animations + " Stack");
+    }
 }
 
-test("Editor shortcuts follow rendered Page ownership and save or print the current CodeMirror document", chromiumOnly,
+test("Editor shortcuts follow Page ownership and Stack Pages reopen on browser Back", chromiumOnly,
     () => runInChromium(verifyEditorShortcuts, ["editor-shortcuts"], {realTime: true}));
