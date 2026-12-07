@@ -11,12 +11,9 @@ export function rectangleObservation(rect, bounds, radius, zero = false) {
     const width = Math.min(rect.x + rect.width, bounds.x + bounds.width) - x;
     const height = Math.min(rect.y + rect.height, bounds.y + bounds.height) - y;
     if (zero) {
-        // Keep the baseline exact, even when an end lane projects outside an explicit positional bound.
-        const anchor = {
-            x: rect.width ? Math.min(x + Math.max(width, 0) / 2, bounds.x + bounds.width) : rect.x,
-            y: rect.height ? Math.min(y + Math.max(height, 0) / 2, bounds.y + bounds.height) : rect.y
-        };
-        if (!contains(bounds, anchor.x, anchor.y)) return null;
+        // Include boundary contacts and anchor at the midpoint of the actual intersection.
+        if (width < 0 || height < 0) return null;
+        const anchor = {x: x + width / 2, y: y + height / 2};
         return {anchor, indicate(group, paint, size) {
             svgElement("circle", {cx: anchor.x, cy: anchor.y, r: size, ...paint}, group);
         }};
@@ -44,21 +41,24 @@ export function rectangleObservation(rect, bounds, radius, zero = false) {
     };
 }
 
-export function pointObservation({cx, cy}, rect, radius, observe, point) {
+export function pointObservation({cx, cy}, rect, radius, observe, point, {retain = false, proximity = true, outline = false} = {}) {
     // A clipped marker can still be hit if its visible edge intersects the plot.
     if (!observe) return;
     const x = Math.max(rect.x, Math.min(rect.x + rect.width, cx));
     const y = Math.max(rect.y, Math.min(rect.y + rect.height, cy));
-    if (Math.hypot(x - cx, y - cy) > radius) return;
+    if (Math.hypot(x - cx, y - cy) > radius) {
+        if (retain) observe(point, null);
+        return;
+    }
     observe(point, {
         anchor: {x, y},
         hit: (x, y) => radius > 0 && contains(rect, x, y) && Math.hypot(x - cx, y - cy) <= radius,
-        distance: ({x, y, matrix}) => {
+        distance: proximity ? ({x, y, matrix}) => {
             const dx = x - cx, dy = y - cy;
             return Math.hypot(matrix.a * dx + matrix.c * dy, matrix.b * dx + matrix.d * dy);
-        },
+        } : null,
         indicate(group, paint, size) {
-            svgElement("circle", {cx, cy, r: size, ...paint}, group);
+            svgElement("circle", {cx, cy, r: outline ? radius : size, ...paint}, group);
         }
     });
 }
@@ -68,6 +68,7 @@ export function graphicalHit(observations, pointer, tolerance) {
     let nearest = null, distance = Infinity;
     for (let i = observations.length - 1; i >= 0; i--) {
         const observation = observations[i], {geometry} = observation;
+        if (!geometry?.anchor) continue;
         if (geometry.hit?.(pointer.x, pointer.y)) return observation;
         const d = geometry.distance?.(pointer);
         if (d <= tolerance && d < distance) {
@@ -88,14 +89,13 @@ export function observationDescriptor(observation) {
     return JSON.parse(JSON.stringify({plot: plot.id, series: serie.id, table, rowIndex, row, values, normalizedValues}));
 }
 
-export function contributeObservation(region, serie, point, geometry, presentationIndex = 0) {
-    // Coordinate names come from the series, so new geometry need not use Cartesian pairs.
-    if (!geometry) return;
+export function contributeObservation(region, serie, point, geometry, presentationIndex = 0, presentation) {
+    // Data fields and optional geometry are independent. The series can also supply snapshot presentation.
     const {row, rowIndex} = point, table = serie.table.name;
     const dimensions = Object.keys(serie.columns);
     const values = Object.fromEntries(dimensions.map(key => [key, row[serie.columns[key].name]]));
     const normalizedValues = Object.fromEntries(dimensions.map(key => [key, point[key]]));
-    const observation = {region, serie, table, row, rowIndex, values, normalizedValues, geometry,
+    const observation = {region, serie, table, row, rowIndex, values, normalizedValues, geometry, presentation,
         symbol: serie.legendEntries?.[presentationIndex],
         key: JSON.stringify([serie.identity, table, rowIndex]),
         address: identifier(region.plot.id, serie.id, table, rowIndex)};
@@ -109,7 +109,7 @@ export function indexObservations(region) {
         const {scales} = observation.serie;
         for (const [dimension, value] of Object.entries(observation.normalizedValues)) {
             const scale = scales[dimension];
-            if (!inDomain(scale, value)) continue;
+            if (!scale || value == null || !inDomain(scale, value)) continue;
             if (!indexes.has(scale)) indexes.set(scale, new Map());
             const directions = indexes.get(scale);
             if (!directions.has(dimension)) directions.set(dimension, new Map());
@@ -170,6 +170,7 @@ export function dimensionCssScale({matrix}, dimension) {
 
 export function matchingObservations(region, {scale, dimension, match, tolerance}, value, cssScale) {
     // Categories match the inverted category. Continuous nearest matching uses a finite local window.
+    if (value == null || !inDomain(scale, value)) return [];
     const series = region.indexes.get(scale)?.get(dimension);
     if (!series) return [];
     const project = region.project(scale, dimension === "x");

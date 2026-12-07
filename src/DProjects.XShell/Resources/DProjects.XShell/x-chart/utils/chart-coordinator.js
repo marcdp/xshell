@@ -32,14 +32,66 @@ export function coordinateSeries(series) {
             if (amount == null) continue;
             if (!lane.totals.has(position)) lane.totals.set(position, [0, 0]);
             const totals = lane.totals.get(position);
-            const sign = Number(amount < 0);
-            const from = totals[sign], to = from + amount;
-            if (!Number.isFinite(to)) throw new Error(`Bar stack '${stack}' exceeds the numerical range.`);
-            totals[sign] = to;
+            const {from, to} = accumulateSigned(totals, amount, `Bar stack '${stack}'`);
             group.drawn.add(position);
             valueScale.values.add(from);
             valueScale.values.add(to);
             bars.segments.push({position, from, to, point});
+        }
+    }
+    coordinateAreaStacks(series);
+}
+
+function accumulateSigned(totals, amount, stack) {
+    // Keep positive and negative baselines independent, including zero on the positive side.
+    const sign = Number(amount < 0), from = totals[sign], to = from + amount;
+    if (!Number.isFinite(to)) throw new Error(`${stack} exceeds the numerical range.`);
+    totals[sign] = to;
+    return {from, to};
+}
+
+function coordinateAreaStacks(series) {
+    // Area stacks share normalized positions within a plot and never allocate bar lanes.
+    const groups = new Map();
+    for (const serie of series) {
+        const {area, scales: {x, y}} = serie;
+        if (!area?.stack) continue;
+        const key = JSON.stringify([x.name, y.name, area.stack]);
+        if (!groups.has(key)) groups.set(key, {x, y, stack: area.stack, members: [], positions: new Map()});
+        const {members, positions} = groups.get(key);
+        const member = area.member = members.length;
+        members.push(serie);
+        const seen = new Set();
+        for (const point of serie.points) {
+            if (point.x == null) continue;
+            if (seen.has(point.x)) throw new Error(`Duplicate area stack position in '${serie.element.name || serie.label}'.`);
+            seen.add(point.x);
+            if (point.excluded) continue;
+            if (!positions.has(point.x)) positions.set(point.x, new Map());
+            if (point.y != null) positions.get(point.x).set(member, point);
+        }
+    }
+
+    // An incomplete position separates adjacent runs, even if a member has no source row there.
+    for (const {x, y, stack, members, positions} of groups.values()) {
+        const keys = x.categorical ? x.explicit ?? [...x.values].filter(key => positions.has(key)) : [...positions.keys()].sort((a, b) => a - b);
+        const paths = members.map(({area}) => area.pathPoints = []);
+        y.values.add(0);
+        for (const key of keys) {
+            const points = positions.get(key);
+            if (points?.size !== members.length) {
+                for (const path of paths) if (path.at(-1)) path.push(null);
+                continue;
+            }
+            const amounts = members.map((_, index) => points.get(index).y), totals = [0, 0];
+            for (const [index, amount] of amounts.entries()) {
+                const {from, to} = accumulateSigned(totals, amount, `Area stack '${stack}'`);
+                const point = points.get(index);
+                point.area = {from, to, amounts};
+                paths[index].push(point);
+                y.values.add(from);
+                y.values.add(to);
+            }
         }
     }
 }

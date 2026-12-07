@@ -22,7 +22,8 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .series-paint:not([color])[data-palette="6"] {color: light-dark(#af4165, #ef90b0);}
 .series-paint:not([color])[data-palette="7"] {color: light-dark(#5f7122, #bbcb6c);}
 .series-paint rect, .serie circle {fill: currentColor;}
-.serie path {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+.serie path:not(.area-fill, .sector) {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+.serie .area-fill, .serie .sector {fill: currentColor;}
 .legend-symbol line {stroke-linecap: round;}
 
 .chart-title text, .chart-legend text, .reference-label, .annotation text, .chart-tooltip text {dominant-baseline: central;}

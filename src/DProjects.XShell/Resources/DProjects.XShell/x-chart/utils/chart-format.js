@@ -27,7 +27,7 @@ export function timeFormatter(locale, options, step) {
     return new Intl.DateTimeFormat(locale, {timeZone: "UTC", ...options ?? defaults}).format;
 }
 
-export function observationFormatting(locale) {
+export function observationFormatting(locale, translate = text => text) {
     // Keep formatters and prepared field text scoped to one render snapshot.
     const numbers = new Map(), dates = new Map(), fields = new WeakMap();
     const formatNumber = options => {
@@ -36,8 +36,8 @@ export function observationFormatting(locale) {
         return numbers.get(key);
     };
     const formatObservationValue = (scale, value) => {
-        if (scale.categorical) return String(value);
-        if (scale.type !== "time") {
+        if (scale?.categorical || typeof value !== "number") return String(value);
+        if (scale?.type !== "time") {
             const magnitude = Math.abs(value), scientific = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-6);
             return formatNumber({maximumSignificantDigits: 17, notation: scientific ? "scientific" : "standard"})(value);
         }
@@ -54,11 +54,15 @@ export function observationFormatting(locale) {
         observationFields(observation) {
             // Share the same source labels and formatted values with the tooltip and keyboard announcement.
             if (!fields.has(observation)) {
-                const {serie: {columns, scales}, values, normalizedValues} = observation;
-                fields.set(observation, Object.entries(columns).map(([key, column]) => {
-                    const scale = scales[key], value = scale.type === "time" ? normalizedValues[key] : values[key];
+                const {serie: {columns, scales}, values, normalizedValues, presentation} = observation;
+                const result = Object.entries(columns).filter(([key]) => key !== presentation?.omitField).map(([key, column]) => {
+                    const scale = scales[key], value = scale?.type === "time" ? normalizedValues[key] : values[key];
                     return {label: column.label || column.name, value: formatObservationValue(scale, value)};
-                }));
+                });
+                if (presentation?.share != null) {
+                    result.push({label: translate("Share"), value: formatNumber({style: "percent", maximumFractionDigits: 2})(presentation.share)});
+                }
+                fields.set(observation, result);
             }
             return fields.get(observation);
         }};

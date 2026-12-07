@@ -54,7 +54,8 @@ function draw(part, {group, rect, registerLegend}) {
         for (const [index, {entry, label, x}] of row.items.entries()) {
             const item = svgElement("g", {class: "legend-item", "aria-label": entry.label, opacity: entry.hidden ? hiddenOpacity : null,
                 role: interactive ? "button" : null, tabindex: interactive ? 0 : null,
-                "aria-pressed": interactive ? String(!entry.hidden) : null, "data-hidden": interactive && entry.hidden ? "" : null}, group);
+                "aria-pressed": interactive ? String(!entry.hidden) : null, "data-hidden": interactive && entry.hidden ? "" : null,
+                "aria-disabled": interactive && entry.toggle && entry.serie.hidden ? "true" : null}, group);
             if (interactive) {
                 const width = (row.items[index + 1]?.x ?? row.width) - x;
                 svgElement("rect", {class: "legend-target", x: start + x, y: y - rowHeight / 2, width, height: rowHeight, color: focus}, item);
@@ -69,7 +70,7 @@ function draw(part, {group, rect, registerLegend}) {
 
 export default {
     contract: {
-        description: "Lists the graphical series in its chart or plot.",
+        description: "Lists the graphical series or categories in its chart or plot.",
         properties: {position: prop("string", "bottom", {enum: positions}), align: prop("string", "center", {enum: alignments}),
             direction: prop("string", "auto", {enum: directions}), visible: prop("boolean", true), showHidden: prop("boolean", true),
             interactive: prop("boolean", false)},

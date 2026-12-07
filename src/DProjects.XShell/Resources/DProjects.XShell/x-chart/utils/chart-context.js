@@ -62,9 +62,13 @@ export function graphicalText(element) {
     return element.textContent.replace(/\s+/gu, " ").trim();
 }
 
+export const commonSeriesProperties = {
+    name: prop("string", ""), label: prop("string", ""), table: prop("string", ""), visible: prop("boolean", true)
+};
+
 export const seriesProperties = {
-    name: prop("string", ""), label: prop("string", ""), table: prop("string", ""),
+    ...commonSeriesProperties,
     scaleX: prop("string", "", {required: true}), scaleY: prop("string", "", {required: true}),
-    fieldX: prop("string", "", {required: true}), fieldY: prop("string", "", {required: true}), visible: prop("boolean", true)
+    fieldX: prop("string", "", {required: true}), fieldY: prop("string", "", {required: true})
 };
 

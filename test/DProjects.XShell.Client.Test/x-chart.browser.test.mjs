@@ -939,6 +939,325 @@ async function verifyCharts() {
         await until(() => !find(".observation-focus") && !announcement(), "Disabled interactions retained stale keyboard state");
         chart.remove();
     }
+
+    // Keep an explicitly dismissed chart quiet across redraws and unavailable layout.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        chart.value = {tables: [{name: "observations", rows: [{a: 1, b: 2}, {a: 2, b: 3}]}]};
+        add(chart, "x-chart-scale", {name: "x"});
+        add(chart, "x-chart-scale", {name: "y"});
+        const axis = add(chart, "x-chart-axis", {scale: "y"});
+        const line = add(chart, "x-chart-serie-lines", {"scale-x": "x", "scale-y": "y", "field-x": "a", "field-y": "b"});
+        add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        await until(() => find(".lines path"), "Keyboard dismissal fixture did not render");
+        const svg = find("svg"), events = [];
+        for (const name of ["pointhover", "pointclick", "selectionchange"]) chart.addEventListener(name, event => events.push(event));
+        const key = key => svg.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+        svg.focus();
+        key("End");
+        check(find(".chart-tooltip") && find(".observation-focus"), "End did not establish keyboard activity");
+        key("Escape");
+        const dismissed = events.length;
+        const quiet = () => check(!find(".chart-tooltip") && !find(".observation-focus")
+            && !find(".chart-announcement").textContent && events.length === dismissed
+            && chart.shadowRoot.activeElement === svg, "A redraw reactivated a dismissed observation or moved focus");
+        for (const redraw of [() => chart.refresh(), () => chart.className = "narrow",
+            () => services.bus.dispatchEvent(new Event("x:theme:changed")), () => axis.label = "Updated", () => line.markers = true]) {
+            const path = find(".lines path");
+            redraw();
+            await until(() => find(".lines path") && find(".lines path") !== path, "Expected redraw did not occur");
+            quiet();
+        }
+        chart.className = "zero";
+        await until(() => !find(".lines path"), "No layout suspension");
+        quiet();
+        chart.className = "sized";
+        await until(() => find(".lines path"), "Layout did not resume");
+        quiet();
+        key(" ");
+        check(selection.value[0]?.rowIndex === 0 && find(".observation-focus") && events.some(event => event.type === "pointclick"),
+            "Space could not explicitly reactivate the chart");
+        chart.remove();
+    }
+
+    // Check graphical versus mathematical eligibility at explicit time boundaries and reversed grouped lanes.
+    for (const horizontal of [false, true]) {
+        for (const reverse of [false, true]) {
+            const chart = add(document.body, "x-chart", {class: "sized"});
+            const find = selector => chart.shadowRoot.querySelector(selector);
+            const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+            chart.value = {tables: [{name: "lanes", rows: [{when: 0, amount: 0}, {when: 1000, amount: 0}]}]};
+            add(chart, "x-chart-scale", {name: "time", type: "time", min: "0", max: "1000", ...(reverse && {reverse: ""})});
+            add(chart, "x-chart-scale", {name: "value", min: "0", max: "10"});
+            const rotated = horizontal ? {"scale-x": "value", "scale-y": "time", "field-x": "amount", "field-y": "when", orientation: "horizontal"}
+                : {"scale-x": "time", "scale-y": "value", "field-x": "when", "field-y": "amount"};
+            const group = Array.from({length: 4}, (_, i) => add(chart, "x-chart-serie-bars", {...rotated, name: "lane-" + i, label: "Lane " + i}));
+            add(chart, "x-chart-tooltip", {mode: "scale", scale: "time", dimension: horizontal ? "y" : "x"});
+            const selection = add(chart, "x-chart-selection", {mode: "multiple"});
+            await until(() => all(".bars rect").length === 8, "Time lanes did not render");
+            const clip = find("clipPath rect"), p = horizontal ? "y" : "x", s = horizontal ? "height" : "width";
+            const start = attr(clip, p), end = start + attr(clip, s), svg = find("svg");
+            const bars = all(".bars rect").filter((_, i) => i % 2 === 0);
+            const eligibility = bars.map(bar => attr(bar, p) <= end && attr(bar, p) + attr(bar, s) >= start);
+            check(eligibility.includes(false) && eligibility.includes(true), "Fixture does not include clipped and visible zero lanes");
+            for (const [i, eligible] of eligibility.entries()) {
+                selection.value = [{plot: "@plot-0", series: "lane-" + i, table: "lanes", rowIndex: 0}];
+                check(Boolean(selection.value.length) === eligible, "A zero lane had incorrect graphical eligibility");
+            }
+            const projection = bars.reduce((sum, bar) => sum + attr(bar, p) + attr(bar, s) / 2, 0) / 4;
+            const edge = Math.min(end - 1, Math.max(start + 1, projection));
+            const pt = (horizontal ? new DOMPoint(attr(clip, "x") + 12, edge) : new DOMPoint(edge, attr(clip, "y") + 12))
+                .matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", isPrimary: true, clientX: pt.x, clientY: pt.y}));
+            await until(() => find(".chart-tooltip")?.textContent.includes("Lane 3"), "Mathematical matching lost a clipped zero lane");
+            check([0, 1, 2, 3].every(i => find(".chart-tooltip").textContent.includes("Lane " + i)), "Scale output omitted a zero");
+            group[3].remove();
+            await until(() => all(".bars rect").length === 6, "Grouped lanes did not reflow");
+            selection.value = [{plot: "@plot-0", series: "lane-1", table: "lanes", rowIndex: 0}];
+            const anchor = find(".selection-indicator circle"), midpoint = attr(anchor, horizontal ? "cy" : "cx");
+            check(midpoint > start && midpoint < end && Math.abs(midpoint - projection) < attr(clip, s) / 4,
+                "Partially clipped lane did not anchor within its visible intersection");
+            chart.remove();
+        }
+    }
+
+    // Run the new Components through the ordinary loader and a single mixed SVG under the enforced CSP.
+    {
+        await Promise.all(["area", "scatter", "bubble", "pie", "doughnut"].map(type => register("x-chart-serie-" + type)));
+        const chart = add(document.body, "x-chart", {class: "sized dark", layout: "vertical"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const rows = [
+            {x: 1, y: 1, z: 2, size: 0}, {x: 10, y: 4, z: 1, size: 1}, {x: 10, y: 4, z: 2, size: 4},
+            {x: 20, y: null, z: 0, size: null}, {x: 70, y: -2, z: -4, size: 9}, {x: 101, y: 0, z: 2, size: 16}
+        ];
+        const categories = [{category: 1, value: 150}, {category: "1", value: 50}, {category: false, value: 0}, {category: "<img src=/unexpected>", value: 25}];
+        const table = {name: "radial", rows: categories};
+        const input = {tables: [{name: "points", rows, columns: [{name: "x"}, {name: "y"}, {name: "z"}, {name: "size", type: "number", label: "Magnitude"}]},
+            table, {name: "stack", rows: [{x: 1, z: 2}, {x: 10, z: -3}, {x: 70, z: -4}, {x: 101, z: 1}]}]};
+        chart.value = input;
+        const x = add(chart, "x-chart-scale", {name: "x", min: "1", max: "100", reverse: ""});
+        add(chart, "x-chart-axis", {scale: "x", position: "bottom"});
+        add(chart, "x-chart-grid", {scale: "x", dimension: "x"});
+        add(chart, "x-chart-title").textContent = "Mixed chart";
+        const cart = add(chart, "x-chart-plot", {name: "cart", weight: "2", coordinate: "cartesian"});
+        const ring = add(chart, "x-chart-plot", {coordinate: "none", name: "ring", table: "radial"});
+        add(cart, "x-chart-scale", {name: "y", min: "-10", max: "15"});
+        const coords = {"scale-x": "x", "scale-y": "y", "field-x": "x"};
+        const area = add(cart, "x-chart-serie-area", {...coords, "field-y": "y", name: "area", baseline: "2", markers: ""});
+        const scatter = add(cart, "x-chart-serie-scatter", {...coords, "field-y": "y", name: "scatter"});
+        const bubble = add(cart, "x-chart-serie-bubble", {...coords, "field-y": "y", name: "bubble", "field-size": "size", "size-max": "4", class: "bubble-style"});
+        const doughnut = add(ring, "x-chart-serie-doughnut", {name: "donut", "field-category": "category", "field-value": "value", "start-angle": "720",
+            clockwise: "false", "hidden-categories": '["1"]', class: "bad-sector"});
+        const legend = add(ring, "x-chart-legend", {interactive: ""});
+        const selection = add(chart, "x-chart-selection", {mode: "multiple"});
+        const tooltip = add(chart, "x-chart-tooltip");
+        add(chart, "x-chart-crosshair", {scale: "x", dimension: "x"});
+        const keys = (key, node = find("svg")) => node.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+        const pointer = (kind, x, y) => {
+            const svg = find("svg"), p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new PointerEvent(kind, {bubbles: true, pointerType: "mouse", isPrimary: true, clientX: p.x, clientY: p.y}));
+        };
+        const bad = pattern => find("[role=status]:not([hidden])") && pattern.test(find("[role=status]").textContent);
+        const legends = () => all(".legend-item");
+        const events = [];
+        for (const name of ["pointclick", "pointhover", "legendchange", "selectionchange"]) chart.addEventListener(name, event => events.push(event));
+        const last = name => events.findLast(event => event.type === name)?.detail;
+        const tooltipText = () => find(".chart-tooltip")?.textContent ?? "";
+        await until(() => all(".sector").length === 2 && all(".bubble circle").length === 5, "Mixed chart did not render");
+        const [c, r] = all("clipPath rect"), by = (value, fraction) => attr(value, "y") + attr(value, "height") * fraction;
+        const bx = (value, fraction) => attr(value, "x") + attr(value, "width") * fraction;
+        check(all("svg").length === 1 && all(".grid").length === 1 && near(attr(c, "height"), 2 * attr(r, "height"))
+            && attr(c, "x") === attr(r, "x") && attr(c, "width") === attr(r, "width"), "Mixed plots did not use shared weighted layout");
+        check(all(".scatter circle").length === 5 && all(".area-fill").every(path => !/NaN|Infinity/.test(path.getAttribute("d")))
+            && all(".area-line").length === 1, "Area or scatter source geometry was lost");
+        const [minimum, small, large] = all(".bubble circle");
+        check(attr(minimum, "r") === 2 && near(attr(small, "r") ** 2, 28) && attr(large, "r") === 10 && attr(small, "cx") === attr(large, "cx"),
+            "Bubble area, clamping or overlap changed");
+        const staticParts = [".area-fill", ".scatter circle", ".bubble circle", ".sector", ".axis", ".chart-title", ".legend-item", ".plot", "clipPath"];
+        const staticNodes = staticParts.map(find);
+        const centerX = attr(large, "cx"), centerY = attr(large, "cy");
+        pointer("pointermove", centerX, centerY);
+        await until(() => tooltipText().includes("Magnitude: 4"), "Topmost bubble did not report original size");
+        pointer("click", centerX, centerY);
+        check(last("pointclick").observation.rowIndex === 2 && last("pointclick").observation.values.size === 4, "Bubble event lost row or size");
+        const rx = bx(r, 0.5), ry = by(r, 0.5), radius = Math.min(attr(r, "height"), attr(r, "width")) / 2 - 4;
+        pointer("pointermove", rx, ry);
+        await until(() => last("pointhover")?.observation === null && !tooltipText(), "Doughnut hole intercepted the pointer");
+        pointer("pointermove", rx, ry - 0.8 * radius);
+        await until(() => /Share: 85[.,]71%/.test(tooltipText()), "Radial tooltip did not report the visible share");
+        pointer("click", rx, ry - 0.8 * radius);
+        check(last("pointclick").observation.values.category === 1 && last("pointclick").observation.values.value === 150
+            && selection.value.length === 2 && find(".selection-indicator path"), "Chart-level selection did not include both coordinate systems");
+        check(staticNodes.every((node, i) => node && node === find(staticParts[i])) && !find(".crosshair"), "Hover rebuilt static SVG or entered a radial scale");
+        check(getComputedStyle(find(".sector")).fill === getComputedStyle(legends()[0].querySelector(".legend-symbol rect")).fill, "Sector and legend paint differ");
+        check(legends().length === 4 && legends()[1].getAttribute("aria-pressed") === "false", "Typed categories or initial visibility were lost");
+        const palette = legends().map(entry => entry.querySelector(".legend-symbol").dataset.palette);
+        check(new Set(palette).size === 4, "Category palette merged typed identities");
+        legends()[0].focus();
+        keys("Enter", legends()[0]);
+        await until(() => all(".sector").length === 1 && selection.value.length === 1, "Category hiding retained a sector or selection");
+        check(last("legendchange").category === 1 && last("legendchange").visible === false && doughnut.visible
+            && chart.shadowRoot.activeElement === legends()[0] && (find(".sector").getAttribute("d").match(/A/g).length === 4), "Legend, focus or full ring changed");
+        doughnut.hiddenCategories = [1, "1", false, "<img src=/unexpected>"];
+        await until(() => !find(".sector"), "All-hidden categories produced a sector");
+        legend.showHidden = false;
+        await until(() => !legends().length, "Hidden entries stayed visible with showHidden=false");
+        legend.showHidden = true;
+        doughnut.hiddenCategories = [];
+        chart.value = {...input, tables: [input.tables[0], {...table, rows: [...categories].reverse()}, input.tables[2]]};
+        await until(() => all(".sector").length === 3 && legends()[0]?.getAttribute("aria-label") === categories.at(-1).category,
+            "DataSet replacement did not redraw the category legend");
+        check(legends().every((entry, i) => entry.querySelector(".legend-symbol").dataset.palette === palette.at(-1 - i))
+            && events.filter(event => event.type === "legendchange").length === 1, "Programmatic state or category reorder disturbed palette and events");
+        legends().at(-1).focus();
+        chart.value.tables[1].rows.reverse();
+        chart.refresh();
+        await until(() => legends()[0]?.querySelector(".legend-symbol").dataset.palette === palette[0], "Category reorder did not redraw the legend");
+        check(chart.shadowRoot.activeElement === legends()[0], "Category reorder transferred focus to a different primitive identity");
+        chart.value.tables[1].rows.reverse();
+        chart.refresh();
+        await until(() => chart.shadowRoot.activeElement === legends().at(-1), "Category focus did not follow its second reorder");
+        find("svg").focus();
+        keys("End");
+        check(find(".observation-focus path"), "Radial keyboard focus did not outline a sector");
+        keys("Enter");
+        check(last("pointclick").observation.values.category === 1, "Keyboard did not preserve radial row order or primitive type");
+
+        const beforeTooltipChange = find(".bubble circle");
+        tooltip.mode = "scale";
+        tooltip.scale = "x";
+        await until(() => find(".bubble circle") && find(".bubble circle") !== beforeTooltipChange, "Scale tooltip did not reconfigure");
+        pointer("pointermove", centerX, centerY);
+        await until(() => tooltipText().includes("Magnitude: 4") && tooltipText().includes("Magnitude: 1"), "Extra dimension interfered with shared-scale indexing");
+        bubble.visible = false;
+        tooltip.mode = "point";
+        await until(() => !find(".bubble"), "Hidden bubble series did not redraw");
+        pointer("click", centerX + 6, centerY);
+        check(last("pointclick").observation.series === "scatter" && last("pointclick").observation.rowIndex === 2, "Scatter proximity lost the topmost repeated point");
+        x.type = "logarithmic";
+        await until(() => bad(/Areas need/), "An area accepted a logarithmic X scale");
+        area.visible = false;
+        await until(() => all(".scatter circle").length === 5, "Scatter failed on a logarithmic scale");
+        x.type = "linear";
+        scatter.visible = false;
+        area.stack = "shared";
+        area.baseline = 2;
+        area.visible = true;
+        await until(() => bad(/baseline/), "A stacked area accepted a nonzero baseline");
+        area.baseline = 0;
+        area.fieldY = "z";
+        const stacked = add(cart, "x-chart-serie-area", {...coords, "field-y": "z", table: "stack", stack: "shared", markers: ""});
+        area.fieldY = "y";
+        await until(() => bad(/Duplicate area stack position/), "A stacked area accepted repeated keys");
+        rows.splice(2, 1);
+        chart.refresh();
+        await until(() => all(".areas").length === 2 && all(".area-fill").length === 2, "Signed area paths failed after correcting duplicate keys");
+        check(all(".area-fill").every(path => !/NaN|Infinity/.test(path.getAttribute("d"))), "Stack produced non-finite SVG coordinates");
+        stacked.remove();
+        area.visible = false;
+        bubble.visible = true;
+        rows[1].size = -1;
+        chart.refresh();
+        await until(() => bad(/nonnegative/), "Negative bubble magnitude was accepted");
+        rows[1].size = 1;
+        input.tables[0].columns.find(column => column.name === "size").type = "string";
+        chart.refresh();
+        await until(() => bad(/incompatible.*magnitudes/), "Bubble size column type was accepted");
+        input.tables[0].columns.find(column => column.name === "size").type = "number";
+        doughnut.innerRadius = 1;
+        await until(() => bad(/innerRadius/), "Invalid doughnut radius was accepted");
+        doughnut.innerRadius = 0;
+        const axis = add(ring, "x-chart-axis", {scale: "x"});
+        await until(() => bad(/non-Cartesian plot cannot/), "Radial plot accepted a Cartesian axis");
+        axis.remove();
+        const extraPie = add(ring, "x-chart-serie-pie", {"field-category": "category", "field-value": "value"});
+        await until(() => bad(/Only one radial/), "Two radial series occupied one plot");
+        extraPie.remove();
+        ring.coordinate = "cartesian";
+        await until(() => bad(/incompatible with plot coordinate/), "A radial series was placed in a Cartesian plot");
+        ring.coordinate = "none";
+        await until(() => all(".sector").length === 3, "Mixed plot did not recover");
+        chart.remove();
+    }
+
+    // Clip temporal markers in a reversed range and preserve categorical domain exclusions and zero-size matches.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const data = {tables: [{name: "observations", rows: [
+            {when: -4, category: "B", size: 2}, {when: -100, category: "B", size: 4},
+            {when: 300, category: "outside", size: 17}, {when: 600, category: "B", size: 0},
+            {when: 700, category: null, size: 0}, {when: 500, category: "A", size: null}
+        ]}]};
+        chart.value = data;
+        add(chart, "x-chart-scale", {name: "when", type: "time", min: "0", max: "1000", reverse: ""});
+        const category = add(chart, "x-chart-scale", {name: "category", type: "band", domain: '["A","B"]'});
+        const binding = {"scale-x": "when", "scale-y": "category", "field-x": "when", "field-y": "category"};
+        const scatter = add(chart, "x-chart-serie-scatter", {...binding, name: "scatter"});
+        const bubble = add(chart, "x-chart-serie-bubble", {...binding, name: "bubble", "field-size": "size"});
+        bubble.visible = false;
+        const tooltip = add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        let clicked;
+        chart.addEventListener("pointclick", event => clicked = event.detail.observation);
+        const click = (x, y) => {
+            const svg = find("svg"), p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new MouseEvent("click", {bubbles: true, clientX: p.x, clientY: p.y}));
+        };
+        await until(() => all(".scatter circle").length === 4, "Temporal scatter lost repeated categories or explicit exclusions");
+        const point = find(".scatter circle"), clip = find("clipPath rect"), end = attr(clip, "x") + attr(clip, "width");
+        check(attr(point, "cx") > end && attr(point, "cx") - attr(point, "r") < end, "Scatter fixture did not partially clip a circle");
+        click(end - 0.1, attr(point, "cy"));
+        check(clicked?.rowIndex === 0, "The visible part of a clipped scatter point did not hit");
+        clicked = null;
+        click(end - 5, attr(point, "cy"));
+        check(clicked === null, "A scatter point hit beyond its clipped circle");
+        selection.value = [{plot: "@plot-0", series: "scatter", table: "observations", rowIndex: 1}];
+        check(selection.value.length === 0, "Fully clipped scatter point could be selected");
+        category.type = "point";
+        scatter.visible = false;
+        bubble.visible = true;
+        tooltip.mode = "scale";
+        tooltip.scale = "when";
+        await until(() => all(".bubble circle").length === 2, "Zero or missing sizes drew circles on the point scale");
+        const rect = find("clipPath rect");
+        click(attr(rect, "x") + attr(rect, "width") * 0.4, attr(rect, "y") + attr(rect, "height") / 2);
+        check(find(".chart-tooltip")?.textContent.includes("size: 0") && clicked === null, "A zero bubble could not match its time coordinate");
+        selection.value = [{plot: "@plot-0", series: "bubble", table: "observations", rowIndex: 3}];
+        check(selection.value.length === 0 && !find(".selection-indicator"), "A zero-radius bubble gained a graphical anchor");
+        chart.remove();
+    }
+
+    // Cover implicit radial inference, duplicate values, and empty or complete pies.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const rows = [{category: "A", value: Number.MAX_VALUE}, {category: "B", value: 0}, {category: null, value: 12}];
+        chart.value = {tables: [{name: "pie", rows}]};
+        add(chart, "x-chart-serie-pie", {"field-category": "category", "field-value": "value", "start-angle": "1e308"});
+        add(chart, "x-chart-legend");
+        add(chart, "x-chart-tooltip");
+        await until(() => find(".sector"), "Implicit pie was not inferred");
+        check(find(".sector").getAttribute("d").match(/A/g).length === 2 && !find(".axis"), "Complete pie did not use two arcs without axes");
+        rows[0].value = 0;
+        chart.refresh();
+        await until(() => !find(".sector") && find(".legend-item"), "All-zero pie drew a circle or lost its legend");
+        rows[0].value = -1;
+        chart.refresh();
+        await until(() => /nonnegative/.test(find("[role=status]").textContent), "Pie accepted a negative value");
+        rows[0].value = 1;
+        rows[1].category = "A";
+        chart.refresh();
+        await until(() => /Duplicate radial/.test(find("[role=status]").textContent), "Pie accepted a duplicate category");
+        add(chart, "x-chart-serie-scatter");
+        await until(() => /implicit chart cannot mix/.test(find("[role=status]").textContent), "Mixed implicit coordinate systems were accepted");
+        chart.remove();
+    }
+    check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; object-src 'none'; base-uri 'self'";
@@ -958,6 +1277,8 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                     .bad-interaction {--x-chart-tooltip-background: url(/unexpected); --x-chart-crosshair-color: url(/unexpected);
                         --x-chart-crosshair-dasharray: 3 url(/unexpected); --x-chart-selection-color: url(/unexpected);
                         --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
+                    .bubble-style {--x-chart-bubble-min-radius: 2px; --x-chart-bubble-max-radius: 10px; --x-chart-bubble-stroke: url(/unexpected)}
+                    .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
                     .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
                 return true;
             }

@@ -1,0 +1,62 @@
+{
+    "tables": [{
+        "name": "history",
+        "columns": [
+            {"name": "date", "type": "date", "label": "Date"},
+            {"name": "hardware", "type": "number", "label": "Hardware"},
+            {"name": "software", "type": "number", "label": "Software"},
+            {"name": "balance", "type": "number", "label": "Balance"},
+            {"name": "forecast", "type": "number", "label": "Forecast"}
+        ],
+        "rows": [
+            {"date": "2026-01-01", "hardware": 45, "software": 18, "balance": -15, "forecast": 48},
+            {"date": "2026-02-01", "hardware": 28, "software": 32, "balance": 25, "forecast": 37},
+            {"date": "2026-03-01", "hardware": 48, "software": 15, "balance": null, "forecast": 50},
+            {"date": "2026-04-01", "hardware": 35, "software": -12, "balance": 12, "forecast": 42},
+            {"date": "2026-05-01", "hardware": 61, "software": 22, "balance": -20, "forecast": 57}
+        ]
+    }, {
+        "name": "adjustments",
+        "columns": [
+            {"name": "date", "type": "date", "label": "Date"},
+            {"name": "amount", "type": "number", "label": "Adjustments"}
+        ],
+        "rows": [
+            {"date": "2026-01-01", "amount": 12},
+            {"date": "2026-02-01", "amount": -15},
+            {"date": "2026-04-01", "amount": 8},
+            {"date": "2026-05-01", "amount": 14}
+        ]
+    }, {
+        "name": "measurements",
+        "columns": [
+            {"name": "cost", "type": "number", "label": "Cost"},
+            {"name": "usage", "type": "number", "label": "Usage"},
+            {"name": "customers", "type": "integer", "label": "Customers"},
+            {"name": "planned", "type": "integer", "label": "Planned customers"}
+        ],
+        "rows": [
+            {"cost": 2, "usage": 14, "customers": 0, "planned": 16},
+            {"cost": 8, "usage": 25, "customers": 25, "planned": 0},
+            {"cost": 8, "usage": 25, "customers": 100, "planned": 0},
+            {"cost": 22, "usage": 37, "customers": 55, "planned": 0},
+            {"cost": 70, "usage": 55, "customers": 0, "planned": 160},
+            {"cost": 95, "usage": 39, "customers": 0, "planned": 48}
+        ]
+    }, {
+        "name": "distribution",
+        "columns": [
+            {"name": "category", "type": "string", "label": "Category"},
+            {"name": "amount", "type": "number", "label": "Revenue"}
+        ],
+        "rows": [{"category": "Hardware", "amount": 150}, {"category": "Software", "amount": 91},
+            {"category": "Services", "amount": 47}, {"category": "Other", "amount": 0}]
+    }, {
+        "name": "single",
+        "rows": [{"category": "Hardware", "amount": 150}]
+    }, {
+        "name": "empty",
+        "columns": [{"name": "category", "type": "string"}, {"name": "amount", "type": "number"}],
+        "rows": []
+    }]
+}

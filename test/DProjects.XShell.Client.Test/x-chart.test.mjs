@@ -7,6 +7,10 @@ import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DPro
 import {numberFormatter, observationFormatting} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
 import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
 import {activateScale, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
+import areaComponent, {areaIntervals} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-area.js";
+import {configurations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-context.js";
+import {bubbleDomain, bubbleRadius} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-circles.js";
+import {radialSectors, sectorGeometry} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-radial.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -110,6 +114,132 @@ test("zero rectangles keep anchors and normalized coordinates without interferin
     assert.equal(graphicalHit([zero], {x: 5, y: 20}, 12), null);
     assert.deepEqual(matchingObservations(region, {scale: x, dimension: "x", match: "exact"}, "A", 1), [zero]);
     assert.deepEqual(zero.values, {x: "A", y: 0});
+});
+
+test("clipped zero lanes have no graphical target and can match in-domain scale coordinates", () => {
+    const bounds = {x: 0, y: 0, width: 100, height: 100};
+    for (const transpose of [false, true]) {
+        const lane = (start, width) => rectangleObservation(transpose ? {x: 50, y: start, width: 0, height: width}
+            : {x: start, y: 50, width, height: 0}, bounds, 0, true);
+        assert.equal(lane(110, 10), null);
+        assert.equal(lane(-11, 10), null);
+        assert.deepEqual(lane(95, 10).anchor, transpose ? {x: 50, y: 97.5} : {x: 97.5, y: 50});
+        assert.deepEqual(lane(100, 10).anchor, transpose ? {x: 50, y: 100} : {x: 100, y: 50});
+    }
+    const time = scale("time", [], {domain: [1000, 2000], reverse: true});
+    const linear = scale("linear", [0, 10]);
+    const serie = {scales: {x: time, y: linear}};
+    const clipped = {serie, geometry: null, normalizedValues: {x: 1000, y: 0, size: 15}};
+    const outside = {serie, geometry: null, normalizedValues: {x: 999, y: 0}};
+    const radial = {serie: {scales: {}}, normalizedValues: {category: 1000, value: 0}};
+    const region = {observations: [clipped, outside, radial], project: scale => project(scale, 0, 100)};
+    region.indexes = indexObservations(region);
+    const match = {scale: time, dimension: "x", match: "nearest", tolerance: 100};
+    assert.deepEqual(matchingObservations(region, match, 1000, 1), [clipped]);
+    assert.deepEqual(matchingObservations(region, match, 999, 1), []);
+    assert.deepEqual(matchingObservations(region, {scale: linear, dimension: "y", match: "exact"}, 0, 1), [clipped, outside]);
+    assert.equal(graphicalHit([clipped, outside], {x: 100, y: 50}, 8), null);
+});
+
+test("signed area stacks align complete keys across tables and leave missing runs unfilled", () => {
+    const x = scale("time"), y = scale("linear", [], {nice: false});
+    const [first, middle, last] = [1000, 2000, 3000];
+    const area = (name, rows) => ({element: {name}, label: name, scales: {x, y}, area: {stack: "shared"},
+        points: rows.map(([x, y]) => ({x, y}))});
+    const a = area("first table", [[last, -4], [middle, 1000], [first, 5]]);
+    const b = area("second table", [[first, 3], [last, -2]]);
+    const bar = {element: {name: "bar"}, scales: {x, y}, bars: {key: "x", value: "y", stack: "shared"},
+        points: [{x: first, y: 7}]};
+    coordinateSeries([a, b, bar]);
+    assert.deepEqual(calculateDomain(y), [-6, 8]);
+    assert.deepEqual(a.points.map(({area}) => area?.to), [-4, undefined, 5]);
+    assert.deepEqual(b.points.map(({y, area: {from, to}}) => [y, from, to]), [[3, 5, 8], [-2, -4, -6]]);
+    assert.deepEqual(a.area.pathPoints.map(point => point?.x), [first, undefined, last]);
+    assert.deepEqual(b.area.pathPoints.map(point => point?.x), [first, undefined, last]);
+    assert.equal(bar.bars.segments[0].from, 0);
+    assert.throws(() => coordinateSeries([area("duplicate", [[first, null], [first, 2]])]), /Duplicate area stack position/);
+    const categorical = scale("point", [], {domain: ["A", "B", "C"]});
+    const emptyCategory = area("explicit categories", [["C", 2], ["A", 3]]);
+    emptyCategory.scales.x = categorical;
+    coordinateSeries([emptyCategory]);
+    assert.deepEqual(emptyCategory.area.pathPoints.map(point => point?.x), ["A", undefined, "C"]);
+});
+
+test("area intervals follow signed boundaries at geometric zero crossings", () => {
+    const a = {amounts: [4, 6]}, b = {amounts: [-4, -2]};
+    const intervals = areaIntervals(a, b, 1, 0);
+    assert.deepEqual(intervals.map(({negative, edges}) => [negative, edges[0].t, edges[1].t]), [
+        [false, 0, 0.5], [false, 0.5, 0.75], [true, 0.75, 1]
+    ]);
+    assert.deepEqual(intervals[1].edges[1], {t: 0.75, from: 0, to: 0});
+    assert.deepEqual(intervals[2].edges[0], {t: 0.75, from: -2, to: -2});
+    const ordinary = areaIntervals({to: -Number.MAX_VALUE}, {to: Number.MAX_VALUE}, null, 0);
+    assert.equal(ordinary[0].edges[1].t, 0.5);
+    assert.equal(ordinary[0].edges[1].to, 0);
+    const tiny = areaIntervals({to: -Number.MIN_VALUE}, {to: Number.MIN_VALUE}, null, 0);
+    assert.deepEqual(tiny.map(({negative, edges}) => [negative, edges[1].t]), [[true, 0.5], [false, 1]]);
+});
+
+test("ordinary area baselines extend only automatic bounds and preserve reversed projections and gaps", () => {
+    const host = {baseline: -10, scaleX: "x", scaleY: "y", fieldX: "when", fieldY: "amount", closest: () => null,
+        shadowRoot: {replaceChildren() {}}};
+    const controller = areaComponent.controller({host});
+    controller.mount();
+    const {prepare} = configurations.get(host);
+    const rows = [{when: 10, amount: 4}, {when: 20, amount: null}, {when: 30, amount: -2}, {when: 25, amount: -3}];
+    for (const options of [{}, {domain: [-5, 5]}]) {
+        const x = scale("time", [], {reverse: true}), y = scale("linear", [], {nice: false, ...options});
+        const serie = {element: host};
+        prepare(serie, {rows, scale: key => ({x, y})[key], bind: name => ({name})});
+        x.domain = calculateDomain(x);
+        assert.deepEqual(calculateDomain(y), options.domain ?? [-10, 4]);
+        assert.equal(project(x, 0, 100).map(10), 100);
+        assert.deepEqual(serie.points.map(point => [point.x, point.area?.from, point.area?.to]),
+            [[10, -10, 4], [20, undefined, undefined], [30, -10, -2], [25, -10, -3]]);
+    }
+    controller.unmount();
+});
+
+test("bubble radii preserve area proportions, explicit clamping, and finite extremes", () => {
+    const points = [{x: 1, y: 2, size: 4}, {x: 1, y: 2, size: 1}, {x: null, y: 2, size: 999}];
+    assert.deepEqual(bubbleDomain(points, null, null), [0, 4]);
+    assert.deepEqual(bubbleDomain(points, 8, null), [8, 8]);
+    assert.deepEqual(bubbleDomain(points, null, 2), [0, 2]);
+    assert.throws(() => bubbleDomain(points, 8, 7), /sizeMax/);
+    assert.throws(() => bubbleDomain(points, -1, null), /nonnegative/);
+    assert.equal(bubbleRadius(4, [0, 4], 0, 24), 2 * bubbleRadius(1, [0, 4], 0, 24));
+    assert.ok(Math.abs(bubbleRadius(2, [0, 4], 4, 10) ** 2 - 58) < 1e-12);
+    assert.equal(bubbleRadius(0, [0, 0], 0, 24), 0);
+    assert.equal(bubbleRadius(0, [0, 0], 3, 24), 3);
+    assert.equal(bubbleRadius(7, [7, 7], 0, 24), 24);
+    assert.equal(bubbleRadius(Number.MAX_VALUE, [0, Number.MAX_VALUE], 0, 24), 24);
+    assert.equal(bubbleRadius(Number.MIN_VALUE, [0, Number.MIN_VALUE], 0, 24), 24);
+    assert.equal(bubbleRadius(100, [10, 20], 3, 24), 24);
+    assert.equal(bubbleRadius(1, [10, 20], 3, 24), 3);
+});
+
+test("radial sectors use robust normalized totals and half-open directed angles", () => {
+    const turn = 2 * Math.PI, bounds = {x: 0, y: 0, width: 100, height: 100};
+    const sectors = radialSectors([{value: Number.MAX_VALUE}, {value: Number.MAX_VALUE}, {value: 0}, {value: 9, hidden: true}]);
+    assert.deepEqual(sectors.map(({from, to, share}) => [from, to, share]), [[0, Math.PI, 0.5], [Math.PI, turn, 0.5]]);
+    assert.deepEqual(radialSectors([{value: 0}]), []);
+    assert.deepEqual(radialSectors([]), []);
+    assert.equal(radialSectors([{value: Number.MIN_VALUE}])[0].to, turn);
+    const basis = {cx: 50, cy: 50, outer: 40, inner: 20, start: -Math.PI / 2};
+    const geometry = (segment, direction = 1, overrides = {}) => sectorGeometry({...basis, ...segment, direction, ...overrides}, bounds);
+    const first = geometry(sectors[0]), second = geometry(sectors[1]);
+    assert.ok(first.hit(80, 50) && !first.hit(20, 50));
+    assert.ok(geometry(sectors[0], -1).hit(20, 50));
+    assert.ok(first.hit(50, 20) && !second.hit(50, 20));
+    assert.ok(!first.hit(50, 80) && second.hit(50, 80));
+    assert.ok(!first.hit(50, 50) && !first.hit(95, 50));
+    const full = geometry({from: 0, to: turn});
+    assert.equal(full.path.match(/A/g).length, 4);
+    assert.ok(full.hit(20, 50) && full.hit(80, 50) && !full.hit(50, 50));
+    assert.ok(geometry({from: 0, to: turn}, -1, {inner: 0}).hit(50, 50));
+    assert.ok(geometry({from: 0, to: 1.5 * Math.PI}).path.includes(" 0 1,1 "));
+    assert.doesNotMatch(geometry({from: 0, to: turn}, 1, {inner: 40 * (1 - 1e-8)}).path, /NaN|Infinity/);
+    assert.equal(geometry({from: 0, to: 0}), null);
 });
 
 test("scale activation uses projected distance and leaves matching policy independent", () => {

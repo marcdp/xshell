@@ -9,7 +9,7 @@ export function documentOrder(a, b) {
     return a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1;
 }
 
-export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
+export function chartModel(chart, dataset, vertical, paletteFor, identityFor, categoryPaletteFor) {
     // Discover immediate children and reject nested or ambiguous composition.
     const root = discover(chart);
     if (root.plot.length && root.series.length) throw new Error("Put all series inside plots when using explicit plots.");
@@ -25,13 +25,12 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
         if (parts.plot.length) throw new Error("Plots must be direct children of the chart.");
         const local = scales(parts.scale, shared);
         uniqueNames(parts.series, "series");
-        const coordinate = element?.coordinate ?? "cartesian", weight = element?.weight ?? 1;
-        if (coordinate !== "cartesian") throw new Error(`Unsupported plot coordinate system '${coordinate}'.`);
+        const coordinate = plotCoordinate(element, parts, root), weight = element?.weight ?? 1;
         if (!Number.isFinite(weight) || weight <= 0) throw new Error("Plot weight must be a positive number.");
         // Give hidden series an identity in the same order as initially visible series.
         parts.series.forEach(paletteFor);
         parts.series.forEach(identityFor);
-        const scope = new Map([...shared, ...local]);
+        const scope = coordinate === "cartesian" ? new Map([...shared, ...local]) : new Map();
         const interaction = interactionParts(parts, scope);
         const identity = element ? identityFor(element) : 0;
         const id = scopedId(element, root.plot, "plot", identity);
@@ -44,14 +43,14 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
         const table = selectTable(dataset, element?.table);
         const axes = parts.axis.filter(axis => axis.visible).map(axis => prepareAxis(axis, scope));
         const presentations = parts.series.map(serie => {
-            const prepared = prepareSeries(serie, scope, dataset, table, paletteFor(serie));
+            const prepared = prepareSeries(serie, scope, dataset, table, paletteFor(serie), categoryPaletteFor);
             prepared.identity = identityFor(serie);
             prepared.id = scopedId(serie, parts.series, "series", prepared.identity);
             return prepared;
         });
         const series = presentations.filter(serie => !serie.hidden);
         coordinateSeries(series);
-        plots.push({element, id, interaction, weight, clip: element?.clip ?? true, local, scope, axes, localAxes: [...axes], series, presentations,
+        plots.push({element, id, coordinate, interaction, weight, clip: element?.clip ?? true, local, scope, axes, localAxes: [...axes], series, presentations,
             decorations: layoutParts(parts), graphicElements: parts.graphic});
     }
 
@@ -59,6 +58,7 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
     const sharedAxes = [], chartAxes = root.axis.filter(axis => axis.visible).map(axis => prepareAxis(axis, shared));
     for (const axis of chartAxes) {
         const users = plots.filter(plot => usesScale(plot, axis));
+        if (!users.length && plots.some(plot => plot.coordinate === "none")) continue;
         if ((axis.dimension === "x") !== vertical && plots.length > 1) {
             if (users.length !== 1) throw new Error(`Chart axis '${axis.scale.name}' has no common range across these plots.`);
             users[0].axes.push(axis);
@@ -75,8 +75,8 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
     }
     const chartGraphics = prepareGraphics(root.graphic, shared);
     for (const plot of plots) {
-        const sharedGraphics = chartGraphics.filter(graphic => !plot.element || usesScale(plot, graphic)
-            || (plots.length === 1 && chartAxes.some(axis => axis.scale === graphic.scale && axis.dimension === graphic.dimension)));
+        const sharedGraphics = plot.coordinate === "cartesian" ? chartGraphics.filter(graphic => !plot.element || usesScale(plot, graphic)
+            || (plots.length === 1 && chartAxes.some(axis => axis.scale === graphic.scale && axis.dimension === graphic.dimension))) : [];
         plot.graphics = [...prepareGraphics(plot.graphicElements, plot.scope), ...sharedGraphics].sort(documentOrder)
             .map(graphic => ({...graphic, values: graphic.ticks?.(graphic, plot.localAxes, chartAxes)}));
         plot.axes.sort(documentOrder);
@@ -87,6 +87,22 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor) {
     for (const participant of decorations) participant.entries = entries;
     for (const plot of plots) for (const participant of plot.decorations) participant.entries = plot.entries;
     return {plots, sharedAxes, decorations, interaction: rootInteraction, selections};
+}
+
+function plotCoordinate(element, parts, root) {
+    // Infer only an implicit plot. An authored plot always uses its declared coordinate system.
+    const required = new Set(parts.series.map(serie => configurations.get(serie).coordinate ?? "cartesian"));
+    if (!element && required.size > 1) throw new Error("An implicit chart cannot mix Cartesian and non-Cartesian series.");
+    const coordinate = element ? choice(element, "coordinate", ["cartesian", "none"], "cartesian") : [...required][0] ?? "cartesian";
+    if ([...required].some(value => value !== coordinate)) throw new Error(`A series is incompatible with plot coordinate '${coordinate}'.`);
+    if (coordinate === "none") {
+        if (parts.series.length > 1) throw new Error("Only one radial series is allowed in a non-Cartesian plot.");
+        const {scale, axis, graphic, crosshair, tooltip} = element ? parts : root;
+        if (scale.length || axis.length || graphic.length || crosshair.length || tooltip.some(element => element.mode === "scale")) {
+            throw new Error("A non-Cartesian plot cannot contain scales or Cartesian scale consumers.");
+        }
+    }
+    return coordinate;
 }
 
 export function usesScale(plot, {scale, dimension}) {
@@ -138,7 +154,7 @@ function legendEntries(plot) {
     // Share each series' resolved paint with every symbol it provides.
     return plot.presentations.flatMap(serie => {
         serie.legendEntries = (serie.legend?.(serie) ?? []).map((entry, index) => ({...entry, index,
-            plot, serie, hidden: serie.hidden, paint: entry.paint ?? serie.paint}));
+            plot, serie, hidden: serie.hidden || entry.hidden, paint: entry.paint ?? serie.paint}));
         return serie.legendEntries.filter(entry => entry.label?.trim());
     });
 }
@@ -185,7 +201,7 @@ function prepareAxis(element, scope) {
     return {element, position, dimension: horizontalAxis(position) ? "x" : "y", scale: scaleReference(scope, element.scale), ...configurations.get(element)};
 }
 
-function prepareSeries(element, scope, dataset, defaultTable, palette) {
+function prepareSeries(element, scope, dataset, defaultTable, palette, categoryPaletteFor) {
     // Hidden series resolve presentation and column labels without validating bindings or preparing observations.
     const hidden = element.visible === false;
     const table = element.table ? (hidden ? dataset?.tables.find(table => table.name === element.table) : selectTable(dataset, element.table)) : defaultTable;
@@ -194,6 +210,8 @@ function prepareSeries(element, scope, dataset, defaultTable, palette) {
     const columnLabel = field => table?.columns?.find(column => column.name === field)?.label || field || element.name;
     const serie = {element, table, scales: {}, label: element.label || (hidden ? "" : element.name), hidden, style, paint, columnLabel, ...configurations.get(element)};
     if (typeof serie.draw !== "function") throw new Error(`Chart series <${element.localName}> has no drawing implementation.`);
-    if (!hidden) serie.prepare?.(serie, {rows: table?.rows ?? [], scale: name => scaleReference(scope, name), bind: (field, scale) => bindField(table, field, scale)});
+    serie.present?.(serie);
+    if (!hidden || serie.prepareHidden) serie.prepare?.(serie, {rows: table?.rows ?? [], scale: name => scaleReference(scope, name),
+        bind: (field, scale) => bindField(table, field, scale), categoryPalette: categories => categoryPaletteFor(element, categories)});
     return serie;
 }

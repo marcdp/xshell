@@ -48,11 +48,11 @@ export function bindField(table, name, scale) {
     const type = column?.type;
     const compatible = scale.categorical ? ["string", "number", "integer", "boolean", "date"]
         : scale.type === "time" ? ["date", "string", "number", "integer"] : ["number", "integer"];
-    if (type && type !== "any" && !compatible.includes(type)) throw new Error(`Field '${name}' is incompatible with scale '${scale.name}'.`);
+    if (type && type !== "any" && !compatible.includes(type)) throw new Error(`Field '${name}' is incompatible with ${scale.bindingLabel ?? `scale '${scale.name}'`}.`);
     return column ?? {name};
 }
 
-function readField(row, {name, type}, scale) {
+export function readField(row, {name, type}, scale) {
     // Validate a non-null observation before normalizing it for the scale.
     const value = Object.hasOwn(row, name) ? row[name] : null;
     if (value == null) return null;
@@ -61,5 +61,15 @@ function readField(row, {name, type}, scale) {
     if (!compatible) {
         throw new Error(`Value in field '${name}' does not match its '${type}' column type.`);
     }
-    return scale.parse(value);
+    return scale ? scale.parse(value) : value;
 }
+
+export function readMagnitude(row, column) {
+    // Radial values and bubble magnitudes share nonnegative numerical semantics.
+    const value = readField(row, column);
+    if (value != null && (!Number.isFinite(value) || value < 0)) throw new Error(`Field '${column.name}' needs finite nonnegative numbers.`);
+    return value;
+}
+
+export const categoryField = {categorical: true, bindingLabel: "category values"};
+export const magnitudeField = {bindingLabel: "nonnegative numerical magnitudes"};

@@ -35,13 +35,13 @@ function draw(part, {group, observations, value, anchor, context}) {
     const first = observations[0];
     if (!first) return;
     const headingKey = scale ? dimension
-        : Object.keys(first.normalizedValues).find(key => first.serie.scales[key].categorical || first.serie.scales[key].type === "time") ?? dimension;
+        : Object.keys(first.serie.scales).find(key => first.serie.scales[key].categorical || first.serie.scales[key].type === "time") ?? dimension;
     const headingScale = scale ?? first.serie.scales[headingKey];
     const matches = scale && new Set(observations.map(item => item.normalizedValues[dimension]));
     const formatHeading = scale && !scale.categorical && scale.type !== "time" && !(matches.size === 1 && matches.has(value))
         ? formatMatchedNumbers([value, ...matches])
         : value => formatObservationValue(headingScale, value);
-    const heading = formatHeading(scale ? value : first.normalizedValues[headingKey]);
+    const heading = first.presentation?.heading ?? formatHeading(scale ? value : first.normalizedValues[headingKey]);
     const measure = text => measureText(text, font);
     const rowHeight = Math.max(symbolSize, measure("M").height), step = rowHeight + gap;
     const inset = Math.min(Math.max(2, paint["stroke-width"] / 2), width / 4, height / 4);

@@ -40,6 +40,14 @@ same way. A chart-level axis along the aligned dimension can sit outside the plo
 axis in the other dimension needs exactly one participating plot. In that case it draws with that plot's axes. A plot can use any compatible set of
 available scales. Hidden plots consume no space and contribute no observations.
 
+Use `coordinate="none"` for an explicit pie or doughnut plot. It receives the same weighted layout rectangle as a Cartesian plot and derives
+its circle from that rectangle. Put at most one radial series in each plot. Local scales, axes, grids, references, coordinate annotations,
+crosshairs and scale-mode tooltips require a Cartesian plot. Shared scale graphics apply only to participating Cartesian plots. Chart titles,
+legends, point tooltips and selection can span both coordinate systems.
+
+An implicit plot infers `none` from its radial series. A simple pie chart can contain a pie, tooltip and legend directly. Mixing Cartesian
+and radial series requires separate explicit plots within one chart.
+
 ## Public Component properties
 
 Use the same `scale-x`, `scale-y`, `field-x`, and `field-y` attributes in HTML and X Templates. Use camelCase in JavaScript, for example
@@ -53,12 +61,18 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 | Component | Properties and defaults |
 | --- | --- |
 | `x-chart` | `value` object `null`, `src` string `""`, `layout` `vertical`, `gap` 12 CSS pixels. `refresh()` schedules a redraw. |
-| `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian`, `clip` and `visible` true. |
+| `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian` or `none` (default `cartesian`), `clip` and `visible` true. |
 | `x-chart-scale` | `name` required, `type` `linear`, `min`, `max`, `domain` null, `reverse` false, `nice` true, `zero` false, `padding` 0.1, `base` 10. |
 | `x-chart-axis` | `scale` required, `position` `left`, `label` `""`, `visible`, `line`, `ticks`, `labels` true, `tickCount`, `tickInterval`, `format` null, `labelRotation` 0 degrees. |
-| Both series | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
+| Cartesian series | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
 | `x-chart-serie-bars` | `orientation` `vertical`, `stack` `""`. For horizontal bars X is the value and Y is the position. |
 | `x-chart-serie-lines` | `markers` false. Points are joined with straight segments in row order. |
+| `x-chart-serie-area` | `baseline` number 0, `stack` string `""`, `line` true, `markers` false. |
+| `x-chart-serie-scatter` | Uses the common Cartesian series properties. |
+| `x-chart-serie-bubble` | `fieldSize` string required, `sizeMin` and `sizeMax` numbers `null`. Attributes are `field-size`, `size-min` and `size-max`. |
+| Radial series | `name`, `label`, `table` strings `""`, `fieldCategory` and `fieldValue` strings required, `startAngle` number -90°, `clockwise` and `visible` true, `hiddenCategories` array `[]`. Attributes include `field-category`, `field-value`, `start-angle`, and `hidden-categories`. |
+| `x-chart-serie-pie` | Uses the common radial series properties. |
+| `x-chart-serie-doughnut` | Adds `innerRadius` (`inner-radius`), number 0.6 in `[0, 1)`. Zero draws pie geometry. |
 | `x-chart-title` | `subtitle` string `""`, `position` string `top` (`top`, `bottom`), `align` string `center`, `visible` boolean true. |
 | `x-chart-legend` | `position` string `bottom` (`top`, `bottom`, `left`, `right`), `align` string `center`, `direction` string `auto` (`auto`, `horizontal`, `vertical`), `visible` and `showHidden` booleans true, `interactive` boolean false. |
 | `x-chart-grid` | `scale` string required, `dimension` string required (`x`, `y`), `tickCount` integer null, `tickInterval` number null, `visible` boolean true. |
@@ -128,15 +142,67 @@ participating plots for each direction of a shared scale. Aligned plots use the 
 use different tables or groups. Explicit time boundaries remain at the plot edge. The default plot clip can cut through a bar at that edge.
 Set `clip="false"` on an explicit plot to let geometry extend beyond it.
 
+### Areas
+
+Areas support linear, time, point and band X scales with a linear Y scale. An ordinary area fills between its upper boundary and a finite
+`baseline`, which contributes to automatic Y bounds. Explicit bounds remain exact, and the plot clips the fill at its edges by default.
+Straight segments follow source order. A null value or excluded category ends the segment. An isolated observation draws a marker
+even with `markers="false"`. Set `line="false"` to hide the upper boundary, or enable `markers` for all observations.
+
+Stacked areas use a zero baseline. Visible members with the same stack name and resolved X and Y scales within a plot accumulate in series
+order. The coordinator matches parsed positional values, including equivalent time instants across tables, and rejects duplicate non-null
+positions within a member. Positive and negative amounts accumulate independently, and zero uses the positive boundary. The cumulative
+endpoints contribute to automatic Y bounds.
+Bar stacks and area stacks have independent totals.
+
+A stack has a drawable boundary at a key only when every visible member has a valid observation there. A null amount or a key absent from
+another member's table leaves a gap for the entire stack. Stacks draw in common numeric, temporal or categorical order, with breaks at incomplete
+keys and empty explicit categories. A row with no X has no stack key. Source order still determines keyboard order and row indexes. Sign crossings
+split the fill using graphical breakpoints. Tooltips, events and selection report the original contribution.
+
+### Scatter and bubbles
+
+Scatter and bubble series support linear, logarithmic, time, point and band scales on either axis. Each valid row remains independent, including
+coincident points. Later rows draw above earlier rows. Missing or excluded coordinates produce no circle. Scatter supports exact and nearest-point
+hits. Bubbles use exact circle hits. Both participate in shared-scale tooltips, crosshairs and keyboard navigation.
+
+A bubble's `fieldSize` binds to finite nonnegative numbers. Null sizes omit the observation. The size domain is local to the series,
+with an automatic lower bound of zero and an automatic upper bound equal to the largest eligible magnitude or the explicit lower bound,
+whichever is larger. Both authored bounds must be finite and nonnegative, with `sizeMax >= sizeMin`. Equal positive bounds use the maximum
+graphical radius. An all-zero domain uses the minimum graphical radius.
+
+The radius is the square root of the interpolated squared minimum and maximum graphical radii. Size is clamped to the domain for sizing,
+while tooltips and events retain the original value. A zero-radius observation can match a positional scale and has no pointer hit, keyboard
+position or selection indicator. Magnitudes never extend the positional domains. Extend explicit X or Y bounds to leave room for bubbles.
+Use the same authored size bounds and CSS radii to compare sizes across series.
+
+### Pie and doughnut
+
+Categories are strings, finite numbers or booleans. Primitive type is part of the identity, so `1` and `"1"` are distinct. Rows with a null
+category or value produce no sector or legend item. Duplicate non-null categories and negative or non-finite values are errors. Positive
+visible values divide the circle proportionally in source row order. Zero values can have legend entries and have no hit area, keyboard
+position or selection indicator. A wholly empty, zero-valued or hidden distribution draws no sectors.
+
+Angles use degrees with zero pointing right. The default -90 starts at the top. Set `clockwise="false"` to reverse the sweep. The smaller
+plot dimension, minus padding on both sides, determines the diameter. Doughnut sectors use their inner and outer arcs to preserve the hole,
+including on full rings. Point hits must lie within the circular or annular sector. The starting edge belongs to each sector and the ending edge
+belongs to the next sector. The center of a pie belongs to the first drawable sector. A doughnut hole and positions outside the radius clear
+point activity. A focused or selected sector uses an outline. Its tooltip shows the category, original amount and locale-formatted share of
+the current visible distribution.
+
+Set `hidden-categories='["Other"]'`, assign `series.hiddenCategories = ["Other"]`, or bind `x-prop:hidden-categories="state.hidden"`.
+Replace the array to update it. An interactive category entry changes this property and recomputes the remaining proportions. The series'
+`visible` property controls the whole distribution. When it is false, category entries are disabled and can be omitted with `show-hidden="false"`.
+
 ## Titles, legends and layout
 
 A direct chart child applies to the whole chart. A title or legend inside a plot applies to that plot. Titles read descendant Light DOM text, collapse
 whitespace runs to single spaces and trim the result. Subtitles use the same normalization. For reactive text, use
 `<x-chart-title x-text="state.chartTitle"></x-chart-title>`.
 
-Legends follow series Light DOM order. Each series supplies its label and symbol, with explicit labels taking precedence over the value column's label
-and name. Bars show a filled rectangle and lines show a stroke. Legend symbols use the same resolved CSS paint and chart-local palette identity as the
-series. Hidden series in visible plots are muted by default. Set `show-hidden="false"` to omit them. Chart legends include series from visible plots.
+Legends follow series Light DOM order. Cartesian series supply a label and symbol, with explicit labels taking precedence over the value column's
+label and name. Radial series have one entry per eligible category in source order. Symbols share resolved paint with their marks. Hidden series
+and categories in visible plots are muted by default. Set `show-hidden="false"` to omit them. Chart legends include entries from visible plots.
 
 On each side, axes sit closest to the plot, followed by legends and then titles. Participants of the same kind stack in Light DOM order within their
 scope. Chart reservations surround plot reservations. Chart titles remain available when all explicit plots are hidden. Hidden and empty participants
@@ -211,8 +277,9 @@ A category can activate with no matching observations. An empty categorical doma
   the actual coordinate when it differs from the active value. Missing values are never interpolated.
 - Both matching policies use the activated category on point and band scales. The tooltip's matching tolerance is independent of scale activation.
 
-Tooltips use DataSet column labels and original observations, including the input amount for each stacked bar segment. Dates display in UTC using
-the application locale. Titles and rows use measured SVG text, with ellipses for long labels or a count when the chart is too short to show all rows.
+Tooltips use DataSet column labels and original observations, including stacked bar and area contributions and bubble magnitudes. Dates display
+in UTC using the application locale. Titles and rows use measured SVG text, with ellipses for long labels or a count when the chart is too short
+to show all rows.
 
 ### Crosshair
 
@@ -238,7 +305,7 @@ clamped to the mathematical bounds, and can display a different coordinate from 
 | `x-chart-selection` | `clearOnBackground` | `true` | Activating background inside the owning plot clears selection. |
 | `x-chart-selection` | `visible` | `true` | Enables selection input and draws its indicators. |
 | `x-chart-selection` | `clear()` | | Clears the value programmatically. |
-| `x-chart-legend` | `interactive` | `false` | Exposes focusable entries that toggle each series' `visible` property. |
+| `x-chart-legend` | `interactive` | `false` | Exposes focusable entries that toggle Cartesian `visible` or radial `hiddenCategories`. |
 | `x-chart-legend` | `showHidden` | `true` | Includes hidden entries so users can activate them again. If false, applications must restore omitted entries through the series' visibility binding or property. |
 
 Use one chart-level selection or independent plot-level selections. A chart-level selection cannot coexist with plot-level selections.
@@ -249,6 +316,10 @@ Series keep their palette assignments when hidden. Visibility changes also recom
 Each descriptor has `plot`, `series`, `table`, `rowIndex`, `row`, `values` and `normalizedValues`. The row index is zero-based in the original
 table. For programmatic selection, the first four fields are sufficient. An optional `row` must match the current JSON row. The chart fills in the
 rest. Read `value` as an immutable snapshot and assign a new array to change it.
+
+Cartesian descriptors contain `values.x` and `values.y`. Bubbles add `values.size`. Radial descriptors contain `values.category` and
+`values.value`, with the same keys in `normalizedValues`. Radial percentages and geometry stay private. The index always refers to
+the original source row.
 
 The chart uses authored names and generates chart-local IDs for unnamed Components. The implicit plot has ID `@plot-0`, and unnamed explicit
 plots and series use IDs in the forms `@plot-N` and `@series-N`. Generated IDs follow the same Component within the chart, with a suffix if
@@ -267,27 +338,31 @@ remain the same object with the same serialized contents at the original index. 
 | `pointhover` | Chart | `{observation}` on a logical mark transition. `observation: null` clears the previous mark. |
 | `pointclick` | Chart | `{observation}` after a pointer hit is clicked or a focused observation is activated through the keyboard. |
 | `selectionchange` | Selection | `{value}` with the full selection after a user action changes it. |
-| `legendchange` | Legend | `{plot, series, visible}` after a user toggles a legend entry. |
+| `legendchange` | Legend | `{plot, series, visible}` after a user toggles a Cartesian series. Radial category toggles add `category` with its original primitive type. |
 
 Selection and legend events bubble through the root chart once. Setting properties, calling `clear()` or reconciling after a redraw emits no
 user selection or legend event. All observation details are defensive JSON snapshots with the descriptor fields above.
 
-The chart tests visible marks inside the current plot. Exact hits win, with overlapping marks resolved by drawing order. Line points can be
-hit by proximity with or without markers. Pointer movement in a plot gap or outside the chart clears hover. Pointer cancellation clears
-pointer activity. Touch can activate marks and legend entries through taps while retaining native scrolling and gestures.
+The chart tests visible marks inside the current plot. Exact hits win, with overlapping marks resolved by drawing order. Line and area points
+can be hit by proximity with or without markers. Area fills support interaction at source observations. Pointer movement in a plot gap or
+outside the chart clears hover. Pointer cancellation clears pointer activity. Touch can activate marks and legend entries through taps
+while retaining native scrolling and gestures.
 
 Scale-only activation over the background can keep a tooltip and crosshair visible while clearing the previous point hover. A background click
 still follows `clearOnBackground`. Point-click events and pointer selection require a graphical hit.
 
-Bars with a zero amount preserve the original zero and can match on a scale. A zero bar within the plot can be selected by descriptor or
-keyboard. Its ring appears at the baseline or stack boundary, while the bar itself has zero area and cannot be hit by the pointer. Null or missing
-values, excluded categories, hidden series and hidden plots have no eligible observations. Fully clipped marks are unavailable, and partially
-visible marks retain pointer hits on their visible intersection. For scale matching, the requested coordinate must belong to its mathematical domain.
+Bars with a zero amount can match on a scale independently of the lane's geometry. The requested coordinate must belong to that scale's
+mathematical domain. A zero bar can be selected by descriptor or keyboard when its baseline or stack boundary intersects the plot, including
+touching its edge. Its ring appears at the midpoint of the visible intersection. The bar itself has no pointer hit. Fully clipped marks have
+no graphical anchor, and partially clipped marks can receive exact hits within their visible intersection. Scale matching can still include
+valid data-only observations. Null or missing values, excluded categories, hidden series and hidden plots supply no eligible observations.
 
 Use Tab to enter the chart once for observation navigation. Arrow keys move through eligible observations in plot, series and source row order.
 Home and End move to the first and last observation. Enter or Space activates the focused observation, and Escape clears the active interaction
-and its selection scope. The chart outlines or rings the focused observation and announces its description. On redraw it keeps the same source
-row when eligible, then tries the closest surviving observation in the old navigation order (successor first on a tie), then the first eligible
+and its selection scope. Escape leaves the SVG focused and dismissal survives redraws, including temporary loss of geometry. An explicit navigation
+or activation key can start keyboard activity again. The chart outlines or rings the focused observation and announces its description. During
+active keyboard navigation a redraw keeps the same source row when eligible, then tries the closest surviving observation in the old navigation
+order (successor first on a tie), then the first eligible
 observation while the chart is focused. With no eligible observations it clears the indicator and announcement. Reconciliation emits no click or
 selection event. Interactive legend entries are additional tab stops and support Enter or Space. A legend redraw restores focus to the same
 entry when present or moves it to a remaining entry.
@@ -375,6 +450,10 @@ Presentation Components support the following CSS custom properties.
 
 | Component | Custom properties |
 | --- | --- |
+| Area | `--x-chart-area-opacity` (0.26), `--x-chart-area-line-width` (2px), `--x-chart-area-marker-radius` (3px) |
+| Scatter | `--x-chart-scatter-radius` (4px), `--x-chart-scatter-stroke`, `--x-chart-scatter-stroke-width` (1px) |
+| Bubble | `--x-chart-bubble-min-radius` (0px), `--x-chart-bubble-max-radius` (24px), `--x-chart-bubble-stroke`, `--x-chart-bubble-stroke-width` (1px) |
+| Pie and doughnut | `--x-chart-pie-padding` (4px), `--x-chart-pie-stroke`, `--x-chart-pie-stroke-width` (1px) |
 | Title | `--x-chart-title-color`, `--x-chart-title-font-size`, `--x-chart-title-font-weight`, `--x-chart-subtitle-color`, `--x-chart-subtitle-font-size`, `--x-chart-title-gap`, `--x-chart-title-padding` |
 | Legend | `--x-chart-legend-color`, `--x-chart-legend-font-size`, `--x-chart-legend-symbol-size`, `--x-chart-legend-item-gap`, `--x-chart-legend-symbol-gap`, `--x-chart-legend-padding`, `--x-chart-legend-hidden-opacity`, `--x-chart-legend-focus-color` |
 | Grid | `--x-chart-grid-color`, `--x-chart-grid-width`, `--x-chart-grid-opacity`, `--x-chart-grid-dasharray` |
@@ -396,7 +475,12 @@ colors and bounded numeric presentation values and excludes URL paint servers. T
 Each chart assigns eight theme-aware palette slots in discovery order and repeats the palette for additional series. The same Component keeps
 its slot when hidden, reordered, moved to another plot in the same chart, or removed and reinserted. A new Component gets a new assignment,
 even if it reuses a name. Moving a series to another chart uses that chart's assignments. The registry uses weak element references.
-`--x-chart-serie-color` overrides the default slot color.
+`--x-chart-serie-color` overrides the default slot color, including a uniform override for radial categories. The validated bubble minimum
+radius is capped at the maximum radius when the configured CSS lengths conflict.
+
+Each radial series assigns slots from the same theme palette to its categories. A present category keeps its slot through hiding, reordering,
+value changes and replacement DataSets that still contain it. Removing a category in a rendered DataSet releases its assignment. An
+asynchronous gap with no DataSet preserves the current assignments. Slots repeat when the series has more categories than palette colors.
 
 Property assignment, `src` changes, composition edits, Light DOM text changes, resizing, font loads, ancestor attribute changes, the XShell theme
 event and system color-scheme changes
@@ -410,13 +494,14 @@ scale scope. It runs series preparation and coordination, finalizes domains and 
 rectangles. The chart owns the SVG, clip rectangles and layer order. Each Component draws into its own group.
 
 Graphical Components register internally with `configuration()` in `chart-context.js`. A series can implement `prepare(serie, context)` to bind
-columns, validate its mapping and contribute scale values or request bar coordination. The standard Cartesian binding is reusable. The bars
-coordinator owns the lanes, stack totals and positional extents. A series draws into its own group via `draw(serie, context)`, with access to
+columns, validate its mapping and contribute scale values or request coordination. Cartesian bindings are shared. Bars coordinate lanes
+and range extents, while areas coordinate complete positional keys. Both use the same signed accumulation. Radial series declare their
+coordinate requirement and derive sectors directly from the allotted rectangle. A series draws into its own group via `draw(serie, context)`, with access to
 its plot rectangle, projections and computed styles. Its optional `legend` function supplies an array of labels and symbol callbacks. Axes, titles
 and legends provide their own measurement and drawing implementations. Decorative graphics resolve named scales and select a private layer.
 An interactive series can contribute observations through its drawing context. Each observation records source row identity, original values,
-normalized coordinates and an interaction anchor. The series supplies an indicator operation and can supply exact-hit or proximity operations.
-The bar coordinator keeps stack boundaries separate from original values. Line points contribute independently of visible markers.
+normalized values and optional geometry. Only dimensions with resolved scales enter scale indexes. An anchor determines graphical focus and
+selection eligibility, and geometry can supply exact-hit, proximity and indicator operations. Stack boundaries stay separate from original values.
 
 The chart owns the private drawing snapshot and one interaction coordinator. The coordinator uses SVG screen transforms for input and indexes
 scale observations by resolved identity and dimension when needed. It resolves snapped activation once per scale and dimension in each overlay
@@ -428,7 +513,8 @@ Disconnection releases geometry, listeners and scheduled work.
 ### Current limits
 
 The tooltip presents built-in label, value and symbol rows. Crowded charts can truncate rows or omit the tooltip when even its heading and a row
-cannot fit. The line's observations are its source points. Point hover on a line is limited to the exact-hit or proximity region of those
-points. Selection identity has the lifetime of the chart and its source snapshot.
+cannot fit. Lines and areas use source positions for point interaction. Area interpolation is limited to graphical boundaries.
+Bubble sizing is series-local, and radial plots support one distribution each. Sectors with a sweep below representable angular precision
+can have a legend entry without a visible mark. Selection identity has the lifetime of the chart and its source snapshot.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.

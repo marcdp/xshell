@@ -4,8 +4,9 @@ export const pointEvents = {
 };
 
 export const selectionEvent = {description: "A user changed the selection.", detail: {value: {type: "array", required: true}}};
-export const legendEvent = {description: "A user toggled series visibility.", detail: {
-    plot: {type: "string", required: true}, series: {type: "string", required: true}, visible: {type: "boolean", required: true}
+export const legendEvent = {description: "A user toggled series or category visibility.", detail: {
+    plot: {type: "string", required: true}, series: {type: "string", required: true}, visible: {type: "boolean", required: true},
+    category: {type: "any", description: "The original category value when a radial legend entry was activated."}
 }};
 
 export function notify(element, name, detail) {

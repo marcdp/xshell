@@ -10,6 +10,24 @@ import {legendEvent, pointEvents, selectionEvent} from "../utils/chart-events.js
 
 const paletteSize = 8;
 
+function assignCategoryPalette(previous, categories) {
+    // Keep surviving assignments and prefer unused slots for new categories.
+    const palette = new Map(), counts = Array(paletteSize).fill(0);
+    for (const category of categories) {
+        if (!previous?.has(category)) continue;
+        const slot = previous.get(category);
+        palette.set(category, slot);
+        counts[slot]++;
+    }
+    for (const category of categories) {
+        if (palette.has(category)) continue;
+        const slot = counts.indexOf(Math.min(...counts));
+        palette.set(category, slot);
+        counts[slot]++;
+    }
+    return palette;
+}
+
 function projections(rect) {
     // Cache one final projection for each scale and direction in a plotting range.
     const x = new Map(), y = new Map();
@@ -33,7 +51,7 @@ function drawChart(host, svg, model, layout, context) {
     });
     const focusPaint = prepareInteraction(model, plots, host);
     if (focusPaint) {
-        Object.assign(context, observationFormatting(context.locale));
+        Object.assign(context, observationFormatting(context.locale, context.translate));
         for (const name of ["crosshair", "selection", "focus", "tooltip"]) {
             layers[name] = svgElement("g", {"data-layer": name, class: "interaction-overlay", "aria-hidden": "true"}, svg);
         }
@@ -47,7 +65,7 @@ function drawChart(host, svg, model, layout, context) {
         const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clip : null}, plotGroup);
         for (const serie of plot.series) {
             const group = svgElement("g", {class: `serie series-paint ${serie.className ?? ""}`, ...serie.paint, "aria-label": serie.label || null}, series);
-            const observe = region.observations ? (point, geometry, presentationIndex) => contributeObservation(region, serie, point, geometry, presentationIndex) : null;
+            const observe = region.observations ? (...details) => contributeObservation(region, serie, ...details) : null;
             serie.draw(serie, {group, rect, project, style: serie.style, observe});
         }
     }
@@ -100,7 +118,7 @@ export default {
     controller({host, state, events, loader, bus, i18n, jsonValidator, dependencies}) {
         let svg, status, resize, observer, scheme, interaction, frame = null, width = 0, height = 0, dataVersion = 0;
         let revision = 0, sourcePending = false, reloadSource = false, sourceWriting = false, sourceOwnsValue = false, sourceError = null;
-        const palette = new WeakMap();
+        const palette = new WeakMap(), categoryPalettes = new WeakMap();
         const identities = new WeakMap(), selections = new WeakMap();
         let nextIdentity = 0;
         const identityFor = element => {
@@ -252,7 +270,8 @@ export default {
                         }
                     }
                     if (dataset && new Set(dataset.tables.map(table => table.name)).size !== dataset.tables.length) throw new Error("Duplicate DataSet table name.");
-                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element), identityFor);
+                    const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element), identityFor,
+                        (element, categories) => this.categoryPaletteFor(element, categories));
                     const context = {measureText: textMeasurer(host), locale: i18n.config.lang, width, height,
                         translate: text => i18n.translate(text)};
                     for (const axis of [...model.sharedAxes, ...model.plots.flatMap(plot => plot.axes)]) axis.measurement = axis.measure(axis, context);
@@ -275,6 +294,12 @@ export default {
                     nextColor = (nextColor + 1) % paletteSize;
                 }
                 return palette.get(element);
+            },
+            categoryPaletteFor(element, categories) {
+                // A missing snapshot during loading leaves the current palette assignments intact.
+                const next = assignCategoryPalette(categoryPalettes.get(element), categories);
+                categoryPalettes.set(element, next);
+                return next;
             },
             showStatus(message) {
                 // Configuration and source errors are visible as plain text in the chart.

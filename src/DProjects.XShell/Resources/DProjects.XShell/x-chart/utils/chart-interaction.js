@@ -84,6 +84,8 @@ export class ChartInteraction {
     #active;
     #hover;
     #keyboard;
+    #navigation = "idle";
+    #suspendedOrder;
     #records;
     #writing;
 
@@ -108,7 +110,8 @@ export class ChartInteraction {
         // Build lookups from the new geometry and rebase active state using chart-local identities.
         const {regions, legends, focusPaint} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
         if (focusPaint) {
-            snapshot.observations = regions.filter(region => region.interactive).flatMap(region => region.observations);
+            snapshot.observations = regions.filter(region => region.interactive)
+                .flatMap(region => region.observations.filter(item => item.geometry?.anchor));
             snapshot.keys = new Map(snapshot.observations.map(item => [item.key, item]));
             if (snapshot.selections.length) snapshot.addresses = new Map(snapshot.observations.map(item => [item.address, item]));
             const consumers = regions.flatMap(region => [region.tooltip, ...region.crosshairs.filter(part => part.snap === "observation")]);
@@ -124,14 +127,20 @@ export class ChartInteraction {
 
         // Restore keyboard or pointer activity using the new positions, including any changed domain.
         this.#cancelFrame();
-        this.#keyboard = null;
         const focused = this.#host.shadowRoot.activeElement === this.#svg;
-        if (focused && (keyboard || !this.#pointer)) this.#fromKeyboard(reconcileFocus(previous, keyboard, snapshot));
-        else if (this.#pointer) this.#fromPointer();
+        if (focused && (this.#navigation === "keyboard" || (this.#navigation === "idle" && !this.#pointer))) {
+            if (snapshot.observations?.length) {
+                this.#fromKeyboard(reconcileFocus(this.#suspendedOrder ?? previous, keyboard, snapshot));
+            } else {
+                this.#suspendedOrder ??= previous?.observations?.length ? {observations: previous.observations} : null;
+                this.#setActive(null);
+            }
+        } else if (this.#pointer) this.#fromPointer();
         else this.#setActive(null);
         if (focusedLegend) {
             const replacement = legends.find(({element, entry}) => element === focusedLegend.element
-                && entry.serie.element === focusedLegend.entry.serie.element && entry.index === focusedLegend.entry.index);
+                && entry.serie.element === focusedLegend.entry.serie.element
+                && (Object.hasOwn(entry, "category") ? entry.category === focusedLegend.entry.category : entry.index === focusedLegend.entry.index));
             const target = replacement?.node ?? legends[Math.min(focusedLegend.index, legends.length - 1)]?.node ?? this.#svg;
             if (target === this.#svg && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
             target.focus({preventScroll: true});
@@ -142,12 +151,14 @@ export class ChartInteraction {
         // Drop the current drawable geometry when layout or data is unavailable.
         this.#cancelFrame();
         const layers = this.#snapshot?.layers;
+        if (this.#navigation === "keyboard" && this.#snapshot?.observations?.length) {
+            this.#suspendedOrder = {observations: this.#snapshot.observations};
+        }
         this.#snapshot = null;
         if (layers?.crosshair) {
             for (const layer of [layers.crosshair, layers.selection, layers.focus, layers.tooltip]) layer.replaceChildren();
         }
         this.#listen(false, false);
-        this.#keyboard = null;
         this.#announcement.textContent = "";
         this.#setActive(null);
     }
@@ -156,7 +167,7 @@ export class ChartInteraction {
         // Detach listeners and pending work without dispatching from a disconnected chart.
         this.#listeners?.abort();
         this.#cancelFrame();
-        this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = null;
+        this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = this.#suspendedOrder = null;
     }
 
     selectionChanged(element) {
@@ -183,13 +194,19 @@ export class ChartInteraction {
         this.#instructions.hidden = !points;
         if (points) this.#svg.setAttribute("aria-describedby", this.#instructions.id);
         else this.#svg.removeAttribute("aria-describedby");
+        on("keydown", event => this.#key(event));
         if (points || legends) {
             on("click", event => this.#click(event));
-            on("keydown", event => this.#key(event));
             on("focus", () => {
-                if (points && this.#svg.matches(":focus-visible")) this.#fromKeyboard(this.#snapshot?.observations[0]);
+                if (points && this.#svg.matches(":focus-visible")) this.#fromKeyboard(this.#snapshot?.observations?.[0]);
             });
         }
+        on("blur", () => {
+            const keyboard = this.#navigation === "keyboard";
+            this.#navigation = "idle";
+            this.#keyboard = this.#suspendedOrder = null;
+            if (keyboard) this.#setActive(null);
+        });
         if (!points) {
             this.#pointer = null;
             this.#cancelFrame();
@@ -211,12 +228,6 @@ export class ChartInteraction {
         };
         on("pointerleave", leave);
         on("pointercancel", leave);
-        on("blur", () => {
-            if (this.#keyboard) {
-                this.#keyboard = null;
-                this.#setActive(null);
-            }
-        });
     }
 
     #cancelFrame() {
@@ -225,7 +236,8 @@ export class ChartInteraction {
     }
 
     #rememberPointer({clientX, clientY}) {
-        this.#keyboard = null;
+        this.#keyboard = this.#suspendedOrder = null;
+        if (this.#navigation !== "dismissed") this.#navigation = "pointer";
         this.#pointer = {clientX, clientY};
     }
 
@@ -244,6 +256,8 @@ export class ChartInteraction {
     #fromKeyboard(observation) {
         this.#cancelFrame();
         this.#pointer = null;
+        this.#navigation = "keyboard";
+        this.#suspendedOrder = null;
         this.#keyboard = observation?.key ?? null;
         if (!observation) return this.#setActive(null);
         this.#setActive({region: observation.region, pointer: {...observation.geometry.anchor, matrix: this.#svg.getScreenCTM()}, observation});
@@ -297,7 +311,7 @@ export class ChartInteraction {
         }
         const tooltip = region.tooltip;
         if (!tooltip) return;
-        const anchor = observation?.geometry.anchor ?? pointer;
+        const anchor = observation?.geometry?.anchor ?? pointer;
         if (!tooltip.scale) {
             if (observation) tooltip.draw(tooltip, {group: layers.tooltip, observations: [observation], anchor, context});
             return;
@@ -316,7 +330,7 @@ export class ChartInteraction {
         const {serie: {label}, region: {selection}} = observation;
         const fields = observationFields(observation).map(field => field.label + ": " + field.value);
         const state = selection && this.#selected(selection).includes(observation) ? translate("Selected") : "";
-        const text = [label, ...fields, state].filter(Boolean).join(" · ");
+        const text = [label, observation.presentation?.heading, ...fields, state].filter(Boolean).join(" · ");
         if (this.#announcement.textContent !== text) this.#announcement.textContent = text;
     }
 
@@ -324,11 +338,19 @@ export class ChartInteraction {
         return this.#snapshot?.legendNodes?.get(target.closest(".legend-item"));
     }
 
-    #toggleLegend({element, entry: {plot, serie}}) {
-        // Keep visibility on the series, so existing domain, lane and paint handling runs on redraw.
-        const visible = serie.element.visible === false;
-        serie.element.visible = visible;
-        notify(element, "legendchange", {plot: plot.id, series: serie.id, visible});
+    #toggleLegend({element, entry}) {
+        // Delegate a category toggle to its series. Ordinary entries still toggle the entire series.
+        const {plot, serie, toggle, category} = entry;
+        const detail = {plot: plot.id, series: serie.id};
+        if (toggle) {
+            if (serie.element.visible === false) return;
+            detail.category = category;
+            detail.visible = toggle();
+        } else {
+            detail.visible = serie.element.visible === false;
+            serie.element.visible = detail.visible;
+        }
+        notify(element, "legendchange", detail);
     }
 
     #click(event) {
@@ -350,16 +372,23 @@ export class ChartInteraction {
             if (!event.repeat) this.#toggleLegend(legend);
             return;
         }
-        if (event.target !== this.#svg || !this.#snapshot?.focusPaint) return;
-        const observations = this.#snapshot.observations;
+        if (event.target !== this.#svg) return;
         if (key === "Escape") {
-            const part = this.#active?.region.selection ?? this.#snapshot.selections.find(part => !part.owner);
-            if (!this.#active && !(part && this.#selected(part).length)) return;
-            if (part) this.#setSelection(part, [], true);
+            if (!this.#snapshot?.focusPaint && this.#navigation !== "keyboard") return;
+            const part = this.#active?.region.selection ?? this.#snapshot?.selections.find(part => !part.owner);
+            const selected = part && this.#selected(part).length;
+            if (!this.#active && this.#navigation !== "keyboard" && !selected) return;
+            if (selected) this.#setSelection(part, [], true);
             this.#cancelFrame();
-            this.#keyboard = this.#pointer = null;
+            this.#navigation = "dismissed";
+            this.#keyboard = this.#pointer = this.#suspendedOrder = null;
             this.#setActive(null);
-        } else if (["Enter", " "].includes(key)) {
+            event.preventDefault();
+            return;
+        }
+        if (!this.#snapshot?.focusPaint) return;
+        const observations = this.#snapshot.observations;
+        if (["Enter", " "].includes(key)) {
             if (!event.repeat) {
                 if (!this.#keyboard || !this.#active?.observation) this.#fromKeyboard(observations[0]);
                 if (this.#active?.observation) this.#activate(this.#active);

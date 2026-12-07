@@ -19,6 +19,7 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
+const phase4Series = ["area", "scatter", "bubble", "pie", "doughnut"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
 let site = {name: "root", prefix: ""};
@@ -143,9 +144,12 @@ async function verifyRepository() {
             const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
             const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
             assert.deepEqual(packaged.sort(), authored.sort());
-            for (const part of ["tooltip", "crosshair", "selection"]) assert.ok(packaged.includes(`x-chart-${part}.js`));
+            for (const part of ["tooltip", "crosshair", "selection", ...phase4Series.map(type => "serie-" + type)]) {
+                assert.ok(packaged.includes(`x-chart-${part}.js`));
+            }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
             assert.equal(manifest.xshell?.resolver?.component, undefined);
+            assert.equal(owner.resolver?.component, undefined);
         }
         packages.set(id, {entry, manifestPath, archivePath, version: module.Version});
     }
@@ -836,16 +840,18 @@ async function verifyConnectionPreferences(page) {
 
 async function runDevelopment() {
     // Serve live sources using the real Development middleware, bootstrap and mapping registry.
-    const configPath = join(workspace, "development.json");
+    const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
+    const chartApp = {handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
+        options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"],
+            contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
+                "connect-src 'self' " + localhostOrigin(repoServer) + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
         server:{environment:"Development"},
         middlewares:[
             {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory:resources}},
             {path:"/temp", handler:"DProjects.XShell.Middlewares.TempMiddleware", options:{directory:"./temp"}},
-            {path:"/", handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
-                options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"],
-                    contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
-                        "connect-src 'self' " + localhostOrigin(repoServer) + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}}
+            ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
+            {path:"/", ...chartApp}
         ]
     }));
     const host = spawn("dotnet", [assembly, "server", "--config", configPath], {windowsHide:true,
@@ -868,7 +874,7 @@ async function runDevelopment() {
             assert.equal(config.app.environment, "Development");
             assert.match(config.xshell.assets.path, /\.dev$/);
             if (scenario === "charts") {
-                await verifyDevelopmentCharts(page, address, config);
+                await verifyDevelopmentCharts(page, address, config, "");
                 assertBrowserHealthy(page);
                 return;
             }
@@ -885,6 +891,15 @@ async function runDevelopment() {
                 params.response.url.endsWith(config.xshell.assets.path + "/services/authenticated-fetch.js") && params.response.fromServiceWorker));
             assertBrowserHealthy(page);
         });
+        if (scenario === "charts") {
+            // Start the prefixed mount with its own browser cache so Service Worker responses are observed there.
+            await withChromiumPage(join(workspace, "profile-development-prefix"), async page => {
+                await page.send("Page.navigate", {url: address + prefix + "/"});
+                await waitForPage(page, home);
+                await verifyDevelopmentCharts(page, address, await effectiveConfig(page), prefix);
+                assertBrowserHealthy(page);
+            });
+        }
     } finally {
         if (host.exitCode === null) host.kill();
         await stopped;
@@ -900,21 +915,30 @@ async function observeChartCsp(page) {
     `});
 }
 
-async function verifyDevelopmentCharts(page, address, config) {
+const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"]];
+
+async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
     const assets = config.modules["x-chart"].assets.path;
     assert.match(assets, /^\/_assets\/x-chart\/[^/]+\.dev$/);
+    assert.equal(config.app.basePath, prefix);
+    const firstEvent = page.events.length;
     await observeChartCsp(page);
-    await page.send("Page.navigate", {url: address + "/cookbook/charts/dashboard"});
+    await page.send("Page.navigate", {url: address + prefix + "/cookbook/charts/dashboard"});
     await waitFor(page, `(${domMatches})("svg .annotation text", "New product") && (${domMatches})("svg .legend-item", "Hardware")`,
         "The development Cookbook chart did not render");
+    for (const [name, selector] of newChartPages) {
+        await page.send("Page.navigate", {url: address + prefix + "/cookbook/charts/" + name});
+        await waitFor(page, `(${domMatches})(${JSON.stringify(selector)})`, "Development chart did not render: " + name);
+        assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
+    }
     for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
-        ...["tooltip", "crosshair", "selection"].map(part => "/components/x-chart-" + part + ".js")]) {
-        assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-            params.response.url === address + assets + path && params.response.fromServiceWorker), path);
+        ...["tooltip", "crosshair", "selection", ...phase4Series.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
+        assert.ok(page.events.slice(firstEvent).some(({method, params}) => method === "Network.responseReceived" &&
+            params.response.url === address + prefix + assets + path && params.response.fromServiceWorker), path);
     }
     assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
-    console.log("Verified development Cookbook charts");
+    console.log("Verified development Cookbook charts at " + (prefix || "/"));
 }
 
 function assertBrowserHealthy(page) {
@@ -960,6 +984,24 @@ async function verifyPackedCharts(packages, name, prefix) {
             const ready = chart => chart?.querySelector(".serie > rect, .serie > path");
             if (scenario === "bars") return charts.filter(ready).length === 5;
             if (scenario === "lines") return charts.filter(ready).length === 3 && charts[1]?.querySelectorAll(".lines circle").length === 3;
+            if (scenario === "areas") return charts[0]?.querySelectorAll(".area-fill").length === 2
+                && charts[0]?.querySelector(".bars rect") && charts[0]?.querySelector(".lines path")
+                && charts[1]?.querySelectorAll(".area-fill").length === 2;
+            if (scenario === "points") return charts[0]?.querySelectorAll(".scatter circle").length === 6
+                && charts[1]?.querySelectorAll(".bubble").length === 2 && charts[1]?.querySelectorAll(".bubble circle").length === 6;
+            if (scenario === "distributions") {
+                if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle Services").click();
+                if (binding === "hidden") return charts[1]?.querySelector('[aria-label="Services"][aria-pressed="false"]') && charts[1]?.querySelectorAll(".sector").length === 2;
+                return charts[0]?.querySelectorAll(".sector").length === 3 && charts[1]?.querySelectorAll(".sector").length === 3
+                    && charts[2]?.querySelectorAll(".plot").length === 2 && charts[2]?.querySelectorAll(".sector").length === 1;
+            }
+            if (scenario === "mixed-dashboard") {
+                const [mixed] = charts;
+                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll('.plot[data-name="history"] .area-fill').length === 2
+                    && mixed.querySelectorAll('.plot[data-name="distribution"] .sector').length === 3
+                    && mixed.querySelectorAll(".chart-title").length === 3 && mixed.querySelectorAll(".chart-legend").length === 2
+                    && mixed.host.querySelector("x-chart-selection")?.mode === "multiple";
+            }
             if (scenario === "dashboard") {
                 const [dashboard] = charts;
                 const clips = dashboard?.querySelectorAll("clipPath rect");
@@ -1033,7 +1075,8 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && timeline.querySelectorAll(".plot").length === 2 && timeline.querySelectorAll(".shared-axis").length === 1
                 && sideBySide?.querySelectorAll(".plot .bars rect").length === 10);
         }
-        for (const pageName of name === "root" ? ["plots", "bars", "lines", "reactivity", "dashboard", "presentation", "interactions"] : ["plots", "dashboard"]) {
+        const existing = name === "root" ? ["plots", "bars", "lines", "reactivity", "dashboard", "presentation", "interactions"] : ["plots", "dashboard"];
+        for (const pageName of [...existing, ...newChartPages.map(([name]) => name)]) {
             await page.send("Page.navigate", {url: base + "/cookbook/charts/" + pageName});
             await waitFor(page, `(${chartsReady})(${JSON.stringify(pageName)})`, "The production Cookbook chart did not render: " + pageName);
             if (pageName === "reactivity") {
@@ -1049,6 +1092,10 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await waitFor(page, `(${chartsReady})("presentation", "hidden")`, "The production legend lost the hidden series color");
             }
             if (pageName === "dashboard") await verifyDashboardInteractions(page);
+            if (pageName === "distributions") {
+                await page.evaluate(`(${chartsReady})("distributions", "toggle")`);
+                await waitFor(page, `(${chartsReady})("distributions", "hidden")`, "The production hidden-categories binding did not update");
+            }
             if (pageName === "interactions") {
                 await page.evaluate(`(${chartsReady})("interactions", "select")`);
                 await waitFor(page, `(${chartsReady})("interactions", "selected")`, "The programmatic selection binding did not resolve");
@@ -1059,7 +1106,8 @@ async function verifyPackedCharts(packages, name, prefix) {
         }
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
         const components = ["x-chart", "x-chart-serie-bars",
-            ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection"].map(part => "x-chart-" + part)];
+            ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection",
+                ...phase4Series.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
         for (const path of [...components.map(component => "/components/" + component + ".js"),
             "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
