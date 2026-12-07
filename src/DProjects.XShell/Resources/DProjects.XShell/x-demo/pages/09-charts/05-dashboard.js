@@ -2,8 +2,10 @@ export default {
     meta: {title: "Financial dashboard", description: "Inspect and select stacked sales and profit on a shared timeline."},
     style: `.dashboard {block-size: clamp(29rem, 62vw, 37rem);}`,
     template: `
-        <p>Hover a revenue segment or profit point to inspect both plots. March has no profit observation.
-            Click to toggle observations or use Tab, the arrow keys and Enter. Use the legend to show or hide series.</p>
+        <p>Move horizontally near a date anywhere inside either plot to inspect both plots. February shows Software as zero.
+            March omits Profit because its value is missing.</p>
+        <p>Click a mark to toggle it, or use Tab and the arrow keys to reach an observation and Enter to select it.
+            Selecting February Software adds a ring at the top of the Hardware segment. Use the legend to show or hide series.</p>
         <x-card>
             <x-chart class="dashboard" src="dataset:x-demo:chart-financials" layout="vertical">
                 <x-chart-title subtitle="Fiscal year 2026">Financial dashboard</x-chart-title>

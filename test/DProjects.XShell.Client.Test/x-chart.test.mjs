@@ -4,9 +4,9 @@ import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "
 import {coordinateBarRanges, coordinateSeries} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-coordinator.js";
 import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-layout.js";
 import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-data.js";
-import {numberFormatter} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
+import {numberFormatter, observationFormatting} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
 import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
-import {graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
+import {activateScale, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -87,6 +87,84 @@ test("shared-scale lookups keep scale identity, direction, per-series coordinate
     assert.deepEqual(matchingObservations(region, {...policy, scale: local}, 70, 1), []);
     assert.deepEqual(matchingObservations(region, {...policy, dimension: "x"}, 70, 1), []);
     assert.deepEqual(matchingObservations(region, {...policy, match: "nearest", tolerance: 4}, 75, 1), [near]);
+});
+
+test("zero rectangles keep anchors and normalized coordinates without interfering with hits", () => {
+    const bounds = {x: 0, y: 0, width: 100, height: 100};
+    const vertical = rectangleObservation({x: -5, y: 20, width: 15, height: 0}, bounds, 0, true);
+    const horizontal = rectangleObservation({x: 100, y: 40, width: 0, height: 20}, bounds, 0, true);
+    assert.deepEqual(vertical.anchor, {x: 5, y: 20});
+    assert.deepEqual(horizontal.anchor, {x: 100, y: 50});
+    assert.deepEqual(rectangleObservation({x: -10, y: 20, width: 10, height: 0}, bounds, 0, true).anchor, {x: 0, y: 20});
+    assert.equal(rectangleObservation({x: -10, y: 20, width: 9, height: 2}, bounds, 0), null);
+    assert.equal(rectangleObservation({x: 5, y: -1, width: 15, height: 0}, bounds, 0, true), null);
+    const region = {plot: {id: "plot"}, observations: [], project: scale => project(scale, 0, 100)};
+    const x = scale("band", ["A", "B"]), y = scale("linear", [0, 10]);
+    const serie = {table: {name: "data"}, columns: {x: {name: "category"}, y: {name: "amount"}}, scales: {x, y}};
+    contributeObservation(region, serie, {row: {category: "A", amount: 0}, rowIndex: 0, x: "A", y: 0}, vertical);
+    contributeObservation(region, serie, {row: {category: "B", amount: 10}, rowIndex: 1, x: "B", y: 10},
+        rectangleObservation({x: 0, y: 20, width: 10, height: 20}, bounds, 0));
+    region.indexes = indexObservations(region);
+    const [zero, bar] = region.observations;
+    assert.equal(graphicalHit([bar, zero], {x: 5, y: 20}, 12), bar);
+    assert.equal(graphicalHit([zero], {x: 5, y: 20}, 12), null);
+    assert.deepEqual(matchingObservations(region, {scale: x, dimension: "x", match: "exact"}, "A", 1), [zero]);
+    assert.deepEqual(zero.values, {x: "A", y: 0});
+});
+
+test("scale activation uses projected distance and leaves matching policy independent", () => {
+    const make = (axis, values, start = 0, end = 100) => {
+        const [first, second] = [{scales: {x: axis}}, {scales: {x: axis}}];
+        const observations = values.map(([x, alternate]) => ({serie: alternate ? second : first, normalizedValues: {x}}));
+        const region = {observations, project: axis => project(axis, start, end)};
+        region.indexes = indexObservations(region);
+        const part = {scale: axis, dimension: "x", match: "exact"};
+        const at = (x, observation, matrix, scope = [region]) => activateScale(region, part, {x, y: 1e4, matrix}, observation, scope);
+        return {region, part, at};
+    };
+    // On a logarithmic scale, 4 is graphically closer to 9 even though 1 is numerically closer.
+    const log = scale("logarithmic", [], {domain: [1, 100]});
+    const logarithmic = make(log, [[1], [9]], 0, 36);
+    assert.equal(logarithmic.at(logarithmic.region.project(log).map(4)), 9);
+    for (const reverse of [false, true]) {
+        const axis = scale("linear", [], {domain: [0, 100], reverse}), {at, region} = make(axis, [[30], [50], [120]]);
+        const projection = region.project(axis);
+        assert.equal(at(projection.map(40)), 30);
+        assert.equal(at(projection.map(18)), 30);
+        assert.equal(at(projection.map(17)), null);
+        assert.equal(at(projection.map(18), null, {a: 0, b: 2, c: -3, d: 0}), null);
+        assert.equal(at(projection.map(0), region.observations[1]), 50);
+        assert.equal(at(projection.map(120), region.observations[2]), null);
+    }
+    const time = scale("time", [], {domain: [1000, 5000]});
+    const {at, region, part} = make(time, [[1100], [1100], [1300, true], [4900, true]]);
+    assert.equal(at(3), 1100);
+    assert.equal(at(50), null);
+    assert.equal(at(3, null, null, []), null);
+    assert.deepEqual(matchingObservations(region, part, at(3), 1), region.observations.slice(0, 2));
+    assert.deepEqual(matchingObservations(region, {...part, match: "nearest", tolerance: 199}, at(3), 1), region.observations.slice(0, 2));
+    assert.deepEqual(matchingObservations(region, {...part, match: "nearest", tolerance: 200}, at(3), 1), region.observations.slice(0, 3));
+    for (const type of ["point", "band"]) {
+        const axis = scale(type, [], {domain: ["A", "B"], reverse: true});
+        assert.equal(make(axis, []).at(50), "A");
+        assert.equal(make(scale(type), []).at(50), null);
+    }
+});
+
+test("snapshot formatting preserves source precision, locale and UTC instants", () => {
+    const time = scale("time"), number = scale("linear"), instant = parseTime("2026-04-04T01:00:00.123+01:00");
+    const german = observationFormatting("de-DE"), english = observationFormatting("en-US");
+    const observation = {serie: {columns: {x: {name: "date", label: "Date"}, y: {name: "value", label: "Value"}},
+        scales: {x: time, y: number}}, values: {y: 1.2345678901234567}, normalizedValues: {x: instant}};
+    const germanFields = german.observationFields(observation);
+    assert.equal(germanFields, german.observationFields(observation));
+    assert.equal(germanFields[1].value, "1,2345678901234567");
+    const englishFields = english.observationFields(observation);
+    assert.equal(englishFields[1].value, "1.2345678901234567");
+    assert.equal(englishFields[0].value, new Intl.DateTimeFormat("en-US", {year: "numeric", month: "short", day: "numeric",
+        hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3, timeZone: "UTC"}).format(instant));
+    const heading = english.formatMatchedNumbers([1.001, 1.002]);
+    assert.notEqual(heading(1.001), heading(1.002));
 });
 
 test("linear scale preserves explicit boundaries and supports reverse, constant and empty domains", () => {

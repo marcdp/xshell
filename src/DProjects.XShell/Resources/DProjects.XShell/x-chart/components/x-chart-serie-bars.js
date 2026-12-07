@@ -2,6 +2,7 @@ import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
 import {prepareCartesian} from "../utils/chart-data.js";
 import {color, length, svgElement} from "../utils/svg.js";
 import {rectangleObservation} from "../utils/chart-observations.js";
+import {inDomain} from "../utils/chart-references.js";
 
 function prepare(serie, context) {
     // Bars use one positional scale and a linear value scale with a zero baseline.
@@ -32,7 +33,12 @@ function draw(serie, {group, rect: bounds, project, style, observe}) {
         if (!Number.isFinite(start)) continue;
         const rect = horizontal ? {x: low, y: start, width: extent, height: laneWidth} : {x: start, y: low, width: laneWidth, height: extent};
         svgElement("rect", {...rect, ...paint}, group);
-        if (observe) observe(segment.point, rectangleObservation(rect, bounds, paint.rx), {from: segment.from, to: segment.to});
+        if (observe) {
+            // Degenerate zero bars use the actual stack boundary and must be inside both mathematical domains.
+            const zero = segment.point[valueAxis] === 0 && inDomain(serie.scales[keyAxis], segment.position)
+                && inDomain(serie.scales[valueAxis], segment.from);
+            observe(segment.point, rectangleObservation(rect, bounds, paint.rx, zero));
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 import {notify} from "./chart-events.js";
-import {observationFields} from "./chart-format.js";
 import {usesScale} from "./chart-model.js";
-import {contains, graphicalHit, identifier, indexObservations, matchingObservations, observationDescriptor} from "./chart-observations.js";
+import {activateScale, contains, dimensionCssScale, graphicalHit, identifier, indexObservations, matchingObservations,
+    observationDescriptor} from "./chart-observations.js";
 import {color, length, svgElement} from "./svg.js";
 
 const pointTolerance = 8;
@@ -30,6 +30,28 @@ export function prepareInteraction(model, regions, host) {
 function participates({plot}, part) {
     // Local crosshairs can use a scale without an axis or series in their own plot.
     return usesScale(plot, part) || plot.interaction.crosshairs.some(config => config.scale === part.scale && config.dimension === part.dimension);
+}
+
+function reconcileFocus(previous, key, current) {
+    // Keep the original row on reordering. A replacement at the old index is a different observation.
+    const index = previous?.observations?.findIndex(item => item.key === key) ?? -1;
+    if (index < 0 || !current.observations?.length) return current.observations?.[0];
+    const order = previous.observations, focused = order[index];
+    const atIndex = current.keys.get(key);
+    if (atIndex?.row === focused.row) return atIndex;
+
+    // Look both ways in the old navigation order, preferring the successor on a tie.
+    const rows = new Map();
+    for (const item of current.observations) {
+        if (!rows.has(item.row)) rows.set(item.row, []);
+        rows.get(item.row).push(item);
+    }
+    const retained = old => old && rows.get(old.row)?.find(item => item.serie.identity === old.serie.identity && item.table === old.table);
+    for (let distance = 0; distance < order.length; distance++) {
+        const candidate = retained(order[index + distance]) ?? retained(order[index - distance]);
+        if (candidate) return candidate;
+    }
+    return current.observations[0];
 }
 
 function selectionAddress(value) {
@@ -84,14 +106,14 @@ export class ChartInteraction {
 
     update(snapshot, focusedLegend) {
         // Build lookups from the new geometry and rebase active state using chart-local identities.
-        const {regions, legends, focusPaint} = snapshot;
+        const {regions, legends, focusPaint} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
         if (focusPaint) {
             snapshot.observations = regions.filter(region => region.interactive).flatMap(region => region.observations);
             snapshot.keys = new Map(snapshot.observations.map(item => [item.key, item]));
             if (snapshot.selections.length) snapshot.addresses = new Map(snapshot.observations.map(item => [item.address, item]));
-            const scaleTooltips = [...new Set(regions.filter(region => region.tooltip?.scale).map(region => region.tooltip))];
+            const consumers = regions.flatMap(region => [region.tooltip, ...region.crosshairs.filter(part => part.snap === "observation")]);
             for (const region of regions) {
-                if (region.observations && scaleTooltips.some(part => usesScale(region.plot, part))) region.indexes = indexObservations(region);
+                if (region.observations && consumers.some(part => part?.scale && usesScale(region.plot, part))) region.indexes = indexObservations(region);
             }
         }
         if (legends.length) snapshot.legendNodes = new Map(legends.map(legend => [legend.node, legend]));
@@ -101,8 +123,10 @@ export class ChartInteraction {
         this.#drawSelections();
 
         // Restore keyboard or pointer activity using the new positions, including any changed domain.
-        const focused = this.#keyboard && snapshot.keys?.get(this.#keyboard);
-        if (focused && this.#host.shadowRoot.activeElement === this.#svg) this.#fromKeyboard(focused);
+        this.#cancelFrame();
+        this.#keyboard = null;
+        const focused = this.#host.shadowRoot.activeElement === this.#svg;
+        if (focused && (keyboard || !this.#pointer)) this.#fromKeyboard(reconcileFocus(previous, keyboard, snapshot));
         else if (this.#pointer) this.#fromPointer();
         else this.#setActive(null);
         if (focusedLegend) {
@@ -132,7 +156,7 @@ export class ChartInteraction {
         // Detach listeners and pending work without dispatching from a disconnected chart.
         this.#listeners?.abort();
         this.#cancelFrame();
-        this.#snapshot = this.#pointer = this.#active = this.#hover = null;
+        this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = null;
     }
 
     selectionChanged(element) {
@@ -154,7 +178,7 @@ export class ChartInteraction {
         this.#listeners = new AbortController();
         const on = (name, handler) => this.#svg.addEventListener(name, handler, {signal: this.#listeners.signal});
         this.#svg.setAttribute("role", points || legends ? "group" : "img");
-        if (points || legends) this.#svg.setAttribute("tabindex", points ? "0" : "-1");
+        if (points || legends || this.#host.shadowRoot.activeElement === this.#svg) this.#svg.setAttribute("tabindex", points ? "0" : "-1");
         else this.#svg.removeAttribute("tabindex");
         this.#instructions.hidden = !points;
         if (points) this.#svg.setAttribute("aria-describedby", this.#instructions.id);
@@ -218,10 +242,10 @@ export class ChartInteraction {
     }
 
     #fromKeyboard(observation) {
-        if (!observation) return this.#setActive(null);
         this.#cancelFrame();
         this.#pointer = null;
-        this.#keyboard = observation.key;
+        this.#keyboard = observation?.key ?? null;
+        if (!observation) return this.#setActive(null);
         this.#setActive({region: observation.region, pointer: {...observation.geometry.anchor, matrix: this.#svg.getScreenCTM()}, observation});
     }
 
@@ -236,29 +260,33 @@ export class ChartInteraction {
         }
     }
 
-    #value(part, snap) {
-        // Match scale objects, not names, and use the active plot's final range for inversion.
+    #value(part, snap, activations) {
+        // Share activation for the same resolved scale and dimension within this overlay update.
         const {region, pointer, observation} = this.#active, {scale, dimension} = part;
         if (!participates(region, part)) return null;
-        if (snap && observation?.serie.scales[dimension] === scale) return observation.normalizedValues[dimension];
-        if (snap === "required") return null;
-        return region.project(scale, dimension === "x").invert(pointer[dimension]);
+        if (!snap) return region.project(scale, dimension === "x").invert(pointer[dimension]);
+        const values = activations[dimension];
+        if (!values.has(scale)) {
+            const local = region.plot.interaction.tooltip;
+            const scope = local?.scale === scale && local.dimension === dimension ? [region] : this.#snapshot.regions;
+            values.set(scale, activateScale(region, part, pointer, observation, scope));
+        }
+        return values.get(scale);
     }
 
     #drawActive() {
         // Replace only passive overlay contents, leaving static SVG and selections mounted.
         const layers = this.#snapshot?.layers;
+        const active = this.#active;
+        if ((!this.#keyboard || !active?.observation) && this.#announcement.textContent) this.#announcement.textContent = "";
         if (!layers?.crosshair) return;
         for (const layer of [layers.crosshair, layers.focus, layers.tooltip]) layer.replaceChildren();
-        const active = this.#active;
-        if (!active) {
-            this.#announcement.textContent = "";
-            return;
-        }
+        if (!active) return;
         const {region, pointer, observation} = active, {regions, context} = this.#snapshot;
+        const activations = {x: new Map(), y: new Map()};
         for (const target of regions) {
             for (const crosshair of target.crosshairs) {
-                const value = this.#value(crosshair, crosshair.snap === "observation" ? "required" : false);
+                const value = this.#value(crosshair, crosshair.snap === "observation", activations);
                 crosshair.draw(crosshair, {group: layers.crosshair, region: target, value});
             }
         }
@@ -266,8 +294,6 @@ export class ChartInteraction {
             const group = svgElement("g", {class: "observation-focus", "clip-path": region.interactionClip}, layers.focus);
             observation.geometry.indicate(group, this.#snapshot.focusPaint, 7);
             this.#announce(observation);
-        } else {
-            this.#announcement.textContent = "";
         }
         const tooltip = region.tooltip;
         if (!tooltip) return;
@@ -276,10 +302,9 @@ export class ChartInteraction {
             if (observation) tooltip.draw(tooltip, {group: layers.tooltip, observations: [observation], anchor, context});
             return;
         }
-        const value = this.#value(tooltip, true);
+        const value = this.#value(tooltip, true, activations);
         if (value == null) return;
-        const {a, b, c, d} = pointer.matrix ?? {a: 1, b: 0, c: 0, d: 1};
-        const cssScale = tooltip.dimension === "x" ? Math.hypot(a, b) : Math.hypot(c, d);
+        const cssScale = dimensionCssScale(pointer, tooltip.dimension);
         const scope = tooltip === region.plot.interaction.tooltip ? [region] : regions;
         const observations = scope.flatMap(target => target.indexes ? matchingObservations(target, tooltip, value, cssScale) : []);
         tooltip.draw(tooltip, {group: layers.tooltip, observations, value, anchor, context});
@@ -287,9 +312,9 @@ export class ChartInteraction {
 
     #announce(observation) {
         // Announce the same formatted values as the tooltip, plus the focused mark's selection state.
-        const {locale, translate} = this.#snapshot.context;
+        const {observationFields, translate} = this.#snapshot.context;
         const {serie: {label}, region: {selection}} = observation;
-        const fields = observationFields(observation, locale).map(field => field.label + ": " + field.value);
+        const fields = observationFields(observation).map(field => field.label + ": " + field.value);
         const state = selection && this.#selected(selection).includes(observation) ? translate("Selected") : "";
         const text = [label, ...fields, state].filter(Boolean).join(" · ");
         if (this.#announcement.textContent !== text) this.#announcement.textContent = text;
@@ -336,8 +361,8 @@ export class ChartInteraction {
             this.#setActive(null);
         } else if (["Enter", " "].includes(key)) {
             if (!event.repeat) {
-                if (!this.#keyboard) this.#fromKeyboard(observations[0]);
-                if (this.#active) this.#activate(this.#active);
+                if (!this.#keyboard || !this.#active?.observation) this.#fromKeyboard(observations[0]);
+                if (this.#active?.observation) this.#activate(this.#active);
             }
         } else if (["Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) {
             const current = observations.findIndex(item => item.key === this.#keyboard);

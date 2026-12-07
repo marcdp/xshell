@@ -1,6 +1,6 @@
-export function numberFormatter(values, locale, options) {
+export function numberFormatter(values, locale, options, formatNumber = options => new Intl.NumberFormat(locale, options).format) {
     // Explicit Intl options may intentionally round distinct ticks to the same label.
-    if (options != null) return new Intl.NumberFormat(locale, options).format;
+    if (options != null) return formatNumber(options);
     const ticks = [...new Set(values)].sort((a, b) => a - b);
     const magnitude = Math.max(0, ...ticks.map(Math.abs));
     const smallest = Math.min(...ticks.filter(Boolean).map(Math.abs));
@@ -11,12 +11,12 @@ export function numberFormatter(values, locale, options) {
 
     // Start near the precision implied by the tick spacing and increase it only if labels collide.
     for (let precision = Math.min(scientific ? digits : decimals, 17); precision <= 17; precision++) {
-        const format = new Intl.NumberFormat(locale, scientific
+        const format = formatNumber(scientific
             ? {notation: "scientific", maximumSignificantDigits: precision, signDisplay: "negative"}
-            : {maximumFractionDigits: precision, signDisplay: "negative"}).format;
+            : {maximumFractionDigits: precision, signDisplay: "negative"});
         if (new Set(ticks.map(format)).size === ticks.length) return format;
     }
-    return new Intl.NumberFormat(locale, {notation: "scientific", maximumSignificantDigits: 17, signDisplay: "negative"}).format;
+    return formatNumber({notation: "scientific", maximumSignificantDigits: 17, signDisplay: "negative"});
 }
 
 export function timeFormatter(locale, options, step) {
@@ -27,22 +27,39 @@ export function timeFormatter(locale, options, step) {
     return new Intl.DateTimeFormat(locale, {timeZone: "UTC", ...options ?? defaults}).format;
 }
 
-export function formatObservationValue(scale, value, locale) {
-    // Keep source precision for observation values and use UTC for normalized time coordinates.
-    if (scale.categorical) return String(value);
-    if (scale.type !== "time") {
-        const magnitude = Math.abs(value), scientific = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-6);
-        return numberFormatter([value], locale, {maximumSignificantDigits: 17, notation: scientific ? "scientific" : "standard"})(value);
-    }
-    if (value % 86_400_000 === 0) return timeFormatter(locale, {dateStyle: "medium"})(value);
-    return timeFormatter(locale, {year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric",
-        second: "numeric", ...(value % 1000 ? {fractionalSecondDigits: 3} : {})})(value);
-}
+export function observationFormatting(locale) {
+    // Keep formatters and prepared field text scoped to one render snapshot.
+    const numbers = new Map(), dates = new Map(), fields = new WeakMap();
+    const formatNumber = options => {
+        const key = JSON.stringify(options);
+        if (!numbers.has(key)) numbers.set(key, new Intl.NumberFormat(locale, options).format);
+        return numbers.get(key);
+    };
+    const formatObservationValue = (scale, value) => {
+        if (scale.categorical) return String(value);
+        if (scale.type !== "time") {
+            const magnitude = Math.abs(value), scientific = magnitude >= 1e15 || (magnitude > 0 && magnitude < 1e-6);
+            return formatNumber({maximumSignificantDigits: 17, notation: scientific ? "scientific" : "standard"})(value);
+        }
+        const kind = value % 86_400_000 === 0 ? "date" : value % 1000 ? "millisecond" : "second";
+        if (!dates.has(kind)) {
+            dates.set(kind, timeFormatter(locale, kind === "date" ? {dateStyle: "medium"}
+                : {year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric",
+                    second: "numeric", ...(kind === "millisecond" ? {fractionalSecondDigits: 3} : {})}));
+        }
+        return dates.get(kind)(value);
+    };
 
-export function observationFields({serie: {columns, scales}, values, normalizedValues}, locale) {
-    // Format the source values and keep the labels available for keyboard announcements.
-    return Object.keys(columns).map(key => {
-        const column = columns[key], scale = scales[key], value = scale.type === "time" ? normalizedValues[key] : values[key];
-        return {label: column.label || column.name, value: formatObservationValue(scale, value, locale)};
-    });
+    return {formatObservationValue, formatMatchedNumbers: values => numberFormatter(values, locale, null, formatNumber),
+        observationFields(observation) {
+            // Share the same source labels and formatted values with the tooltip and keyboard announcement.
+            if (!fields.has(observation)) {
+                const {serie: {columns, scales}, values, normalizedValues} = observation;
+                fields.set(observation, Object.entries(columns).map(([key, column]) => {
+                    const scale = scales[key], value = scale.type === "time" ? normalizedValues[key] : values[key];
+                    return {label: column.label || column.name, value: formatObservationValue(scale, value)};
+                }));
+            }
+            return fields.get(observation);
+        }};
 }

@@ -5,6 +5,7 @@ import {project} from "../utils/chart-scales.js";
 import {clipPlot, svgElement, textMeasurer} from "../utils/svg.js";
 import {ChartInteraction, prepareInteraction} from "../utils/chart-interaction.js";
 import {contributeObservation} from "../utils/chart-observations.js";
+import {observationFormatting} from "../utils/chart-format.js";
 import {legendEvent, pointEvents, selectionEvent} from "../utils/chart-events.js";
 
 const paletteSize = 8;
@@ -32,6 +33,7 @@ function drawChart(host, svg, model, layout, context) {
     });
     const focusPaint = prepareInteraction(model, plots, host);
     if (focusPaint) {
+        Object.assign(context, observationFormatting(context.locale));
         for (const name of ["crosshair", "selection", "focus", "tooltip"]) {
             layers[name] = svgElement("g", {"data-layer": name, class: "interaction-overlay", "aria-hidden": "true"}, svg);
         }
@@ -45,7 +47,7 @@ function drawChart(host, svg, model, layout, context) {
         const series = svgElement("g", {class: "series", "clip-path": plot.clip ? clip : null}, plotGroup);
         for (const serie of plot.series) {
             const group = svgElement("g", {class: `serie series-paint ${serie.className ?? ""}`, ...serie.paint, "aria-label": serie.label || null}, series);
-            const observe = region.observations ? (point, geometry, boundaries) => contributeObservation(region, serie, point, geometry, boundaries) : null;
+            const observe = region.observations ? (point, geometry, presentationIndex) => contributeObservation(region, serie, point, geometry, presentationIndex) : null;
             serie.draw(serie, {group, rect, project, style: serie.style, observe});
         }
     }

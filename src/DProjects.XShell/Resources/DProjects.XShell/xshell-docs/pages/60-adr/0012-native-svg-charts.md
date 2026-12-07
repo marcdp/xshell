@@ -21,9 +21,10 @@ graphics consume finalized projections and can use the same tick values as axes.
 Series provide legend symbols with the same resolved presentation as their plot. Keep coordination and drawing inputs private. Resolve styles
 through XShell CSS and bridge selected computed values to SVG attributes.
 
-Series can contribute private observations with source row identity and hit geometry. A chart-local coordinator consumes the current drawing
-snapshot and synchronizes interaction through resolved scale identities and mathematical values. Declarative interaction Components draw into
-passive SVG overlay layers above the ordinary content. Legends use the existing series visibility property.
+Series can contribute private observations with source row identity, mathematical coordinates and optional hit geometry. A chart-local
+coordinator consumes the current drawing snapshot and synchronizes interaction through resolved scale identities and mathematical values.
+Declarative interaction Components draw into passive SVG overlay layers above the ordinary content. Legends use the existing series visibility
+property.
 
 ## Consequences
 

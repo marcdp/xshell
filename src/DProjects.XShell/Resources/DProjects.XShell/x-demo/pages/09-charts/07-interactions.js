@@ -7,7 +7,8 @@ export default {
         ]}},
     template: `
         <h2>Point tooltips and selection</h2>
-        <p>Inspect a bar or a line point. Tab to the chart, move with the arrow keys, press Enter to select and Escape to clear.</p>
+        <p>Inspect a bar or a line point. Tab to the chart, move with the arrow keys, press Enter to select and Escape to clear.
+            Toggle a series with its legend entry, then return to the chart to navigate the remaining observations.</p>
         <x-card>
             <x-button x-on:click="selectFebruary">Select February hardware</x-button>
             <x-chart src="dataset:x-demo:chart-financials" x-on:pointclick="inspect" x-on:selectionchange="inspect" x-on:legendchange="inspect">
@@ -25,7 +26,8 @@ export default {
             <x-object name="Last chart event" expanded x-prop:value="state.event"></x-object>
         </x-card>
         <h2>Matching across tables</h2>
-        <p>Compare the March 11 plan with the March 12 result. Nearest matching includes the actual result within two days of the active date.</p>
+        <p>Move vertically near March 11 anywhere in the planned plot. Exact matching shows the March 11 plan.
+            Switch to nearest matching to include the March 12 result, labeled with its own date.</p>
         <x-card>
             <x-button x-on:click="toggleMatch">Toggle exact and nearest</x-button>
             <x-chip x-text="state.match"></x-chip>

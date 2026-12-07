@@ -1,5 +1,4 @@
 import {choice, configuration, dimensions, positions, prop} from "../utils/chart-context.js";
-import {formatObservationValue, numberFormatter, observationFields} from "../utils/chart-format.js";
 import {color, fitText, fontSize, length, opacity, svgElement, svgText} from "../utils/svg.js";
 
 const modes = ["point", "scale"], policies = ["exact", "nearest"], placements = ["auto", ...positions];
@@ -29,8 +28,9 @@ function prepare(part, resolve) {
     part.ink = color(style, "--x-chart-tooltip-color");
 }
 
-function draw(part, {group, observations, value, anchor, context: {width, height, measureText, locale, translate}}) {
+function draw(part, {group, observations, value, anchor, context}) {
     // Measure the heading and series rows, fitting long labels and summarizing overflowing rows.
+    const {width, height, measureText, translate, formatObservationValue, formatMatchedNumbers, observationFields} = context;
     const {font, padding, gap, symbolSize, paint, ink, offset, position, scale, dimension} = part;
     const first = observations[0];
     if (!first) return;
@@ -39,8 +39,8 @@ function draw(part, {group, observations, value, anchor, context: {width, height
     const headingScale = scale ?? first.serie.scales[headingKey];
     const matches = scale && new Set(observations.map(item => item.normalizedValues[dimension]));
     const formatHeading = scale && !scale.categorical && scale.type !== "time" && !(matches.size === 1 && matches.has(value))
-        ? numberFormatter([value, ...matches], locale)
-        : value => formatObservationValue(headingScale, value, locale);
+        ? formatMatchedNumbers([value, ...matches])
+        : value => formatObservationValue(headingScale, value);
     const heading = formatHeading(scale ? value : first.normalizedValues[headingKey]);
     const measure = text => measureText(text, font);
     const rowHeight = Math.max(symbolSize, measure("M").height), step = rowHeight + gap;
@@ -50,10 +50,10 @@ function draw(part, {group, observations, value, anchor, context: {width, height
     if (slots < 2 || room < measure("…").width) return;
     const overflow = observations.length + 1 > slots;
     const rows = observations.slice(0, slots - (overflow ? 2 : 1)).map(observation => {
-        const entry = observation.serie.legend?.(observation.serie)[0];
+        const entry = observation.symbol;
         const matched = observation.normalizedValues[dimension];
         const start = entry ? symbolSize + gap : 0;
-        const fields = observationFields(observation, locale);
+        const fields = observationFields(observation);
         const match = scale && matched !== value ? translate("Matched") + " " + formatHeading(matched) : "";
         const detail = fields.map(({label, value}) => label + ": " + value).join(" · ");
         const suffix = match ? " · " + match : "";
@@ -63,7 +63,7 @@ function draw(part, {group, observations, value, anchor, context: {width, height
             : fields.map(field => field.value).join(" · ");
         const prefix = fitText(observation.serie.label, available - measure(" · " + data + suffix).width, measure);
         const text = fitText((prefix ? prefix + " · " : "") + data, available - measure(suffix).width, measure) + suffix;
-        return {entry, paint: observation.serie.paint, text: fitText(text, available, measure), start};
+        return {entry, text: fitText(text, available, measure), start};
     });
     rows.unshift({text: fitText(heading, room, measure), start: 0});
     if (overflow) rows.push({text: fitText("… +" + (observations.length - slots + 2), room, measure), start: 0});
@@ -83,7 +83,7 @@ function draw(part, {group, observations, value, anchor, context: {width, height
     svgElement("rect", {class: "tooltip-background", x, y, width: boxWidth, height: boxHeight, ...paint}, tip);
     rows.forEach((row, index) => {
         const tx = x + padding, ty = y + padding + rowHeight / 2 + index * step;
-        if (row.entry) row.entry.symbol(svgElement("g", {class: "legend-symbol series-paint", ...row.paint}, tip), tx, ty, symbolSize);
+        if (row.entry) row.entry.symbol(svgElement("g", {class: "legend-symbol series-paint", ...row.entry.paint}, tip), tx, ty, symbolSize);
         svgText(tip, {x: tx + row.start, y: ty, fill: ink, "font-size": font}, row.text);
     });
 }

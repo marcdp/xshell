@@ -1060,7 +1060,8 @@ async function verifyPackedCharts(packages, name, prefix) {
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
         const components = ["x-chart", "x-chart-serie-bars",
             ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection"].map(part => "x-chart-" + part)];
-        for (const path of [...components.map(component => "/components/" + component + ".js"), "/utils/chart-data.js", "/styles/charts.css"]) {
+        for (const path of [...components.map(component => "/components/" + component + ".js"),
+            "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
         const zip = app + "/repository/x-chart/" + chart.version + "." + chart.entry.hash + "/module.zip";
@@ -1071,12 +1072,12 @@ async function verifyPackedCharts(packages, name, prefix) {
 
 async function verifyDashboardInteractions(page) {
     // Send trusted pointer and keyboard input to the packed chart in the real application.
-    const target = await page.evaluate(`(() => {
+    const {target, february, march} = await page.evaluate(`(() => {
         const roots = [document];
         for (const root of roots) {
             const chart = root.querySelector("x-chart.dashboard");
             if (chart) {
-                const svg = chart.shadowRoot, bar = svg.querySelectorAll(".bars")[1].querySelector("rect");
+                const svg = chart.shadowRoot, [bar, zero, marchBar] = svg.querySelectorAll(".bars")[1].querySelectorAll("rect");
                 const staticParts = [".series", ".axis", ".chart-title", ".legend-item", "clipPath rect"];
                 window.chartCheck = {chart, svg, staticParts, nodes: staticParts.map(selector => svg.querySelector(selector)), events: []};
                 for (const name of ["pointclick", "pointhover", "selectionchange", "legendchange"]) {
@@ -1084,12 +1085,28 @@ async function verifyDashboardInteractions(page) {
                 }
                 chart.scrollIntoView({block: "center"});
                 const box = bar.getBoundingClientRect();
-                return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+                const plot = svg.querySelector("clipPath rect"), matrix = svg.querySelector("svg").getScreenCTM();
+                const background = rect => {
+                    const {x, y} = new DOMPoint(rect.x.baseVal.value + rect.width.baseVal.value / 2 + 5, plot.y.baseVal.value + 3).matrixTransform(matrix);
+                    return {x, y};
+                };
+                return {target: {x: box.x + box.width / 2, y: box.y + box.height / 2}, february: background(zero), march: background(marchBar)};
             }
             for (const child of root.querySelectorAll("*")) if (child.shadowRoot) roots.push(child.shadowRoot);
         }
     })()`);
     const hover = "chartCheck.svg.querySelectorAll('.crosshair').length === 2";
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...february});
+    await waitFor(page, hover + " && chartCheck.svg.querySelector('.chart-tooltip')?.textContent.includes('Software: 0')",
+        "The packed chart failed to activate February Software as zero over the plot background");
+    for (const type of ["mousePressed", "mouseReleased"]) {
+        await page.send("Input.dispatchMouseEvent", {type, ...february, button: "left", clickCount: 1});
+    }
+    assert.deepEqual(await page.evaluate("chartCheck.events"), []);
+    assert.equal(await page.evaluate("chartCheck.svg.querySelectorAll('.bars')[1].querySelectorAll('rect')[1].height.baseVal.value"), 0);
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...march});
+    await waitFor(page, hover + " && chartCheck.svg.querySelector('.chart-tooltip')?.textContent.includes('Mar')"
+        + " && !chartCheck.svg.querySelector('.chart-tooltip').textContent.includes('Profit')", "The packed chart reported a missing March value");
     await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...target});
     await waitFor(page, hover + " && chartCheck.svg.querySelector('.chart-tooltip')?.textContent.includes('Profit')", "The packed chart failed to synchronize");
     const retained = await page.evaluate("chartCheck.nodes.every((node, i) => node === chartCheck.svg.querySelector(chartCheck.staticParts[i]))");

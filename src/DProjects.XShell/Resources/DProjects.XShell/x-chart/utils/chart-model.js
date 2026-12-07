@@ -136,8 +136,11 @@ function prepareGraphics(elements, scope) {
 
 function legendEntries(plot) {
     // Share each series' resolved paint with every symbol it provides.
-    return plot.presentations.flatMap(serie => (serie.legend?.(serie) ?? []).map((entry, index) => ({...entry, index,
-        plot, serie, hidden: serie.hidden, paint: serie.paint})).filter(entry => entry.label?.trim()));
+    return plot.presentations.flatMap(serie => {
+        serie.legendEntries = (serie.legend?.(serie) ?? []).map((entry, index) => ({...entry, index,
+            plot, serie, hidden: serie.hidden, paint: entry.paint ?? serie.paint}));
+        return serie.legendEntries.filter(entry => entry.label?.trim());
+    });
 }
 
 function discover(parent) {

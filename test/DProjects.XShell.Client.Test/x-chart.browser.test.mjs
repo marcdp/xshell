@@ -514,6 +514,7 @@ async function verifyCharts() {
 
     await verifyInteractions();
     await verifyHorizontalInteractions();
+    await verifyObservationRedraws();
     await pause();
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 
@@ -527,7 +528,7 @@ async function verifyCharts() {
         const fixture = {tables: [
             {name: "sales", rows: [
                 {date: "2026-01-03", amount: 10, extra: 7}, {date: "2026-01-08", amount: -8, extra: -3},
-                {date: "2026-01-16", amount: 15, extra: 8}, {date: "2026-02-02", amount: 11, extra: 5}
+                {date: "2026-01-16", amount: 15, extra: 0}, {date: "2026-02-02", amount: 11, extra: 5}
             ]},
             {name: "profit", rows: [
                 {date: "2026-01-03", amount: 500}, {date: "2026-01-08", amount: 800},
@@ -545,6 +546,8 @@ async function verifyCharts() {
         const profitLine = add(profit, "x-chart-serie-lines", {...mapping, name: "profit", label: "Profit line"});
         const crosshair = add(interactive, "x-chart-crosshair", {scale: "timeline", dimension: "x", class: "bad-interaction"});
         const tooltip = add(interactive, "x-chart-tooltip", {mode: "scale", scale: "timeline", class: "bad-interaction"});
+        const title = add(interactive, "x-chart-title");
+        title.textContent = "Shared timeline";
         const selection = add(interactive, "x-chart-selection", {mode: "multiple", class: "bad-interaction"});
         const legend = add(interactive, "x-chart-legend", {interactive: ""});
         const events = [], selections = [], legends = [];
@@ -595,6 +598,25 @@ async function verifyCharts() {
         last("selectionchange").value[0].row.extra = -999;
         check(selection.value[0].row.extra === 7 && fixture.tables[0].rows[0].extra === 7, "Event payload mutated selection or its source");
 
+        // Background activation remains synchronized without hovering, clicking or selecting a mark.
+        const zero = bars()[6], zeroX = center(zero), background = [zeroX + 6, attr(clips()[0], "y") + 2];
+        check(attr(zero, "height") === 0 && near(attr(zero, "y"), attr(bars()[2], "y")), "Stacked zero gained geometry or lost its stack boundary");
+        const beforeBackground = count("pointclick"), beforeSelection = count("selectionchange");
+        selection.clearOnBackground = false;
+        await pause();
+        const staticSelectors = [".series", ".axis", ".legend-item", ".chart-title", "defs", ".bars"];
+        const structure = staticSelectors.map(node);
+        fire("pointermove", background);
+        await until(() => last("pointhover")?.observation === null && tip()?.textContent.includes("extra: 0"), "Background activation lost the zero or kept a point hover");
+        check(!tip().textContent.includes("Profit line") && nodes(".crosshair").every(line => near(attr(line, "x1"), zeroX)),
+            "Exact background activation did not stay snapped or invented a missing point");
+        fire("click", background);
+        check(count("pointclick") === beforeBackground && count("selectionchange") === beforeSelection && selection.value.length === 2,
+            "Scale-only click selected a point or cleared a protected selection");
+        check(staticSelectors.every((selector, index) => node(selector) === structure[index]),
+            "Background activation rebuilt the chart structure");
+        selection.clearOnBackground = true;
+
         // Exact matching omits a missing row. Nearest labels the independently matched coordinate and enforces tolerance.
         fire("pointermove", centerOf(bars()[2]));
         await until(() => last("pointhover")?.observation?.rowIndex === 2 && tip() && !tip().textContent.includes("Profit line"), "Exact mode invented a missing observation");
@@ -622,10 +644,13 @@ async function verifyCharts() {
         const gapY = (attr(clips()[0], "height") + attr(clips()[0], "y") + attr(clips()[1], "y")) / 2;
         fire("pointermove", [barPoint[0], gapY]);
         await until(() => !tip() && !node(".crosshair"), "A gap counted as a plot");
-        crosshair.snap = "none";
-        const empty = [attr(clips()[0], "x") + attr(clips()[0], "width") / 2, attr(clips()[0], "y") + 2];
+        const empty = [(center(bars()[2]) + center(bars()[3])) / 2, attr(clips()[0], "y") + 2];
         fire("pointermove", empty);
+        await pause();
+        check(!tip() && !node(".crosshair"), "A large time gap activated an observation");
+        crosshair.snap = "none";
         await until(() => nodes(".crosshair").length === 2, "Continuous crosshair failed without a hit");
+        check(nodes(".crosshair").every(line => near(attr(line, "x1"), empty[0])) && !tip(), "Continuous inversion snapped or enabled a scale tooltip");
         fire("pointerleave", empty);
         check(!node(".crosshair"), "Leaving the chart retained its crosshair");
 
@@ -687,11 +712,25 @@ async function verifyCharts() {
         await until(() => !legendEntry(), "showHidden=false retained hidden entries");
         salesBars.visible = true;
         await until(() => bars().length === 8, "Could not restore a programmatically hidden entry");
+        focusedSvg.focus();
+        key("End");
         selection.value = [{plot: "profit", series: "profit", table: "profit", rowIndex: 0}];
         profit.visible = false;
         await until(() => !selection.value.length && !node(".lines"), "Hidden plot retained its selection");
+        key("Enter");
+        check(last("pointclick")?.observation.plot === "sales" && interactionRoot.activeElement === focusedSvg,
+            "Hiding the focused plot broke keyboard activation");
         profit.visible = true;
         await until(() => node(".lines"), "Profit plot did not reappear");
+        key("End");
+        const beforeRemove = count("pointclick");
+        profit.remove();
+        await until(() => !node(".lines"), "Removed plot still rendered");
+        key(" ");
+        check(count("pointclick") === beforeRemove + 1 && last("pointclick").observation.plot === "sales",
+            "Removing the focused plot left an obsolete keyboard identity");
+        interactive.append(profit);
+        await until(() => node(".lines"), "Reinserted plot did not recover");
         selection.value = [{plot: "profit", series: "profit", table: "profit", rowIndex: 0}];
         profitLine.remove();
         await until(() => !selection.value.length && !node(".lines"), "Removed series retained its selection");
@@ -734,7 +773,7 @@ async function verifyCharts() {
         const root = horizontal.shadowRoot, find = selector => root.querySelector(selector);
         const all = selector => [...root.querySelectorAll(selector)];
         horizontal.value = {tables: [
-            {name: "left", rows: [{category: unsafe, amount: -9, extra: 7}, {category: "middle", amount: null, extra: 3},
+            {name: "left", rows: [{category: unsafe, amount: -9, extra: 7}, {category: "middle", amount: null, extra: 0},
                 {category: "last", amount: 5, extra: 4}, {category: "excluded", amount: 2, extra: 1}]},
             {name: "right", rows: [{category: unsafe, amount: 2, rating: 19}, {category: "middle", amount: 1, rating: null},
                 {category: "last", amount: 3, rating: 13}]}
@@ -772,6 +811,11 @@ async function verifyCharts() {
             && near(attr(line, "y1"), attr(line, "y2"))), "Shared Y lines crossed the plot gap or a local X scale synchronized across names");
         move(center(grouped), center(grouped, true));
         await until(() => hover.at(-1)?.values.x === 7, "Grouped bar resolved to another lane");
+        const zero = all(".bars rect")[3], categoryY = attr(clipLeft, "y") + attr(clipLeft, "height") / 2;
+        check(attr(zero, "width") === 0, "A grouped horizontal zero gained visible width");
+        move(attr(clipLeft, "x") + 2, categoryY);
+        await until(() => hover.at(-1) === null && find(".chart-tooltip")?.textContent.includes("extra: 0"), "Background category lost the grouped zero");
+        check(!find(".chart-tooltip").textContent.includes("Left"), "A missing horizontal bar became a zero");
         const isolated = find(".lines circle");
         move(attr(isolated, "cx"), attr(isolated, "cy"));
         await until(() => hover.at(-1)?.series === unsafe && all(".crosshair").length === 3, "Isolated fallback marker or local X crosshair failed");
@@ -781,6 +825,119 @@ async function verifyCharts() {
         move(attr(clipLeft, "x") - 4, center(clipped, true));
         await until(() => hover.at(-1) === null && !find(".chart-tooltip"), "A clipped mark was active outside its plot");
         horizontal.remove();
+    }
+
+    async function verifyObservationRedraws() {
+        // Keep keyboard and presentation assertions independent of the shared-plot event counts.
+        const {configurations} = await import("/resources/x-chart/utils/chart-context.js");
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector);
+        const all = selector => [...root.querySelectorAll(selector)];
+        const data = {tables: [{name: "zero", columns: [{name: "category", label: "Category"}, {name: "amount", label: "Amount"},
+            {name: "other", label: "Other"}], rows: [
+                {category: "A", amount: 0, other: 2}, {category: "B", amount: 0, other: 3}, {category: "C", amount: 0, other: 4}
+            ]}]};
+        chart.value = data;
+        const categories = add(chart, "x-chart-scale", {name: "category", type: "band"});
+        add(chart, "x-chart-scale", {name: "value", zero: ""});
+        const binding = {"scale-x": "category", "scale-y": "value", "field-x": "category"};
+        const zero = add(chart, "x-chart-serie-bars", {...binding, "field-y": "amount", name: "zero", label: "Zero", class: "colored"});
+        const other = add(chart, "x-chart-serie-bars", {...binding, "field-y": "other", name: "other"});
+        const tooltip = add(chart, "x-chart-tooltip", {mode: "scale", scale: "category"});
+        const selection = add(chart, "x-chart-selection");
+        add(chart, "x-chart-legend", {interactive: ""});
+        const events = [];
+        for (const type of ["pointclick", "selectionchange"]) chart.addEventListener(type, event => events.push(event));
+        const clicks = () => events.filter(event => event.type === "pointclick");
+        const announcement = () => find(".chart-announcement").textContent;
+        const key = key => find("svg").dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true}));
+        const move = x => {
+            const svg = find("svg"), p = new DOMPoint(x, attr(find("clipPath rect"), "y") + 1).matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", isPrimary: true, clientX: p.x, clientY: p.y}));
+        };
+        await until(() => all(".bars rect").length === 6 && find(".legend-item"), "All-zero fixture did not render");
+        const zeroMarks = '.bars[aria-label="Zero"] rect', firstZero = find(zeroMarks);
+        check(all(zeroMarks).every(rect => attr(rect, "height") === 0), "All-zero series gained graphical height");
+        const zeroProtocol = configurations.get(zero), legend = zeroProtocol.legend;
+        let legendCalls = 0;
+        zeroProtocol.legend = serie => { ++legendCalls; return legend(serie); };
+        chart.refresh();
+        await until(() => find(zeroMarks) !== firstZero && legendCalls > 0, "Counted legend did not run on redraw");
+        const resolved = legendCalls, tip = () => find(".chart-tooltip");
+        const occupants = () => all("[data-layer=series] rect");
+        move(center(occupants()[0]));
+        await until(() => tip()?.textContent.includes("Amount: 0"), "All-zero series did not match in the tooltip");
+        for (const bar of occupants().slice(0, 3)) move(center(bar));
+        await pause();
+        check(legendCalls === resolved && getComputedStyle(find(".chart-tooltip .legend-symbol rect")).fill === "rgb(102, 51, 153)",
+            "Pointer coalescing re-resolved legend metadata or lost explicit paint");
+        zero.className = "updated";
+        zero.label = "Zero revised";
+        data.tables[0].columns[1].label = "Revised amount";
+        services.bus.dispatchEvent(new Event("x:theme:changed"));
+        await until(() => legendCalls > resolved && tip()?.textContent.includes("Revised amount: 0"), "Metadata did not refresh after label and theme changes");
+        check(getComputedStyle(find(".chart-tooltip .legend-symbol rect")).fill === "rgb(0, 128, 128)", "Redraw kept obsolete symbol paint");
+
+        selection.value = [{plot: "@plot-0", series: "zero", table: "zero", rowIndex: 1}];
+        const anchor = find(".selection-indicator circle");
+        check(selection.value[0].values.y === 0 && near(attr(anchor, "cy"), attr(occupants()[1], "y")), "Programmatic zero selection lost its baseline");
+        find("svg").focus();
+        key("Home");
+        key("ArrowRight");
+        check(find(".observation-focus circle") && announcement().includes("Category: B"), "Keyboard could not focus a zero bar");
+        key("Enter");
+        check(clicks().at(-1)?.detail.observation.values.y === 0, "Enter did not activate the zero bar");
+        data.tables[0].rows.reverse();
+        chart.refresh();
+        await pause();
+        check(announcement().includes("Category: B"), "Redraw lost the focused zero");
+        data.tables[0].rows.unshift(data.tables[0].rows.pop());
+        chart.refresh();
+        await pause();
+        key(" ");
+        check(clicks().at(-1)?.detail.observation.rowIndex === 2, "Space activated the old row index after reordering");
+        const before = events.length;
+        data.tables[0].rows[2].amount = null;
+        chart.refresh();
+        await until(() => announcement().includes("Other:") && announcement().includes("Category: A"), "Removing the focused zero did not choose its prior successor");
+        check(events.length === before, "Keyboard reconciliation emitted a user action");
+        key("Enter");
+        check(clicks().at(-1)?.detail.observation.series === "other", "Enter failed after the focused row became null");
+        categories.domain = ["C"];
+        await until(() => announcement().includes("Category: C"), "Domain exclusion left the old keyboard observation active");
+        other.visible = false;
+        await until(() => announcement().includes("Zero revised"), "Hiding the focused series left a stale observation");
+        key(" ");
+        check(clicks().at(-1)?.detail.observation.series === "zero", "Space failed after hiding the focused series");
+        other.visible = true;
+        chart.value = structuredClone(data);
+        await until(() => occupants().length === 2, "Replacement DataSet did not draw");
+        key("Enter");
+        check(clicks().at(-1)?.detail.observation.row.category === "C", "Enter failed after DataSet replacement");
+        chart.className = "zero";
+        await until(() => !announcement() && !find(".observation-focus"), "Suspended geometry kept an announcement");
+        chart.className = "sized";
+        await until(() => find(".observation-focus"), "Drawable geometry did not restore keyboard navigation");
+        find('.legend-item[aria-label="Zero revised"]').dispatchEvent(new MouseEvent("click", {bubbles: true}));
+        await until(() => !zero.visible && announcement().includes("Other:"), "Legend toggle left the focused series active");
+        key(" ");
+        check(clicks().at(-1)?.detail.observation.series === "other", "Space failed after a legend hid the focused series");
+        zero.visible = true;
+        await until(() => occupants().length === 2, "Legend-hidden series could not be restored");
+        key("Home");
+        zero.remove();
+        await until(() => !announcement().includes("Zero revised"), "Removed series retained focus metadata");
+        key("Enter");
+        check(clicks().at(-1)?.detail.observation.series === "other", "Enter failed after removing the focused series");
+        const beforeEmpty = clicks().length;
+        categories.domain = [];
+        await until(() => !find(".observation-focus") && !announcement(), "An empty domain kept an obsolete focus indicator");
+        key("Enter");
+        check(clicks().length === beforeEmpty, "Enter activated an observation in an empty domain");
+        selection.remove();
+        tooltip.remove();
+        await until(() => !find(".observation-focus") && !announcement(), "Disabled interactions retained stale keyboard state");
+        chart.remove();
     }
 }
 

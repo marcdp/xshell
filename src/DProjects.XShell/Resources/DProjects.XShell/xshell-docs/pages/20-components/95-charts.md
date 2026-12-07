@@ -194,18 +194,22 @@ scales with the same name stay independent. A chart without observation interact
 | `offset` | `12` | Nonnegative distance from the anchor. |
 | `visible` | `true` | Enables the tooltip when visible. |
 
-Use one visible tooltip per scope. The visible plot-local tooltip takes precedence when its plot is active. A scale tooltip uses the active mark's
-coordinate when the mark uses the scale, and uses the pointer's inverted position otherwise. A chart tooltip can include observations in all
-participating plots, including plots using a different DataSet table. A plot tooltip reports only observations within its plot.
+Use one visible tooltip per scope. The visible plot-local tooltip takes precedence when its plot is active. A chart tooltip can include
+observations in all participating plots, including plots using different DataSet tables. A plot tooltip uses observations within its plot.
+
+Scale activation happens before matching. A hit observation supplies its coordinate when it uses the requested scale and dimension and the
+coordinate is in the domain. Otherwise, linear, logarithmic and time scales activate the nearest observed coordinate within **12 CSS pixels**
+along that dimension in the active plot's final projection. The smaller normalized value wins a tie. Pointer distance in the other dimension
+does not affect activation. Time coordinates are epoch milliseconds. Large gaps can have no active coordinate.
+
+Point and band scales invert to the nearest category center, including within padding and reversed ranges. Midpoint ties follow domain order.
+A category can activate with no matching observations. An empty categorical domain has no inverse.
 
 - Exact matching compares normalized values. The tooltip omits missing observations, including null points on a timeline.
 - Continuous nearest matching chooses the closest available value **per series** within tolerance. Ties take the smaller value. Without an explicit
   tolerance, a candidate must be at most 12 CSS pixels from the active coordinate in its own plot's projected range. Tooltip rows identify
   the actual coordinate when it differs from the active value. Missing values are never interpolated.
-- Categorical inversion chooses the nearest category center, including within band padding. A tie chooses the first category in domain order.
-  Both matching modes use only that category. An empty categorical domain has no inverse. A category match alone does not count as a mark hit.
-- Linear, logarithmic and time inversion clamps to mathematical bounds, including in graphical space reserved for bars. Dates invert to epoch
-  milliseconds. Reversal and axis direction apply to both mappings.
+- Both matching policies use the activated category on point and band scales. The tooltip's matching tolerance is independent of scale activation.
 
 Tooltips use DataSet column labels and original observations, including the input amount for each stacked bar segment. Dates display in UTC using
 the application locale. Titles and rows use measured SVG text, with ellipses for long labels or a count when the chart is too short to show all rows.
@@ -216,12 +220,14 @@ the application locale. Titles and rows use measured SVG text, with ellipses for
 | --- | --- | --- |
 | `scale` | required | Resolved scale name. |
 | `dimension` | required | `x` draws a vertical line. `y` draws a horizontal line. |
-| `snap` | `observation` | `observation` uses the active mark's normalized coordinate if it uses the scale. `none` uses scale inversion. |
+| `snap` | `observation` | `observation` uses the same activation as a scale tooltip on that scale and dimension. `none` uses scale inversion. |
 | `visible` | `true` | Enables the crosshair when visible. |
 
-An observation crosshair clears when there is no suitable hit. A chart-level crosshair is drawn separately inside each participating plot. A
-plot-level crosshair draws only in its owning plot and can receive activity from another plot on a shared scale. Crosshairs can coexist for both
-dimensions. Each line is clipped to its plot. Crosshairs and tooltips require no layout space and contribute no domain values.
+An observation crosshair clears when there is no active coordinate. It shares the active tooltip's observation scope when the tooltip uses the
+same scale and dimension. Otherwise, it can use observations across plots that share that scale and dimension. A chart-level crosshair is
+projected separately inside each participating plot. A plot-level crosshair draws only in its owning plot and can receive activity from another
+plot on a shared scale. Each line is clipped to its plot, leaving gaps clear. With `snap="none"`, continuous inversion follows the pointer,
+clamped to the mathematical bounds, and can display a different coordinate from a snapped tooltip.
 
 ### Selection and legend
 
@@ -236,9 +242,9 @@ dimensions. Each line is clipped to its plot. Crosshairs and tooltips require no
 | `x-chart-legend` | `showHidden` | `true` | Includes hidden entries so users can activate them again. If false, applications must restore omitted entries through the series' visibility binding or property. |
 
 Use one chart-level selection or independent plot-level selections. A chart-level selection cannot coexist with plot-level selections.
-Activating a selected mark again clears it in either mode. A bar selection outlines the segment and a line selection adds a ring, including on
-markerless lines. The legend communicates hidden state through pressed state, strikethrough and opacity. Series keep their palette assignments
-when hidden. Visibility changes also recompute domain contributions, grouping and stack totals.
+Activating a selected observation again clears it in either mode. A visible bar selection outlines the segment. Zero bars and line points
+use a ring, including on markerless lines. The legend communicates hidden state through pressed state, strikethrough and opacity.
+Series keep their palette assignments when hidden. Visibility changes also recompute domain contributions, grouping and stack totals.
 
 Each descriptor has `plot`, `series`, `table`, `rowIndex`, `row`, `values` and `normalizedValues`. The row index is zero-based in the original
 table. For programmatic selection, the first four fields are sufficient. An optional `row` must match the current JSON row. The chart fills in the
@@ -259,7 +265,7 @@ remain the same object with the same serialized contents at the original index. 
 | Event | Emitted by | Detail |
 | --- | --- | --- |
 | `pointhover` | Chart | `{observation}` on a logical mark transition. `observation: null` clears the previous mark. |
-| `pointclick` | Chart | `{observation}` after pointer or keyboard activation of a mark. |
+| `pointclick` | Chart | `{observation}` after a pointer hit is clicked or a focused observation is activated through the keyboard. |
 | `selectionchange` | Selection | `{value}` with the full selection after a user action changes it. |
 | `legendchange` | Legend | `{plot, series, visible}` after a user toggles a legend entry. |
 
@@ -270,10 +276,21 @@ The chart tests visible marks inside the current plot. Exact hits win, with over
 hit by proximity with or without markers. Pointer movement in a plot gap or outside the chart clears hover. Pointer cancellation clears
 pointer activity. Touch can activate marks and legend entries through taps while retaining native scrolling and gestures.
 
-Use Tab to enter the chart once for observation navigation. Arrow keys move through visible observations in plot, series and source row order.
+Scale-only activation over the background can keep a tooltip and crosshair visible while clearing the previous point hover. A background click
+still follows `clearOnBackground`. Point-click events and pointer selection require a graphical hit.
+
+Bars with a zero amount preserve the original zero and can match on a scale. A zero bar within the plot can be selected by descriptor or
+keyboard. Its ring appears at the baseline or stack boundary, while the bar itself has zero area and cannot be hit by the pointer. Null or missing
+values, excluded categories, hidden series and hidden plots have no eligible observations. Fully clipped marks are unavailable, and partially
+visible marks retain pointer hits on their visible intersection. For scale matching, the requested coordinate must belong to its mathematical domain.
+
+Use Tab to enter the chart once for observation navigation. Arrow keys move through eligible observations in plot, series and source row order.
 Home and End move to the first and last observation. Enter or Space activates the focused observation, and Escape clears the active interaction
-and its selection scope. The chart outlines the focused mark and announces its description. Interactive legend entries are additional tab stops
-and support Enter or Space. A legend redraw restores focus to the same entry when present or moves it to a remaining entry.
+and its selection scope. The chart outlines or rings the focused observation and announces its description. On redraw it keeps the same source
+row when eligible, then tries the closest surviving observation in the old navigation order (successor first on a tie), then the first eligible
+observation while the chart is focused. With no eligible observations it clears the indicator and announcement. Reconciliation emits no click or
+selection event. Interactive legend entries are additional tab stops and support Enter or Space. A legend redraw restores focus to the same
+entry when present or moves it to a remaining entry.
 
 ### Point tooltip and selection example
 
@@ -326,8 +343,10 @@ and support Enter or Space. A legend redraw restores focus to the same entry whe
 </x-chart>
 ```
 
-The Cookbook dashboard uses a responsive height to give both plots room. The March sales tooltip omits profit because the profit table has no
-value for March. **Chart interactions** shows selection binding, event handling and exact or nearest matching on a reversed shared Y timeline.
+Move horizontally near February 1 in the background of either plot to align both crosshairs and report Software as zero. In March the tooltip
+omits Profit because that table has a null amount. Tab to the chart and use the arrow keys to reach February Software, then press Enter to
+select it at the top of the Hardware stack. **Chart interactions** compares the March 11 plan with the March 12 result on a reversed shared
+Y timeline. Exact matching shows only the plan. Nearest matching includes the result within two days and identifies its actual date.
 
 ## CSS, responsiveness and CSP
 
@@ -395,19 +414,21 @@ columns, validate its mapping and contribute scale values or request bar coordin
 coordinator owns the lanes, stack totals and positional extents. A series draws into its own group via `draw(serie, context)`, with access to
 its plot rectangle, projections and computed styles. Its optional `legend` function supplies an array of labels and symbol callbacks. Axes, titles
 and legends provide their own measurement and drawing implementations. Decorative graphics resolve named scales and select a private layer.
-An interactive series can also contribute the geometry of each observation through its drawing context. The observation records the source table,
-row and original values, normalized coordinates, series, plot and resolved scales. The series owns the geometry's hit and indicator operations.
-Bar segments retain separate original values and stack boundaries. Line points contribute independently of visible markers.
+An interactive series can contribute observations through its drawing context. Each observation records source row identity, original values,
+normalized coordinates and an interaction anchor. The series supplies an indicator operation and can supply exact-hit or proximity operations.
+The bar coordinator keeps stack boundaries separate from original values. Line points contribute independently of visible markers.
 
 The chart owns the private drawing snapshot and one interaction coordinator. The coordinator uses SVG screen transforms for input and indexes
-scale observations by resolved identity and dimension when needed. It coalesces pointer work with animation frames and redraws only the passive
-crosshair, observation and tooltip layers during hover. A normal chart draw replaces static geometry and rebuilds the interaction snapshot.
+scale observations by resolved identity and dimension when needed. It resolves snapped activation once per scale and dimension in each overlay
+update. The snapshot reuses resolved series paint, symbol entries and locale formatters for tooltips and announcements. It coalesces pointer work
+with animation frames and redraws only the passive crosshair, focus and tooltip layers during hover. A normal chart draw rebuilds the snapshot
+and its presentation metadata. Call `refresh()` after in-place DataSet edits or external stylesheet edits that do not trigger a chart redraw.
 Disconnection releases geometry, listeners and scheduled work.
 
 ### Current limits
 
 The tooltip presents built-in label, value and symbol rows. Crowded charts can truncate rows or omit the tooltip when even its heading and a row
-cannot fit. The line's observations are its source points, so an arbitrary position along a connecting segment is eligible only within point
-tolerance. Selection identity has the lifetime of the chart and its source snapshot.
+cannot fit. The line's observations are its source points. Point hover on a line is limited to the exact-hit or proximity region of those
+points. Selection identity has the lifetime of the chart and its source snapshot.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.
