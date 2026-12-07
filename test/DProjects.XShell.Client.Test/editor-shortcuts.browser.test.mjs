@@ -239,7 +239,7 @@ async function verifyEditorShortcuts() {
     shortcuts.dispose();
     check(!press(input, "s"), "The disposed service handled a Page shortcut");
 
-    // Close the real Stack layout and restore it from browser history with both durations.
+    // Close the real Stack layout and restore it with no transition, a finished transition, and a cancelled one.
     const stylesheet = document.createElement("link");
     stylesheet.rel = "stylesheet";
     stylesheet.href = "/resources/x/styles/index.css";
@@ -251,7 +251,7 @@ async function verifyEditorShortcuts() {
     const panelFor = host => host.shadowRoot.querySelector("x-layout-stack")?.shadowRoot.querySelector(".panel");
     const hasNav = () => new URLSearchParams(location.search).has("nav");
     let stacked = second;
-    for (const animations of ["reduced", "default"]) {
+    for (const animations of ["reduced", "default", "cancelled"]) {
         if (animations === "reduced") document.documentElement.setAttribute("data-animations", "reduced");
         else document.documentElement.removeAttribute("data-animations");
         const panel = await waitFor(() => {
@@ -262,9 +262,15 @@ async function verifyEditorShortcuts() {
             "The Stack panel did not use the requested transition duration");
         await stacked.close();
         await waitFor(() => !hasNav(), "Closing the Stack did not clear nav from the URL");
-        if (animations === "default") {
-            await waitFor(() => !panel.classList.contains("expanded") && panel.getAnimations().some(animation => animation.transitionProperty === "transform"),
+        if (animations !== "reduced") {
+            const closing = await waitFor(() => !panel.classList.contains("expanded") &&
+                panel.getAnimations().find(animation => animation.transitionProperty === "transform"),
                 "The Stack was removed before its closing transition");
+            if (animations === "cancelled") {
+                const cancelled = closing.finished.then(() => false, () => true);
+                panel.style.transitionProperty = "none";
+                check(await cancelled, "The Stack transition did not cancel");
+            }
         }
         history.back();
         await waitFor(hasNav, "Browser Back did not restore nav in the URL");

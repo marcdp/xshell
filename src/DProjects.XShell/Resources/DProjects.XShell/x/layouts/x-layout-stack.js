@@ -173,15 +173,16 @@ export default {
         pageClasses: null
     },
     controller({ state, events, runtime, host, postRender, getPage }) {
-        let resolveClose = null;
+        let openTimer = null;
         let previousFocus = null;
         return {
             load() {
-                //load
+                // Open immediately on startup, or let the initial collapsed panel render first.
                 if (runtime.uptimeMs < 500) {
                     state.expanded = true;
                 } else {
-                    setTimeout(() => {
+                    openTimer = setTimeout(() => {
+                        openTimer = null;
                         state.expanded = true;
                         postRender("focus");
                     }, 50);
@@ -195,7 +196,8 @@ export default {
                 this.refreshClasses();
             },
             unmount() {
-                // Release the Page host listener for this mount.
+                // Cancel delayed opening and release the Page host listener.
+                clearTimeout(openTimer);
                 events.dispose();
             },
             stateChange({ changes }) {
@@ -217,24 +219,29 @@ export default {
             },
 
             async close() {
-                // Create the Promise before triggering the transition
-                const transitionCompleted = new Promise(resolve => {
-                    resolveClose = resolve;
-                });
-
-                // expand
+                // Cancel a pending open and check for a closing transition after the collapsed state renders.
+                clearTimeout(openTimer);
+                const transitionCompleted = state.expanded && host.isConnected
+                    ? new Promise(resolve => postRender("finishClose", resolve))
+                    : null;
                 state.expanded = false;
 
-                // try restore previous focus
+                // Restore focus to the previous Page.
                 if (previousFocus?.isConnected) {
                     previousFocus.focus({ preventScroll: true });
                 }
                 previousFocus = null;
 
-                // Wait until transitionEnd resolves the Promise
                 await transitionCompleted;
+            },
 
-            },  
+            async finishClose(resolve) {
+                // A zero-duration transition is absent, and a cancelled transition is finished for cleanup purposes.
+                const panel = host.shadowRoot.querySelector(".panel");
+                const transition = panel?.getAnimations().find(animation => animation.transitionProperty === "transform");
+                await transition?.finished.catch(() => {});
+                resolve();
+            },
 
             onKeydown({ event }) {
                 // keydown handler for the panel
@@ -242,15 +249,9 @@ export default {
                     this.queryClose();
                 }
             },
-            onTransitionEnd({ event }) {
-                //transition end
-                if (!state.expanded && event.target === event.currentTarget && event.propertyName === "transform") {
-                    resolveClose?.();
-                    resolveClose = null;
-                }
-                if (state.expanded){
-                    this.focus();
-                }
+            onTransitionEnd() {
+                // Keep focus in the open Stack panel.
+                if (state.expanded) this.focus();
             },
           
         }
