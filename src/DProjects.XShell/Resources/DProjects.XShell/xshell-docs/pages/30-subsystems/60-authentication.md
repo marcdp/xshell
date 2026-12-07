@@ -1,6 +1,6 @@
 # Authentication
 
-Use Vault's `authenticatedFetch` Service to execute authenticated HTTP requests. An [Identity](70-identity.md) owns the [Connections](100-vault.md#connections)
+Use the `authenticatedFetch` Service to execute authenticated HTTP requests. A [Vault Identity](100-vault.md#identities) owns the [Connections](100-vault.md#connections)
 that specify the destination scope, provider, and encrypted credentials. The destination server decides whether to trust the credential and authorize
 the operation.
 
@@ -18,8 +18,8 @@ const workResponse = await authenticatedFetch(url, {identity: identityId});
 const response = await services.resolve("authenticatedFetch").fetch(url);
 ```
 
-You can also call `vault.identities.fetch(input, init)` or use `identity.connections.fetch(input, init)` to scope the request to an Identity
-handle. An explicit selector is the Identity's immutable UUID. The most specific eligible Connection realm wins; equally specific matches reject
+You can also call `vault.identities.fetch(input, init)` or use `identity.connections.fetch(input, init)` on a Vault Identity handle to scope
+the request. An explicit selector is the Vault Identity's immutable UUID. The most specific eligible Connection realm wins. Equally specific matches reject
 rather than choosing an account.
 
 The Vault SharedWorker selects the Connection, reads its encrypted credentials, and executes the request. The caller receives a native Response,

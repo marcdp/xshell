@@ -6,7 +6,7 @@ import {profileDefinition, readProfileRecord} from "../services/profiles-registr
 export function profileDatabaseNames(basePath, {id, logNames = []}) {
     // Include only standard databases and previously registered non-default log stores.
     return [
-        ...["preferences", "vault", "logs"].map(service => indexedDBName(service, basePath, id)),
+        ...["preferences", "identities", "vault", "logs"].map(service => indexedDBName(service, basePath, id)),
         ...logNames.map(name => historicalProfileLogName(basePath, id, name))
     ];
 }

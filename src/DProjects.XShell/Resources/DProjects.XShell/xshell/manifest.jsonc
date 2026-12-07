@@ -85,6 +85,11 @@
                 "implementation": "/services/i18n.js",
                 "lifetime": "singleton"
             },
+            "identities": {
+                "contract": "identities",
+                "implementation": "/services/identities.js",
+                "lifetime": "singleton"
+            },
             "jsonValidator": {
                 "contract": "json-validator",
                 "implementation": "/services/json-validator.js",

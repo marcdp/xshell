@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+
+import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
+import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
+import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities.js";
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/identities.json" with {type:"json"};
+import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
+import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
+import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/profile-storage.js";
+
+const id = "918983c6-40ea-4cfd-a6a2-78f915d6191c";
+
+test("the authored singleton is discovered and injected through production Contracts and Services", async () => {
+    const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
+    const source = await readFile(new URL("manifest.jsonc", root), "utf8");
+    const registration = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "")).xshell.services.identities;
+    assert.deepEqual(registration, {contract:"identities", implementation:"/services/identities.js", lifetime:"singleton"});
+    const path = "/_assets/xshell";
+    const files = [{path:path + "/contracts/identities.json", size:1}, {path:registration.implementation, size:1}];
+    const config = {app:{basePath:"/", baseUrl:"https://example.test/"}, modules:{}, xshell:{files, services:{identities:registration,
+        vault:{contract:"vault", implementation:"/vault.js", lifetime:"singleton"}}}};
+
+    // Resolve through a consumer scope with Vault registered but unavailable for construction.
+    let vaults = 0;
+    class Vault {
+        static optionsSchema = {type:"object"};
+        constructor() { vaults++; throw new Error("Vault must be lazy."); }
+    }
+    const loader = {async load(key) {
+        const values = {"schema:service":{...serviceSchema, $defs:{...serviceSchema.$defs, [contractSchema.$id]:contractSchema}},
+            "contract:identities":structuredClone(contract), "contract:vault":{}, "esm:/services/identities.js":Identities, "esm:/vault.js":Vault};
+        return values[key];
+    }};
+    files.push({path:path + "/contracts/vault.json", size:1});
+    const contracts = new Contracts({config, loader}, {xshellAssetsPath:path, xshellFiles:files});
+    await contracts.init();
+    const services = new Services({config, loader, contracts, resolver:{resolve:() => ({definition:{moduleId:"xshell"}})}});
+    services.register("config", config);
+    services.register("bus", {emit() {}});
+    try {
+        await services.init();
+        const instance = services.resolve("identities");
+        const controller = ({identities}) => ({identities});
+        assert.equal(controller({identities:services.beginScope().resolve("identities", {type:"page", id:"fixture"})}).identities, instance);
+        assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(name => name !== "constructor").sort(),
+            Object.keys(contract.methods).sort());
+        assert.equal(vaults, 0);
+    } finally { await services.dispose(); }
+});
+
+test("invalid metadata and preconditions reject before any persistence admission", async () => {
+    const validator = new JsonValidator();
+    const {createOptions, updateOptions, revisionPreconditions, identityId} = contract.types;
+    let disposable;
+    const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }},
+        services:{addDisposable(value) { disposable = value; }}});
+    try {
+        for (const options of [{}, {label:"  "}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
+            ...["id", "realm", "createdAt", "modifiedAt", "lastUsedAt", "revision", "credentials", "unknown"].map(key => ({label:"X", [key]:1})),
+            ...[null, {}, [{type:" ", value:""}], [{type:"t"}], [{type:"t", value:{}}], [{type:"t", value:"", extra:1}]]
+                .map(claims => ({label:"X", claims}))]) {
+            assert.equal(validator.validate(options, createOptions.schema).valid, false);
+            await assert.rejects(identities.create(options), TypeError);
+        }
+        await assert.rejects(identities.create({label:"X", claims:new Array(1)}), TypeError);
+        for (const options of [{id}, {label:null}, {description:null}, {claims:[{type:null,value:""}]}]) {
+            assert.equal(validator.validate(options, updateOptions.schema).valid, false);
+            await assert.rejects(identities.update(id, options), TypeError);
+        }
+        for (const options of [null, {}, {expectedRevision:0}, {expectedRevision:1.5}, {expectedRevision:Number.MAX_SAFE_INTEGER + 1},
+            {expectedRevision:1, extra:1}, {expectedId:id}]) {
+            assert.equal(validator.validate(options, revisionPreconditions.schema).valid, false);
+            await assert.rejects(identities.update(id, {}, options), TypeError);
+            await assert.rejects(identities.remove(id, options), TypeError);
+        }
+        for (const value of ["", "invalid", null, id + "\n"]) {
+            assert.equal(validator.validate(value, identityId.schema).valid, false);
+            for (const method of ["get", "getInfo", "has", "update", "remove"]) {
+                await assert.rejects(identities[method](value, {}), /UUID/);
+            }
+        }
+        assert.ok(validator.validate(id, identityId.schema).valid);
+    } finally { disposable.dispose(); }
+});
+
+test("the standard Profile inventory identifies the Identity database at the exact mount", () => {
+    assert.ok(profileDatabaseNames("/", {id:"default"}).includes("xshell-identities"));
+    assert.ok(profileDatabaseNames("/", {id:"work"}).includes("xshell-identities@work"));
+    assert.ok(profileDatabaseNames("/apps/demo/", {id:"default"}).includes("/apps/demo:xshell-identities"));
+    assert.ok(profileDatabaseNames("/apps/demo/", {id:"work"}).includes("/apps/demo:xshell-identities@work"));
+    assert.ok(profileDatabaseNames("/apps/a:b@c/", {id:"work"}).includes("/apps/a%3Ab%40c:xshell-identities@work"));
+});

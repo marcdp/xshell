@@ -1,0 +1,147 @@
+import {identityMetadata, validIdentityId, validRevision} from "./identity-metadata.js";
+import IdentitiesRegistry from "./identities-registry.js";
+import {activeProfileId} from "./profile-startup.js";
+import {withIdentityLifecycle} from "../utils/identity-lifecycle.js";
+import {indexedDBName} from "../utils/storage-names.js";
+
+const changed = "identities:changed";
+const actions = ["created", "updated", "removed"];
+
+function identityId(id) {
+    if (!validIdentityId(id)) throw new TypeError("Invalid Identity UUID.");
+    return id;
+}
+
+function expectedRevision(value) {
+    if (value === undefined) return undefined;
+    if (!value || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Reflect.ownKeys(value).length !== 1 ||
+        !Object.hasOwn(value, "expectedRevision")) {
+        throw new TypeError("Invalid Identity preconditions. Supply expectedRevision.");
+    }
+    const revision = value.expectedRevision;
+    if (!validRevision(revision)) throw new TypeError("Identity expectedRevision must be a positive safe integer.");
+    return revision;
+}
+
+// class
+export default class Identities {
+    // options schema
+    static optionsSchema = {type:"object", additionalProperties:false};
+
+    // fields
+    #registry;
+    #name;
+    #bus;
+    #channel;
+    #generation = new AbortController();
+    #writes = 0;
+
+    // ctor
+    constructor({bus, config, services}) {
+        // Capture the admitted storage scope once. No operation resolves Vault or rereads tab selection.
+        this.#name = indexedDBName("identities", config.app.basePath ?? "", activeProfileId(services));
+        this.#bus = bus;
+        const {signal} = this.#generation;
+        this.#registry = new IdentitiesRegistry(this.#name, signal, this.#dispose);
+        services?.addDisposable?.({dispose:this.#dispose});
+        globalThis.addEventListener?.("pagehide", event => { if (!event.persisted) this.#dispose(); }, {signal});
+
+        // Broadcasts are refresh hints and carry only the fields accepted by the local event contract.
+        if (typeof globalThis.BroadcastChannel === "function") try {
+            this.#channel = new BroadcastChannel(`xshell:${changed}:${this.#name}`);
+            this.#channel.onmessage = ({data}) => {
+                if (!signal.aborted && validIdentityId(data?.id) && actions.includes(data.action)) {
+                    this.#bus.emit(changed, {id:data.id, action:data.action});
+                }
+            };
+        } catch { /* IndexedDB remains authoritative if notifications cannot be opened. */ }
+    }
+
+    // methods
+    async create(options) {
+        // Secure random generation is the only cryptographic capability needed by the registry.
+        const fields = identityMetadata(options, true);
+        if (typeof globalThis.crypto?.randomUUID !== "function") throw new Error("Identities requires crypto.randomUUID().");
+        const id = identityId(crypto.randomUUID());
+        const now = new Date().toISOString();
+        await this.#write(id, "created", async () => {
+            await this.#registry.insert({id, ...fields, createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
+            return {changed:true};
+        });
+        return this.#handle(id);
+    }
+
+    async get(id) {
+        const info = await this.#registry.get(identityId(id));
+        this.#generation.signal.throwIfAborted();
+        return info ? this.#handle(id) : undefined;
+    }
+
+    async getInfo(id) {
+        const info = await this.#registry.get(identityId(id));
+        this.#generation.signal.throwIfAborted();
+        return info;
+    }
+
+    async list() {
+        // Use the framework's label ordering convention and resolve ties by UUID.
+        const records = await this.#registry.list();
+        this.#generation.signal.throwIfAborted();
+        return records.sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
+    }
+
+    async has(id) {
+        const info = await this.#registry.get(identityId(id));
+        this.#generation.signal.throwIfAborted();
+        return info !== undefined;
+    }
+
+    async update(id, options, preconditions) {
+        identityId(id);
+        const fields = identityMetadata(options, false), revision = expectedRevision(preconditions);
+        return this.#write(id, "updated", () => this.#registry.update(id, fields, revision));
+    }
+
+    async remove(id, preconditions) {
+        identityId(id);
+        const revision = expectedRevision(preconditions);
+        await this.#write(id, "removed", () => withIdentityLifecycle(this.#name, "exclusive", this.#generation.signal, async () => {
+            // Future ownership checks belong inside this exclusive admission, ahead of the deletion transaction.
+            await this.#registry.remove(id, revision);
+            return {changed:true};
+        }));
+    }
+
+    // methods private
+    #handle(id) {
+        // Each handle retains its original Service and reads live metadata within that generation.
+        this.#generation.signal.throwIfAborted();
+        return Object.freeze({id, getInfo:() => this.getInfo(id)});
+    }
+
+    async #write(id, action, operation) {
+        // Publish externally after commit even if the initiating runtime was disposed during the write.
+        const {signal} = this.#generation;
+        signal.throwIfAborted();
+        this.#writes++;
+        try {
+            const result = await operation();
+            if (result.changed) {
+                const detail = {id, action};
+                try { this.#channel?.postMessage(detail); } catch { /* Notification failure cannot undo the commit. */ }
+                if (!signal.aborted) this.#bus.emit(changed, detail);
+            }
+            signal.throwIfAborted();
+            return result.info;
+        } finally {
+            this.#writes--;
+            if (signal.aborted && !this.#writes) this.#channel?.close();
+        }
+    }
+
+    #dispose = () => {
+        // Cancel queued work and invalidate this generation without releasing an admitted transaction early.
+        this.#generation.abort(Object.assign(new Error("The Identity storage context is no longer active."), {code:"identity-context-invalid"}));
+        if (!this.#writes) this.#channel?.close();
+    };
+}

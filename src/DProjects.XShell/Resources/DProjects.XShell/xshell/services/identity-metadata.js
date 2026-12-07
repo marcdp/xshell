@@ -1,0 +1,80 @@
+const editable = ["label", "description", "issuer", "subject", "claims"];
+const fields = ["id", ...editable, "createdAt", "modifiedAt", "lastUsedAt", "revision"];
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+
+function hasOnlyFields(value, allowed) {
+    return value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+        Reflect.ownKeys(value).every(key => allowed.includes(key));
+}
+
+export function validIdentityId(id) { return typeof id === "string" && id.length === 36 && uuid.test(id); }
+export function validRevision(value) { return Number.isSafeInteger(value) && value > 0; }
+
+export function identityMetadata(value, creating) {
+    // Pick only public editable fields and distinguish omission from explicitly clearing an external identifier.
+    if (!hasOnlyFields(value, editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
+    const result = creating ? {description:"", issuer:null, subject:null, claims:[]} : {};
+    for (const key of editable) {
+        if (!Object.hasOwn(value, key)) {
+            if (creating && key === "label") throw new TypeError("Identity label is required.");
+            continue;
+        }
+        const field = value[key];
+        switch (key) {
+            case "label":
+                if (typeof field !== "string" || !field.trim()) throw new TypeError("Identity label must be nonblank text.");
+                result.label = field.trim();
+                break;
+            case "description":
+                if (typeof field !== "string") throw new TypeError("Identity description must be text.");
+                result.description = field;
+                break;
+            case "issuer":
+            case "subject":
+                if (field !== null && (typeof field !== "string" || !field.length)) {
+                    throw new TypeError(`Identity ${key} must be a nonempty string or null.`);
+                }
+                result[key] = field;
+                break;
+            case "claims": result.claims = identityClaims(field); break;
+        }
+    }
+    return result;
+}
+
+function identityClaims(value) {
+    // Copy dense, ordered entries while preserving repeated types and the supplied strings.
+    if (!Array.isArray(value) || Reflect.ownKeys(value).length !== value.length + 1) throw new TypeError("Identity claims must be an array.");
+    return Array.from({length:value.length}, (_, index) => {
+        const claim = value[index];
+        if (!Object.hasOwn(value, index) || !hasOnlyFields(claim, ["type", "value"]) ||
+            !Object.hasOwn(claim, "type") || !Object.hasOwn(claim, "value")) {
+            throw new TypeError("Invalid Identity claim. Supply a nonblank type and a text value.");
+        }
+        const {type, value: text} = claim;
+        if (typeof type !== "string" || !type.trim() || typeof text !== "string") throw new TypeError("Invalid Identity claim type or value.");
+        return {type, value:text};
+    });
+}
+
+function validTimestamp(value) {
+    if (typeof value !== "string" || !utc.test(value)) return false;
+    const instant = new Date(value);
+    return Number.isFinite(instant.getTime()) && instant.toISOString() === value;
+}
+
+export function identitySnapshot(record) {
+    // Project the whole record, rejecting corruption rather than defaulting or repairing persisted data.
+    try {
+        if (!hasOnlyFields(record, fields) || !fields.every(key => Object.hasOwn(record, key))) throw new Error();
+        const {id, label, description, issuer, subject, claims, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        const metadata = identityMetadata({label, description, issuer, subject, claims}, true);
+        if (!validIdentityId(id) || label !== metadata.label || !validRevision(revision) ||
+            !validTimestamp(createdAt) || !validTimestamp(modifiedAt) || modifiedAt < createdAt ||
+            (lastUsedAt !== null && (!validTimestamp(lastUsedAt) || lastUsedAt < createdAt))) throw new Error();
+        return {id, ...metadata, createdAt, modifiedAt, lastUsedAt, revision};
+    } catch {
+        throw Object.assign(new Error("The Identity registry contains an invalid record."), {code:"identity-record-invalid"});
+    }
+}

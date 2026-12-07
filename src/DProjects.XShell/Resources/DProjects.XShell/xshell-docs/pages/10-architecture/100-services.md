@@ -464,12 +464,13 @@ Successful singleton construction updates the state reported by `services.regist
 on load, when its filters change, and when the user clicks Refresh.
 
 The directly registered core names are `bus`, `config`, `loader`, `resolver`, `contracts`, and `services`; these preconstructed registrations are
-singletons. `areas`, `commands`, `dialog`, `i18n`,
+singletons. `areas`, `commands`, `dialog`, `i18n`, `identities`,
 `jsonValidator`, `modules`, `navigation`, `preferences`, `queries`, `registry`, `runtime`, `vault`, `tasks`, and `temp` are framework-owned services
 registered through `xshell.services`. Modules still receives `bus`, `config`, `loader`, `resolver`, and `services` through normal constructor
 injection; each Module controller provider exposes its owner scope as `services`, resolves named services through that scope, and retains the
 module-specific `moduleAssetsPath` and `moduleConfig` values.
-There is no auth/identity registration. A Diagnostics getter is not a registered service contract.
+The `identities` singleton binds to the admitted Profile at startup for change notifications and opens its
+[independent metadata registry](../30-subsystems/70-identity.md) on first use. It never resolves Vault. A Diagnostics getter is not a registered service contract.
 
 See [Bus](../30-subsystems/20-bus.md), [Dialogs](../30-subsystems/30-dialogs.md), [Temp](../30-subsystems/50-temp.md),
 [Tasks](../30-subsystems/80-tasks.md), [Commands](../30-subsystems/90-commands.md), [Queries](../30-subsystems/95-queries.md), [Vault](../30-subsystems/100-vault.md), and

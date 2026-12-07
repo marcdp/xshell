@@ -105,6 +105,8 @@ export default class XShell {
         if (profileStartup && profiles.current.id !== profileStartup.profile.id) {
             throw new Error("The runtime Profiles Service did not use the profile admitted by bootstrap.");
         }
+        // Start Profile-scoped mutation notifications before application controllers subscribe.
+        if (this._services.has("identities")) this._services.resolve("identities");
         // Initialize logging before module controllers can consume it.
         await this._services.initialize("logger");
         this._servicesInitialized = true;

@@ -1,0 +1,145 @@
+import {useStorage} from "../utils/storage-maintenance.js";
+import {identitySnapshot} from "./identity-metadata.js";
+
+const STORE = "identities";
+const VERSION = 1;
+const OPEN_TIMEOUT = 8000;
+
+function schemaError() {
+    return Object.assign(new Error("Unsupported Identity database schema."), {code:"identity-schema-unsupported"});
+}
+
+function requireCurrent(record, expectedRevision) {
+    // Both checks must use the record read in the transaction that will write it.
+    if (!record) throw Object.assign(new Error("Identity not found."), {code:"identity-not-found"});
+    if (expectedRevision !== undefined && expectedRevision !== record.revision) {
+        throw Object.assign(new Error("The Identity changed. Refresh its metadata and retry."), {code:"identity-conflict"});
+    }
+}
+
+function sameClaims(left, right) {
+    return left.length === right.length && left.every((claim, index) =>
+        claim.type === right[index].type && claim.value === right[index].value);
+}
+
+// class
+export default class IdentitiesRegistry {
+    // fields
+    #name;
+    #signal;
+    #invalidate;
+
+    // ctor
+    constructor(name, signal, invalidate) {
+        this.#name = name;
+        this.#signal = signal;
+        this.#invalidate = invalidate;
+    }
+
+    // methods
+    insert(value) {
+        // Keep insertion separate from UUID generation so a future authorized restore can preserve its own IDs.
+        const record = identitySnapshot(value);
+        return this.#run("readwrite", store => store.add(record));
+    }
+
+    get(id) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value)); }
+    list() { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot)); }
+
+    update(id, fields, expectedRevision) {
+        return this.#edit(id, expectedRevision, (current, store) => {
+            // Write only a genuine change, applying the partial edit to the current record.
+            const changed = Object.entries(fields).some(([key, value]) => key === "claims" ? !sameClaims(value, current.claims) : value !== current[key]);
+            if (!changed) return {info:current, changed:false};
+            if (current.revision === Number.MAX_SAFE_INTEGER) throw new Error("Identity revision limit reached.");
+            const modifiedAt = new Date(Math.max(Date.now(), Date.parse(current.modifiedAt) + 1)).toISOString();
+            const info = identitySnapshot({...current, ...fields, modifiedAt, revision:current.revision + 1});
+            store.put(info);
+            return {info, changed:true};
+        });
+    }
+
+    remove(id, expectedRevision) {
+        return this.#edit(id, expectedRevision, (_, store) => { store.delete(id); });
+    }
+
+    // methods private
+    #edit(id, expectedRevision, operation) {
+        return this.#run("readwrite", store => store.get(id), (value, store) => {
+            const current = value === undefined ? undefined : identitySnapshot(value);
+            requireCurrent(current, expectedRevision);
+            return operation(current, store);
+        });
+    }
+
+    #open() {
+        // Only a new database may be initialized. A timed-out open can never perform a late upgrade.
+        return new Promise((resolve, reject) => {
+            let stale = false, request;
+            const fail = error => {
+                stale = true;
+                clearTimeout(timer);
+                reject(error);
+            };
+            const timer = setTimeout(() => fail(new Error("Timed out opening the Identity database.")), OPEN_TIMEOUT);
+            try { request = globalThis.indexedDB.open(this.#name, VERSION); }
+            catch (cause) { return fail(new Error("Unable to open the Identity database.", {cause})); }
+            request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
+            request.onerror = () => fail(request.error?.name === "VersionError" ? schemaError() :
+                new Error("Unable to open the Identity database.", {cause:request.error}));
+            request.onupgradeneeded = ({oldVersion}) => {
+                clearTimeout(timer);
+                if (stale || this.#signal.aborted || oldVersion !== 0) request.transaction.abort();
+                else request.result.createObjectStore(STORE, {keyPath:"id"});
+            };
+            request.onsuccess = () => {
+                clearTimeout(timer);
+                const database = request.result;
+                if (stale) return database.close();
+                database.onversionchange = () => {
+                    database.close();
+                    this.#invalidate();
+                };
+                resolve(database);
+            };
+        });
+    }
+
+    async #run(mode, request, project = () => undefined) {
+        // A queued request can time out or be canceled. Once granted, hold admission through complete or abort and connection closure.
+        const signal = this.#signal;
+        signal.throwIfAborted();
+        if (typeof globalThis.indexedDB?.open !== "function") throw new Error("IndexedDB is unavailable for Identities.");
+        const deadline = AbortSignal.timeout(5000);
+        try {
+            return await useStorage(this.#name, async () => {
+                signal.throwIfAborted();
+                const database = await this.#open();
+                try {
+                    signal.throwIfAborted();
+                    if (database.version !== VERSION || database.objectStoreNames.length !== 1 ||
+                        !database.objectStoreNames.contains(STORE)) throw schemaError();
+                    return await new Promise((resolve, reject) => {
+                        const transaction = database.transaction(STORE, mode);
+                        let result, failure;
+                        transaction.oncomplete = () => resolve(result);
+                        transaction.onabort = () => reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
+                        const abort = error => { failure = error; transaction.abort(); };
+                        try {
+                            const store = transaction.objectStore(STORE);
+                            if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length) throw schemaError();
+                            const pending = request(store);
+                            pending.onsuccess = () => {
+                                try { result = project(pending.result, store); }
+                                catch (error) { abort(error); }
+                            };
+                        } catch (error) { abort(error); }
+                    });
+                } finally { database.close(); }
+            }, {signal:AbortSignal.any([signal, deadline]), required:true});
+        } catch (error) {
+            if (error === deadline.reason) throw new Error("Timed out waiting for Identity database admission.");
+            throw error;
+        }
+    }
+}

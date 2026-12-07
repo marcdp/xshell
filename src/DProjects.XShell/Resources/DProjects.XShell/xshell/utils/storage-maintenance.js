@@ -10,10 +10,12 @@ export function storageMaintenanceAvailable() {
         typeof globalThis.AbortSignal?.any === "function" && typeof globalThis.AbortSignal?.timeout === "function";
 }
 
-export function useStorage(name, operation) {
+export function useStorage(name, operation, {signal, required = false} = {}) {
     // Stateless consumers hold shared admission until their transaction settles.
     const locks = globalThis.navigator?.locks;
-    return typeof locks?.request === "function" ? locks.request(name, {mode: "shared"}, operation) : operation();
+    if (typeof locks?.request === "function") return locks.request(name, {mode:"shared", signal}, operation);
+    if (required) throw new Error("Storage coordination requires Web Locks in a supported browser and secure context.");
+    return operation();
 }
 
 export function watchStorageMaintenance(name, stop) {

@@ -119,6 +119,7 @@ application-wide registry shared by all profiles at the mount.
 | --- | --- | --- | --- | --- |
 | Profiles registry | `xshell-profiles` | Shared | `/admin:xshell-profiles` | Shared |
 | Preferences | `xshell-preferences` | `xshell-preferences@work` | `/admin:xshell-preferences` | `/admin:xshell-preferences@work` |
+| Identities | `xshell-identities` | `xshell-identities@work` | `/admin:xshell-identities` | `/admin:xshell-identities@work` |
 | Vault | `xshell-vault` | `xshell-vault@work` | `/admin:xshell-vault` | `/admin:xshell-vault@work` |
 | Logs | `xshell-logs` | `xshell-logs@work` | `/admin:xshell-logs` | `/admin:xshell-logs@work` |
 | Historical Identity keys (removal only) | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
@@ -148,6 +149,7 @@ See [Persistent logging](150-logging.md) for logging and how to inspect historic
 | Remembered tab profile ID | Browser tab and application mount |
 | User-installed module selection | Application mount, root module ID, and profile ID; Default keeps the old application key |
 | Preferences, appearance, layout state | Active profile |
+| Independent Identity metadata and change notifications | Application mount and active profile |
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
 | Vault data, authentication, session, worker, and generation lock | Active profile |
 | Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
@@ -177,7 +179,7 @@ Empty or missing owned databases and OPFS directories contribute zero.
 A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
 as when the browser could not enumerate databases. Estimates stay on the Page.
 
-The estimate includes the profile's standard Preferences, Vault, and persistent log databases plus any historical custom log databases previously
+The estimate includes the profile's standard Preferences, Identities, Vault, and persistent log databases plus any historical custom log databases previously
 registered to it. Profiles uses the same exact names as removal. Default's raw custom log databases can be shared and are
 excluded. The estimate also excludes the profile registry, historical Identity and other obsolete databases, Web Storage including
 module selections, other apps and profiles, packages, Service Worker and Cache Storage data, unrelated and external files, and browser-managed
@@ -230,7 +232,7 @@ a history entry that still holds a lock. Removal also requires the capabilities 
 
 After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
 maintenance. It obtains exclusive database locks and stops a retained Vault worker using the existing maintenance handshake.
-Only the exact names owned by the profile are deleted: Preferences, Vault, logs (including previously registered custom log
+Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'

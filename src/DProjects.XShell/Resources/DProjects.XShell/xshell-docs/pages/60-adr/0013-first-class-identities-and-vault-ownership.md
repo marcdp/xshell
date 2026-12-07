@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted — Pending implementation.
+Accepted — Phase 1 implemented.
+
+The [Identity subsystem](../30-subsystems/70-identity.md) documents the independent metadata registry and lifecycle locks. Vault ownership,
+authenticated routing, and the remaining roadmap continue under the existing implementation until their transition phases.
 
 This record specifies the target architecture. [ADR-0010](0010-vault-identities.md) remains the reference for the implemented Vault Identity model
 until the transition. This decision supersedes its Identity persistence, its Vault Identity ownership and lifecycle model for Connections, and

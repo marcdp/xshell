@@ -1551,6 +1551,9 @@ async function verifyConcurrentProfiles(packages) {
                 const {app, modules} = ${resolve("config")};
                 const resolver = ${resolve("resolver")};
                 const canResolve = resource => { try { return Boolean(resolver.resolve(resource)); } catch { return false; } };
+                const identities = ${resolve("identities")};
+                if (${seed}) await identities.create({label:"${id}"});
+                const identityLabels = (await identities.list()).map(identity => identity.label);
                 const prefs = ${resolve("preferences")}, vault = ${resolve("vault")};
                 const password = "profile composition browser passphrase";
                 if (${seed}) {
@@ -1562,7 +1565,7 @@ async function verifyConcurrentProfiles(packages) {
                 return {id:${resolve("profiles")}.current.id, modules:app.installedModules, version:modules["x-logs"].version,
                     path:modules["x-logs"].assets.path, zip:modules["x-logs"].assets.url,
                     logs:canResolve("page:x-logs:/pages/logs.js"), docs:canResolve("page:xshell-docs:/pages/index.md"),
-                    logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"),
+                    logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"), identityLabels,
                     secret:await vault.secrets.get("profile-test", {interactive:false}), workers:testVaultWorkers,
                     databases:(await indexedDB.databases()).map(db => db.name)};
             })()`);
@@ -1575,8 +1578,10 @@ async function verifyConcurrentProfiles(packages) {
             assert.equal(state.docs, withDocs);
             assert.equal(state.logService, true);
             assert.equal(state.preference, id);
+            assert.deepEqual(state.identityLabels, [id]);
             assert.equal(state.secret, id);
             assert.ok(state.databases.includes(`xshell-preferences@${id}`));
+            assert.ok(state.databases.includes(`xshell-identities@${id}`));
             assert.ok(state.databases.includes(`xshell-vault@${id}`));
             assert.deepEqual([...new Set(state.workers)], [`xshell-vault@${id}`]);
             assert.ok(await page.evaluate(`fetch("${state.path}/pages/logs.js").then(response => response.ok)`));
