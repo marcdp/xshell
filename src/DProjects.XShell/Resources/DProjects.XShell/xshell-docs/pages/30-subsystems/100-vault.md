@@ -259,8 +259,7 @@ RSA generation uses a fixed public exponent of 65537. ECDSA and Ed25519 creation
 Algorithm availability depends on the browser's Web Crypto implementation. An unsupported generation request reports the selected algorithm
 and leaves the vault unchanged. For general-purpose post-quantum signing, choose **ML-DSA-65**. Creating a Key requires native generation and
 PKCS#8 and SPKI export in the SharedWorker. Signing requires PKCS#8 import and signing. Verification requires SPKI import and verification.
-When a required operation is unavailable, the worker reports the selected algorithm. Existing ML-DSA Keys remain readable and manageable,
-including after encrypted backup restoration.
+When a required operation is unavailable, the worker reports the selected algorithm. Existing ML-DSA Keys remain readable and manageable.
 
 ```js
 await vault.keys.create("default-key");
@@ -827,10 +826,9 @@ distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Close other application tabs and reload to reconnect.
 
-[Default backup restoration](160-backup.md#storage-maintenance) and [profile removal](170-profiles.md#removing-a-profile) use the same
-database ownership lock. The worker stops admitting requests, cancels
-client interactions, drains outstanding work and discards the session before relinquishing the database. A new generation opens the restored
-metadata and does not inherit the previous DEK or session. Reloading a tab alone is not a storage-maintenance mechanism.
+[Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client
+interactions, drains outstanding work, and discards the session before relinquishing the database. Reloading a tab alone is not a
+storage-maintenance mechanism.
 
 The worker prepares WebAuthn requests and sends each only to its initiating connection. `vault/authentication.js` invokes the browser credential
 API in that tab and returns only the credential identifier and required PRF fields. The worker checks the credential and PRF, derives the wrapping
@@ -895,8 +893,8 @@ with `identityId` and authenticates ownership before protected use. The Connecti
 | `identities` | UUID primary key, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the immutable definition (realm, issuer, subject), label, description, and claims. |
 | `connections` | UUID primary key, plaintext owner UUID, indexed name and normalized realm, authentication type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, `authInfo`, label, and description. |
 
-This alpha release requires a fresh database or a supported [backup](160-backup.md). Startup rejects schema versions 1 and 2 and other unsupported
-layouts without altering them. It checks all required stores, key paths, index definitions, and uniqueness constraints.
+This alpha release requires a fresh database when upgrading from an unsupported layout. Startup rejects schema versions 1 and 2 and other
+unsupported layouts without altering them. It checks all required stores, key paths, index definitions, and uniqueness constraints.
 Connection writes recheck the authenticated encrypted Vault Identity inside the transaction. Removing an encrypted Vault Identity deletes
 its verified Connections in one transaction. Resource records use encrypted format 4, encrypted Vault Identities and Connections use format 3,
 and Vault metadata and Passkeys use format 2. The worker handshake uses protocol 18.

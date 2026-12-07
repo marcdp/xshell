@@ -18,7 +18,7 @@ Implemented V0 runtime capabilities:
 - [Filesystems](130-filesystems.md) — Filesystem actions, file editor selection, and declarative editor contributions.
 - [Search](140-search.md) — Lazy federated provider discovery, ranking, cancellation, and failure isolation.
 - [Logging](150-logging.md) — Synchronous logging with a declaratively selected provider.
-- [Backup & Restore](160-backup.md) — Optional encrypted backups of the application's Preferences and Vault.
+- [Backup & Restore](160-backup.md) — Retirement notice for `x-backup`.
 - [Profiles](170-profiles.md) — Independent browser-local environments, selected at startup.
 
 See [Services](../10-architecture/100-services.md) for runtime registrations and configured service contracts.

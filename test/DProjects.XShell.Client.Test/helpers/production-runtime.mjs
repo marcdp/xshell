@@ -1411,70 +1411,6 @@ async function runSite(packages, name, prefix) {
     console.log("Verified " + name + " browser hosting");
 }
 
-async function runBackupOptIn() {
-    // Publish a test-only Cookbook generation that opts in without adding a runtime dependency.
-    const copy = join(workspace, "backup-opt-in", "x-demo");
-    await cp(join(resources, "x-demo"), copy, {recursive: true});
-    const manifest = join(copy, "manifest.jsonc");
-    await writeFile(manifest, (await readFile(manifest, "utf8"))
-        .replace('"dependencies": {', '"dependencies": {\n                "x-backup": "module:x-backup:latest",'));
-    await pack(copy);
-    site = {name: "root", prefix: ""};
-    requests.length = 0;
-    const app = localhostOrigin(appServer);
-    await withChromiumPage(join(workspace, "profile-backup-opt-in"), async page => {
-        await page.send("Page.navigate", {url: app + "/"});
-        await waitForPage(page, home);
-        const config = await effectiveConfig(page);
-        assert.ok(config.modules["x-backup"]);
-        const xshell = app + config.xshell.assets.path + "/xshell.js";
-        const prototype = await page.send("Runtime.evaluate", {expression: `import(${JSON.stringify(xshell)}).then(module => module.default.prototype)`,
-            awaitPromise: true});
-        const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId: prototype.result.objectId});
-        const result = await page.send("Runtime.callFunctionOn", {objectId: objects.objectId, awaitPromise: true, returnByValue: true,
-            functionDeclaration: `async function () {
-                const services = this.find(instance => instance._servicesInitialized)._services;
-                const backup = services.resolve("backup"), commands = services.resolve("commands");
-                const entry = services.resolve("menus").getMenu("preferences").items.find(item => item.id === "backup");
-                await services.resolve("preferences").set("backup-production-fixture", true);
-                localStorage.setItem("backup-production-excluded", "true");
-                const {resources} = await backup.list();
-                const {id} = resources.find(item => item.id === "preferences" && item.available);
-                if (resources.some(item => item.label !== "Preferences" && item.label !== "Vault")) throw new Error("Unrelated storage appeared in the inventory.");
-                const task = await commands.run({id: "x-backup.export", args: {resources: [id], takePassword: () => "production backup fixture"}});
-                const url = await task.getResult();
-                URL.revokeObjectURL(url);
-                // The default CSP permits download/navigation to the blob URL, but disallows fetch(blob:).
-                const {file} = await backup.export({resources:[id], password:"production backup fixture"});
-                const preferences = services.resolve("preferences");
-                await preferences.set("backup-production-fixture", false);
-                const restore = await backup.restore(file, {resources:[id], password:"production backup fixture",
-                    authorizeReplacement:true});
-                if (restore.resources[0].status !== "completed" || await preferences.get("backup-production-fixture") !== true) {
-                    throw new Error("The production package did not restore Preferences.");
-                }
-                await services.resolve("navigation").navigate({href: entry.href, open: "stack"});
-                return [entry.label, url.startsWith("blob:"), task.status, commands.list({moduleId: "x-backup"}).length,
-                    services.resolve("backup") === backup];
-            }`});
-        if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-        assert.deepEqual(result.result.value, ["Backup & Restore", true, "finished", 2, true]);
-        await waitFor(page, `(${domMatches})("x-anchor", "Create backup")`, "The compiled Backup & Restore Page did not render");
-        const backupAssets = app + config.modules["x-backup"].assets.path, frameworkAssets = app + config.xshell.assets.path;
-        const expectedResources = [
-            ...["/services/backup.js", "/commands/x-backup.export.js", "/pages/preferences/backup.js", "/services/configuration-resources.js"]
-                .map(path => backupAssets + path),
-            frameworkAssets + "/services/preferences-schema.js", frameworkAssets + "/services/vault/storage-schema.js"
-        ];
-        for (const resource of expectedResources) {
-            assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-                params.response.url === resource && params.response.fromServiceWorker), resource);
-        }
-        assertBrowserHealthy(page);
-    });
-    console.log("Verified optional x-backup loads from the production package");
-}
-
 try {
     await Promise.all([listen(appServer), listen(repoServer)]);
     console.log(origin(repoServer));
@@ -1501,7 +1437,6 @@ try {
         await runSite(packages, "root", "");
         await runSite(packages, "prefix", "/apps/demo");
         await runSite(packages, "cross", "");
-        await runBackupOptIn();
         await runDevelopment();
         console.log("Verified production browser scenarios");
     }
@@ -1694,27 +1629,6 @@ async function verifyConcurrentProfiles(packages) {
         assert.equal(await development.evaluate('testServices.has("logReader")'), false);
         assert.ok(await development.evaluate(`fetch("${first[0].path}/pages/logs.js").then(response => response.ok)`));
         await read(...specs[1], false);
-
-        // Installed only in Default, Backup must not prevent switching out to a compatible destination.
-        await select(development, "default");
-        const backupVersion = packages.get("x-backup").version;
-        await development.evaluate(`${resolve("modules")}.install("module:x-backup:${backupVersion}")`);
-        await reload(development);
-        assert.equal(await development.evaluate('testServices.has("backup")'), true);
-        await select(development, "development");
-        assert.deepEqual(await development.evaluate(`[${resolve("profiles")}.current.id, testServices.has("backup")]`), ["development", false]);
-
-        // Simulate an existing committed selection containing Backup. Normal startup must fail closed;
-        // safe mode must still start the same profile when it excludes that optional module.
-        await development.evaluate(`localStorage.setItem("xshell:installed-modules::x-demo@development",
-            localStorage.getItem("xshell:installed-modules::x-demo"))`);
-        await development.send("Page.reload");
-        await waitFor(development, `document.querySelector("main > pre")?.textContent.includes("The legacy x-backup module only supports the default profile.")`,
-            "Startup did not reject Backup in a non-default profile");
-        assert.deepEqual(await development.evaluate('[sessionStorage.getItem("xshell-profile"), !!customElements.get("x-page")]'), ["development", false]);
-        await navigate(development, () => development.send("Page.navigate", {url:base + "/?xshell.safe=true"}));
-        assert.deepEqual(await development.evaluate(`[${resolve("profiles")}.current.id, testServices.has("backup")]`), ["development", false]);
-        console.log("Verified Backup compatibility checks the destination composition and preserves safe mode");
     });
     console.log("Verified concurrent packed profile compositions, shared generations, tab reload, and isolated Preferences and Vault");
 }

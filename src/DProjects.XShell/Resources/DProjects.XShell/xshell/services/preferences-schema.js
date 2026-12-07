@@ -1,4 +1,4 @@
-// Owned by Preferences; shared with configuration backup without loading the Service.
+// Defines the IndexedDB layout owned by Preferences.
 export const STORE_NAME = "preferences";
 export const NAME_INDEX = "name";
 export const preferencesSchema = {

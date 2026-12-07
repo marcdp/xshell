@@ -8,7 +8,7 @@ Phase 2 implements optional independent Identity ownership for Secrets, Keys, an
 and worker-side owner validation. Essential restricted deletion and dependency-aware maintenance moved forward from Phase 4 because these
 resources can acquire independent owners in Phase 2. See [Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md)
 for the current APIs, storage formats, and lock ordering. The transitional Vault database retains encrypted Vault Identities and existing
-Connections. Current Vault backups preserve owner UUIDs without including the independent registry.
+Connections. The retired backup module preserved Vault owner UUIDs without including the independent registry.
 
 This record specifies the target architecture. [ADR-0010](0010-vault-identities.md) remains the reference for the implemented Vault Identity model
 until the transition. This decision supersedes its Identity persistence, its Vault Identity ownership and lifecycle model for Connections, and
@@ -316,8 +316,8 @@ mount and Profile. Profile removal retires the whole Profile and eventually remo
 Identity removal applies the separate restriction described above. Preserve existing Profile admission, retirement, and isolation conventions.
 See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0011](0011-profiles.md).
 
-Current `x-backup` exposes Preferences and Vault for Default. The target adds Identities as an independent configuration backup resource. Identities
-contains complete non-confidential metadata with original UUIDs. Vault contains encrypted confidential records with their authenticated associations.
+The target includes Identities as an independent configuration backup resource. Identities contains complete non-confidential metadata with original
+UUIDs. Vault contains encrypted confidential records with their authenticated associations.
 Support exporting and restoring either resource independently or both together. Independent replacement and partial completion across databases
 can leave unresolved owners. Validate the resource format and integrity as applicable and apply the orphan policy to valid unresolved references.
 Keep the existing encrypted backup protections for sensitive personal metadata and preserve existing backup encryption format conventions.
@@ -325,7 +325,7 @@ Keep the existing encrypted backup protections for sensitive personal metadata a
 Map restored data to the exact authorized destination mount and Profile. Use cooperative maintenance and invalidate the affected runtime state before
 replacement, including Vault ownership and routing state when only Identities is replaced. Follow existing preflight and destination revalidation
 conventions and report partial completion across databases. Alternative layouts, resource compatibility versions, and integration with current
-Profile restrictions belong to implementation. See [Backup & Restore](../30-subsystems/160-backup.md).
+Profile restrictions belong to implementation.
 
 ## Alpha compatibility and reset
 

@@ -253,10 +253,3 @@ retirement marker; this implementation never reuses a removed ID, including afte
 Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their
 operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate
 directories directly. Other software that opens a profile-owned database can still block removal. Profiles do not provide separate browser quotas.
-
-The legacy `x-backup` module only supports Default. The runtime checks the destination's effective composition before loading Services.
-A tab in Default with Backup can switch to a profile without it. If Backup is optional in the destination, safe mode omits it so you can
-uninstall it there. If Backup is required, remove it from the application's composition or clear the tab selection and last active ID for that
-mount and reload to use Default. Pending module changes still use the ordinary startup rollback.
-
-See [Backup destination mapping](160-backup.md#destination-mapping) for archive compatibility.

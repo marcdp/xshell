@@ -25,19 +25,18 @@ owner for writes and delete an Identity and its Connections together. All Identi
 
 ## Consequences
 
-The previous Vault storage and backup layouts remain preserved and require a separate migration. A supported backup can restore the new layout
-with the original Vault master password.
+The previous Vault storage and backup layouts remain preserved and require a separate migration. The retired backup module could restore the
+new layout with the original Vault master password.
 
 The optional `x-identity` module, Principal Service, and standalone Identities Preferences contribution are retired. Vault Identities and owned
 Connections are the single supported local Identity model. Authenticated execution stays in the worker; there is no prepared Request API or
 automatic anonymous fallback.
 
-There is intentionally no automatic migration or cleanup of legacy registrations, Secrets, journals, or key databases. Supported backups can
-still carry old records without reactivating their runtime. Users recreate their Identities and Connections in Vault and re-enroll or revoke
-old remote signing credentials as appropriate; the non-extractable private keys cannot be transferred. Explicit profile removal retains the
-historical database in its exact storage inventory. See [Legacy registrations](../30-subsystems/70-identity.md#legacy-registrations).
+There is intentionally no automatic migration or cleanup of legacy registrations, Secrets, journals, or key databases. Users recreate their
+Identities and Connections in Vault and re-enroll or revoke old remote signing credentials as appropriate. Non-extractable private keys cannot
+be transferred. Explicit profile removal retains the historical database in its exact storage inventory.
+See [Legacy registrations](../30-subsystems/70-identity.md#legacy-registrations).
 
 ## Related documentation
 
 - [Vault](../30-subsystems/100-vault.md)
-- [Backup](../30-subsystems/160-backup.md)

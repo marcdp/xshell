@@ -109,9 +109,8 @@ Legacy custom providers and references to separately stored Secrets are not carr
 configure its credentials on the Connection.
 
 Retirement does not automatically delete old Preferences entries, pending cleanup journals, owned or independently managed Vault Secrets,
-or legacy key databases. Compatible [backups](160-backup.md#vault-and-authentication-portability) can still preserve Preferences and Vault
-records without reactivating the retired runtime. [Explicit profile removal](170-profiles.md#removing-a-profile) still deletes databases owned
-by the selected inactive profile, including a historical Identity key database if present.
+or legacy key databases. [Explicit profile removal](170-profiles.md#removing-a-profile) still deletes databases owned by the selected inactive
+profile, including a historical Identity key database if present.
 
 The old signature provider stored non-extractable native private keys. XShell does not export or transfer them. Previously enrolled credentials
 may require generating a new key, re-enrolling, or revoking the old credential at the remote service. Local module removal does not revoke

@@ -11,7 +11,6 @@ import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.X
 import {digestResponse} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-digest.js";
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
-import {validVaultOwnership} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 
 const password = "connections synthetic test password";
@@ -361,7 +360,7 @@ test("global routing checks for a new tie again immediately before dispatch", as
     await pending;
 });
 
-test("tampered owners fail authenticated routing and backup layout validation rejects orphaned or old records", async () => {
+test("tampered owners fail authenticated routing", async () => {
     const {make, database} = fixture();
     const vault = make();
     await vault.initialize({password});
@@ -372,12 +371,6 @@ test("tampered owners fail authenticated routing and backup layout validation re
     await vault.identities.fetch(root, {identity:owner.id});
     const [connection] = database.records("connections");
     const [identity] = database.records("identities");
-    const contents = (parents, children) => new Map([
-        ["identities", parents.map(value => ({key:value.id, value}))], ["connections", children.map(value => ({key:value.id, value}))]
-    ]);
-    assert.equal(validVaultOwnership(contents([identity], [connection])), true);
-    assert.equal(validVaultOwnership(contents([], [connection])), false);
-    assert.equal(validVaultOwnership(contents([identity], [{...connection, version:2}])), false);
     const storage = "connections";
     database.putRecord(storage, {...connection, identityId:other.id});
     await assert.rejects(other.connections.getInfo("api"), /authenticated name.*damaged/);

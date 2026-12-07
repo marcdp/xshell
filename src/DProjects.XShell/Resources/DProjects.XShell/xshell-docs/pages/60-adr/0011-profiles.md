@@ -51,8 +51,7 @@ legacy files from the OPFS origin root. Older V0 runtimes may reject records wit
 before updating rather than mixing runtime generations. Same-profile tabs at the same mount share OPFS files and a Vault session.
 Other profiles need their own authentication.
 Duplicated tabs may start with a browser-provided copy of Session Storage; subsequent selections are independent. Session restoration
-follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed. The runtime rejects the legacy `x-backup` module
-outside Default based on the destination composition; selection does not consult the source composition.
+follows the browser's own behavior. No synthetic tab identity is stored. Old worker protocols fail closed.
 Isolation is logical and cooperative, not a same-origin security boundary. Existing browser quota, permission and external
 filesystem semantics still apply.
 

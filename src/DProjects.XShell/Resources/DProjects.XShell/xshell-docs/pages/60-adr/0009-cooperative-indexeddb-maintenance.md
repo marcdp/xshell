@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented.
+Implemented for core storage consumers and [Profile removal](../30-subsystems/170-profiles.md#removing-a-profile).
+The restore flow below records the design used by the [retired backup module](../30-subsystems/160-backup.md).
 
 ## Context
 
@@ -31,4 +32,4 @@ older Preferences builds and unrelated programs can bypass the protocol. Older V
 acknowledge shutdown and therefore block restore while alive. Reconnecting Vault clients must authenticate against the newly loaded
 generation. A reload is for refreshing other application views and cached projections, not for disposing the Vault worker.
 
-See [Backup & Restore](../30-subsystems/160-backup.md) and [Vault](../30-subsystems/100-vault.md).
+See [Vault](../30-subsystems/100-vault.md).

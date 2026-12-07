@@ -1,7 +1,4 @@
 // Owned by Vault storage; safe to load without starting the Service or its worker.
-import {normalizeRealm} from "./connections/realm.js";
-import {keyParameters} from "./crypto.js";
-
 export const META_STORE = "metadata";
 export const SECRET_STORE = "secrets";
 export const KEY_STORE = "keys";
@@ -39,64 +36,3 @@ export const vaultSchema = {
             .map(([name, keyPath, unique]) => ({name, keyPath, unique, multiEntry:false}))
     }))
 };
-
-export function validVaultOwnership(contents) {
-    // Validate the versioned record layout and references without needing to unlock the archive's Vault.
-    const ids = new Set();
-    const common = ["id", "version", "createdAt", "modifiedAt", "lastUsedAt", "revision", "label", "description"];
-    const validUuid = value => typeof value === "string" && value.length === 36 && UUID_PATTERN.test(value);
-    const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) && value.endsWith("Z");
-    const encrypted = value => value?.iv instanceof Uint8Array && value.iv.length === 12 &&
-        value.ciphertext instanceof ArrayBuffer && value.ciphertext.byteLength >= 16;
-    const valid = (value, extra, fields, version = OWNED_RECORD_VERSION) => {
-        const keys = [...common, ...extra, ...fields];
-        return value && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)) &&
-            validUuid(value.id) && value.version === version && timestamp(value.createdAt) && timestamp(value.modifiedAt) &&
-            (value.lastUsedAt === null || timestamp(value.lastUsedAt)) && Number.isSafeInteger(value.revision) && value.revision >= 1 &&
-            ["label", "description", ...fields].every(field => encrypted(value[field]));
-    };
-    for (const store of NAMED_STORES) {
-        const names = new Set();
-        for (const {value} of contents.get(store) ?? []) {
-            const extra = ["identityId", "ownerScope", "name"];
-            const fields = ["authenticatedName"];
-            if (!value) return false;
-            if (store === SECRET_STORE) {
-                if (!encrypted(value)) return false;
-                extra.push("iv", "ciphertext");
-            } else {
-                if (typeof value.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(value.fingerprint)) return false;
-                extra.push("fingerprint");
-                if (store === KEY_STORE) {
-                    if (typeof value.publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value.publicKey)) return false;
-                    try { extra.push("publicKey", ...Object.keys(keyParameters(value))); }
-                    catch { return false; }
-                    fields.push("privateKey");
-                } else {
-                    if (!((value.type === "public" && ["pem", "der"].includes(value.format)) ||
-                        (value.type === "personal" && value.format === "pkcs12")) ||
-                        !Number.isSafeInteger(value.size) || value.size < 1 || value.size > MAX_CERTIFICATE_SIZE) return false;
-                    extra.push("type", "format", "size");
-                    fields.push("fileName", "data");
-                }
-            }
-            if (!valid(value, extra, fields, RESOURCE_RECORD_VERSION) || !validResourceScope(value) ||
-                typeof value.name !== "string" || !value.name.trim()) return false;
-            const name = JSON.stringify([value.ownerScope, value.name]);
-            if (names.has(name)) return false;
-            names.add(name);
-        }
-    }
-    for (const {value} of contents.get(IDENTITY_STORE) ?? []) {
-        if (!valid(value, [], ["definition", "claims"]) || ids.has(value.id)) return false;
-        ids.add(value.id);
-    }
-    for (const {value} of contents.get(CONNECTION_STORE) ?? []) {
-        if (!valid(value, ["identityId", "name", "realm", "authType"], ["authenticatedName", "authInfo"]) ||
-            !ids.has(value.identityId) || typeof value.name !== "string" || !value.name.trim() ||
-            typeof value.authType !== "string" || !value.authType) return false;
-        try { if (normalizeRealm(value.realm) !== value.realm) return false; }
-        catch { return false; }
-    }
-    return true;
-}
