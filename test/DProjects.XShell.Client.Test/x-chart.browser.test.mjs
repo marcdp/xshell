@@ -2386,7 +2386,7 @@ async function verifyCharts() {
         title.textContent = "Visible chart";
         add(chart, "x-chart-scale", {name: "timeline", type: "time"});
         add(chart, "x-chart-scale", {name: "amount", min: "0", max: "10"});
-        const series = add(chart, "x-chart-serie-bars", {...mapping, class: "colored", name: "actual"});
+        const series = add(chart, "x-chart-serie-bars", {...mapping, class: "colored", name: "actual", label: "Visible export legend"});
         const hidden = add(chart, "x-chart-serie-bars", {...mapping, name: "private", label: "UNRENDERED-SERIES", visible: "false"});
         const viewport = add(chart, "x-chart-viewport", {scale: "timeline", dimension: "x", value: '["2026-01-02","2026-01-08"]'});
         add(chart, "x-chart-navigator", {scale: "timeline", dimension: "x"});
@@ -2401,7 +2401,8 @@ async function verifyCharts() {
         svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Home", bubbles: true}));
         svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
         check(find(".selection-indicator") && find(".observation-focus") && find(".chart-tooltip"), "Selection/overlay fixture is not active");
-        const selected = selection.value, range = viewport.value;
+        const selected = selection.value, range = viewport.value, source = JSON.stringify(before);
+        const focus = find(".observation-focus"), tooltip = find(".chart-tooltip");
         const parse = async blob => {
             check(blob.type === "image/svg+xml", "SVG Blob MIME type is incorrect");
             const xml = new DOMParser().parseFromString(await blob.text(), "image/svg+xml");
@@ -2431,12 +2432,32 @@ async function verifyCharts() {
             throw new Error("Export accepted an invalid request");
         };
         // Even trusted application DOM edits cannot make the exporter clone unsupported active content or unresolved references.
-        const injected = document.createElementNS(svg.namespaceURI, "g");
+        const {svgElement} = await import("/resources/x-chart/utils/svg.js");
+        const injected = svgElement("g", {}, svg);
         const impostor = document.createElementNS(svg.namespaceURI, "rect");
         impostor.setAttribute("href", "/unexpected");
         impostor.setAttribute("clip-path", "url(#unknown)");
         injected.append(impostor, document.createElementNS(svg.namespaceURI, "foreignObject"), document.createElementNS(svg.namespaceURI, "animate"));
-        svg.append(injected);
+        // Cover SVG visibility overrides and compositing with distinctive text and a clipped color sample.
+        const addLabel = (group, text, attributes = {}) => {
+            svgElement("text", {x: 4, y: 30, ...attributes}, group).textContent = text;
+        };
+        const invisible = svgElement("g", {opacity: 0}, injected);
+        const nested = svgElement("g", {opacity: 0}, invisible);
+        addLabel(nested, "NESTED-ZERO-OPACITY");
+        addLabel(svgElement("g", {opacity: 1}, nested), "OPAQUE-CHILD-OF-ZERO");
+        addLabel(svgElement("g", {display: "none"}, injected), "DISPLAY-NONE-LABEL", {visibility: "visible"});
+        addLabel(injected, "HIDDEN-TEXT-LABEL", {visibility: "hidden"});
+        svgElement("rect", {width: 18, height: 18, fill: "magenta", visibility: "hidden"}, injected);
+        const clip = svgElement("clipPath", {id: "x-chart-clip-999999"}, find("defs"));
+        svgElement("rect", {width: 8, height: 8}, clip);
+        svgElement("rect", {y: 26, width: 250, height: 18}, clip);
+        const hiddenGroup = svgElement("g", {visibility: "hidden", opacity: .5, transform: "translate(2 2)",
+            "clip-path": "url(#x-chart-clip-999999)", fill: "blue", "font-size": 13}, injected);
+        addLabel(hiddenGroup, "INHERITED-HIDDEN-LABEL");
+        addLabel(hiddenGroup, "VISIBLE-DESCENDANT-LABEL", {visibility: "visible", x: 0, y: 40});
+        svgElement("rect", {width: 16, height: 8, visibility: "visible"}, hiddenGroup);
+
         const blob = await chart.exportSvg(), svgXml = await parse(blob);
         const view = svg.getAttribute("viewBox").split(" ").map(Number), [,, w, h] = view;
         check(svgXml.documentElement.getAttribute("viewBox") === svg.getAttribute("viewBox")
@@ -2446,13 +2467,26 @@ async function verifyCharts() {
         check(!svgXml.querySelector("script,image,foreignObject,animate,[style],[tabindex],[aria-pressed],[aria-valuetext],[href],[onclick]")
             && !svgXml.querySelector("[stroke-dasharray='4px, 2px'],[stroke-dasharray='4px 2px']")
             && !svgXml.documentElement.textContent.includes("UNRENDERED-SERIES"), "SVG copied interactive, hidden or executable markup");
+        const exportedText = await blob.text();
+        check(["NESTED-ZERO-OPACITY", "OPAQUE-CHILD-OF-ZERO", "DISPLAY-NONE-LABEL", "HIDDEN-TEXT-LABEL", "INHERITED-HIDDEN-LABEL"]
+            .every(label => !exportedText.includes(label)) && !svgXml.querySelector("rect[width='18'][height='18']"),
+            "SVG copied invisible shapes or source labels");
+        const visibleLabel = [...svgXml.querySelectorAll("text")].find(node => node.textContent === "VISIBLE-DESCENDANT-LABEL");
+        check(visibleLabel?.getAttribute("visibility") === "visible" && visibleLabel.parentElement.getAttribute("font-size") === "13px"
+            && visibleLabel.parentElement.getAttribute("opacity") === "0.5" && exportedText.includes("Visible export legend"),
+            "SVG lost a visibility override, inherited presentation, partial opacity or a visible legend");
         const clips = [...svgXml.querySelectorAll("[clip-path]")];
         check(clips.length && clips.every(node => svgXml.getElementById(node.getAttribute("clip-path").slice(5, -1))?.localName === "clipPath"),
             "Export clipping references are incomplete");
+        check([...svgXml.querySelectorAll("*")].every(node => [...node.attributes].every(({localName, value}) =>
+            !/^(?:on|href$)/i.test(localName) && (!/url\(/i.test(value) || (localName === "clip-path" && /^url\(#clip-\d+\)$/.test(value))))),
+            "SVG copied an event handler or a nonlocal resource reference");
         const included = await parse(await chart.exportSvg({includeSelection: true}));
         check(included.querySelector("[stroke-dasharray='4px, 2px'],[stroke-dasharray='4px 2px']"), "Requested graphical selection was not exported");
         const independent = await pixels(blob), x = attr(live, "x") + attr(live, "width") / 2, y = attr(live, "y") + attr(live, "height") / 2;
         check(independent.at(x, y).join() === "102,51,153,255" && independent.at(0, 0)[3] === 0, "Standalone SVG lost resolved series color or transparency");
+        check(independent.at(4, 4).join() === "0,0,255,128" && independent.at(12, 4)[3] === 0,
+            "Standalone SVG lost inherited paint, group opacity, transform or clipping");
         for (const ratio of [1, 1.5, 2]) {
             const png = await chart.exportPng({pixelRatio: ratio, background: ratio === 2 ? "#f5f0e2" : null, includeSelection: ratio === 1.5});
             check(png.type === "image/png" && [...(await bytes(png)).slice(0, 8)].join() === "137,80,78,71,13,10,26,10", "Invalid PNG Blob");
@@ -2460,28 +2494,50 @@ async function verifyCharts() {
             check(raster.width === Math.round(w * ratio) && raster.height === Math.round(h * ratio), "PNG ratio changed dimensions incorrectly");
             check(raster.at(x * ratio, y * ratio).join() === "102,51,153,255"
                 && (ratio === 2 ? raster.at(0, 0).join() === "245,240,226,255" : !raster.at(0, 0)[3]), "PNG lost resolved color or background");
+            if (ratio === 1) check(raster.at(4, 4).join() === independent.at(4, 4).join() && raster.at(12, 4).join() === independent.at(12, 4).join(),
+                "PNG and standalone SVG rasterizations differ at the visible or clipped sample");
         }
-        check(svg === find("svg") && live === find(".bars rect") && chart.value === before && selection.value === selected
-            && viewport.value === range && !hidden.visible && series.visible && chart.shadowRoot.activeElement === svg
-            && find(".observation-focus") && find(".chart-tooltip"), "Export mutated the current live chart");
+
+        // A transparent surface exports metadata and only the explicitly requested background.
+        svg.setAttribute("opacity", "0");
+        const transparent = await chart.exportSvg(), emptySurface = await parse(transparent);
+        const opaque = await chart.exportSvg({background: "#f5f0e2"}), background = await parse(opaque);
+        check([...emptySurface.documentElement.children].map(node => node.localName).join() === "title,desc"
+            && [...background.documentElement.children].map(node => node.localName).join() === "title,desc,rect"
+            && emptySurface.querySelector("title").textContent === unsafe && emptySurface.querySelector("desc").textContent === "Monthly totals",
+            "A transparent SVG surface exported graphics or lost the accessible metadata and background");
+        check((await pixels(transparent)).at(4, 4)[3] === 0 && (await pixels(opaque)).at(4, 4).join() === "245,240,226,255"
+            && (await pixels(await chart.exportPng({background: "#f5f0e2"}))).at(4, 4).join() === "245,240,226,255"
+            && svg.getAttribute("opacity") === "0", "A transparent surface changed its live opacity or exported background");
+        svg.removeAttribute("opacity");
+        check(svg === find("svg") && live === find(".bars rect") && chart.value === before && JSON.stringify(before) === source
+            && selection.value === selected && viewport.value === range && !hidden.visible && series.visible && chart.shadowRoot.activeElement === svg
+            && focus === find(".observation-focus") && tooltip === find(".chart-tooltip"), "Export mutated the current live chart");
         check(injected.isConnected, "Snapshot sanitization changed the live SVG");
         injected.remove();
+        clip.remove();
         await reject(() => chart.exportSvg({background: "url(/unexpected)"}), /background/);
         await reject(() => chart.exportSvg({includeSelection: "true"}), /boolean/);
         await reject(() => chart.exportPng({pixelRatio: Infinity}), /finite positive/);
         await reject(() => chart.exportPng({pixelRatio: 1e-10}), /dimensions/);
         await reject(() => chart.exportPng({pixelRatio: 10000}), /dimensions/);
         await reject(() => chart.exportSvg({background: "#0004"}), /opaque/);
-        const decode = HTMLImageElement.prototype.decode, create = URL.createObjectURL, revoke = URL.revokeObjectURL, urls = new Set();
+        const decode = HTMLImageElement.prototype.decode, toBlob = HTMLCanvasElement.prototype.toBlob;
+        const create = URL.createObjectURL, revoke = URL.revokeObjectURL, urls = new Set(), images = [], canvases = [];
         try {
             URL.createObjectURL = blob => { const url = create(blob); urls.add(url); return url; };
             URL.revokeObjectURL = url => { urls.delete(url); revoke(url); };
+            HTMLImageElement.prototype.decode = function () { images.push(this); return decode.call(this); };
+            HTMLCanvasElement.prototype.toBlob = function (...args) { canvases.push(this); return toBlob.apply(this, args); };
             await chart.exportPng();
-            HTMLImageElement.prototype.decode = async () => { throw new Error("Test decoding failure"); };
+            HTMLImageElement.prototype.decode = async function () { images.push(this); throw new Error("Test decoding failure"); };
             await reject(() => chart.exportPng(), /decode/);
-            check(!urls.size, "PNG did not clean up its Blob URLs");
+            check(!urls.size && images.length === 2 && images.every(image => !image.hasAttribute("src"))
+                && canvases.length === 1 && canvases[0].width === 0 && canvases[0].height === 0,
+                "PNG did not release its Blob URLs, image sources or allocated canvas");
         } finally {
             Object.assign(HTMLImageElement.prototype, {decode});
+            Object.assign(HTMLCanvasElement.prototype, {toBlob});
             Object.assign(URL, {createObjectURL: create, revokeObjectURL: revoke});
         }
 
@@ -2528,8 +2584,25 @@ async function verifyCharts() {
         await reject(() => chart.exportSvg(), /dimensions/);
         chart.remove();
         await reject(() => chart.exportSvg(), /disconnected/);
+
+        // Series CSS can leave real hierarchical labels in the live DOM while making the whole subtree transparent.
+        const tree = add(document.body, "x-chart", {class: "sized treemap-header"});
+        const treePlot = add(tree, "x-chart-plot", {coordinate: "none", table: "forest"});
+        const treeSeries = add(treePlot, "x-chart-serie-treemap", {"field-id": "id", "field-parent": "parent", "field-value": "value"});
+        const label = "HIDDEN-SOURCE-LABEL";
+        const treeGroup = () => tree.shadowRoot.querySelector(".treemap");
+        tree.value = {tables: [{name: "forest", rows: [{id: label, parent: null}, {id: "Leaf", parent: label, value: 100}]}]};
+        await until(() => treeGroup()?.textContent.includes(label), "Treemap export fixture did not render its label");
+        check((await parse(await tree.exportSvg())).documentElement.textContent.includes(label), "Visible treemap label was not exported");
+        treeSeries.classList.add("transparent-relational");
+        await until(() => treeGroup()?.getAttribute("opacity") === "0", "Treemap fixture did not become transparent");
+        check(treeGroup().textContent.includes(label) && !(await (await tree.exportSvg()).text()).includes(label),
+            "Zero-opacity series leaked its graphical label into SVG");
+        tree.remove();
     }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
+    check(performance.getEntriesByType("resource").every(({name}) => !/^https?:/.test(name) || new URL(name).origin === location.origin),
+        "Chart fixture requested an external resource");
 }
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";

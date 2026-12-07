@@ -119,7 +119,8 @@ export function exportSnapshot(svg, {width, height, name, description}, {backgro
         const name = source.getAttribute("data-layer");
         if (overlay.has(name) && !(name === "selection" && includeSelection)) return;
         const style = getComputedStyle(source);
-        if (style.display === "none") return;
+        // A hidden group can contain visible descendants, but group opacity applies to the whole subtree.
+        if (style.display === "none" || Number(style.opacity) === 0 || (tag !== "g" && style.visibility !== "visible")) return;
         const node = svgElement(tag, {}, parent);
         attributes(source, node, [...geometry[tag], "transform"]);
         presentation(node, style, parentStyle);
@@ -133,11 +134,17 @@ export function exportSnapshot(svg, {width, height, name, description}, {backgro
         } else for (const child of source.children) copy(child, node, style);
     };
 
-    // Emit only referenced chart clip shapes and remap their IDs within the snapshot.
-    const rootStyle = getComputedStyle(svg);
-    presentation(snapshot, rootStyle);
+    // Keep an explicit export background independent of the live surface's visibility and opacity.
     if (background !== null) svgElement("rect", {width, height, fill: background, stroke: "none"}, snapshot);
-    for (const child of svg.children) copy(child, snapshot, rootStyle);
+    const rootStyle = getComputedStyle(svg), opacity = Number(rootStyle.opacity);
+    if (rootStyle.display !== "none" && opacity !== 0) {
+        const content = background !== null && (opacity !== 1 || rootStyle.visibility !== "visible")
+            ? svgElement("g", {}, snapshot) : snapshot;
+        presentation(content, rootStyle);
+        for (const child of svg.children) copy(child, content, rootStyle);
+    }
+
+    // Emit only referenced chart clip shapes and remap their IDs within the snapshot.
     for (const [original, id] of references) {
         const clip = svgElement("clipPath", {id}, definitions);
         for (const shape of clips.get(original).children) {

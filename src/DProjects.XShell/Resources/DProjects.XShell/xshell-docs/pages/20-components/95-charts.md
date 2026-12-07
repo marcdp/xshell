@@ -994,6 +994,11 @@ The detached snapshot uses the current committed dimensions, theme, geometry, vi
 description, visible legend labels and static navigator geometry, and remaps only referenced chart clip paths. It does not carry the tooltip,
 crosshair, keyboard focus, transient gestures, interactive ARIA or unpublished DataSet values. The supported SVG shapes carry a bounded set
 of resolved paint and font attributes; original fonts are not embedded, so metrics can differ where the viewer lacks those fonts.
+`display: none` and zero opacity exclude entire graphical subtrees. Hidden shapes and text are omitted. An explicitly visible descendant
+of a hidden group retains its inherited presentation, transforms and clipping. Partial opacity is preserved. A zero-opacity SVG surface
+yields the accessible title, any description and the requested background without the chart geometry.
+Use a DataSet containing only information intended for disclosure when preparing a redacted export. Visible axes, legends and derived
+values can still reflect the underlying data.
 Arbitrary SVG, CSS, external resources and executable content are not exported. PNG decodes that same SVG through a temporary Blob image URL
 under the host's existing `img-src` policy and releases it after encoding; it does not draw a second chart on Canvas.
 
