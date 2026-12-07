@@ -11,12 +11,13 @@ import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
-import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault} from "./fixtures/vault.mjs";
+import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault, withIdentityDatabase, Identities} from "./fixtures/vault.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
+const nativeLocks = navigator.locks;
 const logger = new Logger({});
 let workers;
 
@@ -174,7 +175,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
 
     // Match the exact public Service surface and reject assignment through read-only getters.
     const lifecycle = ["changePassword", "initialize", "lock", "ready", "setSessionMinutes", "unlock", "unlockWithPasskey"];
-    const properties = ["certificates", "identities", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
+    const properties = ["certificates", "connections", "keys", "options", "passkeys", "secrets", "sessionExpiresAt", "sessionMinutes", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
     for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
@@ -200,7 +201,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
         keys:["create", "getInfo", "has", "list", "remove", "rename", "sign", "update", "verify"],
         certificates:["getInfo", "has", "import", "list", "remove", "rename", "update"],
         passkeys:["add", "list", "remove", "update"],
-        identities:["create", "fetch", "get", "getInfo", "has", "list", "listConnectionProviders", "remove", "update"]
+        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "test", "update"]
     })) {
         const api = vault[property];
         const type = contract.types[contract.properties[property].ref];
@@ -226,7 +227,7 @@ test("Vault contract validates and exposes only the declared Service and entity 
     // Each projection declares the same required, nullable usage metadata.
     const validator = new JsonValidator();
     for (const [type, api] of [["secretInfo", "secretsApi"], ["keyInfo", "keysApi"], ["certificateInfo", "certificatesApi"],
-        ["passkeyInfo", "passkeysApi"], ["connectionInfo", "connectionsApi"], ["identityInfo", "identitiesApi"]]) {
+        ["passkeyInfo", "passkeysApi"], ["connectionInfo", "connectionsApi"]]) {
         const {required, properties} = contract.types[type].schema;
         assert.ok(required.includes("lastUsedAt"), type);
         for (const [value, valid] of [[null, true], ["2026-12-04T15:31:00.002Z", true], ["invalid", false], [1, false]]) {
@@ -237,23 +238,16 @@ test("Vault contract validates and exposes only the declared Service and entity 
         assert.deepEqual(items.properties.lastUsedAt, properties.lastUsedAt);
     }
 
-    // Both Identity projections require a nonnegative count or an explicit unavailable value.
-    const identityInfo = contract.types.identityInfo.schema;
-    const identityListItem = contract.types.identitiesApi.methods.list.returns.schema.items;
-    for (const {required, properties} of [identityInfo, identityListItem]) {
-        assert.ok(required.includes("connectionCount"));
-        assert.equal(properties.connectionCount.readOnly, true);
-        for (const [value, valid] of [[null, true], [0, true], [3, true], [-1, false], [1.5, false], ["1", false]]) {
-            assert.equal(validator.validate(value, properties.connectionCount).valid, valid);
-        }
-    }
-    assert.deepEqual(identityListItem.properties.connectionCount, identityInfo.properties.connectionCount);
-    for (const type of ["identityCreate", "identityUpdate", "identityHandle"]) {
-        assert.equal(Object.hasOwn(contract.types[type].schema.properties, "connectionCount"), false, type);
-    }
+    // Connection ownership is mandatory and immutable.
+    const {schema:connectionSchema} = contract.types.connectionInfo;
+    assert.ok(connectionSchema.required.includes("identityId"));
+    assert.equal(connectionSchema.properties.identityId.readOnly, true);
+    assert.equal(validator.validate(null, connectionSchema.properties.identityId).valid, false);
+    assert.equal("authInfo" in connectionSchema.properties, false);
+    assert.equal("identities" in vault, false);
 
     assert.deepEqual(Object.keys(contract.events), ["vault:changed", "vault:settings-changed", "vault:status-changed"]);
-    assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "identity", "connection"]);
+    assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "connection"]);
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);
 });
 
@@ -332,8 +326,8 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     assert.equal(await vault.ready(), "uninitialized");
     const namedStore = {keyPath:"id", indexes:{name:{keyPath:["ownerScope", "name"], unique:true}, ownerScope:{keyPath:"ownerScope", unique:false}}};
     const store = {keyPath:"id", indexes:{}};
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
-    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore, identities:store,
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
+    assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore,
         connections:{keyPath:"id", indexes:{identityId:{keyPath:"identityId", unique:false},
             name:{keyPath:["identityId", "name"], unique:true}, realm:{keyPath:["identityId", "realm"], unique:true}}}});
     await vault.initialize({ password: "correct horse battery staple" });
@@ -456,7 +450,7 @@ test("Vault namespaces independent databases by normalized application base path
         installEnvironment(database);
         const vault = makeCore({logger, config:{app:{basePath}}});
         assert.equal(await vault.ready(), "uninitialized");
-        assert.deepEqual(database.opens, [{name, version:3}]);
+        assert.deepEqual(database.opens, [{name, version:4}]);
         assert.equal(database.hasIndex("secrets", "name"), true);
     }
     assert.notEqual(cases[1][1], cases[3][1]);
@@ -1356,7 +1350,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
 
     // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
     await vault.lock();
     await vault.unlock({password});
     const listed = await vault.keys.list();
@@ -3032,7 +3026,7 @@ test("initialization and unlock reject unknown authentication properties", async
     assert.notDeepEqual(second.salt, kdf.salt);
 });
 
-test("password changes preserve stronger KDF settings, the same DEK, all stored entities, and passkeys", async () => {
+test("password changes preserve stronger KDF settings, the same DEK, all stored entities, and passkeys", async t => {
     const database = createIndexedDB();
     const webauthn = installEnvironment(database);
     const vault = new Vault({logger});
@@ -3044,8 +3038,12 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     await vault.secrets.set("token", {value:"synthetic"});
     await vault.keys.create("signature");
     await vault.certificates.import("certificate", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"certificate.der"});
-    const identity = await vault.identities.create({realm:"service", subject:"account"});
-    await identity.connections.create("service", {authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
+    const {indexedDB} = withIdentityDatabase(database);
+    setGlobal("indexedDB", indexedDB);
+    setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
+    const identities = new Identities({bus:{emit() {}}, config:{app:{}}, services:{addDisposable:resource => t.after(() => resource.dispose())}});
+    const {id:identityId} = await identities.create({label:"Service", subject:"account"});
+    await vault.connections.create("service", {identityId, authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
     const [original] = database.records("metadata");
     database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));
     const derivations = [];
@@ -3099,7 +3097,8 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     assert.deepEqual(await proof(newDek), await proof(oldDek));
 
     // Rediscover the persisted Vault in a new worker, then authenticate with both remaining credentials.
-    installEnvironment(database, webauthn);
+    installEnvironment({indexedDB}, webauthn);
+    setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
     const restarted = new Vault({logger});
     assert.equal(await restarted.ready(), "locked");
     for (const password of [currentPassword, newPassword.trim(), newPassword.normalize()]) {
@@ -3110,7 +3109,7 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     const payload = Uint8Array.of(42);
     assert.equal(await restarted.keys.verify("signature", payload, await restarted.keys.sign("signature", payload)), true);
     assert.equal((await restarted.certificates.getInfo("certificate")).size, 2);
-    assert.equal((await (await restarted.identities.get(identity.id)).connections.getInfo("service")).authType, "httpBearer");
+    assert.equal((await restarted.connections.getInfo("service", {identityId})).authType, "httpBearer");
     await restarted.lock();
     await restarted.unlockWithPasskey({id:"laptop"});
     assert.equal(restarted.status, "unlocked");

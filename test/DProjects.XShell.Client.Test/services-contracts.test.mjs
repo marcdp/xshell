@@ -451,7 +451,7 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     const calls = [];
     const response = new Response("denied", {status:403});
     let result = Promise.resolve(response);
-    services.register("vault", {identities:{fetch(input, init) { calls.push([input, init]); return result; }}});
+    services.register("vault", {connections:{fetch(input, init) { calls.push([input, init]); return result; }}});
     await services.init();
     assert.equal(services.getServiceInfo("authenticatedFetch").state, "");
     const instance = services.resolve("authenticatedFetch");

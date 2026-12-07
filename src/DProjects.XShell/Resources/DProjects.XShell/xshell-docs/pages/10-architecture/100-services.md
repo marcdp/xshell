@@ -163,7 +163,7 @@ container-managed lifecycle and can be created again on each resolution.
 
 #### Authenticated Fetch
 
-The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.identities.fetch()`](../30-subsystems/100-vault.md#identities)
+The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.connections.fetch()`](../30-subsystems/100-vault.md#connections)
 using the existing Vault singleton. Use the optional `identity` UUID to restrict routing when multiple Identities have equally specific Connections. Consumers that only make requests can inject the callable capability without depending on Vault.
 The `authenticated-fetch` instance contract declares `fetch(input, init?)`; Service validation checks
 that instance, not the facade.
@@ -470,7 +470,7 @@ registered through `xshell.services`. Modules still receives `bus`, `config`, `l
 injection; each Module controller provider exposes its owner scope as `services`, resolves named services through that scope, and retains the
 module-specific `moduleAssetsPath` and `moduleConfig` values.
 The `identities` singleton binds to the admitted Profile at startup for change notifications and opens its
-[independent metadata registry](../30-subsystems/70-identity.md) on first use. It never resolves Vault. A Diagnostics getter is not a registered service contract.
+[independent metadata registry](../30-subsystems/70-identity.md) on first use. It resolves Vault for restricted deletion across all four owned collections. A Diagnostics getter is not a registered service contract.
 
 See [Bus](../30-subsystems/20-bus.md), [Dialogs](../30-subsystems/30-dialogs.md), [Temp](../30-subsystems/50-temp.md),
 [Tasks](../30-subsystems/80-tasks.md), [Commands](../30-subsystems/90-commands.md), [Queries](../30-subsystems/95-queries.md), [Vault](../30-subsystems/100-vault.md), and

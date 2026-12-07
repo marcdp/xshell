@@ -4,7 +4,7 @@ import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId} from "../identity-metadata.js";
 
 // Older worker generations use globally scoped resource names.
-export const VERSION = 18;
+export const VERSION = 19;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -80,7 +80,7 @@ export function isJsonValue(value, ancestors = new Set()) {
 
 export function sequence(value) { return Number.isSafeInteger(value) && value >= 0; }
 
-const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "identities.listConnectionProviders"]);
+const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "connections.listProviders"]);
 
 export function requiresSession(method, scope) {
     // Credential and settings changes, like protected entity operations, require the current session.

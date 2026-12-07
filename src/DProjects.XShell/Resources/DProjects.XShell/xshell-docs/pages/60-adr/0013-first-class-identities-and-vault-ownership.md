@@ -2,27 +2,32 @@
 
 ## Status
 
-Accepted — Phases 1 and 2 implemented.
+Accepted — Phases 1 through 3 implemented.
 
-Phase 2 implements optional independent Identity ownership for Secrets, Keys, and Certificates, scoped naming, authenticated ownership,
-and worker-side owner validation. Essential restricted deletion and dependency-aware maintenance moved forward from Phase 4 because these
-resources can acquire independent owners in Phase 2. See [Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md)
-for the current APIs, storage formats, and lock ordering. The transitional Vault database retains encrypted Vault Identities and existing
-Connections. The retired backup module preserved Vault owner UUIDs without including the independent registry.
+Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
+restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
+to `vault.connections`, removes encrypted Vault Identity storage and its API, and extends restricted deletion to all four resource collections.
 
-This record specifies the target architecture. [ADR-0010](0010-vault-identities.md) remains the reference for the implemented Vault Identity model
-until the transition. This decision supersedes its Identity persistence, its Vault Identity ownership and lifecycle model for Connections, and
-its public Identity API. It preserves UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
+Connections use encrypted record format 5 and require an independent UUID. Vault uses database schema 4 and worker protocol 19.
+The worker checks the authoritative owner and original authenticated Connection before each native dispatch, with short lifecycle admission
+during routing, credential decryption, and dispatch. Remote I/O and streams proceed after admission releases. See
+[Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md#connections) for current behavior.
+
+Identity convenience APIs, verified orphan administration, and operational Identity usage remain deferred. Preferences retains an explicit-owner
+Connection editor. The repository retired `x-backup` before Phase 3, so there is no active archive path to validate or restore.
+
+[ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
+UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
 [ADR-0007](0007-client-realm-identity.md), which records the retired `x-identity` module and Principal Service.
 
 ## Context
 
-The browser-local Vault stores Secrets, Keys, Certificates, encrypted Identity definitions and claims, and authentication Connections. Passkeys
-authenticate access to the Vault. An Identity currently requires a realm and subject. Connections already occupy a separate store in the same Vault
-database. The worker authenticates each Connection's owner and can atomically remove an Identity with all its Connections. Consumers use
-`vault.identities` for authenticated Identity access. `authenticatedFetch` delegates to `vault.identities.fetch()`.
+Before Phase 3, the browser-local Vault stored Secrets, Keys, Certificates, encrypted Identity definitions and claims, and authentication
+Connections. Passkeys authenticated access to Vault. A Vault Identity required a realm and subject. Connections occupied a separate store in
+the same Vault database. The worker authenticated their owners and could cascade deletion. Consumers used `vault.identities`, and
+`authenticatedFetch` delegated to `vault.identities.fetch()`.
 
-Encrypting Identity metadata prevents consumers from listing principals, reading informational claims, or selecting an Identity without Vault access.
+Encrypting Identity metadata prevented consumers from listing principals, reading informational claims, or selecting an Identity without Vault access.
 Before Phase 2, Secrets, Keys, and Certificates had no Identity association. Filesystems, DataSets, Modules, Pages, and other Services need to select
 principals as ordinary application context independently of the credentials they may use later. See the [current Identity model](../30-subsystems/70-identity.md)
 and [Vault subsystem](../30-subsystems/100-vault.md).
@@ -204,15 +209,15 @@ belong to protected authentication context and stay outside Identity metadata. C
 have no supported public API that returns their values. Connection claim functionality is outside this decision's implementation scope.
 
 Preserve the application-facing AuthenticatedFetch Service and move its delegation to Vault's Connection execution infrastructure. The first
-call resolves automatically across eligible owners, the second restricts selection to one UUID, and the third is the conceptual handle equivalent.
+call resolves automatically across eligible owners, the second restricts selection to one UUID, and the third calls the current worker-backed collection directly.
 
 ```js
 await authenticatedFetch(url);
 await authenticatedFetch(url, {identity:identityId});
-await identity.connections.fetch(url);
+await vault.connections.fetch(url, {identity:identityId});
 ```
 
-The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
+Identity-scoped convenience APIs remain on the roadmap. The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
 Connection ownership and names before filtering the routing inventory. The most specific eligible realm wins. Equally specific matches fail
 with `connection-ambiguous` before credential decryption or upload handoff. Preserve `identity-not-found` for a missing explicit Identity and
 `connection-not-found` when there is no eligible matching Connection. The worker decrypts only the selected credentials and prepares and executes
@@ -388,7 +393,7 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
    formats, and protected Vault APIs. Enforce restricted independent Identity deletion for all three collections and drain dependent Vault
    generations before maintenance acquires Identity locks.
 3. **Connections decoupling.** Expose Connections as a first-level Vault collection owned by independent Identities. Update worker-side Identity
-   validation, request admission, and authenticated routing.
+   validation, request admission, authenticated routing, and restricted deletion across all four resource collections.
 4. **Identity convenience APIs and lifecycle.** Add scoped handles and finalize restricted deletion, cross-database coordination, orphan
    administration, and best-effort usage tracking. Phase 2 supplies the initial deletion and maintenance safeguards.
 5. **Storage format transition.** Finalize storage and encrypted record versions, worker protocol and compatibility rules, and the explicitly

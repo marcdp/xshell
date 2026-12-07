@@ -369,7 +369,35 @@ const hooks = registerHooks({load(url, context, next) {
     return next(specifier, context);
 }});
 export const {default: Vault} = await import(origin + "/_assets/xshell/generation/services/vault.js");
+export const {default: Identities} = await import(origin + "/_assets/xshell/generation/services/identities.js");
 hooks.deregister();
+
+export function withIdentityDatabase(vault, identities = createIndexedDB()) {
+    // Keep independently versioned databases separate in tests using the Default Profile.
+    return {identities, indexedDB:{open(name, ...args) {
+        return (name === "xshell-identities" ? identities : vault).indexedDB.open(name, ...args);
+    }}};
+}
+
+export function scopedConnections(vault, identityId) {
+    // Reuse a single explicit fixture owner in the provider and transport scenarios.
+    const options = fields => fields === undefined ? {identityId} : fields === null ? fields : Object.defineProperties({identityId}, Object.getOwnPropertyDescriptors(fields));
+    const {connections} = vault;
+    return {
+        create:(name, fields) => connections.create(name, options(fields)),
+        has:name => connections.has(name, {identityId}),
+        getInfo:name => connections.getInfo(name, {identityId}),
+        list:() => connections.list({identityId}),
+        update:(name, fields, expected) => connections.update(name, fields, options(expected)),
+        remove:(name, expected) => connections.remove(name, options(expected)),
+        test:(fields, init) => connections.test(options(fields), init),
+        fetch:(input, init) => connections.fetch(input, optionsFromFetch(init))
+    };
+
+    function optionsFromFetch(init) {
+        return init === undefined ? {identity:identityId} : Object.defineProperties({identity:identityId}, Object.getOwnPropertyDescriptors(init));
+    }
+}
 
 export function controlledPorts(onMessage) {
     // Structured clone immediately and deliver messages in FIFO order, as native MessagePorts do.

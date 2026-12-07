@@ -479,32 +479,33 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                 }
             }
             await vault.initialize({password});
-            const identity = await vault.identities.create({realm:"production-fixture", subject:"package-test", label:"Package Identity"});
+            const identity = await services.resolve("identities").create({subject:"package-test", label:"Package Identity"});
+            const scope = {identityId:identity.id};
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
-            await identity.connections.create("package-connection", {authType:"httpBasic", realm:"https://example.invalid/package",
+            await vault.connections.create("package-connection", {...scope, authType:"httpBasic", realm:"https://example.invalid/package",
                 authInfo:{username:"package-test", password:"synthetic"}});
-            const connection = await identity.connections.getInfo("package-connection");
+            const connection = await vault.connections.getInfo("package-connection", scope);
             // Exercise the configured facade and explicit Service through the same Vault singleton.
             const realm = ${JSON.stringify(realm)};
-            await identity.connections.create("authenticated-fetch-test", {authType:"httpBasic", realm,
+            await vault.connections.create("authenticated-fetch-test", {...scope, authType:"httpBasic", realm,
                 authInfo:{username:"package-test", password:"synthetic"}});
             const service = services.resolve("authenticatedFetch");
             const authenticatedFetch = services.resolve("authenticatedFetch", {type:"service", id:"browser-fixture"});
             const response = await authenticatedFetch(new Request(realm + "items"), {interactive:false});
             const explicit = await service.fetch(new URL(realm + "items"));
             const communication = [response instanceof Response, response.status, await response.json(), explicit.status, await explicit.json()];
-            const usage = await identity.connections.getInfo("authenticated-fetch-test");
+            const usage = await vault.connections.getInfo("authenticated-fetch-test", scope);
             if (!usage.lastUsedAt || usage.revision !== 1 || usage.modifiedAt !== usage.createdAt) {
                 throw new Error("AuthenticatedFetch did not record usage independently of the Connection revision.");
             }
-            await identity.connections.remove("authenticated-fetch-test");
+            await vault.connections.remove("authenticated-fetch-test", scope);
             // Check the localhost policy through the actual framework asset mapping.
             const localOptions = {authType:"httpBearer", realm:"http://localhost:5000/service1/", authInfo:{token:"fixture-bearer"}};
             let localRealm;
             try {
-                localRealm = (await identity.connections.create("local-test", localOptions)).realm;
-                await identity.connections.remove("local-test");
+                localRealm = (await vault.connections.create("local-test", {...localOptions, ...scope})).realm;
+                await vault.connections.remove("local-test", scope);
             } catch (error) {
                 localRealm = error.message;
             }
@@ -512,13 +513,12 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             await vault.setSessionMinutes(240);
             const unchangedDeadline = deadline === vault.sessionExpiresAt;
             await vault.lock();
-            const providers = await vault.identities.listConnectionProviders();
+            const providers = await vault.connections.listProviders();
             if (${exercisePreferences}) {
                 globalThis.vaultTest = {
-                    vault, identity,
+                    vault, scope,
                     unlock: () => vault.unlock({password}),
                     open: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"}),
-                    openIdentity: () => services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault-identity.js", params:{"identity-id":identity.id}, open:"stack"}),
                     openConnection: (id = connection.id) => services.resolve("navigation").navigate({
                         href:"page:x:/pages/preferences/vault-connection.js", params:{"identity-id":identity.id, ...(id && {"connection-id":id})}, open:"stack"
                     })
@@ -724,7 +724,7 @@ async function verifyConnectionPreferences(page) {
     const noticeSelector = `x-notice[message="Test URL must be within the Connection's realm."]`;
     const destinationError = `(${domMatches})(${JSON.stringify(noticeSelector)})`;
     const metadata = async () => page.evaluate(`(async () => {
-        const info = await vaultTest.identity.connections.getInfo("package-connection");
+        const info = await vaultTest.vault.connections.getInfo("package-connection", vaultTest.scope);
         return [
             ${control("Created")}?.value === new Date(info.createdAt).toLocaleString() && ${control("Created")}?.readOnly,
             ${control("Modified")}?.value === new Date(info.modifiedAt).toLocaleString() && ${control("Modified")}?.readOnly,
@@ -739,9 +739,6 @@ async function verifyConnectionPreferences(page) {
         })()`);
         await waitFor(page, `${password}?.type === "password" && ${username}?.value === ""`, "The replacement editor did not render fresh provider fields");
     };
-    await waitFor(page, `(${domMatches})('x-listview-item[label="Package Identity"]')`, "The Vault did not list its Identity");
-    await page.evaluate("vaultTest.openIdentity()");
-    await waitFor(page, `(${domMatches})('x-listview-item[label="package-connection"]')`, "The Identity did not list its Connection");
     const provider = control("Provider"), cancel = withinEditor("x-button", "Cancel");
     await page.evaluate("vaultTest.openConnection(null)");
     await waitFor(page, `${provider}?.options?.length > 1`, "The new Connection did not load provider choices");
@@ -828,7 +825,7 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, destinationError, "Testing a replacement draft did not display the destination error");
     assert.equal(await page.evaluate(`${password}.value === "replacement password"`), true);
     await page.evaluate(`${save}.click()`);
-    await waitFor(page, 'vaultTest.identity.connections.getInfo("package-connection").then(info => info.revision === 2)',
+    await waitFor(page, 'vaultTest.vault.connections.getInfo("package-connection", vaultTest.scope).then(info => info.revision === 2)',
         "The generated Connection editor did not persist a valid Basic configuration");
     await waitFor(page, `!${mode} && !${password}`, "Saving did not close the editor and clear its values");
     await page.evaluate("vaultTest.openConnection()");
@@ -1558,6 +1555,8 @@ async function verifyConcurrentProfiles(packages) {
                     await vault.initialize({password});
                     await vault.secrets.set("profile-test", "${id}");
                     await vault.secrets.set("profile-test", "${id}-owned", scope);
+                    await vault.connections.create("profile-test", {...scope, realm:"https://profile.test/",
+                        authType:"httpBearer", authInfo:{token:"fixture"}});
                     const restriction = await identities.remove(scope.identityId).then(() => null, error => error.code);
                     if (restriction !== "identity-owned-resources") throw new Error("Packed Vault did not restrict Identity removal.");
                     const temporary = await identities.create({label:"Temporary"});
@@ -1570,6 +1569,7 @@ async function verifyConcurrentProfiles(packages) {
                     logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"), identityLabels,
                     secret:await vault.secrets.get("profile-test", {interactive:false}),
                     ownedSecret:await vault.secrets.get("profile-test", {...scope, interactive:false}), workers:testVaultWorkers,
+                    connections:(await vault.connections.list(scope)).map(({name, identityId}) => ({name, owns:identityId === scope.identityId})),
                     databases:(await indexedDB.databases()).map(db => db.name)};
             })()`);
             assert.equal(state.id, id);
@@ -1584,6 +1584,7 @@ async function verifyConcurrentProfiles(packages) {
             assert.deepEqual(state.identityLabels, [id]);
             assert.equal(state.secret, id);
             assert.equal(state.ownedSecret, id + "-owned");
+            assert.deepEqual(state.connections, [{name:"profile-test", owns:true}]);
             assert.ok(state.databases.includes(`xshell-preferences@${id}`));
             assert.ok(state.databases.includes(`xshell-identities@${id}`));
             assert.ok(state.databases.includes(`xshell-vault@${id}`));

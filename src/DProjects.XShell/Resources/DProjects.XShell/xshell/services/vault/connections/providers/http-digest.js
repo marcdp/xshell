@@ -125,11 +125,14 @@ export default class HttpDigestProvider {
     };
 
     // methods
+    static validateMethod(method, body) {
+        // Reject unsupported methods during initial routing, before requesting a body.
+        if (body || !["GET", "HEAD"].includes(method)) throw new ConnectionDiagnosticError("HTTP Digest supports only bodyless GET and HEAD requests.");
+    }
+
     static async fetch(request, {username, password}, context) {
         // The anonymous request can only probe a bodyless read and has no final response integrity requirement.
-        if (request.body || !["GET", "HEAD"].includes(request.method)) {
-            throw new ConnectionDiagnosticError("HTTP Digest supports only bodyless GET and HEAD requests.");
-        }
+        this.validateMethod(request.method, request.body);
         const probe = new Request(request, {integrity:""});
         const challenge = await context.fetch(probe);
         let fields;

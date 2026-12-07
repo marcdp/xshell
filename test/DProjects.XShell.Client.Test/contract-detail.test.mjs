@@ -237,12 +237,9 @@ test("Diagnostics displays Vault lifecycle, settings and entity methods in their
         "certificatesApi.import(name, data, options)", "certificatesApi.has(name, options)", "certificatesApi.getInfo(name, options)",
         "certificatesApi.list(options)", "certificatesApi.update(name, metadata, options)", "certificatesApi.rename(oldName, newName, options)",
         "certificatesApi.remove(name, options)",
-        "connectionsApi.create(name, options)", "connectionsApi.has(name)", "connectionsApi.getInfo(name)", "connectionsApi.list()",
-        "connectionsApi.update(name, options, preconditions)",
-        "connectionsApi.remove(name, preconditions)", "connectionsApi.fetch(input, init)", "connectionsApi.test(options, init)",
-        "identitiesApi.create(options)", "identitiesApi.has(id)", "identitiesApi.get(id)", "identitiesApi.getInfo(id)", "identitiesApi.list()",
-        "identitiesApi.update(id, options, preconditions)", "identitiesApi.remove(id, preconditions)",
-        "identitiesApi.listConnectionProviders()", "identitiesApi.fetch(input, init)",
+        "connectionsApi.create(name, options)", "connectionsApi.has(name, options)", "connectionsApi.getInfo(name, options)", "connectionsApi.list(options)",
+        "connectionsApi.update(name, options, scope)", "connectionsApi.remove(name, scope)", "connectionsApi.listProviders()",
+        "connectionsApi.fetch(input, init)", "connectionsApi.test(options, init)",
         "passkeysApi.add(options)", "passkeysApi.list()", "passkeysApi.update(id, options)", "passkeysApi.remove(id)"
     ]);
 });

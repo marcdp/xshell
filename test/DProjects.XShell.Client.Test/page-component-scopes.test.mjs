@@ -94,7 +94,7 @@ function createRuntime({ order = [], scopedDispose, logger = new Logger({}) } = 
     const modules = { getModuleById() { return { controller: {} }; } };
     root.register("logger", logger);
     root.register("identity", {[serviceForConsumer]: consumer => consumer});
-    root.register("authenticatedFetch", new AuthenticatedFetch({vault:{identities:{
+    root.register("authenticatedFetch", new AuthenticatedFetch({vault:{connections:{
         async fetch(input) { return Response.json({input}); }
     }}}));
     root.register("config", config);

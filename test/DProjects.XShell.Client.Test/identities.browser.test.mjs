@@ -419,10 +419,156 @@ async function exerciseVaultOwnership() {
     return "passed";
 }
 
+async function exerciseConnectionOwnership() {
+    const [{identityLifecycleName}, {maintainStorage}, {indexedDBName}, {VERSION}] = await Promise.all([
+        import("/utils/identity-lifecycle.js"), import("/utils/storage-maintenance.js"), import("/utils/storage-names.js"),
+        import("/services/vault/protocol.js")
+    ]);
+    function equal(actual, expected) {
+        if (actual !== expected) throw new Error(JSON.stringify({actual, expected}));
+    }
+    async function waitForRequest(path) {
+        for (let attempt = 0; attempt < 160; attempt++) {
+            if ((await fetch("/connection-state?path=" + encodeURIComponent(path))).status === 204) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error("Missing browser network request " + path);
+    }
+    const mount = "/phase-3", runtime = fixture(mount);
+    const {service, name} = runtime, vault = runtime.getVault();
+    const vaultName = indexedDBName("vault", mount), lifecycle = identityLifecycleName(name);
+    const password = "phase three synthetic password";
+    globalThis.connectionTestStage = "initialize";
+    await vault.initialize({password});
+
+    // Both contexts operate on native ownership indexes in the same worker.
+    const frame = document.createElement("iframe"), ready = Promise.withResolvers();
+    frame.onload = ready.resolve;
+    frame.src = "/";
+    document.body.append(frame);
+    globalThis.connectionTestStage = "second document";
+    await ready.promise;
+    const peer = frame.contentWindow.fixture(mount), peerVault = peer.getVault();
+    const [first, second, draft] = await Promise.all(["First", "Second", "Draft"].map(label => service.create({label})));
+    const realm = location.origin + "/connection-test/";
+    const options = identityId => ({identityId, realm, authType:"httpBasic", authInfo:{username:"test", password:"fixture"}});
+    const peerValue = value => frame.contentWindow.JSON.parse(JSON.stringify(value));
+    const writeOwner = change => new Promise((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const database = open.result;
+            const transaction = database.transaction("identities", "readwrite");
+            transaction.oncomplete = () => { database.close(); resolve(); };
+            transaction.onabort = () => { database.close(); reject(transaction.error); };
+            change(transaction.objectStore("identities"));
+        };
+    });
+    try {
+        globalThis.connectionTestStage = "single-owner routing";
+        await vault.connections.create("service", options(first.id));
+        equal((await peerVault.connections.list(peerValue({identityId:first.id}))).length, 1);
+        equal((await vault.connections.fetch(realm)).status, 204);
+        globalThis.connectionTestStage = "cross-context routing";
+        await peerVault.connections.create("service", peerValue(options(second.id)));
+        equal(await vault.connections.fetch(realm).catch(error => error.code), "connection-ambiguous");
+        equal((await vault.connections.fetch(realm, {identity:second.id})).status, 204);
+        // Simulate separate owner storage with the original authenticated Connection bytes still in Vault.
+        const ownerRecord = await service.getInfo(second.id);
+        await writeOwner(store => store.delete(second.id));
+        equal((await vault.connections.fetch(realm)).status, 204);
+        equal(await vault.connections.fetch(realm, {identity:second.id}).catch(error => error.code), "identity-not-found");
+        equal(await vault.connections.list({all:true}).catch(error => error.code), "vault-orphaned-resource");
+        await writeOwner(store => store.put(ownerRecord));
+        equal((await vault.connections.fetch(realm, {identity:second.id})).status, 204);
+        equal(await service.remove(first.id).catch(error => error.code), "identity-owned-resources");
+        await vault.connections.remove("service", {identityId:first.id});
+        await service.remove(first.id);
+
+        // A draft awaiting headers releases lifecycle admission. Deleting its owner aborts it.
+        globalThis.connectionTestStage = "draft test cancellation";
+        const draftTest = vault.connections.test({...options(draft.id), url:realm + "draft"})
+            .then(result => result.status, error => error.name);
+        await waitForRequest("/connection-test/draft");
+        await navigator.locks.request(lifecycle, {signal:AbortSignal.timeout(1000)}, () => {});
+        await service.remove(draft.id);
+        equal(await draftTest, "AbortError");
+
+        // Hold an upload, a response stream and a request awaiting headers in the same generation.
+        globalThis.connectionTestStage = "network maintenance";
+        const reader = (await vault.connections.fetch(realm + "stream", {identity:second.id})).body.getReader();
+        const firstChunk = await reader.read();
+        equal(new TextDecoder().decode(firstChunk.value), "ready");
+        const streaming = reader.read().then(() => "still streaming", error => error.name);
+        const workerUrl = new URL("/services/vault/worker.js", location.href).href;
+        const upload = new SharedWorker(workerUrl, {name:vaultName, type:"module", extendedLifetime:true}).port;
+        const greeting = Promise.withResolvers(), ticket = Promise.withResolvers(), aborted = Promise.withResolvers();
+        upload.onmessage = ({data}) => {
+            if (data.type === "welcome") greeting.resolve(data);
+            if (data.type === "fetch-body-required") ticket.resolve(data);
+            if (data.type === "failure" || data.type === "closed") aborted.resolve(data);
+        };
+        upload.postMessage({type:"hello", version:VERSION, url:workerUrl, basePath:mount, profileId:"default"});
+        const {instance, state} = await greeting.promise;
+        upload.postMessage({type:"request", instance, id:1, method:"connections.fetch", revision:state.revision, args:[
+            {url:realm + "upload", method:"POST", headers:[], mode:"cors", integrity:"", interactive:false}, second.id
+        ]});
+        await ticket.promise;
+        const remote = vault.connections.fetch(realm + "slow", {identity:second.id}).catch(error => error.message);
+        await waitForRequest("/connection-test/slow");
+        await maintainStorage([name, vaultName], undefined, async () => {
+            const {held} = await navigator.locks.query();
+            equal(held.some(lock => lock.name === vaultName && lock.mode === "exclusive"), true);
+            equal(held.some(lock => lock.name === lifecycle && lock.mode === "exclusive"), true);
+        }, () => new Error("Connection maintenance failed."), {vault:vaultName, identities:name});
+        equal(await streaming, "AbortError");
+        const stopped = await aborted.promise;
+        equal(stopped.type === "closed" ? /connection was lost/i.test(stopped.error.message) : stopped.error?.name === "AbortError", true);
+        upload.close();
+        equal((await fetch("/connection-state?path=" + encodeURIComponent("/connection-test/upload"))).status, 404);
+        if (!/connection was lost|abort/i.test(await remote)) throw new Error("Slow Fetch survived maintenance.");
+        globalThis.connectionTestStage = "worker disconnect notification";
+        for (let attempt = 0; attempt < 160 && vault.status !== "locked"; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        equal(vault.status, "locked");
+        globalThis.connectionTestStage = "worker restart";
+        // A browser can still return the terminating SharedWorker to the first constructor after maintenance.
+        let status;
+        try { status = await vault.ready(); }
+        catch (error) {
+            if (!/incompatible|connection was lost|could not be started/i.test(error.message)) throw error;
+            status = await vault.ready();
+        }
+        equal(status, "locked");
+        globalThis.connectionTestStage = "unlock after restart";
+        await vault.unlock({password});
+        equal((await vault.connections.list({identityId:second.id})).length, 1);
+    } finally {
+        runtime.dispose();
+        peer.dispose();
+        frame.remove();
+    }
+    return "passed";
+}
+
 for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOnly]]) {
     test(`${name} runs Identity transactions, notifications and lifecycle coordination in native storage`, {...options, timeout:60_000}, async t => {
+        const waiting = new Set();
         const server = createServer(async (req, res) => {
             if (req.url === "/") return res.writeHead(200, {"Content-Type":"text/html"}).end(fixture);
+            if (req.url.startsWith("/connection-state?")) {
+                const path = new URL(req.url, "http://localhost").searchParams.get("path");
+                return res.writeHead(waiting.has(path) ? 204 : 404, {"Cache-Control":"no-store"}).end();
+            }
+            if (req.url.startsWith("/connection-test/")) {
+                if (req.headers.authorization !== "Basic " + Buffer.from("test:fixture").toString("base64")) return res.writeHead(401).end();
+                if (req.url === "/connection-test/") return res.writeHead(204).end();
+                if (req.url === "/connection-test/stream") res.writeHead(200, {"Content-Type":"text/plain"}).write("ready");
+                waiting.add(req.url);
+                res.on("close", () => waiting.delete(req.url));
+                return;
+            }
             if (!/^\/[\w./-]+\.js$/u.test(req.url)) return res.writeHead(404).end();
             try { res.writeHead(200, {"Content-Type":"text/javascript"}).end(await readFile(new URL(req.url.slice(1), resources))); }
             catch { res.destroy(); }
@@ -431,7 +577,7 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
         try {
             server.listen(0, "127.0.0.1");
             await once(server, "listening");
-            const url = "http://127.0.0.1:" + server.address().port + "/";
+            const url = "http://localhost:" + server.address().port + "/";
             const run = async page => {
                 for (let attempt = 0; attempt < 80 && !await page.evaluate("typeof fixture === 'function'"); attempt++) {
                     await new Promise(resolve => setTimeout(resolve, 50));
@@ -441,6 +587,14 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 }
                 assert.equal(await page.evaluate(`(${exerciseIdentities})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                await page.evaluate(`(globalThis.connectionOutcome = null, void (${exerciseConnectionOwnership})().then(
+                    result => connectionOutcome = result, error => connectionOutcome = String(error) + "\\n" + error.stack), true)`);
+                let result;
+                for (let attempt = 0; attempt < 160 && !result; attempt++) {
+                    result = await page.evaluate("connectionOutcome");
+                    if (!result) await new Promise(resolve => setTimeout(resolve, 250));
+                }
+                assert.equal(result ?? await page.evaluate('"Connection test timed out during " + connectionTestStage'), "passed");
             };
             const profile = join(temp, "profile");
             if (name === "Firefox") await withFirefoxPage(profile, url, run);
@@ -450,6 +604,7 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
             });
         } finally {
             server.close();
+            server.closeAllConnections();
             await rm(temp, {recursive:true, force:true, maxRetries:8, retryDelay:100});
         }
     });

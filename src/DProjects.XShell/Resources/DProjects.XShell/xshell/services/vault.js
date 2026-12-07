@@ -4,12 +4,13 @@ import {normalizeUrlPrefix} from "../utils/urls.js";
 import {indexedDBName} from "../utils/storage-names.js";
 import {activeProfileId} from "./profile-startup.js";
 import {vaultAuthentication} from "./vault/authentication.js";
+import {checkConnectionArguments} from "./vault/connections/options.js";
 import {prepareFetch, readResponse} from "./vault/connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
-    record, sequence, requiresSession, checkCredentials, checkResourceOptions, binaryView, isJsonValue, validSnapshot, validConnectionTestResult,
-    checkIdentityId, wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
+    record, sequence, requiresSession, checkCredentials, checkResourceOptions, binaryView, validSnapshot, validConnectionTestResult,
+    wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
 } from "./vault/protocol.js";
 
 const workerUrl = new URL("./vault/worker.js", import.meta.url);
@@ -42,20 +43,12 @@ const entityMethods = Object.freeze({
     keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
     certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
     passkeys:["add", "list", "update", "remove"],
-    identities:["create", "has", "get", "getInfo", "list", "listConnectionProviders", "update", "remove", "fetch"]
+    connections:["create", "has", "getInfo", "list", "update", "remove", "listProviders", "fetch", "test"]
 });
-const ownedMethods = ["create", "has", "getInfo", "list", "update", "remove"];
-const jsonOptions = {"identities.create":0, "identities.update":1, "connections.create":2, "connections.update":2, "connections.test":1};
-const preconditions = {"identities.update":2, "identities.remove":1, "connections.update":3, "connections.remove":2};
 
 function snapshotArguments(method, args) {
-    // Capture only the supplied binary ranges; never transfer caller-owned memory.
-    if (Object.hasOwn(jsonOptions, method) && !isJsonValue(args[jsonOptions[method]])) {
-        throw new TypeError("Vault options must be JSON serializable.");
-    }
-    // Do not let structured cloning silently drop unknown precondition fields.
-    const expected = args[preconditions[method]];
-    if (expected !== undefined && !isJsonValue(expected)) throw new TypeError("Vault preconditions must be JSON serializable.");
+    // Validate Connection fields before clone discards descriptors, and copy caller-owned binary ranges.
+    checkConnectionArguments(method, args);
     const indexes = method === "keys.verify" ? [1, 2] : method === "keys.sign" || method === "certificates.import" ? [1] : [];
     const transfers = [];
     for (const index of indexes) {
@@ -121,10 +114,8 @@ export default class Vault {
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
-                if (operation === "identities.fetch") return [method, (...args) => this.#fetchConnection(null, ...args)];
-                if (operation === "identities.create" || operation === "identities.get") {
-                    return [method, async (...args) => this.#identityHandle(await this.#invoke(operation, args))];
-                }
+                if (operation === "connections.fetch") return [method, (...args) => this.#fetchConnection(...args)];
+                if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
                 if (operation === "secrets.get") return [method, (...args) => this.#getSecret(args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
@@ -149,7 +140,7 @@ export default class Vault {
     get keys() { return this.#entities.keys; }
     get certificates() { return this.#entities.certificates; }
     get passkeys() { return this.#entities.passkeys; }
-    get identities() { return this.#entities.identities; }
+    get connections() { return this.#entities.connections; }
 
     // methods
     async ready() { return this.#invoke("ready", []); }
@@ -223,19 +214,6 @@ export default class Vault {
 
     async #invoke(method, args) {
         return (await this.#submit(method, args)).response.value;
-    }
-
-    #identityHandle(result) {
-        // Bind immutable owner IDs to the document proxy; the worker revalidates every call.
-        if (result === undefined) return undefined;
-        if (!record(result, ["id"])) throw new Error("Invalid Vault Identity handle.");
-        const id = checkIdentityId(result.id);
-        const connections = Object.freeze({
-            ...Object.fromEntries(ownedMethods.map(method => [method, (...args) => this.#invoke("connections." + method, [id, ...args])])),
-            fetch:(input, init) => this.#fetchConnection(id, input, init),
-            test:(options, init) => this.#testConnection(id, options, init)
-        });
-        return Object.freeze({id, connections});
     }
 
     async #submit(method, args, signal) {
@@ -321,7 +299,7 @@ export default class Vault {
                 if (settings && (!record(message.detail, ["sessionMinutes"]) || message.detail.sessionMinutes !== message.state.sessionMinutes)) return;
                 this.#apply(message.state, message.event);
                 if (message.event === CHANGE_EVENT && record(message.detail, ["kind", "action"]) &&
-                    ["secret", "key", "certificate", "passkey", "identity", "connection"].includes(message.detail.kind) &&
+                    ["secret", "key", "certificate", "passkey", "connection"].includes(message.detail.kind) &&
                     ["saved", "removed"].includes(message.detail.action)) this.#emit(CHANGE_EVENT, message.detail);
                 break;
             case "interaction": void this.#interact(connection, message); break;
@@ -360,7 +338,7 @@ export default class Vault {
             if (pending.network && message.value?.body instanceof ReadableStream) void message.value.body.cancel().catch(() => {});
             return;
         }
-        if (success && pending.method === "identities.fetch") {
+        if (success && pending.method === "connections.fetch") {
             try {
                 if (!pending.handedOff || message.state.revision !== pending.revision) throw new Error(STALE_ACCESS);
                 const value = readResponse(message.value);
@@ -387,7 +365,7 @@ export default class Vault {
             pending.resolve({value:pending.method === "ready" ? message.state.status : message.value, state:message.state});
         } else {
             const error = readError(message.error) ?? new Error(DISCONNECTED);
-            if (message.error?.code === AUTH_REQUIRED && ["secrets.get", "identities.fetch"].includes(pending.method)) {
+            if (message.error?.code === AUTH_REQUIRED && ["secrets.get", "connections.fetch"].includes(pending.method)) {
                 pending.resolve({required:true, state:message.state});
             } else pending.reject(error);
         }
@@ -397,7 +375,7 @@ export default class Vault {
         // Transfer or clone the body exactly once, only for the admitted port and revision.
         const {id, ticket, revision} = message;
         const pending = connection.requests.get(id);
-        if (pending?.method !== "identities.fetch" || pending.handedOff || !record(message, ["type", "instance", "id", "ticket", "revision"]) ||
+        if (pending?.method !== "connections.fetch" || pending.handedOff || !record(message, ["type", "instance", "id", "ticket", "revision"]) ||
             typeof ticket !== "string" || revision !== pending.revision) return;
         if (this.#state?.revision !== revision) return pending.cancel(new Error(STALE_ACCESS));
         pending.handedOff = true;
@@ -450,15 +428,15 @@ export default class Vault {
         return (await this.#request(connection, "secrets.get", input, revision, true)).value;
     }
 
-    async #fetchConnection(owner, input, init) {
+    async #fetchConnection(input, init) {
         // Submit metadata first; only a locked pre-admission result can lead to another admission request.
         const observed = this.#connection;
         const revision = this.#state?.revision;
-        const network = prepareFetch(input, init, owner);
+        const network = prepareFetch(input, init);
         const {signal, metadata, identityId} = network;
         const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
         const args = {args:[metadata, identityId], network};
-        const first = await this.#request(connection, "identities.fetch", args, revision ?? connection.initialRevision);
+        const first = await this.#request(connection, "connections.fetch", args, revision ?? connection.initialRevision);
         if (!first.required) return first.value;
         signal.throwIfAborted();
         if (!metadata.interactive || this.#options.pageUnlock === null) throw new Error("Vault is locked.");
@@ -466,19 +444,22 @@ export default class Vault {
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
         const unlocked = this.status === "unlocked" ? this.#state.revision : await waitForNetwork(this.#authenticate(connection, barrier), signal);
         if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
-        return (await this.#request(connection, "identities.fetch", args, unlocked, true)).value;
+        return (await this.#request(connection, "connections.fetch", args, unlocked, true)).value;
     }
 
-    async #testConnection(identityId, options, init = {}) {
+    async #testConnection(options, init = {}) {
         // Snapshot the options and session at call entry. The signal stays local to the initiating document.
         const observed = this.#connection;
         const revision = this.#state?.revision;
-        if (!record(init, [], ["signal"]) || Reflect.ownKeys(init).some(key => key !== "signal") ||
+        if (!record(init, [], ["signal"]) || Reflect.ownKeys(init).some(key => {
+            const field = Object.getOwnPropertyDescriptor(init, key);
+            return key !== "signal" || !field.enumerable || !Object.hasOwn(field, "value");
+        }) ||
             (init.signal !== undefined && !(init.signal instanceof AbortSignal))) {
             throw new TypeError("Connection test cancellation requires an AbortSignal.");
         }
         const signal = init.signal ?? new AbortController().signal;
-        const input = {...snapshotArguments("connections.test", [identityId, options]), network:{signal}};
+        const input = {...snapshotArguments("connections.test", [options]), network:{signal}};
         signal.throwIfAborted();
         const connection = await waitForNetwork(observed?.startup.promise ?? this.#connect(), signal);
         return (await this.#request(connection, "connections.test", input, revision ?? connection.initialRevision)).value;

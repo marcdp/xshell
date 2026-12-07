@@ -296,6 +296,14 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.match(await workPeer.evaluate(`fixture.capture(fixture.vault.unlock(${JSON.stringify(defaultPassword)}))`), /password|unlock/i);
         await workPeer.evaluate(`fixture.vault.unlock(${JSON.stringify(workPassword)})`);
         await sibling.evaluate(`fixture.identities.remove(${JSON.stringify(temporary)}, {expectedRevision:1})`);
+        // The worker must resolve Connection owners against the tab's admitted Profile.
+        const connection = {realm:"https://profile.test/", authType:"httpBearer", authInfo:{token:"fixture"}};
+        for (const [tab, owner, other] of [[root, defaultIdentity, workIdentity], [workPeer, workIdentity, defaultIdentity]]) {
+            assert.equal(await tab.evaluate(`fixture.vault.connections.create("service", ${JSON.stringify({...connection, identityId:other})})
+                .catch(error => error.code)`), "identity-not-found");
+            await tab.evaluate(`fixture.vault.connections.create("service", ${JSON.stringify({...connection, identityId:owner})})`);
+            assert.deepEqual(await tab.evaluate('fixture.vault.connections.list({all:true}).then(items => items.map(item => item.identityId))'), [owner]);
+        }
         assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
         for (const [tab, prefix] of [[root, "default"], [workPeer, "work"]]) {
             assert.deepEqual(await eventually(tab, `(async () => {

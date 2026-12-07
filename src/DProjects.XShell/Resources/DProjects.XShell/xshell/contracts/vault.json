@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys, and Certificates with optional independent Identity ownership. A separate encrypted Vault Identity collection owns existing Connections. Passkeys authenticate access to Vault. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names and resource ownership, encrypted Vault Identity definitions, and Connection ownership where applicable. The pageUnlock option configures transparent authentication for secrets.get() and identities.fetch(); null disables prompting. pageManager is for explicit management navigation.",
+  "description": "Browser-local encrypted storage for Secrets, Keys and Certificates with optional independent Identity ownership, and Connections with required ownership. Passkeys authenticate access to Vault. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names and resource ownership. The pageUnlock option configures transparent authentication for secrets.get() and connections.fetch().",
   "types": {
     "options": {
       "type": "object",
@@ -636,12 +636,14 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "identityId",
           "authType",
           "realm",
           "authInfo"
         ],
         "properties": {
-          "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by identities.listConnectionProviders()." },
+          "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" },
+          "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
           "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An immutable realm URL, normalized with a trailing slash. HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development." },
           "label": { "type": "string" },
           "description": { "type": "string" },
@@ -670,14 +672,36 @@
         }
       }
     },
-    "connectionPreconditions": {
+    "connectionScope": {
       "type": "object",
-      "description": "If supplied, the mutation requires the named Connection to match both the observed UUID and revision in the write transaction.",
+      "description": "Selects an existing independent Identity by UUID.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["expectedId", "expectedRevision"],
+        "required": ["identityId"],
+        "properties": { "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" } }
+      }
+    },
+    "connectionInventory": {
+      "type": "object",
+      "description": "Selects either one independent owner or all owners.",
+      "schema": {
+        "oneOf": [
+          { "type": "object", "additionalProperties": false, "required": ["identityId"], "properties": { "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" } } },
+          { "type": "object", "additionalProperties": false, "required": ["all"], "properties": { "all": { "const": true } } }
+        ]
+      }
+    },
+    "connectionPreconditions": {
+      "type": "object",
+      "description": "Selects the independent owner. Optional preconditions require the named Connection to match the observed UUID and revision.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["identityId"],
+        "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] },
         "properties": {
+          "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" },
           "expectedId": { "type": "string", "format": "uuid" },
           "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         }
@@ -708,7 +732,7 @@
           "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
           "label": { "type": "string" },
           "description": { "type": "string" },
-          "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by identities.listConnectionProviders()." },
+          "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
           "realm": { "type": "string", "pattern": "^https?://", "description": "An immutable destination scope, normalized with a trailing slash." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
           "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
@@ -738,7 +762,7 @@
           "keepalive": { "const": false },
           "duplex": { "const": "half" },
           "interactive": { "type": "boolean", "default": true },
-          "identity": { "type": "string", "format": "uuid", "description": "Optional Identity UUID. An Identity-bound Fetch rejects a different selector." }
+          "identity": { "type": "string", "format": "uuid", "description": "Optional independent Identity UUID for routing." }
         }
       }
     },
@@ -750,9 +774,10 @@
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name"],
+            "required": ["identityId", "name"],
             "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] },
             "properties": {
+              "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" },
               "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
               "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the saved Connection's realm, including its scheme." },
               "expectedId": { "type": "string", "format": "uuid", "description": "The observed record UUID. Supply together with expectedRevision." },
@@ -762,9 +787,10 @@
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["authType", "realm", "authInfo"],
+            "required": ["identityId", "authType", "realm", "authInfo"],
             "properties": {
-              "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by identities.listConnectionProviders()." },
+              "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" },
+              "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
               "realm": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "HTTPS is required except at the exact hostname localhost, where HTTP Basic accepts HTTP and other providers accept HTTP in development." },
               "authInfo": { "type": "object", "writeOnly": true, "description": "Confidential configuration validated without storing it." },
               "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the supplied realm, including its scheme." }
@@ -810,19 +836,22 @@
         "has": {
           "description": "Checks the exact name within the owning Identity. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "connectionScope", "required": true }
           ],
           "returns": { "type": "boolean" }
         },
         "getInfo": {
           "description": "Reads metadata, including timestamps and revision, or returns undefined if absent. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "options", "ref": "connectionScope", "required": true }
           ],
           "returns": { "ref": "connectionInfo" }
         },
         "list": {
-          "description": "Lists metadata sorted by name, including timestamps and revision. Requires an unlocked vault.",
+          "description": "Lists metadata sorted by name in the selected scope. All-owner inventory reports authenticated orphans. Requires an unlocked Vault.",
+          "parameters": [{ "name": "options", "ref": "connectionInventory", "required": true }],
           "returns": {
             "type": "array",
             "schema": {
@@ -849,7 +878,7 @@
                   "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
                   "label": { "type": "string" },
                   "description": { "type": "string" },
-                  "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by identities.listConnectionProviders()." },
+                  "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
                   "realm": {
                     "type": "string",
                     "pattern": "^https?://",
@@ -869,7 +898,7 @@
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "connectionUpdate", "required": true },
-            { "name": "preconditions", "ref": "connectionPreconditions" }
+            { "name": "scope", "ref": "connectionPreconditions", "required": true }
           ],
           "returns": { "type": "void" }
         },
@@ -877,12 +906,48 @@
           "description": "Removes the Connection and its encrypted configuration if present. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "preconditions", "ref": "connectionPreconditions" }
+            { "name": "scope", "ref": "connectionPreconditions", "required": true }
           ],
           "returns": { "type": "void" }
         },
+        "listProviders": {
+          "description": "Returns cloned declarative metadata for built-in providers; available while locked and never returns implementations or credentials.",
+          "returns": {
+            "type": "array",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "label",
+                  "description",
+                  "optionsSchema"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A built-in provider ID returned by connections.listProviders()."
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "optionsSchema": {
+                    "type": "object",
+                    "description": "Declarative JSON Schema describing the complete confidential configuration."
+                  }
+                }
+              }
+            }
+          }
+        },
         "fetch": {
-          "description": "Routes within the owning Identity by exact origin and the most specific matching whole path. Errors include identity-not-found and connection-not-found. May prompt for Vault authentication.",
+          "description": "Routes across eligible independent owners or within the selected owner by exact origin and the most specific whole path. Errors include identity-not-found, connection-not-found and connection-ambiguous. May prompt for Vault authentication.",
           "parameters": [
             { "name": "input", "type": "any", "required": true, "description": "Absolute HTTP or HTTPS string, native URL or native Request. The destination must match a realm supported by its provider." },
             { "name": "init", "ref": "connectionFetchOptions" }
@@ -896,274 +961,6 @@
             { "name": "init", "ref": "connectionTestCancellation" }
           ],
           "returns": { "ref": "connectionTestResult" }
-        }
-      }
-    },
-    "identityCreate": {
-      "type": "object",
-      "description": "Creates an Identity with an optional issuer and editable informational metadata.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["realm", "subject"],
-        "properties": {
-          "realm": {"type": "string", "minLength": 1, "description": "Exact logical authentication namespace. Immutable after creation."},
-          "issuer": {"type": ["string", "null"], "default": null, "description": "Exact optional issuing authority. Immutable after creation."},
-          "subject": {"type": "string", "minLength": 1, "description": "Exact subject identifier. Immutable after creation."},
-          "label": {"type": "string", "default": ""},
-          "description": {"type": "string", "default": ""},
-          "claims": {
-            "type": "array",
-            "description": "Locally configured informational claims. Repeated types are allowed.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "value"],
-              "properties": {"type": {"type": "string"}, "value": {"type": "string"}}
-            },
-            "default": []
-          }
-        }
-      }
-    },
-    "identityUpdate": {
-      "type": "object",
-      "description": "Updates only supplied fields.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "label": {"type": "string", "default": ""},
-          "description": {"type": "string", "default": ""},
-          "claims": {
-            "type": "array",
-            "description": "Locally configured informational claims. Repeated types are allowed.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "value"],
-              "properties": {"type": {"type": "string"}, "value": {"type": "string"}}
-            },
-            "default": []
-          }
-        }
-      }
-    },
-    "identityInfo": {
-      "type": "object",
-      "description": "Identity metadata. Qualifying owned Connection use updates lastUsedAt at most once per newer UTC calendar minute without changing the revision or modifiedAt.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["id", "realm", "issuer", "subject", "label", "description", "claims", "connectionCount", "createdAt", "lastUsedAt", "modifiedAt", "revision"],
-        "properties": {
-          "id": {"type": "string", "format": "uuid"},
-          "realm": {"type": "string", "minLength": 1, "description": "Exact logical authentication namespace. Immutable after creation."},
-          "issuer": {"type": ["string", "null"], "default": null, "description": "Exact optional issuing authority. Immutable after creation."},
-          "subject": {"type": "string", "minLength": 1, "description": "Exact subject identifier. Immutable after creation."},
-          "label": {"type": "string", "default": ""},
-          "description": {"type": "string", "default": ""},
-          "claims": {
-            "type": "array",
-            "description": "Locally configured informational claims. Repeated types are allowed.",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "value"],
-              "properties": {"type": {"type": "string"}, "value": {"type": "string"}}
-            },
-            "default": []
-          },
-          "connectionCount": {
-            "type": ["integer", "null"],
-            "minimum": 0,
-            "readOnly": true,
-            "description": "Number of persisted Connections indexed under this Identity, or null when the count is unavailable. Informational metadata; does not establish Connection integrity or usability."
-          },
-          "createdAt": {"type": "string", "format": "date-time", "description": "When the Identity was created."},
-          "lastUsedAt": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
-          },
-          "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Identity was created or last updated."},
-          "revision": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991,
-            "description": "Starts at 1 and advances on each committed update."
-          }
-        }
-      }
-    },
-    "identityPreconditions": {
-      "type": "object",
-      "description": "Requires the observed UUID and revision to match at commit.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["expectedId", "expectedRevision"],
-        "properties": {
-          "expectedId": {"type": "string", "format": "uuid"},
-          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
-        }
-      }
-    },
-    "identityHandle": {
-      "type": "object",
-      "description": "Frozen handle bound to the immutable Identity UUID.",
-      "schema": {
-        "type": "object",
-        "required": ["id", "connections"],
-        "additionalProperties": false,
-        "properties": {
-          "id": {"type": "string", "format": "uuid", "readOnly": true},
-          "connections": {"type": "object", "readOnly": true, "description": "Bound methods declared in connectionsApi."}
-        }
-      }
-    },
-    "identitiesApi": {
-      "type": "object",
-      "description": "Identity management requires an unlocked Vault. Provider discovery is available while locked, and Fetch may prompt for authentication.",
-      "methods": {
-        "create": {
-          "description": "Creates an Identity and returns a frozen UUID-bound handle.",
-          "parameters": [{"name": "options", "ref": "identityCreate", "required": true}],
-          "returns": {"ref": "identityHandle"}
-        },
-        "has": {
-          "description": "Checks for an existing Identity in the unlocked Vault.",
-          "parameters": [{"name": "id", "type": "string", "schema": {"type": "string", "format": "uuid"}, "required": true}],
-          "returns": {"type": "boolean"}
-        },
-        "get": {
-          "description": "Returns a frozen UUID-bound handle or undefined when absent.",
-          "parameters": [{"name": "id", "type": "string", "schema": {"type": "string", "format": "uuid"}, "required": true}],
-          "returns": {"ref": "identityHandle"}
-        },
-        "getInfo": {
-          "description": "Returns a detached metadata snapshot or undefined when absent.",
-          "parameters": [{"name": "id", "type": "string", "schema": {"type": "string", "format": "uuid"}, "required": true}],
-          "returns": {"ref": "identityInfo"}
-        },
-        "list": {
-          "description": "Returns detached Identity metadata snapshots.",
-          "returns": {
-            "type": "array",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "id",
-                  "realm",
-                  "issuer",
-                  "subject",
-                  "label",
-                  "description",
-                  "claims",
-                  "connectionCount",
-                  "createdAt",
-                  "lastUsedAt",
-                  "modifiedAt",
-                  "revision"
-                ],
-                "properties": {
-                  "id": {"type": "string", "format": "uuid"},
-                  "realm": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Exact logical authentication namespace. Immutable after creation."
-                  },
-                  "issuer": {
-                    "type": ["string", "null"],
-                    "default": null,
-                    "description": "Exact optional issuing authority. Immutable after creation."
-                  },
-                  "subject": {"type": "string", "minLength": 1, "description": "Exact subject identifier. Immutable after creation."},
-                  "label": {"type": "string", "default": ""},
-                  "description": {"type": "string", "default": ""},
-                  "claims": {
-                    "type": "array",
-                    "description": "Locally configured informational claims. Repeated types are allowed.",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": ["type", "value"],
-                      "properties": {"type": {"type": "string"}, "value": {"type": "string"}}
-                    },
-                    "default": []
-                  },
-                  "connectionCount": {
-                    "type": ["integer", "null"],
-                    "minimum": 0,
-                    "readOnly": true,
-                    "description": "Number of persisted Connections indexed under this Identity, or null when the count is unavailable. Informational metadata; does not establish Connection integrity or usability."
-                  },
-                  "createdAt": {"type": "string", "format": "date-time", "description": "When the Identity was created."},
-                  "lastUsedAt": {
-                    "type": ["string", "null"],
-                    "format": "date-time",
-                    "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
-                  },
-                  "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Identity was created or last updated."},
-                  "revision": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 9007199254740991,
-                    "description": "Starts at 1 and advances on each committed update."
-                  }
-                }
-              }
-            }
-          }
-        },
-        "update": {
-          "description": "Updates label, description or claims. Committed changes advance the revision.",
-          "parameters": [
-            {"name": "id", "type": "string", "schema": {"type": "string", "format": "uuid"}, "required": true},
-            {"name": "options", "ref": "identityUpdate", "required": true},
-            {"name": "preconditions", "ref": "identityPreconditions"}
-          ],
-          "returns": {"type": "void"}
-        },
-        "remove": {
-          "description": "Atomically removes the Identity and every owned Connection and cancels their active operations.",
-          "parameters": [
-            {"name": "id", "type": "string", "schema": {"type": "string", "format": "uuid"}, "required": true},
-            {"name": "preconditions", "ref": "identityPreconditions"}
-          ],
-          "returns": {"type": "void"}
-        },
-        "listConnectionProviders": {
-          "description": "Returns cloned declarative metadata for built-in providers; available while locked and never returns implementations or credentials.",
-          "returns": {
-            "type": "array",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["id", "label", "description", "optionsSchema"],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "A built-in provider ID returned by identities.listConnectionProviders()."
-                  },
-                  "label": {"type": "string"},
-                  "description": {"type": "string"},
-                  "optionsSchema": {"type": "object", "description": "Declarative JSON Schema describing the complete confidential configuration."}
-                }
-              }
-            }
-          }
-        },
-        "fetch": {
-          "description": "Routes to the most specific matching Connection across Identities or within the selected Identity. Rejects ties before using credentials or transferring a body. Routing errors use identity-not-found, connection-not-found or connection-ambiguous.",
-          "parameters": [{"name": "input", "type": "any", "required": true}, {"name": "init", "ref": "connectionFetchOptions"}],
-          "returns": {"type": "any", "description": "Native Response with a streamed body when present."}
         }
       }
     },
@@ -1249,9 +1046,9 @@
       "ref": "certificatesApi",
       "readonly": true
     },
-    "identities": {
-      "ref": "identitiesApi",
-      "description": "Stable, frozen Identity management and authenticated Fetch API.",
+    "connections": {
+      "ref": "connectionsApi",
+      "description": "Stable, frozen Connection management and authenticated Fetch API.",
       "readonly": true
     },
     "passkeys": {
@@ -1298,7 +1095,7 @@
     "vault:changed": {
       "description": "Forwarded to every connected tab after a Secret, passkey, Key, or Certificate is successfully saved or removed.",
       "detail": {
-        "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate", "identity", "connection"] } },
+        "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate", "connection"] } },
         "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
       }
     },

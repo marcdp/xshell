@@ -1,4 +1,4 @@
-// HTTP and HTTPS realm routing, independent of the optional Identity module.
+// HTTP and HTTPS Connection realm normalization and matching.
 function parseTarget(value, realm) {
     // Check the original spelling before URL can normalize ambiguous delimiters.
     if (typeof value !== "string" || !/^https?:\/\/[^/?#\\\s]+/i.test(value) || /[\x00-\x20\x7f]/.test(value)) {

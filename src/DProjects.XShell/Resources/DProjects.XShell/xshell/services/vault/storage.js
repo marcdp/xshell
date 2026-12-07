@@ -1,10 +1,7 @@
 // IndexedDB storage for the fresh Vault layout.
 
-import {CONNECTION_STORE, IDENTITY_STORE, OWNER_INDEX, STORES, vaultSchema} from "./storage-schema.js";
-export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, IDENTITY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
-
-// class
-class ConnectionCountError extends Error {}
+import {STORES, vaultSchema} from "./storage-schema.js";
+export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
 
 function abort(transaction) {
     try { transaction?.abort(); } catch { /* The transaction may already be inactive. */ }
@@ -92,29 +89,6 @@ export default class VaultStorage {
         return this.#run(name, read, null, checkCurrent, signal);
     }
 
-    async readIdentityMetadata(id, checkCurrent, signal) {
-        // Count only the owners in this snapshot without reading Connection records.
-        const read = store => id === undefined ? store.getAll() : store.get(id);
-        const asList = result => id === undefined ? result : result ? [result] : [];
-        const readCounts = (result, transaction) => {
-            const records = asList(result);
-            if (!records.length) return [];
-            const index = transaction.objectStore(CONNECTION_STORE).index(OWNER_INDEX);
-            return records.map(record => index.count(record.id));
-        };
-        try {
-            const [result, counts] = await this.#run([IDENTITY_STORE, CONNECTION_STORE], read, null, checkCurrent, signal, readCounts);
-            return asList(result).map((record, i) => [record, counts[i]]);
-        } catch (error) {
-            // Retry only when the count failed, under the original request and session.
-            if (!(error instanceof ConnectionCountError)) throw error;
-            signal?.throwIfAborted();
-            checkCurrent();
-            const result = await this.read(IDENTITY_STORE, read, checkCurrent, signal);
-            return asList(result).map(record => [record, null]);
-        }
-    }
-
     write(name, read, write, checkCurrent, signal) {
         return this.#run(name, read, write, checkCurrent, signal);
     }
@@ -126,7 +100,7 @@ export default class VaultStorage {
     }
 
     // methods private
-    #run(name, read, write, checkCurrent, signal, readCounts) {
+    #run(name, read, write, checkCurrent, signal) {
         // Queue a single request or an atomic read/modify/write and settle at transaction completion.
         return new Promise((resolve, reject) => {
             let transaction, result, failure;
@@ -180,18 +154,7 @@ export default class VaultStorage {
                 const accept = value => {
                     checkCurrent?.();
                     if (write) commit(value);
-                    else if (!readCounts) result = value;
-                    else {
-                        // Queue the dependent index requests while the readonly transaction is active.
-                        const countFailed = cause => fail(new ConnectionCountError("Connection count is unavailable.", {cause}));
-                        let counts;
-                        try { counts = readCounts(value, transaction); }
-                        catch (error) { return countFailed(error); }
-                        collect(counts, values => {
-                            checkCurrent();
-                            result = [value, values];
-                        }, countFailed);
-                    }
+                    else result = value;
                 };
                 collect(read(store, transaction), accept);
             } catch (error) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createHash, verify} from "node:crypto";
 import {afterEach, test} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
-import {createIndexedDB, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {createIndexedDB, createWorkerEnvironment, Identities, scopedConnections, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {mlDsaPublicKey, mlDsaVectors, signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
@@ -11,7 +11,8 @@ import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.X
 import {digestResponse} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-digest.js";
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
-import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
+import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity-lifecycle.js";
+import {CONNECTION_RECORD_VERSION} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 
 const password = "connections synthetic test password";
 const root = "https://storage.example/";
@@ -20,12 +21,15 @@ const expectRecord = ({id, revision}) => ({expectedId:id, expectedRevision:revis
 const conflict = /Connection changed.*Reload/;
 const globals = new Map();
 let worker;
+const disposables = [];
+const identityServices = new WeakMap();
 function setGlobal(name, value) {
     if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, {configurable:true, writable:true, value});
 }
 afterEach(() => {
     worker?.close();
+    for (const {dispose} of disposables.splice(0)) dispose();
     for (const [name, descriptor] of globals) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
         else delete globalThis[name];
@@ -35,13 +39,27 @@ afterEach(() => {
 
 function fixture(onMessage) {
     const database = createIndexedDB();
-    setGlobal("indexedDB", database.indexedDB);
+    const {identities, indexedDB} = withIdentityDatabase(database);
+    setGlobal("indexedDB", indexedDB);
     worker = createWorkerEnvironment(setGlobal, onMessage);
     const events = [];
-    const make = dependencies => new Vault({bus:{emit:(event, detail) => events.push({event, detail})}, ...dependencies},
-        dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
-    return {database, make, events};
+    const make = dependencies => {
+        const bus = {emit:(event, detail) => events.push({event, detail})};
+        const vault = new Vault({bus, ...dependencies},
+            dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
+        identityServices.set(vault, new Identities({bus, config:{app:{}},
+            services:{resolve:name => name === "vault" ? vault : undefined, addDisposable:item => disposables.push(item)}}));
+        return vault;
+    };
+    return {database, identities, make, events};
 }
+
+async function createOwner(vault, subject) {
+    const {id} = await identityServices.get(vault).create({label:subject, subject});
+    return {id, connections:scopedConnections(vault, id)};
+}
+
+function useOwner(vault, id) { return {id, connections:scopedConnections(vault, id)}; }
 
 function observeRouting(t, beforeDecrypt) {
     // Count only Connection identity authentication, not Vault unlocks or per-request credential decryption.
@@ -49,7 +67,7 @@ function observeRouting(t, beforeDecrypt) {
     const decrypt = crypto.subtle.decrypt;
     t.mock.method(crypto.subtle, "decrypt", async function (algorithm, key, data) {
         const purpose = new TextDecoder().decode(algorithm.additionalData);
-        if (purpose.includes('["connection",3,"name",')) {
+        if (purpose.includes('["connection",' + CONNECTION_RECORD_VERSION + ',"name",')) {
             calls.push({purpose, key});
             await beforeDecrypt?.();
         }
@@ -58,251 +76,69 @@ function observeRouting(t, beforeDecrypt) {
     return calls;
 }
 
-test("Vault Identities use detached encrypted metadata and immutable UUID-scoped handles", async () => {
-    const {database, make, events} = fixture();
-    const vault = make();
-    const definition = {realm:"Local accounts", issuer:" HTTPS://Issuer.example/ ", subject:" CaseSensitive \ud800 ",
-        label:"private identity label", description:"private identity description",
-        claims:[{type:"role", value:"reader"}, {type:"role", value:"writer"}]};
-    await assert.rejects(vault.identities.create(definition), /locked/);
-    await vault.initialize({password});
-    for (const options of [{}, {realm:"", subject:"account"}, {realm:"x", subject:""}, {...definition, issuer:42},
-        {...definition, claims:[{type:"role"}]}, {...definition, claims:[{type:"role", value:"client", verified:true}]},
-        {...definition, claims:new Array(1)}, {...definition, id:crypto.randomUUID()}]) {
-        await assert.rejects(vault.identities.create(options), TypeError);
-    }
-
-    // Duplicate logical identities are allowed and each handle keeps its original owner UUID.
-    const identity = await vault.identities.create(definition);
-    const duplicate = await vault.identities.create({realm:definition.realm, subject:definition.subject});
-    assert.notEqual(identity.id, duplicate.id);
-    assert.equal("connections" in vault, false);
-    assert.ok(Object.isFrozen(identity) && Object.isFrozen(identity.connections));
-    assert.throws(() => { identity.id = duplicate.id; }, TypeError);
-    const handle = await vault.identities.get(identity.id);
-    assert.equal(handle.id, identity.id);
-    assert.deepEqual(await handle.connections.list(), []);
-    const defaults = await vault.identities.getInfo(duplicate.id);
-    assert.deepEqual([defaults.id, defaults.realm, defaults.subject, defaults.issuer, defaults.label, defaults.description, defaults.claims],
-        [duplicate.id, definition.realm, definition.subject, null, "", "", []]);
-    assert.equal(defaults.createdAt, defaults.modifiedAt);
-    assert.equal(defaults.revision, 1);
-    const old = await vault.identities.getInfo(identity.id);
-    assert.deepEqual([old.issuer, old.subject, old.claims], [definition.issuer, definition.subject, definition.claims]);
-    old.claims[0].value = "changed";
-    assert.deepEqual((await vault.identities.getInfo(identity.id)).claims, definition.claims);
-    assert.ok(!JSON.stringify(database.records("identities")).includes(definition.label));
-    assert.ok(!JSON.stringify(database.records("identities")).includes(definition.realm));
-    await assert.rejects(vault.identities.update(identity.id, {subject:"new"}), TypeError);
-    const [persisted] = database.records("identities");
-    const expected = expectRecord(old);
-    await vault.identities.update(identity.id, {label:"New label", claims:[{type:"department", value:"engineering"}]}, expected);
-    const [updated] = database.records("identities");
-    assert.deepEqual(updated.definition, persisted.definition);
-    assert.deepEqual(updated.description, persisted.description);
-    assert.notDeepEqual(updated.claims, persisted.claims);
-    assert.equal(updated.revision, 2);
-    await assert.rejects(vault.identities.remove(identity.id, expected), /Identity changed/);
-    assert.equal((await vault.identities.list()).length, 2);
-    await vault.identities.remove(identity.id, expectRecord(updated));
-    assert.deepEqual(await vault.identities.list().then(items => items.map(item => item.id)), [duplicate.id]);
-    assert.equal(await vault.identities.has(identity.id), false);
-    assert.equal(await vault.identities.getInfo(identity.id), undefined);
-    assert.equal(await vault.identities.get(identity.id), undefined);
-    await assert.rejects(handle.connections.create("obsolete", bearer()), {code:"identity-not-found"});
-    await assert.rejects(handle.connections.test(bearer()), {code:"identity-not-found"});
-    const notifications = events.filter(({event, detail}) => event === "vault:changed" && detail.kind === "identity");
-    assert.deepEqual(notifications.map(({detail}) => detail.action), ["saved", "saved", "saved", "removed"]);
-    assert.ok(notifications.every(({detail}) => Object.keys(detail).join(",") === "kind,action"));
-    await vault.lock();
-    await assert.rejects(vault.identities.has(duplicate.id), /locked/);
-    await assert.rejects(vault.identities.list(), /locked/);
-});
-
-test("Vault Preferences uses one Identity RPC and worker-side index counts without decrypting Connections", async t => {
-    const requests = [];
-    const {database, make, events} = fixture((_port, message) => {
-        if (message.type === "request") requests.push(message.method);
-    });
-    const vault = make(), peer = make();
-    await vault.initialize({password});
-    const definition = {realm:"accounts", subject:"shared"};
-    await assert.rejects(vault.identities.create({...definition, connectionCount:0}), TypeError);
-    const [first, second, empty] = await Promise.all([0, 1, 2].map(() => vault.identities.create(definition)));
-    const before = await vault.identities.list();
-    assert.deepEqual(before.map(info => info.connectionCount), [0, 0, 0]);
-    await assert.rejects(vault.identities.update(first.id, {connectionCount:1}), TypeError);
-    const persisted = database.records("identities");
-    assert.ok(persisted.every(record => !Object.hasOwn(record, "connectionCount")));
-
-    // Both owners may use the same names and realms, without sharing a count.
-    const peerOwner = await peer.identities.get(second.id);
-    const writesStart = events.length;
-    await Promise.all([first.connections.create("one", bearer()), peerOwner.connections.create("one", bearer())]);
-    await Promise.all([first.connections.create("two", bearer(root + "docs")), peerOwner.connections.create("two", bearer(root + "docs"))]);
-    assert.equal((await peer.identities.getInfo(first.id)).connectionCount, 2);
-    const [, , concurrent] = await Promise.all([
-        first.connections.remove("two"), peerOwner.connections.create("three", bearer(root + "admin")), vault.identities.list()
-    ]);
-    assert.ok([1, 2].includes(concurrent.find(info => info.id === first.id).connectionCount));
-    assert.ok([2, 3].includes(concurrent.find(info => info.id === second.id).connectionCount));
-    assert.equal(concurrent.find(info => info.id === empty.id).connectionCount, 0);
-    assert.deepEqual(database.records("identities"), persisted);
-    assert.deepEqual(new Set(events.slice(writesStart).map(({event, detail}) => [event, detail.kind].join(":"))),
-        new Set(["vault:changed:connection"]));
-
-    // Observe the actual Page, Service, worker, storage requests and cryptographic calls.
-    const reads = [], openedFields = [];
-    database.observeReads(read => reads.push(read));
-    const decrypt = crypto.subtle.decrypt;
-    t.mock.method(crypto.subtle, "decrypt", function (algorithm, ...args) {
-        openedFields.push(new TextDecoder().decode(algorithm.additionalData));
-        return decrypt.call(this, algorithm, ...args);
-    });
-    const counts = new Map([[first.id, 1], [second.id, 3], [empty.id, 0]]);
-    const expected = before.map(info => ({...info, connectionCount:counts.get(info.id)}));
-    requests.length = 0;
-    const eventCount = events.length;
-    const state = structuredClone(VaultPage.state);
-    await VaultPage.controller({state, vault, events:{on() {}}}).load();
-    assert.equal(state.identitiesError, "");
-    assert.deepEqual(state.identities.map(({connectionCountDisplay, createdDisplay, lastUsedDisplay, ...info}) => info), expected);
-    assert.deepEqual(requests.filter(method => /^(identities|connections)\./u.test(method)), ["identities.list"]);
-    assert.equal(openedFields.length, 4 * expected.length);
-    assert.ok(openedFields.every(purpose => purpose.includes('["identity",')));
-    assert.deepEqual(reads.filter(read => read.store === "connections"), expected.map(({id}) => ({
-        scope:["identities", "connections"], mode:"readonly", store:"connections", method:"count", index:"identityId", key:id
-    })));
-    assert.deepEqual(reads.filter(read => read.store === "identities"), [{
-        scope:["identities", "connections"], mode:"readonly", store:"identities", method:"getAll"
-    }]);
-
-    reads.length = 0;
-    assert.deepEqual(await peer.identities.getInfo(second.id), expected.find(info => info.id === second.id));
-    assert.equal(await vault.identities.getInfo(crypto.randomUUID()), undefined);
-    assert.equal(await vault.identities.has(first.id), true);
-    assert.deepEqual(Object.keys(await vault.identities.get(second.id)), ["id", "connections"]);
-    assert.deepEqual(reads.filter(read => read.store === "connections").map(read => [read.method, read.key]), [["count", second.id]]);
-    assert.equal(events.length, eventCount);
-    assert.deepEqual(database.records("identities"), persisted);
-});
-
-test("Identity projections survive damaged Connection fields without weakening protected operations", async t => {
+test("first-level Connections require explicit ownership and expose only authenticated metadata", async () => {
     const {database, make} = fixture();
     const vault = make();
+    const first = await createOwner(vault, "First"), second = await createOwner(vault, "Second");
+    const scope = {identityId:first.id};
+    assert.equal("identities" in vault, false);
+    await assert.rejects(vault.connections.has("api", scope), /locked/);
     await vault.initialize({password});
-    const affected = await vault.identities.create({realm:"accounts", subject:"affected"});
-    const healthy = await vault.identities.create({realm:"accounts", subject:"healthy"});
-    const damaged = await affected.connections.create("same", bearer());
-    await healthy.connections.create("same", bearer(root, "healthy"));
-    const original = database.records("connections").find(({id}) => id === damaged.id);
-    const expected = await vault.identities.getInfo(affected.id);
-    const fetch = t.mock.fn(async request => new Response(request.headers.get("authorization")));
-    setGlobal("fetch", fetch);
-    const assertVisible = async () => {
-        const infos = await vault.identities.list();
-        assert.deepEqual(infos.find(({id}) => id === affected.id), expected);
-        assert.deepEqual(await vault.identities.getInfo(affected.id), expected);
-        assert.equal(infos.find(({id}) => id === healthy.id).connectionCount, 1);
-        assert.equal(expected.connectionCount, 1);
-    };
+    assert.equal(Object.hasOwn(database.schema(), "identities"), false);
 
-    database.putRecord("connections", {...original, label:original.description});
-    await assertVisible();
-    await assert.rejects(affected.connections.list(), /Connection metadata.*damaged/);
-    // Descriptive metadata is not needed to route an explicitly selected, usable Connection.
-    assert.equal(await (await affected.connections.fetch(root)).text(), "Bearer synthetic-token");
-    await vault.identities.update(healthy.id, {label:"still editable"});
-    assert.equal((await vault.identities.getInfo(healthy.id)).label, "still editable");
-    await vault.identities.update(affected.id, {label:"also editable"});
-    assert.equal((await vault.identities.getInfo(affected.id)).label, "also editable");
-
-    database.putRecord("connections", {...original, authInfo:original.label});
-    assert.deepEqual((await vault.identities.list()).map(info => info.connectionCount), [1, 1]);
-    await assert.rejects(affected.connections.fetch(root), /configuration.*damaged/);
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.equal(await (await healthy.connections.fetch(root)).text(), "Bearer healthy");
-    await assert.rejects(vault.identities.fetch(root), {code:"connection-ambiguous"});
+    const draft = bearer();
+    for (const options of [draft, {...draft, identityId:null}, {...draft, identityId:""}, {...draft, identityId:"invalid"}]) {
+        await assert.rejects(vault.connections.create("api", options), TypeError);
+    }
+    await assert.rejects(vault.connections.create("api", {...draft, identityId:crypto.randomUUID()}), {code:"identity-not-found"});
+    const created = await vault.connections.create("api", {...draft, ...scope});
+    assert.equal(created.identityId, first.id);
+    assert.equal("authInfo" in created, false);
+    assert.equal(await vault.connections.has("api", scope), true);
+    assert.equal(await vault.connections.getInfo("missing", scope), undefined);
+    await vault.connections.remove("missing", scope);
+    assert.equal((await second.connections.create("api", draft)).identityId, second.id);
+    assert.deepEqual(await vault.connections.list(scope), [created]);
+    assert.equal((await vault.connections.list({all:true})).length, 2);
+    for (const options of [undefined, {}, {all:false}, {all:true, ...scope}, {identityId:null}]) {
+        await assert.rejects(vault.connections.list(options), TypeError);
+    }
+    await assert.rejects(vault.connections.update("api", {identityId:second.id}, scope), TypeError);
+    let read = false;
+    const accessor = Object.defineProperty({}, "identityId", {enumerable:true, get() { read = true; return first.id; }});
+    for (const options of [accessor, {...scope, [Symbol()]:true}, Object.defineProperty({...scope}, "hidden", {value:1})]) {
+        await assert.rejects(vault.connections.getInfo("api", options), TypeError);
+    }
+    assert.equal(read, false);
+    await assert.rejects(vault.connections.remove("api", {...scope, expectedId:created.id}), TypeError);
 });
 
-test("Failed index counts yield null, but Identity storage and authentication failures still reject", async () => {
-    const {database, make} = fixture();
+test("routing excludes authenticated orphans and resumes eligibility when the exact UUID is restored", async () => {
+    const {database, identities, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const owner = await vault.identities.create({realm:"accounts", subject:"owner"});
-    const empty = await vault.identities.create({realm:"accounts", subject:"empty"});
-    await owner.connections.create("saved", bearer());
-    const reads = [];
-    database.observeReads(read => {
-        reads.push(read);
-        if (read.method === "count") throw new Error("Injected count failure.");
-    });
-    const items = await vault.identities.list();
-    assert.equal(items.length, 2);
-    assert.ok(items.every(item => item.connectionCount === null));
-    assert.deepEqual(await vault.identities.getInfo(owner.id), items.find(info => info.id === owner.id));
-    assert.deepEqual(reads.filter(read => read.store === "identities").map(read => read.scope),
-        [["identities", "connections"], ["identities"], ["identities", "connections"], ["identities"]]);
-    const original = database.records("identities").find(({id}) => id === owner.id);
-    for (const damaged of [{...original, label:original.claims}, {...original, definition:original.claims}]) {
-        database.putRecord("identities", damaged);
-        await assert.rejects(vault.identities.list(), /Identity metadata.*damaged/);
-        await assert.rejects(vault.identities.getInfo(owner.id), /Identity metadata.*damaged/);
+    const first = await createOwner(vault, "First"), second = await createOwner(vault, "Second");
+    await first.connections.create("api", bearer(root, "first"));
+    await second.connections.create("api", bearer(root, "second"));
+    const records = database.records("connections");
+    const owner = await identityServices.get(vault).getInfo(first.id);
+    identities.deleteRecord("identities", first.id);
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    assert.equal(await (await vault.connections.fetch(root)).text(), "Bearer second");
+    await assert.rejects(vault.connections.fetch(root, {identity:first.id}), {code:"identity-not-found"});
+    await assert.rejects(vault.connections.list({all:true}), {code:"vault-orphaned-resource"});
+    identities.putRecord("identities", owner);
+    assert.equal(await (await vault.connections.fetch(root, {identity:first.id})).text(), "Bearer first");
+    await assert.rejects(vault.connections.fetch(root), {code:"connection-ambiguous"});
+    for (const original of records) {
+        const current = database.records("connections").find(({id}) => id === original.id);
+        assert.deepEqual({...current, lastUsedAt:null}, original);
     }
-    database.putRecord("identities", original);
-    database.observeReads(read => {
-        if (read.store === "identities") throw new Error("Injected Identity read failure.");
-    });
-    await assert.rejects(vault.identities.list(), /Injected Identity read failure/);
-    database.observeReads();
-    assert.equal((await vault.identities.getInfo(empty.id)).connectionCount, 0);
-    assert.equal((await vault.identities.getInfo(owner.id)).connectionCount, 1);
-});
 
-test("Identity counting rejects lock, expiry, cancellation, and fallback across session replacement", {timeout:10_000}, async t => {
-    const {database} = fixture();
-    const core = new VaultCore({storage:new VaultStorage("count-session")});
-    await core.initialize({password});
-    const {id} = await core.identities.create({realm:"accounts", subject:"owner"});
-    await core.connections.create(id, "saved", bearer());
-
-    // Lock while the transaction is still counting, before a result can be published.
-    database.observeReads(read => { if (read.method === "count") core.lock(); });
-    await assert.rejects(core.identities.list(), /lock|abort/i);
-    await core.unlock({password});
-
-    // Expiration must also be enforced when the deadline timer has not run yet.
-    const expires = Date.parse(core.sessionExpiresAt);
-    const now = t.mock.method(Date, "now");
-    database.observeReads(read => { if (read.method === "count") now.mock.mockImplementation(() => expires); });
-    await assert.rejects(core.identities.list(), /lock|session/i);
-    now.mock.restore();
-    assert.equal(core.status, "locked");
-    await core.unlock({password});
-
-    // Hold the aborted transaction's notification until the original request is cancelled or the session is replaced.
-    for (const replace of [false, true]) {
-        const aborting = Promise.withResolvers(), controller = new AbortController();
-        const request = {epoch:core.sessionEpoch(), signal:controller.signal};
-        const scopes = [];
-        database.beforeNextAbort(aborting.resolve);
-        database.observeReads(read => {
-            if (read.store === "identities") scopes.push(read.scope);
-            if (read.method === "count") throw new Error("Injected count failure.");
-        });
-        const pending = assert.rejects(core.identities.getInfo(id, request), replace ? /session|lock/i : {name:"AbortError"});
-        const finishAbort = await aborting.promise;
-        if (replace) {
-            core.lock();
-            await core.unlock({password});
-            assert.notEqual(core.sessionEpoch(), request.epoch);
-        } else controller.abort();
-        finishAbort();
-        await pending;
-        assert.deepEqual(scopes, [["identities", "connections"]]);
-    }
-    database.observeReads();
-    assert.equal((await core.identities.getInfo(id)).connectionCount, 1);
+    // A ciphertext from another owner cannot authenticate under this Connection's AAD.
+    const [left, right] = records;
+    database.putRecord("connections", {...left, authInfo:right.authInfo});
+    await assert.rejects(vault.connections.fetch(root, {identity:left.identityId}), /configuration.*damaged/);
 });
 
 test("global routing rejects ambiguity before body or credential admission and resolves the most specific eligible Connection", async t => {
@@ -310,30 +146,29 @@ test("global routing rejects ambiguity before body or credential admission and r
     let handoffs = 0;
     const vault = make();
     await vault.initialize({password});
-    const [alpha, beta, gamma] = await Promise.all(["a", "b", "c"].map(subject => vault.identities.create({realm:"accounts", subject})));
+    const [alpha, beta, gamma] = await Promise.all(["a", "b", "c"].map(subject => createOwner(vault, subject)));
     await alpha.connections.create("api", bearer(root, "alpha"));
     await beta.connections.create("api", bearer(root, "beta"));
     await gamma.connections.create("api", bearer(root + "admin", "gamma"));
     const decrypt = crypto.subtle.decrypt;
     let configurations = 0;
     t.mock.method(crypto.subtle, "decrypt", function (algorithm, ...args) {
-        if (new TextDecoder().decode(algorithm.additionalData).includes('["connection",3,"authInfo",')) configurations++;
+        if (new TextDecoder().decode(algorithm.additionalData).includes('["connection",5,"authInfo",')) configurations++;
         return decrypt.call(this, algorithm, ...args);
     });
     const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
     setGlobal("fetch", outbound);
     const body = new ReadableStream({pull() { assert.fail("Ambiguity must not transfer the body."); }}, {highWaterMark:0});
-    await assert.rejects(vault.identities.fetch(root + "users", {method:"POST", body, duplex:"half"}), {code:"connection-ambiguous"});
+    await assert.rejects(vault.connections.fetch(root + "users", {method:"POST", body, duplex:"half"}), {code:"connection-ambiguous"});
     assert.equal(body.locked, false);
     assert.equal(handoffs, 0);
     assert.equal(configurations, 0);
     assert.equal(outbound.mock.callCount(), 0);
-    await assert.rejects(alpha.connections.fetch(root, {identity:beta.id}), /conflicts with the owning Identity/);
-    await assert.rejects(vault.identities.fetch(root, {identity:crypto.randomUUID()}), {code:"identity-not-found"});
-    await assert.rejects(vault.identities.fetch(root, {identity:gamma.id}), {code:"connection-not-found"});
-    await assert.rejects(vault.identities.fetch(root, {identity:"account-name"}), TypeError);
-    assert.equal(await (await vault.identities.fetch(root + "admin/users")).text(), "Bearer gamma");
-    assert.equal(await (await vault.identities.fetch(root + "users", {identity:beta.id})).text(), "Bearer beta");
+    await assert.rejects(vault.connections.fetch(root, {identity:crypto.randomUUID()}), {code:"identity-not-found"});
+    await assert.rejects(vault.connections.fetch(root, {identity:gamma.id}), {code:"connection-not-found"});
+    await assert.rejects(vault.connections.fetch(root, {identity:"account-name"}), TypeError);
+    assert.equal(await (await vault.connections.fetch(root + "admin/users")).text(), "Bearer gamma");
+    assert.equal(await (await vault.connections.fetch(root + "users", {identity:beta.id})).text(), "Bearer beta");
     assert.equal(await (await alpha.connections.fetch(root + "users")).text(), "Bearer alpha");
     assert.equal(configurations, 3);
 });
@@ -342,8 +177,8 @@ test("global routing checks for a new tie again immediately before dispatch", as
     const {make} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await vault.identities.create({realm:"test-account", subject:"first"});
-    const competing = await peer.identities.create({realm:"test-account", subject:"second"});
+    const owner = await createOwner(vault, "first");
+    const competing = await createOwner(peer, "second");
     await owner.connections.create("api", bearer());
     const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
     const run = HttpBearerProvider.fetch;
@@ -353,7 +188,7 @@ test("global routing checks for a new tie again immediately before dispatch", as
         return run.call(this, ...args);
     });
     setGlobal("fetch", () => assert.fail("The new equal match must prevent dispatch."));
-    const pending = assert.rejects(vault.identities.fetch(root), {code:"connection-ambiguous"});
+    const pending = assert.rejects(vault.connections.fetch(root), {code:"connection-ambiguous"});
     await entered.promise;
     await competing.connections.create("api", bearer());
     proceed.resolve();
@@ -361,67 +196,107 @@ test("global routing checks for a new tie again immediately before dispatch", as
 });
 
 test("tampered owners fail authenticated routing", async () => {
-    const {make, database} = fixture();
+    const {make, database, identities} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const owner = await vault.identities.create({realm:"test-account", subject:"first"});
-    const other = await vault.identities.create({realm:"test-account", subject:"second"});
+    const owner = await createOwner(vault, "first");
+    const other = await createOwner(vault, "second");
     await owner.connections.create("api", bearer());
     setGlobal("fetch", async () => new Response(null, {status:204}));
-    await vault.identities.fetch(root, {identity:owner.id});
+    await vault.connections.fetch(root, {identity:owner.id});
     const [connection] = database.records("connections");
-    const [identity] = database.records("identities");
+    const [identity] = identities.records("identities");
     const storage = "connections";
     database.putRecord(storage, {...connection, identityId:other.id});
     await assert.rejects(other.connections.getInfo("api"), /authenticated name.*damaged/);
-    await assert.rejects(vault.identities.fetch(root, {identity:owner.id}), /authenticated name.*damaged/);
+    await assert.rejects(vault.connections.fetch(root, {identity:owner.id}), /authenticated name.*damaged/);
     database.putRecord(storage, connection);
-    database.putRecord("identities", {...identity, definition:identity.claims});
-    await assert.rejects(vault.identities.getInfo(owner.id), /metadata.*damaged/);
-    await assert.rejects(vault.identities.fetch(root), /metadata.*damaged/);
+    identities.putRecord("identities", {...identity, label:42});
+    await assert.rejects(identityServices.get(vault).getInfo(owner.id), /invalid record/i);
+    await assert.rejects(vault.connections.fetch(root), /invalid record/i);
 });
 
-test("Identity deletion is atomic, cancels requests after commit, and prevents concurrent creation from orphaning a Connection", async t => {
+test("Identity deletion restricts saved Connections and cancels only the removed owner's draft", async () => {
     const {make, database} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await vault.identities.create({realm:"test-account", subject:"first"});
-    const sibling = await vault.identities.create({realm:"test-account", subject:"second"});
+    const owner = await createOwner(vault, "First"), sibling = await createOwner(vault, "Second");
+    const registry = identityServices.get(vault);
     await owner.connections.create("api", bearer());
-    await sibling.connections.create("api", bearer());
-    const peerHandle = await peer.identities.get(owner.id);
-    const entered = Promise.withResolvers();
-    setGlobal("fetch", request => new Promise((_resolve, reject) => {
-        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
-        entered.resolve(request.signal);
-    }));
-    const pending = assert.rejects(peerHandle.connections.fetch(root), {name:"AbortError"});
-    const signal = await entered.promise;
-    database.failNextDelete("identities");
-    await assert.rejects(vault.identities.remove(owner.id));
-    assert.equal(signal.aborted, false);
-    assert.equal((await peerHandle.connections.list()).length, 1);
-    assert.equal(database.records("connections").length, 2);
+    const [persisted] = database.records("connections");
+    await assert.rejects(registry.remove(owner.id), {code:"identity-owned-resources"});
+    database.putRecord("connections", {...persisted, identityId:sibling.id});
+    await assert.rejects(registry.remove(owner.id), /authenticated name.*damaged/);
+    database.putRecord("connections", persisted);
+    await owner.connections.remove("api");
 
-    // Pause creation after it authenticated the parent, but before its write transaction starts.
-    const encrypt = crypto.subtle.encrypt;
-    const prepared = Promise.withResolvers(), proceed = Promise.withResolvers();
-    t.mock.method(crypto.subtle, "encrypt", async function (algorithm, ...args) {
-        const sealed = await encrypt.call(this, algorithm, ...args);
-        if (new TextDecoder().decode(algorithm.additionalData).includes('["connection",3,"authInfo",')) {
-            prepared.resolve();
-            await proceed.promise;
-        }
-        return sealed;
+    const arrivals = [Promise.withResolvers(), Promise.withResolvers()];
+    const remote = Promise.withResolvers();
+    setGlobal("fetch", request => {
+        const i = request.headers.get("authorization") === "Bearer first" ? 0 : 1;
+        arrivals[i].resolve(request.signal);
+        return new Promise((resolve, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+            void remote.promise.then(() => resolve(new Response(null, {status:204})));
+        });
     });
-    const creation = assert.rejects(peerHandle.connections.create("late", bearer(root + "later")), {code:"identity-not-found"});
-    await prepared.promise;
-    await vault.identities.remove(owner.id, expectRecord(await vault.identities.getInfo(owner.id)));
-    proceed.resolve();
-    await Promise.all([pending, creation]);
-    assert.deepEqual(database.records("connections").map(item => item.identityId), [sibling.id]);
-    assert.equal(await peer.identities.get(owner.id), undefined);
-    assert.equal((await sibling.connections.getInfo("api")).identityId, sibling.id);
+    const first = assert.rejects(useOwner(peer, owner.id).connections.test(bearer(root, "first")), {name:"AbortError"});
+    const second = sibling.connections.test(bearer(root, "second"));
+    const [firstSignal, secondSignal] = await Promise.all(arrivals.map(gate => gate.promise));
+    await registry.remove(owner.id);
+    await first;
+    assert.equal(firstSignal.aborted, true);
+    assert.equal(secondSignal.aborted, false);
+    remote.resolve();
+    assert.equal((await second).status, 204);
+    await assert.rejects(owner.connections.create("late", bearer()), {code:"identity-not-found"});
+});
+
+test("Connection creation holds lifecycle admission through commit against queued deletion", async () => {
+    const {make, database} = fixture();
+    const vault = make(), peer = make();
+    await vault.initialize({password});
+    const owner = await createOwner(vault, "First");
+    const commit = Promise.withResolvers();
+    database.beforeNextCommit("connections", commit.resolve);
+    const creating = owner.connections.create("api", bearer());
+    const release = await commit.promise;
+    const removing = assert.rejects(identityServices.get(peer).remove(owner.id), {code:"identity-owned-resources"});
+    await flush();
+    const name = identityLifecycleName("xshell-identities");
+    const {held, pending} = await navigator.locks.query();
+    assert.ok(held.some(lock => lock.name === name && lock.mode === "shared"));
+    assert.ok(pending.some(lock => lock.name === name && lock.mode === "exclusive"));
+    release();
+    await Promise.all([creating, removing]);
+});
+
+test("a Connection create queued behind owner deletion observes the committed absence", {timeout:10_000}, async () => {
+    const {make, database} = fixture();
+    const vault = make(), peer = make();
+    await vault.initialize({password});
+    const owner = await createOwner(vault, "First");
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const holdRegistry = navigator.locks.request("xshell-identities", async () => {
+        entered.resolve();
+        await release.promise;
+    });
+    await entered.promise;
+    const removal = identityServices.get(vault).remove(owner.id);
+    try {
+        const lifecycle = identityLifecycleName("xshell-identities");
+        const deadline = AbortSignal.timeout(2000);
+        let held;
+        do {
+            deadline.throwIfAborted();
+            await flush();
+            ({held} = await navigator.locks.query());
+        } while (!held.some(lock => lock.name === lifecycle && lock.mode === "exclusive"));
+        const creation = assert.rejects(useOwner(peer, owner.id).connections.create("late", bearer()), {code:"identity-not-found"});
+        release.resolve();
+        await Promise.all([holdRegistry, removal, creation]);
+        assert.deepEqual(database.records("connections"), []);
+    } finally { release.resolve(); }
 });
 
 test("routing reuses verified identity bytes but reads the inventory at all three admission boundaries", async t => {
@@ -430,7 +305,7 @@ test("routing reuses verified identity bytes but reads the inventory at all thre
     const names = observeRouting(t);
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("root", bearer());
     await identity.connections.create("nested", bearer(root + "docs", "nested-token"));
     assert.equal(names.length, 0);
@@ -475,7 +350,7 @@ test("a warm routing index does not hide changed or corrupted identities, even o
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("broad", bearer());
     await identity.connections.create("narrow", bearer(root + "docs", "narrow"));
     const names = observeRouting(t);
@@ -517,7 +392,7 @@ test("a cancelled cold scan cannot publish across requests or sessions", {timeou
     const {make} = fixture();
     const vault = make(), other = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("root", bearer());
     setGlobal("fetch", async () => new Response(null, {status:204}));
     let gate;
@@ -539,16 +414,16 @@ test("a cancelled cold scan cannot publish across requests or sessions", {timeou
     first.release.resolve();
     await first.finished.promise;
     await flush();
-    await other.identities.fetch(root);
+    await other.connections.fetch(root);
     assert.equal(names.length, 2, "a cancelled scan must not warm the index");
-    await other.identities.fetch(root);
+    await other.connections.fetch(root);
     assert.equal(names.length, 2);
 
     // Hold an old-session verification while another tab replaces the session and warms its own index.
     await vault.lock();
     await other.unlock({password});
     const second = pause();
-    const obsolete = assert.rejects(other.identities.fetch(root), /lock|session|abort/i);
+    const obsolete = assert.rejects(other.connections.fetch(root), /lock|session|abort/i);
     await second.entered.promise;
     await vault.lock();
     await vault.unlock({password});
@@ -557,7 +432,7 @@ test("a cancelled cold scan cannot publish across requests or sessions", {timeou
     second.release.resolve();
     await second.finished.promise;
     await obsolete;
-    await other.identities.fetch(root);
+    await other.connections.fetch(root);
     assert.equal(names.length, 4);
 });
 
@@ -565,8 +440,8 @@ test("the outbound guard rejects a newly committed, more-specific realm after pr
     const {make} = fixture();
     const vault = make(), other = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const otherIdentity = await other.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const otherIdentity = useOwner(other, identity.id);
     await identity.connections.create("broad", bearer());
     const entered = Promise.withResolvers(), resume = Promise.withResolvers();
     const providerFetch = HttpBearerProvider.fetch;
@@ -577,7 +452,7 @@ test("the outbound guard rejects a newly committed, more-specific realm after pr
     });
     const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
     setGlobal("fetch", outbound);
-    const pending = assert.rejects(identity.connections.fetch(root + "docs/item"), /Connection changed during admission/);
+    const pending = assert.rejects(identity.connections.fetch(root + "docs/item"), /Connection.*changed during (?:admission|the operation)/);
     await entered.promise;
     await otherIdentity.connections.create("narrow", bearer(root + "docs", "narrow-token"));
     resume.resolve();
@@ -595,7 +470,7 @@ test("body handoff rechecks persisted ciphertext and routing before entering the
     });
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("root", bearer());
     await identity.connections.create("nested", bearer(root + "docs", "nested-token"));
     const provider = t.mock.method(HttpBearerProvider, "fetch");
@@ -607,17 +482,90 @@ test("body handoff rechecks persisted ciphertext and routing before entering the
         () => database.deleteRecord("connections", record.id)
     ]) {
         change = mutate;
-        await assert.rejects(identity.connections.fetch(root + "docs", {method:"POST", body:"synthetic"}), /Connection changed during admission/);
+        await assert.rejects(identity.connections.fetch(root + "docs", {method:"POST", body:"synthetic"}), /Connection.*changed during (?:admission|the operation)/);
         assert.equal(provider.mock.callCount(), 1);
         database.putRecord("connections", record);
     }
+});
+
+test("lifecycle admission covers selection and native dispatch, and releases at handoff and before remote I/O", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {id:identityId, connections} = await createOwner(vault, "First");
+    await connections.create("api", bearer());
+    const lifecycle = identityLifecycleName("xshell-identities");
+    const selecting = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const handoff = Promise.withResolvers(), dispatched = Promise.withResolvers(), headers = Promise.withResolvers();
+    const abort = new AbortController();
+    observeRouting(t, async () => { selecting.resolve(); await proceed.promise; });
+    const port = worker.connections[0].left;
+    const send = port.postMessage;
+    t.mock.method(port, "postMessage", (message, transfer) => {
+        if (message.type === "fetch-body") handoff.resolve(() => send(message, transfer));
+        else send(message, transfer);
+    });
+    setGlobal("fetch", request => {
+        dispatched.resolve({locks:navigator.locks.query(), signal:request.signal});
+        return headers.promise;
+    });
+    const stream = new ReadableStream({}, {highWaterMark:0});
+    const pending = vault.connections.fetch(root, {identity:identityId, method:"POST", body:"fixture", signal:abort.signal});
+    try {
+        await selecting.promise;
+        assert.ok((await navigator.locks.query()).held.some(lock => lock.name === lifecycle && lock.mode === "shared"));
+        proceed.resolve();
+        const deliver = await handoff.promise;
+        await navigator.locks.request(lifecycle, {signal:AbortSignal.timeout(1000)}, deliver);
+        const {locks, signal} = await dispatched.promise;
+        assert.ok((await locks).held.some(lock => lock.name === lifecycle && lock.mode === "shared"));
+        await navigator.locks.request(lifecycle, {signal:AbortSignal.timeout(1000)}, () => {});
+        headers.resolve(new Response(stream));
+        const reader = (await pending).body.getReader();
+        await navigator.locks.request(lifecycle, {signal:AbortSignal.timeout(1000)}, () => {});
+        await connections.remove("api");
+        await assert.rejects(reader.read(), {name:"AbortError"});
+        assert.equal(signal.aborted, true);
+    } finally {
+        abort.abort();
+        proceed.resolve();
+        headers.resolve(new Response(null, {status:204}));
+        await pending.catch(() => {});
+    }
+});
+
+test("credential replacement invalidates the admitted request during credential decryption", {timeout:10_000}, async t => {
+    const {make} = fixture();
+    const vault = make(), peer = make();
+    await vault.initialize({password});
+    const {id, connections} = await createOwner(vault, "First");
+    await connections.create("api", bearer());
+    const decrypting = Promise.withResolvers(), release = Promise.withResolvers();
+    const original = crypto.subtle.decrypt;
+    t.mock.method(crypto.subtle, "decrypt", async function (algorithm, ...args) {
+        if (new TextDecoder().decode(algorithm.additionalData).includes(',"authInfo",')) {
+            decrypting.resolve();
+            await release.promise;
+        }
+        return original.call(this, algorithm, ...args);
+    });
+    const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
+    setGlobal("fetch", outbound);
+    const obsolete = assert.rejects(connections.fetch(root), {name:"AbortError"});
+    try {
+        await decrypting.promise;
+        await peer.connections.update("api", {authInfo:{token:"current"}}, {identityId:id});
+        await obsolete;
+        assert.equal(outbound.mock.callCount(), 0);
+    } finally { release.resolve(); }
+    assert.equal(await (await connections.fetch(root)).text(), "Bearer current");
 });
 
 test("a failed inventory read cannot authorize Fetch or retain routing state", async t => {
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("root", bearer());
     const names = observeRouting(t);
     const outbound = t.mock.fn(async () => new Response(null, {status:204}));
@@ -641,7 +589,7 @@ test("a credential replacement committed before client loss still cancels old re
     const {database, make} = fixture();
     const editor = make(), caller = make();
     await editor.initialize({password});
-    const editorIdentity = await editor.identities.create({realm:"test-account", subject:"fixture"});
+    const editorIdentity = await createOwner(editor, "fixture");
     await caller.ready();
     await editorIdentity.connections.create("root", bearer());
     const names = observeRouting(t);
@@ -650,7 +598,7 @@ test("a credential replacement committed before client loss still cancels old re
         request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
         entered.resolve();
     }));
-    const old = assert.rejects(caller.identities.fetch(root), {name:"AbortError"});
+    const old = assert.rejects(caller.connections.fetch(root), {name:"AbortError"});
     await entered.promise;
     assert.equal(names.length, 1);
     database.onNextCommit("connections", () => worker.connections[0].right.dispatchEvent(new Event("close")));
@@ -660,7 +608,7 @@ test("a credential replacement committed before client loss still cancels old re
     // The other tab reads the committed data, while the verified routing identity remains reusable.
     setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
     names.length = 0;
-    assert.equal(await (await caller.identities.fetch(root)).text(), "Bearer committed");
+    assert.equal(await (await caller.connections.fetch(root)).text(), "Bearer committed");
     assert.equal(names.length, 0);
 });
 
@@ -668,7 +616,7 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     const {make} = fixture();
     const vault = make();
     assert.equal(await vault.ready(), "uninitialized");
-    const providers = await vault.identities.listConnectionProviders();
+    const providers = await vault.connections.listProviders();
     assert.deepEqual(providers.map(p => p.id), ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"]);
     for (const provider of providers) {
         assert.deepEqual(Object.keys(provider), ["id", "label", "description", "optionsSchema"]);
@@ -681,7 +629,7 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     assert.equal(providers[2].optionsSchema.properties.apiKey.writeOnly, true);
     delete providers[1].optionsSchema.properties.token;
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
 
     for (const [type, data] of [
         ["httpBasic", {username:"a"}], ["httpBasic", {username:"a", password:""}], ["httpBasic", {username:"a", password:null}],
@@ -702,7 +650,7 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     await assert.rejects(identity.connections.update("basic", {authInfo:{username:"test"}}), /provider options schema/);
     await assert.rejects(identity.connections.update("basic", {authInfo:{username:"test", password:""}}), /provider options schema/);
     await vault.lock();
-    const again = await vault.identities.listConnectionProviders();
+    const again = await vault.connections.listProviders();
     assert.equal(again[1].optionsSchema.properties.token.writeOnly, true);
     await assert.rejects(identity.connections.has("basic"), /locked/);
     for (const action of [() => identity.connections.getInfo("basic"), () => identity.connections.list(),
@@ -717,8 +665,8 @@ test("Connection mutations preserve encrypted identity, enforce atomic uniquenes
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const store = "connections";
     const created = await identity.connections.create("storage", {...bearer(root + "docs"),
         label:"Synthetic label", description:"Synthetic description"});
@@ -768,7 +716,7 @@ test("Connection metadata tracks creation and modification across public reads a
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
 
     // Advance the metadata clock without depending on wall time or changing the session deadline.
     const NativeDate = globalThis.Date;
@@ -804,8 +752,8 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const name = "storage";
     const saved = await identity.connections.create(name, bearer());
     const original = expectRecord(saved);
@@ -826,7 +774,7 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
 
     // A valid update advances exactly one revision; old snapshots (including no-op mutations) cannot be reused.
     const expected = expectRecord(replacement);
-    for (const invalid of [null, {}, {expectedId:expected.expectedId}, {...expected, expectedId:"invalid"},
+    for (const invalid of [null, {expectedId:expected.expectedId}, {...expected, expectedId:"invalid"},
         {...expected, expectedRevision:0}, {...expected, expectedRevision:Number.MAX_SAFE_INTEGER + 1}, {...expected, extra:true}]) {
         await assert.rejects(identity.connections.remove(name, invalid), {name:"TypeError"});
     }
@@ -850,8 +798,8 @@ test("conditional writes recheck identity and revision at the transaction bounda
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const original = await identity.connections.create("storage", bearer());
     const storageWrite = VaultStorage.prototype.write;
     let gate;
@@ -915,7 +863,7 @@ test("realm selection is exact and fails closed on tampering or provider failure
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("broad", bearer());
     await identity.connections.create("narrow", {authType:"httpBasic", realm:root + "docs", authInfo:{username:"e\u0301", password:"secret"}});
     await identity.connections.create("custom", {authType:"httpApiKey", realm:root + "files", authInfo:{headerName:"X-API-Key", apiKey:"synth-key"}});
@@ -956,7 +904,7 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const http = "http://localhost:8080/";
     const https = "https://localhost:8080/";
     const basic = (realm, password) => ({authType:"httpBasic", realm, authInfo:{username:"test", password}});
@@ -974,7 +922,7 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     // Both realms use the same host, port and path. Only the scheme selects the credentials.
     const outbound = [];
     setGlobal("fetch", async request => { outbound.push(request); return new Response(null, {status:204}); });
-    await assert.rejects(vault.identities.fetch("https://other.example/docs"), {code:"connection-not-found"});
+    await assert.rejects(vault.connections.fetch("https://other.example/docs"), {code:"connection-not-found"});
     await assert.rejects(identity.connections.fetch(http + "docs-other/file"), {code:"connection-not-found"});
     assert.equal(outbound.length, 0);
     await identity.connections.fetch(http + "docs/file");
@@ -1013,7 +961,7 @@ test("native Request inheritance reaches the provider and preserves request-loca
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("storage", bearer());
     const inputs = [];
     const providerFetch = HttpBearerProvider.fetch;
@@ -1074,7 +1022,7 @@ test("Connection upload bodies are admitted once and active operations do not in
     const opened = Promise.withResolvers(), proceed = Promise.withResolvers();
     let vault = make({dialog:{async open() { opened.resolve(); await proceed.promise; await vault.unlock({password}); }}});
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("storage", bearer());
     await vault.lock();
 
@@ -1132,7 +1080,7 @@ test("streaming responses retain request-local and session cancellation, includi
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("storage", bearer());
     const stream = ({url, signal}) => {
         const finish = Promise.withResolvers();
@@ -1151,7 +1099,7 @@ test("streaming responses retain request-local and session cancellation, includi
     });
     const controller = new AbortController();
     const a = (await identity.connections.fetch(root + "a", {signal:controller.signal})).body.getReader();
-    const b = (await remote.identities.fetch(root + "b")).body.getReader();
+    const b = (await remote.connections.fetch(root + "b")).body.getReader();
     assert.equal(new TextDecoder().decode((await a.read()).value), root + "a");
     assert.equal(new TextDecoder().decode((await b.read()).value), root + "b");
     controller.abort();
@@ -1176,8 +1124,8 @@ test("cancellation before headers is isolated; replacement, expiration, and remo
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     await vault.setSessionMinutes(1);
     await identity.connections.create("storage", bearer());
     const gates = new Map(Array.from({length:6}, (_, i) => ["/" + i, Promise.withResolvers()]));
@@ -1188,7 +1136,7 @@ test("cancellation before headers is isolated; replacement, expiration, and remo
     }));
     const caller = new AbortController();
     const a = assert.rejects(identity.connections.fetch(root + 0, {signal:caller.signal}), {name:"AbortError"});
-    const b = remote.identities.fetch(root + 1);
+    const b = remote.connections.fetch(root + 1);
     const [first, second] = await Promise.all([gates.get("/0").promise, gates.get("/1").promise]);
     caller.abort();
     await a;
@@ -1202,7 +1150,7 @@ test("cancellation before headers is isolated; replacement, expiration, and remo
     await remote.unlock({password});
     await replaced;
     const disconnected = assert.rejects(identity.connections.fetch(root + 3), /connection.*lost/i);
-    const other = remote.identities.fetch(root + 4);
+    const other = remote.connections.fetch(root + 4);
     const [, remaining] = await Promise.all([gates.get("/3").promise, gates.get("/4").promise]);
     worker.connections[0].right.close();
     await disconnected;
@@ -1212,7 +1160,7 @@ test("cancellation before headers is isolated; replacement, expiration, and remo
     await removed;
 
     await remoteIdentity.connections.create("storage", bearer());
-    const expired = assert.rejects(remote.identities.fetch(root + 5), {name:"AbortError"});
+    const expired = assert.rejects(remote.connections.fetch(root + 5), {name:"AbortError"});
     await gates.get("/5").promise;
     const NativeDate = globalThis.Date;
     setGlobal("Date", class extends NativeDate { static now() { return NativeDate.now() + 120_000; } });
@@ -1225,7 +1173,7 @@ test("Connection tests return local diagnostics for all providers without persis
     const {database, make, events} = fixture((_source, message) => messages.push(message));
     const vault = make({dialog:{open() { assert.fail("Testing must not open the unlock dialog."); }}});
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const configurations = [
         [bearer(root, "synth-bearer"), "authorization", "Bearer synth-bearer", 200],
         [{authType:"httpBasic", realm:root, authInfo:{username:"test", password:"synth-basic"}}, "authorization",
@@ -1265,7 +1213,7 @@ test("custom HTTP Authorization keeps credentials private and streams uploads th
     const {database, make, events} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const data = {scheme:"ApiKey", token:"synthetic-private-token"};
     const options = {authType:"httpAuthorization", realm:root, authInfo:data};
     for (const scheme of ["Basic", "bEaReR", "DiGeSt", "NTLM", "Negotiate", "bad scheme", "bad/scheme", "Token\n"]) {
@@ -1300,7 +1248,7 @@ test("custom HTTP Authorization keeps credentials private and streams uploads th
     assert.equal((await upload).status, 204);
     assert.equal((await identity.connections.test({name:saved.name, ...expectRecord(saved)})).status, 204);
     assert.equal((await identity.connections.test(options)).status, 204);
-    const metadata = [saved, await identity.connections.list(), await vault.identities.listConnectionProviders(), database.records("connections"), events];
+    const metadata = [saved, await identity.connections.list(), await vault.connections.listProviders(), database.records("connections"), events];
     assert.ok(!JSON.stringify(metadata).includes(data.token));
 });
 
@@ -1308,7 +1256,7 @@ test("HTTP Message Signature validates PKCS#8 before writes and signs the exact 
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const {data, publicKey} = signingCredentials("prime256v1", 'fixture "quoted" \\ key');
     const options = {authType:"httpSignature", realm:root, authInfo:data};
     const imports = t.mock.method(crypto.subtle, "importKey");
@@ -1402,12 +1350,12 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
     {timeout:10_000}, async t => {
     const {make, database} = fixture();
     const vault = make();
-    const providers = await vault.identities.listConnectionProviders();
+    const providers = await vault.connections.listProviders();
     const schema = providers.find(({id}) => id === "httpSignature").optionsSchema;
     assert.deepEqual(schema.properties.algorithm.enum, ["ecdsa-p256-sha256", "hmac-sha256", ...mlDsaVectors.map(({data}) => data.algorithm)]);
     assert.equal(schema.properties.key.writeOnly, true);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     let requests = 0;
     setGlobal("fetch", async request => {
         const body = Buffer.from(await request.arrayBuffer());
@@ -1509,17 +1457,17 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
         assert.equal(request.headers.get("authorization"), "Bearer synthetic-token");
         return new Response(null, {status:204});
     });
-    assert.equal((await vault.identities.fetch(root + "other/")).status, 204);
+    assert.equal((await vault.connections.fetch(root + "other/")).status, 204);
     await identity.connections.remove(name);
     unavailable.mock.restore();
 });
 
-test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on owner removal", {timeout:10_000}, async t => {
+test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on Connection removal", {timeout:10_000}, async t => {
     const {make} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await vault.identities.create({realm:"test-account", subject:"first"});
-    const competitor = await peer.identities.create({realm:"test-account", subject:"second"});
+    const owner = await createOwner(vault, "first");
+    const competitor = await createOwner(peer, "second");
     const vector = mlDsaVectors.find(({name}) => name === "ML-DSA-65");
     const draft = {authType:"httpSignature", realm:root, authInfo:vector.data};
     setGlobal("fetch", async () => new Response(null, {status:200}));
@@ -1541,7 +1489,7 @@ test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on 
     });
     let dispatched = false;
     setGlobal("fetch", async () => { dispatched = true; return new Response(); });
-    const ambiguous = assert.rejects(vault.identities.fetch(root), {code:"connection-ambiguous"});
+    const ambiguous = assert.rejects(vault.connections.fetch(root), {code:"connection-ambiguous"});
     try {
         await entered.promise;
         await competitor.connections.create("other", bearer());
@@ -1560,10 +1508,12 @@ test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on 
             controller.enqueue(Uint8Array.of(42));
         }}));
     });
-    const handle = await peer.identities.get(owner.id);
+    const handle = useOwner(peer, owner.id);
     const reader = (await handle.connections.fetch(root)).body.getReader();
     assert.deepEqual((await reader.read()).value, Uint8Array.of(42));
-    await vault.identities.remove(owner.id);
+    await assert.rejects(identityServices.get(vault).remove(owner.id), {code:"identity-owned-resources"});
+    await handle.connections.remove("signer");
+    await identityServices.get(vault).remove(owner.id);
     await assert.rejects(reader.read(), {name:"AbortError"});
     assert.equal(targetSignal.aborted, true);
 });
@@ -1572,7 +1522,7 @@ test("HTTP Message Signature cannot persist a key after its Vault session ends d
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const {data} = signingCredentials();
     const options = {authType:"httpSignature", realm:root, authInfo:data};
     const entered = Promise.withResolvers(), release = Promise.withResolvers(), finished = Promise.withResolvers();
@@ -1599,7 +1549,7 @@ test("HTTP Message Signature bounds uploads and cancels body reading, cryptograp
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const {data} = signingCredentials();
     await identity.connections.create("signer", {authType:"httpSignature", realm:root, authInfo:data});
     let requests = 0;
@@ -1663,7 +1613,7 @@ test("HTTP Digest matches the RFC 7616 SHA-256 vector and verifies the exact HEA
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const data = {username:'fixture"\\', password:" keep : spaces "};
     const options = {authType:"httpDigest", realm:root + "signed/", authInfo:data};
     for (const invalid of [{username:"with:colon", password:"a"}, {username:"a", password:"ñ"}, {username:"a\n", password:"b"},
@@ -1709,7 +1659,7 @@ test("HTTP Digest rejects malformed or unsupported challenges without another re
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const data = {username:"fixture", password:"synthetic"};
     const options = {authType:"httpDigest", realm:root, authInfo:data};
     await identity.connections.create("digest", options);
@@ -1749,8 +1699,8 @@ test("HTTP Digest rechecks cancellation and credential replacement between chall
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const data = {username:"fixture", password:"synthetic"};
     const record = await identity.connections.create("digest", {authType:"httpDigest", realm:root, authInfo:data});
     const digest = crypto.subtle.digest;
@@ -1787,7 +1737,7 @@ test("HTTP Digest tests time the full exchange and update saved usage once per U
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const data = {username:"fixture", password:"synthetic"};
     const options = {authType:"httpDigest", realm:root, authInfo:data};
     const saved = await identity.connections.create("digest", options);
@@ -1850,8 +1800,8 @@ test("Connection testing selects the named configuration and validates before ne
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const broad = await identity.connections.create("broad", bearer(root, "synth-broad"));
     await identity.connections.create("narrow", bearer(root + "docs", "synth-narrow"));
     const url = root + "docs/status";
@@ -1904,8 +1854,8 @@ test("a saved test rechecks its revision after provider preparation", {timeout:1
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const record = await identity.connections.create("saved", bearer());
     const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
     const originalFetch = HttpBearerProvider.fetch;
@@ -1926,7 +1876,7 @@ test("Connection test timeout and caller cancellation are request-local", {timeo
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const schedule = globalThis.setTimeout, clear = globalThis.clearTimeout;
     const testTimers = new Set();
     assert.equal(CONNECTION_TEST_TIMEOUT, 15_000);
@@ -1972,8 +1922,8 @@ test("Vault invalidation and saved credential mutations cancel tests", {timeout:
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     let entered;
     setGlobal("fetch", request => new Promise((resolve, reject) => {
         const {signal} = request;
@@ -2032,14 +1982,20 @@ test("an incompatible five-store database is not migrated, and a lock can abort 
     assert.deepEqual(previous.records("metadata"), [previousMetadata]);
     assert.deepEqual(Object.keys(previous.schema()), ["metadata"]);
 
-    const incorrect = createIndexedDB({version:3, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, identities:{}, connections:{}}});
+    const phaseTwo = createIndexedDB({version:3, stores:{metadata:{records:[previousMetadata]}, identities:{}, connections:{}}});
+    setGlobal("indexedDB", phaseTwo.indexedDB);
+    await assert.rejects(new VaultCore({storage:new VaultStorage("phase-two")}).ready(), /incompatible storage version/);
+    assert.deepEqual(phaseTwo.records("metadata"), [previousMetadata]);
+    assert.deepEqual(Object.keys(phaseTwo.schema()), ["metadata", "identities", "connections"]);
+
+    const incorrect = createIndexedDB({version:4, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, connections:{}}});
     setGlobal("indexedDB", incorrect.indexedDB);
     await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible store or index layout/);
 
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const commit = Promise.withResolvers();
     database.beforeNextCommit("connections", commit.resolve);
     const creating = assert.rejects(identity.connections.create("cancelled", bearer()), /lock|abort/i);
@@ -2071,11 +2027,11 @@ test("Connection usage: 600 responses in one UTC minute write once and skip redu
     t.mock.method(Date, "now", () => now);
     const vault = make(), remote = make();
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const selected = await identity.connections.create("selected", bearer(root + "docs"));
     await identity.connections.create("parent", bearer());
-    const ownerSnapshot = await vault.identities.getInfo(identity.id);
+    const ownerSnapshot = await identityServices.get(vault).getInfo(identity.id);
     const changes = () => events.filter(({event}) => event === "vault:changed").length;
     const before = changes(), expires = vault.sessionExpiresAt;
     writes.mock.resetCalls();
@@ -2089,18 +2045,16 @@ test("Connection usage: 600 responses in one UTC minute write once and skip redu
     }
     const first = new Date(minute + 45).toISOString();
     assert.equal(database.putCount("connections"), 1);
-    assert.equal(database.putCount("identities"), 1);
     assert.equal(writes.mock.callCount(), 1);
     assert.equal(names.length, 2, "usage did not invalidate the authenticated routing identities");
     assert.deepEqual(await remoteIdentity.connections.getInfo("selected"), {...selected, lastUsedAt:first});
-    assert.deepEqual(await remote.identities.getInfo(identity.id), {...ownerSnapshot, lastUsedAt:first});
+    assert.deepEqual(await identityServices.get(remote).getInfo(identity.id), {...ownerSnapshot});
     assert.equal((await identity.connections.getInfo("parent")).lastUsedAt, null);
 
     // Exercise the first event of the new minute and then a regressed clock.
     now = minute + 60_002;
     await use();
     assert.equal(database.putCount("connections"), 2);
-    assert.equal(database.putCount("identities"), 2);
     assert.equal(writes.mock.callCount(), 2);
     assert.equal((await identity.connections.getInfo("selected")).lastUsedAt, new Date(now).toISOString());
     now = minute - 1;
@@ -2117,7 +2071,7 @@ test("Concurrent Connection responses recheck usage inside the write transaction
     const now = Date.parse("2026-12-04T15:30:59.983Z");
     t.mock.method(Date, "now", () => now);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     await identity.connections.create("shared", bearer());
     const original = database.records("connections")[0];
     const gate = Promise.withResolvers(), both = Promise.withResolvers();
@@ -2130,32 +2084,32 @@ test("Concurrent Connection responses recheck usage inside the write transaction
     const first = identity.connections.fetch(root);
     const second = identity.connections.fetch(root);
     await both.promise;
-    await vault.identities.update(identity.id, {label:"Changed during Fetch"});
-    const beforeUsage = await vault.identities.getInfo(identity.id);
+    await identityServices.get(vault).update(identity.id, {label:"Changed during Fetch"});
+    const beforeUsage = await identityServices.get(vault).getInfo(identity.id);
     gate.resolve();
     assert.deepEqual((await Promise.all([first, second])).map(response => response.status), [500, 500]);
     assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:new Date(now).toISOString()}]);
     assert.equal(database.putCount("connections"), 1, "both preflight snapshots saw null, but only one put was attempted");
-    assert.deepEqual(await vault.identities.getInfo(identity.id), {...beforeUsage, lastUsedAt:new Date(now).toISOString()});
+    assert.deepEqual(await identityServices.get(vault).getInfo(identity.id), {...beforeUsage});
 });
 
 test("Only a saved Connection test updates usage; fetch metadata failures are best effort", async t => {
-    const {database, make} = fixture();
+    const {database, identities, make} = fixture();
     const vault = make();
     let now = Date.parse("2026-12-04T15:30:59.983Z");
     t.mock.method(Date, "now", () => now);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
+    const identity = await createOwner(vault, "fixture");
     const created = await identity.connections.create("saved", bearer());
     const [original] = database.records("connections");
-    const [owner] = database.records("identities");
+    const [owner] = identities.records("identities");
     assert.equal(created.lastUsedAt, null);
     await assert.rejects(identity.connections.create("other", {...bearer(), lastUsedAt:null}), /Invalid Connection options/u);
     await assert.rejects(identity.connections.update("saved", {lastUsedAt:null}), /Invalid Connection options/u);
     setGlobal("fetch", async () => new Response(null, {status:403}));
     assert.equal((await identity.connections.test(bearer(root, "unsaved-replacement"))).status, 403);
     assert.deepEqual(database.records("connections"), [original]);
-    assert.deepEqual(database.records("identities"), [owner]);
+    assert.deepEqual(identities.records("identities"), [owner]);
     setGlobal("fetch", async () => { throw new Error("offline"); });
     await assert.rejects(identity.connections.fetch(root), /network request failed/u);
     await assert.rejects(identity.connections.fetch("https://outside.example/"), /No Vault Connection/u);
@@ -2177,7 +2131,7 @@ test("Only a saved Connection test updates usage; fetch metadata failures are be
     resume.resolve();
     assert.equal((await pending).status, 404);
     assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
-    assert.deepEqual(database.records("identities"), [{...owner, lastUsedAt:first}]);
+    assert.deepEqual(identities.records("identities"), [owner]);
     database.failNextPut("connections");
     assert.equal((await identity.connections.fetch(root)).status, 404);
     assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
@@ -2189,8 +2143,8 @@ test("Connection usage survives body cancellation, but locking or aborting cance
     let now = Date.parse("2026-12-04T15:30:59.983Z");
     t.mock.method(Date, "now", () => now);
     await vault.initialize({password});
-    const identity = await vault.identities.create({realm:"test-account", subject:"fixture"});
-    const remoteIdentity = await remote.identities.get(identity.id);
+    const identity = await createOwner(vault, "fixture");
+    const remoteIdentity = useOwner(remote, identity.id);
     const saved = await identity.connections.create("saved", bearer());
     setGlobal("fetch", async () => new Response(new ReadableStream({}, {highWaterMark:0}), {status:200}));
     const response = await identity.connections.fetch(root);

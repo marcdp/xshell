@@ -37,6 +37,7 @@ async function setup(page, origin, {reload = false, generation = version, probeE
         "Vault document did not load");
     return page.evaluate(`(async () => {
         const {default: Vault} = await import(${literal(`/_assets/xshell/${generation}/services/vault.js`)});
+        const {default: Identities} = await import(${literal(`/_assets/xshell/${generation}/services/identities.js`)});
         const signals = [];
         const bus = {emit(event, detail) { signals.push({event, detail, local:vault.status, sessionMinutes:vault.sessionMinutes}); }};
         let vault;
@@ -56,15 +57,28 @@ async function setup(page, origin, {reload = false, generation = version, probeE
             try { vault = new Vault({bus}); }
             finally { globalThis.SharedWorker = NativeWorker; }
         } else vault = new Vault({bus});
-        // All legacy single-owner cases share an explicitly created fixture Identity.
+        const identities = new Identities({bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+        const forOwner = identityId => ({
+            id:identityId, connections:{
+                create:(name, options) => vault.connections.create(name, {...options, identityId}),
+                update:(name, options, expected) => vault.connections.update(name, options, {...expected, identityId}),
+                remove:(name, expected) => vault.connections.remove(name, {...expected, identityId}),
+                list:() => vault.connections.list({identityId}),
+                has:name => vault.connections.has(name, {identityId}),
+                getInfo:name => vault.connections.getInfo(name, {identityId}),
+                test:(options, init) => vault.connections.test({...options, identityId}, init),
+                fetch:(input, init) => vault.connections.fetch(input, {...init, identity:identityId})
+            }
+        });
+        // Use an explicit fixture owner in the existing single-owner transport scenarios.
         const connections = Object.fromEntries(["create", "getInfo", "has", "list", "remove", "test", "update"].map(method => [
             method, async (...args) => {
-                const [info] = await vault.identities.list();
-                const identity = await vault.identities.get(info.id);
-                return identity.connections[method](...args);
+                const [info] = await identities.list();
+                return forOwner(info.id).connections[method](...args);
             }
         ]));
-        window.fixture = {Vault, vault, connections, signals, inputs:[], lifetime};
+        const createOwner = async subject => forOwner((await identities.create({label:subject, subject})).id);
+        window.fixture = {Vault, vault, identities, createOwner, forOwner, connections, signals, inputs:[], lifetime};
         document.addEventListener("pointerdown", event => fixture.inputs.push(event.isTrusted));
         return vault.ready();
     })()`);
@@ -189,7 +203,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                     document.cookie = "ambient=should-not-be-sent; Secure";
                     const {vault} = fixture;
                     await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
                     await fixture.connections.create("cross-origin", {authType:"httpBearer", realm:"https://localhost:" + location.port + "/network/",
                         authInfo:{token:"browser-cross-origin"}});
                     return fixture.connections.create("native", {authType:"httpBearer", realm:location.origin + "/network",
@@ -198,7 +212,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                 const b = await a.createPage();
                 assert.equal(await setup(b, origin), "unlocked");
                 assert.deepEqual(await a.evaluate(`(async () => {
-                    const response = await fixture.vault.identities.fetch(new Request(location.origin + "/network/empty"));
+                    const response = await fixture.vault.connections.fetch(new Request(location.origin + "/network/empty"));
                     return [response instanceof Response, response.status, response.body, response.type, response.url, response.redirected];
                 })()`), [true, 204, null, "basic", origin + "/network/empty", false]);
                 const nativeUse = await b.evaluate('fixture.connections.getInfo("native").then(info => info.lastUsedAt)');
@@ -208,15 +222,15 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                 const workerTarget = targets.targetInfos.find(item => item.type === "shared_worker" && item.url.endsWith("/services/vault/worker.js"));
                 const workerClock = await a.attach(workerTarget.targetId);
                 await workerClock.evaluate(`globalThis.nativeNow = Date.now; Date.now = () => Date.parse(${literal(nativeUse)}); true`);
-                await a.evaluate(`fixture.vault.identities.fetch(location.origin + "/network/empty").then(response => response.status)`);
+                await a.evaluate(`fixture.vault.connections.fetch(location.origin + "/network/empty").then(response => response.status)`);
                 assert.equal(await b.evaluate('fixture.connections.getInfo("native").then(info => info.lastUsedAt)'), nativeUse);
                 await workerClock.evaluate("Date.now = nativeNow; delete globalThis.nativeNow; true");
-                assert.match(await a.evaluate(`fixture.vault.identities.fetch(location.origin + "/network/redirect")
+                assert.match(await a.evaluate(`fixture.vault.connections.fetch(location.origin + "/network/redirect")
                     .then(() => "unexpected success", error => error.message)`), /network request failed/);
                 assert.ok(headers.every(([path]) => path !== "/network/must-not-call"));
-                assert.equal(await a.evaluate(`fixture.vault.identities.fetch("https://localhost:" + location.port + "/network/cors")
+                assert.equal(await a.evaluate(`fixture.vault.connections.fetch("https://localhost:" + location.port + "/network/cors")
                     .then(response => response.type)`), "cors");
-                assert.match(await a.evaluate(`fixture.vault.identities.fetch("https://localhost:" + location.port + "/network/cors-deny")
+                assert.match(await a.evaluate(`fixture.vault.connections.fetch("https://localhost:" + location.port + "/network/cors-deny")
                     .then(() => "unexpected success", error => error.message)`), /network request failed/);
                 assert.deepEqual(crossOrigin, [
                     ["/network/cors", "OPTIONS", origin, undefined],
@@ -231,11 +245,11 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                         headers:{"X-Test-Inherited":"inherited"}, body:"payload", mode:"same-origin", signal:controller.signal, integrity});
                     const {vault} = fixture;
                     const init = {method:undefined, headers:undefined, body:undefined, mode:undefined, signal:undefined, integrity:undefined};
-                    const good = await (await vault.identities.fetch(make(${literal(integrity)}), init)).text();
-                    const bad = await vault.identities.fetch(make(${literal("sha256-" + Buffer.alloc(32).toString("base64"))}), init)
+                    const good = await (await vault.connections.fetch(make(${literal(integrity)}), init)).text();
+                    const bad = await vault.connections.fetch(make(${literal("sha256-" + Buffer.alloc(32).toString("base64"))}), init)
                         .then(() => "response", error => error.message);
                     controller.abort();
-                    const cancelled = await vault.identities.fetch(make(${literal(integrity)}), init)
+                    const cancelled = await vault.connections.fetch(make(${literal(integrity)}), init)
                         .then(() => "response", error => error.name);
                     return [good, bad, cancelled];
                 })()`), [inheritedResponse, "Connection network request failed.", "AbortError"]);
@@ -244,7 +258,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                 const uploaded = await a.evaluate(`(async () => {
                     const parts = Array(12).fill(new Uint8Array(${partSize}).fill(53));
                     const file = new File(parts, "synthetic.bin", {type:"application/octet-stream"});
-                    const response = await fixture.vault.identities.fetch(location.origin + "/network/upload", {method:"POST", body:file});
+                    const response = await fixture.vault.connections.fetch(location.origin + "/network/upload", {method:"POST", body:file});
                     return response.json();
                 })()`);
                 const hash = createHash("sha256");
@@ -257,7 +271,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                     body.append("duplicate", "first");
                     body.append("duplicate", "second");
                     body.append("file", new Blob(["known bytes"]), "sample.txt");
-                    return (await fixture.vault.identities.fetch(location.origin + "/network/form", {method:"POST", body})).json();
+                    return (await fixture.vault.connections.fetch(location.origin + "/network/form", {method:"POST", body})).json();
                 })()`);
                 assert.match(form.form, /name="duplicate"\r\n\r\nfirst[\s\S]*name="duplicate"\r\n\r\nsecond/);
                 assert.match(form.form, /filename="sample.txt"[\s\S]*known bytes/);
@@ -267,7 +281,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                         fixture.upload = controller;
                         controller.enqueue(new Uint8Array(64 * 1024).fill(17));
                     }});
-                    fixture.uploadResult = fixture.vault.identities.fetch(location.origin + "/network/upload-stream",
+                    fixture.uploadResult = fixture.vault.connections.fetch(location.origin + "/network/upload-stream",
                         {method:"POST", body, duplex:"half"}).then(response => response.json(), error => ({error:error.message}));
                 })()`);
                 await Promise.race([firstUpload.promise, delay(8_000, null, {ref:false}).then(() => {
@@ -282,7 +296,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                     const body = new ReadableStream({start(controller) { controller.enqueue(new Uint8Array(64 * 1024)); }});
                     const source = new Request(location.origin + "/network/cancel-upload",
                         {method:"POST", body, duplex:"half", signal:fixture.abortUpload.signal});
-                    fixture.cancelledUpload = fixture.vault.identities.fetch(source, {method:undefined, body:undefined, signal:undefined})
+                    fixture.cancelledUpload = fixture.vault.connections.fetch(source, {method:undefined, body:undefined, signal:undefined})
                         .then(() => "response", error => error.name);
                 })()`);
                 await Promise.race([uploadStarted.promise, delay(8_000, null, {ref:false}).then(() => {
@@ -294,7 +308,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
                     throw new Error("Chromium left the cancelled HTTP upload open");
                 })]);
 
-                await a.evaluate(`(() => { fixture.download = fixture.vault.identities.fetch(location.origin + "/network/large")
+                await a.evaluate(`(() => { fixture.download = fixture.vault.connections.fetch(location.origin + "/network/large")
                     .then(async response => {
                         let size = 0, sample = 0;
                         await response.body.pipeTo(new WritableStream({write(bytes) { size += bytes.length; sample = bytes[0]; }}));
@@ -307,7 +321,7 @@ test("Chromium performs authenticated HTTPS requests, file and stream uploads, a
 
                 // Read before EOF, then cancel from the other tab and verify the actual network stream closes.
                 assert.equal(await a.evaluate(`(async () => {
-                    const response = await fixture.vault.identities.fetch(location.origin + "/network/stream");
+                    const response = await fixture.vault.connections.fetch(location.origin + "/network/stream");
                     fixture.reader = response.body.getReader();
                     return (await fixture.reader.read()).value[0];
                 })()`), 27);
@@ -358,7 +372,7 @@ test("Chromium sends custom Authorization, signed multipart, and CORS Digest thr
         const result = await page.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
             document.cookie = "ambient=never-send; Secure";
             const cross = "https://localhost:" + location.port + "/provider/digest/";
             const authorization = {authType:"httpAuthorization", realm:location.origin + "/provider/authorization",
@@ -453,7 +467,7 @@ test("Chromium tests authenticated HTTPS, rejected credentials, redirects, body 
             const successful = await page.evaluate(`(async () => {
                 const {vault} = fixture;
                 await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
                 document.cookie = "ambient=should-not-be-sent; Secure";
                 const realm = location.origin + "/test-connection/";
                 const data = {token:"browser-test-token"};
@@ -496,10 +510,10 @@ test("Chromium fetches and tests an HTTP Basic localhost realm in production", c
         assert.deepEqual(await page.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
             const realm = location.origin + "/basic";
             const saved = await fixture.connections.create("loopback", {authType:"httpBasic", realm, authInfo:{username:"fixture", password:"synthetic"}});
-            const response = await vault.identities.fetch(realm + "/fetch", {mode:"same-origin"});
+            const response = await vault.connections.fetch(realm + "/fetch", {mode:"same-origin"});
             const test = await fixture.connections.test({name:"loopback", url:realm + "/test", expectedId:saved.id, expectedRevision:saved.revision});
             const draft = await fixture.connections.test({authType:"httpBasic", realm, authInfo:{username:"fixture", password:"draft"}});
             return [response.status, test.status, draft.status, test.statusText];
@@ -511,7 +525,7 @@ test("Chromium fetches and tests an HTTP Basic localhost realm in production", c
         assert.deepEqual(await other.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
             const cross = ${literal(localhost + "/basic/cross/")};
             const draftCross = {authType:"httpBasic", realm:cross, authInfo:{username:"fixture", password:"draft"}};
             const denied = await fixture.connections.test({...draftCross, url:cross + "denied"})
@@ -560,13 +574,13 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
                 const result = await page.evaluate(`(async () => {
                     const {vault} = fixture;
                     await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
                     const host = "http://localhost:" + location.port + "/dev-provider/";
                     const bearer = {authType:"httpBearer", realm:host + "bearer", authInfo:{token:"fixture-bearer"}};
                     const apiKey = {authType:"httpApiKey", realm:host + "api-key", authInfo:{headerName:"X-API-Key", apiKey:"fixture-api-key"}};
                     await fixture.connections.create("bearer", bearer);
                     await fixture.connections.create("api-key", apiKey);
-                    const fetched = await vault.identities.fetch(bearer.realm + "/fetch");
+                    const fetched = await vault.connections.fetch(bearer.realm + "/fetch");
                     const saved = await fixture.connections.test({name:"bearer"});
                     const draft = await fixture.connections.test(apiKey);
                     const denied = await Promise.all(["http://127.0.0.1:5000/", "http://localhost.example.test:5000/", "http://localhost.:5000/"]
@@ -587,7 +601,7 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
                     const {realm} = await fixture.connections.getInfo("bearer");
                     const draft = {authType:"httpBearer", realm, authInfo:{token:"fixture-bearer"}};
                     const rejected = await Promise.all([
-                        fixture.connections.create("new", draft), vault.identities.fetch(realm),
+                        fixture.connections.create("new", draft), vault.connections.fetch(realm),
                         fixture.connections.test({name:"bearer"}), fixture.connections.test(draft)
                     ].map(operation => operation.then(() => "response", error => error.message)));
                     await fixture.connections.remove("bearer");
@@ -634,7 +648,7 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
         const options = literal({authType:"httpBasic", realm, authInfo:{username:"fixture", password:"synthetic"}});
         await withChromiumPage(profile, async a => {
             assert.equal(await setup(a, origin), "uninitialized");
-            await a.evaluate(`fixture.vault.initialize({password:${literal(password)}}).then(() => fixture.vault.identities.create({realm:"test-account", subject:"fixture"}))`);
+            await a.evaluate(`fixture.vault.initialize({password:${literal(password)}}).then(() => fixture.createOwner("fixture"))`);
             await a.evaluate(`fixture.connections.create("legacy", ${options})`);
 
             updated = true;
@@ -646,7 +660,7 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
             await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
             assert.equal((await page.evaluate(`fixture.connections.getInfo("legacy")`)).realm, realm);
             for (const expression of [`fetch(${literal(realm)})`, `test({name:"legacy"})`, `test(${options})`]) {
-                assert.match(await page.evaluate(`${expression.startsWith("fetch(") ? "fixture.vault.identities" : "fixture.connections"}.${expression}
+                assert.match(await page.evaluate(`${expression.startsWith("fetch(") ? "fixture.vault.connections" : "fixture.connections"}.${expression}
                     .then(() => "response", error => error.message)`), /requires an HTTPS realm/);
             }
             assert.equal(networkCalls, 0);
@@ -712,7 +726,7 @@ test("Chromium enforces conditional Connection mutations across tabs using nativ
         const first = await a.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            await vault.identities.create({realm:"test-account", subject:"fixture"});
+            await fixture.createOwner("fixture");
             return fixture.connections.create("storage", {authType:"httpBearer", realm:"https://first.example/", authInfo:{token:"first"}});
         })()`);
         const b = await a.createPage();
@@ -739,7 +753,7 @@ test("Chromium enforces conditional Connection mutations across tabs using nativ
             [replacement.id, replacement.revision + 1, "Edit " + outcomes.indexOf("saved")]);
     })));
 
-test("Chromium resolves owned Connections across tabs and atomically removes the selected Identity", chromiumOnly, async () => {
+test("Chromium resolves owned Connections across tabs and restricts owner removal", chromiumOnly, async () => {
     const calls = [];
     const serve = (request, response) => {
         if (!request.url.startsWith("/identity-routing/")) return false;
@@ -757,7 +771,7 @@ test("Chromium resolves owned Connections across tabs and atomically removes the
         const first = await a.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            fixture.owner = await vault.identities.create({realm:"account namespace", subject:"first"});
+            fixture.owner = await fixture.createOwner("first");
             const realm = "http://localhost:" + location.port + "/identity-routing/";
             await fixture.owner.connections.create("service", {realm, authType:"httpBasic", authInfo:{username:"first", password:"fixture"}});
             return fixture.owner.id;
@@ -766,8 +780,8 @@ test("Chromium resolves owned Connections across tabs and atomically removes the
         assert.equal(await setup(b, origin), "unlocked");
         const second = await b.evaluate(`(async () => {
             const {vault} = fixture;
-            fixture.oldOwner = await vault.identities.get(${literal(first)});
-            fixture.owner = await vault.identities.create({realm:"account namespace", subject:"second"});
+            fixture.oldOwner = fixture.forOwner(${literal(first)});
+            fixture.owner = await fixture.createOwner("second");
             const realm = "http://localhost:" + location.port + "/identity-routing/";
             await fixture.owner.connections.create("service", {realm, authType:"httpBasic", authInfo:{username:"second", password:"fixture"}});
             return fixture.owner.id;
@@ -785,27 +799,27 @@ test("Chromium resolves owned Connections across tabs and atomically removes the
         const basic = username => "Basic " + Buffer.from(username + ":fixture").toString("base64");
         assert.deepEqual(result, ["connection-ambiguous", false, basic("second"), basic("first")]);
         assert.deepEqual(calls, [basic("second"), basic("first")]);
-        await a.evaluate(`fixture.vault.identities.remove(${literal(first)})`);
+        assert.equal(await a.evaluate(`fixture.identities.remove(${literal(first)}).catch(error => error.code)`), "identity-owned-resources");
+        await a.evaluate(`fixture.owner.connections.remove("service").then(() => fixture.identities.remove(${literal(first)}))`);
         assert.deepEqual(await b.evaluate(`(async () => {
             const code = await fixture.oldOwner.connections.list().then(() => null, error => error.code);
             const {realm} = await fixture.owner.connections.getInfo("service");
-            return [code, await (await fixture.vault.identities.fetch(realm)).text()];
+            return [code, await (await fixture.vault.connections.fetch(realm)).text()];
         })()`), ["identity-not-found", basic("second")]);
     }), {serve});
 });
 
-test("Chromium derives Identity counts from committed indexes even with damaged Connection metadata",
+test("Chromium uses native Connection ownership indexes across tabs and rejects damaged metadata",
     {...chromiumOnly, timeout:30_000}, async () => withVaultBrowserFixture(async ({origin, profile}) => {
         await withChromiumPage(profile, async a => {
             assert.equal(await setup(a, origin), "uninitialized");
             const ids = await a.evaluate(`(async () => {
                 const {vault} = fixture;
                 await vault.initialize({password:${literal(password)}});
-                fixture.owner = await vault.identities.create({realm:"accounts", subject:"first"});
-                fixture.other = await vault.identities.create({realm:"accounts", subject:"second"});
-                return [fixture.owner.id, fixture.other.id, (await vault.identities.getInfo(fixture.owner.id)).connectionCount];
+                fixture.owner = await fixture.createOwner("first");
+                fixture.other = await fixture.createOwner("second");
+                return [fixture.owner.id, fixture.other.id];
             })()`);
-            assert.equal(ids[2], 0);
 
             const b = await a.createPage();
             assert.equal(await setup(b, origin), "unlocked");
@@ -814,10 +828,10 @@ test("Chromium derives Identity counts from committed indexes even with damaged 
             const saved = await a.evaluate(`fixture.owner.connections.create("service", ${primary})`);
             await a.evaluate(`fixture.owner.connections.create("docs", ${extra})`);
             await b.evaluate(`(async () => {
-                fixture.owner = await fixture.vault.identities.get(${literal(ids[1])});
+                fixture.owner = fixture.forOwner(${literal(ids[1])});
                 await fixture.owner.connections.create("service", ${primary});
             })()`);
-            const counts = `fixture.vault.identities.list().then(items => Object.fromEntries(items.map(info => [info.id, info.connectionCount])))`;
+            const counts = `fixture.vault.connections.list({all:true}).then(items => items.reduce((counts, {identityId}) => ({...counts, [identityId]:(counts[identityId] ?? 0) + 1}), {}))`;
             assert.deepEqual(await b.evaluate(counts), {[ids[0]]:2, [ids[1]]:1});
 
             // Read while separate tabs commit ownership changes for their respective Identities.
@@ -844,8 +858,8 @@ test("Chromium derives Identity counts from committed indexes even with damaged 
                     get.onsuccess = () => store.put({...get.result, label:get.result.description});
                 };
             })`);
-            assert.deepEqual(await a.evaluate(counts), {[ids[0]]:1, [ids[1]]:2});
-            assert.equal(await b.evaluate(`fixture.vault.identities.getInfo(${literal(ids[0])}).then(info => info.connectionCount)`), 1);
+            assert.match(await a.evaluate(`${counts}.then(() => "", error => error.message)`), /Connection metadata.*damaged/);
+            assert.equal(await b.evaluate(`fixture.identities.has(${literal(ids[0])})`), true);
             assert.match(await a.evaluate(`fixture.owner.connections.list().then(() => "", error => error.message)`),
                 /Connection metadata.*damaged/);
         });
@@ -883,7 +897,7 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
                     request.onblocked = () => reject(new Error("The worker left the incompatible database open."));
                 });
                 const status = await testVault.ready();
-                const providers = await testVault.identities.listConnectionProviders();
+                const providers = await testVault.connections.listProviders();
                 keeper.port.close();
                 return [status, providers.length];
             })()`), ["uninitialized", 6]);
@@ -1122,7 +1136,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 });
                 db.close();
                 return [stores, meta.map(item => Object.keys(item).sort()), localStorage.length, sessionStorage.length];
-            })()`), [["certificates", "connections", "identities", "keys", "metadata", "passkeys", "secrets"], [["id", "password", "sessionMinutes", "user", "vaultId", "version"]], 0, 0]);
+            })()`), [["certificates", "connections", "keys", "metadata", "passkeys", "secrets"], [["id", "password", "sessionMinutes", "user", "vaultId", "version"]], 0, 0]);
             await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);
             assert.deepEqual(await page.evaluate("[fixture.vault.status, fixture.vault.sessionExpiresAt]"), ["unlocked", null]);
             assert.equal(new Date(persistedUsage).toISOString(), persistedUsage);

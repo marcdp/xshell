@@ -27,7 +27,7 @@ const hook = registerHooks({load(url, context, next) {
     return {shortCircuit:true, format:"module", source:instrumented};
 }});
 globalThis.measureVaultRouting = (key, value) => { if (metrics) metrics[key] += value; };
-const {createIndexedDB, createWorkerEnvironment, Vault} = await import("./fixtures/vault.mjs");
+const {createIndexedDB, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} = await import("./fixtures/vault.mjs");
 const {default: VaultStorage} = await import(new URL("./storage.js", coreUrl));
 hook.deregister();
 
@@ -42,22 +42,24 @@ const rows = [];
 for (const connections of [1, 5, 20, 100]) {
     const realm = index => `https://routing.example/realm-${index}/`;
     const setGlobal = (name, value) => Object.defineProperty(globalThis, name, {value, writable:true, configurable:true});
-    setGlobal("indexedDB", createIndexedDB().indexedDB);
+    setGlobal("indexedDB", withIdentityDatabase(createIndexedDB()).indexedDB);
     let started;
     // Time worker admission from delivery of the Fetch RPC until the controlled native Fetch stub.
     const environment = createWorkerEnvironment(setGlobal, (_, message) => {
-        if (message.method === "identities.fetch") started = performance.now();
+        if (message.method === "connections.fetch") started = performance.now();
     });
     setGlobal("fetch", async () => {
         metrics.admissionMs += performance.now() - started;
         return new Response(null, {status:204});
     });
+    let disposable;
     try {
         const vault = new Vault();
         await vault.initialize({password});
-        const owner = await vault.identities.create({realm:"test-account", subject:"benchmark"});
+        const identities = new Identities({bus:{emit() {}}, config:{app:{}}, services:{addDisposable:value => { disposable = value; }}});
+        const {id:identityId} = await identities.create({label:"Benchmark"});
         for (let index = 0; index < connections; index++) {
-            await owner.connections.create("realm-" + index, {authType:"httpBearer", realm:realm(index), authInfo:{token:"synthetic-token"}});
+            await vault.connections.create("realm-" + index, {identityId, authType:"httpBearer", realm:realm(index), authInfo:{token:"synthetic-token"}});
         }
 
         // Every cold sample starts a fresh authenticated session. Warm samples use the same session.
@@ -71,13 +73,13 @@ for (const connections of [1, 5, 20, 100]) {
                 }
                 started = undefined;
                 metrics = totals;
-                await vault.identities.fetch(realm(phase === "warm repeated" ? 0 : index % connections), {interactive:false});
+                await vault.connections.fetch(realm(phase === "warm repeated" ? 0 : index % connections), {interactive:false});
                 metrics = null;
                 if (!Number.isFinite(totals.admissionMs)) throw new Error("Fetch RPC timing marker was not found.");
             }
             rows.push({connections, phase, ...Object.fromEntries(Object.entries(totals)
                 .map(([key, value]) => [key, Number((value / samples).toFixed(3))]))});
         }
-    } finally { environment.close(); }
+    } finally { disposable?.dispose(); environment.close(); }
 }
 console.table(rows);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {setImmediate as flush} from "node:timers/promises";
 import {afterEach, test} from "node:test";
 
-import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault} from "./fixtures/vault.mjs";
+import {createIndexedDB, controlledPorts, createWorkerEnvironment, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
@@ -64,8 +64,16 @@ function rawPort(host, receive) {
 }
 
 function host(database = createIndexedDB()) {
-    setGlobal("indexedDB", database.indexedDB);
+    setGlobal("indexedDB", withIdentityDatabase(database).indexedDB);
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
+}
+
+async function insertOwner() {
+    const id = crypto.randomUUID(), now = new Date().toISOString();
+    const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
+    await registry.insert({id, label:"Fixture", description:"", issuer:null, subject:"fixture", claims:[],
+        createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
+    return id;
 }
 
 function ownershipDatabases() {
@@ -85,13 +93,14 @@ function ownershipDatabases() {
     return {vault, identities, worker, first, second, spare};
 }
 
-test("the worker authenticates ownership independently of index entries and encrypted Vault Identities", async () => {
+test("the worker authenticates ownership independently of index entries and rejects legacy operations", async () => {
     const {vault, identities, worker, first, second, spare} = ownershipDatabases();
     const port = rawPort(worker);
     const call = (method, ...args) => port.invoke(method, args).result;
     await port.open();
     assert.equal((await call("initialize", {password})).type, "result");
-    const oldIdentity = (await call("identities.create", {realm:"legacy", subject:"legacy"})).value.id;
+    const oldIdentity = crypto.randomUUID();
+    assert.match((await call("identities.create", {realm:"legacy", subject:"legacy"})).error.message, /Unsupported Vault request/);
     const selected = {identityId:first.id}, other = {identityId:second.id};
     const file = Uint8Array.of(0xff, 1);
     const collections = [
@@ -286,7 +295,7 @@ test("the password commit preserves settings and invalidates obsolete unlock, en
     const a = rawPort(worker), b = rawPort(worker);
     await Promise.all([a.open(), b.open()]);
     await a.invoke("initialize", [{password}]).result;
-    const owner = (await a.invoke("identities.create", [{realm:"test-account", subject:"fixture"}]).result).value.id;
+    const owner = await insertOwner();
 
     // Hold an old-password unlock after it has authenticated the old wrapper.
     const decrypted = Promise.withResolvers(), resumeUnlock = Promise.withResolvers();
@@ -326,7 +335,7 @@ test("the password commit preserves settings and invalidates obsolete unlock, en
         request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
         fetching.resolve(request.signal);
     }));
-    const network = b.invoke("connections.test", [owner, {authType:"httpBearer", realm:origin, authInfo:{token:"synthetic"}}]).result;
+    const network = b.invoke("connections.test", [{identityId:owner, authType:"httpBearer", realm:origin, authInfo:{token:"synthetic"}}]).result;
     const signal = await fetching.promise;
 
     const passwords = ["first replacement passphrase", "second replacement passphrase"];
@@ -399,35 +408,35 @@ test("the worker rejects the removed Connection rename request", async () => {
     const port = rawPort(host());
     await port.open();
     await port.invoke("initialize", [{password}]).result;
-    const owner = (await port.invoke("identities.create", [{realm:"test-account", subject:"fixture"}]).result).value.id;
-    const created = await port.invoke("connections.create", [owner, "original", {authType:"httpBearer", realm:origin, authInfo:{token:"synthetic"}}]).result;
+    const owner = await insertOwner();
+    const created = await port.invoke("connections.create", ["original", {identityId:owner, authType:"httpBearer", realm:origin, authInfo:{token:"synthetic"}}]).result;
     assert.equal(created.type, "result");
 
     // A client sending the obsolete RPC cannot change the name or revision.
     const result = await port.invoke("connections.rename", ["original", "other"]).result;
     assert.equal(result.type, "failure");
     assert.equal(result.error.message, "Unsupported Vault request.");
-    assert.deepEqual((await port.invoke("connections.list", [owner]).result).value, [created.value]);
+    assert.deepEqual((await port.invoke("connections.list", [{identityId:owner}]).result).value, [created.value]);
 });
 
 test("Connection body handoff requires its exact port, instance, revision and one-use admission ticket", async () => {
     const worker = host();
     const a = rawPort(worker), b = rawPort(worker);
     await Promise.all([a.open(), b.open()]);
-    assert.ok((await a.invoke("identities.listConnectionProviders").result).value.every(provider => provider.optionsSchema.type === "object"));
+    assert.ok((await a.invoke("connections.listProviders").result).value.every(provider => provider.optionsSchema.type === "object"));
     await a.invoke("initialize", [{password}]).result;
-    const owner = (await a.invoke("identities.create", [{realm:"test-account", subject:"fixture"}]).result).value.id;
-    await a.invoke("connections.create", [owner, "wire", {authType:"httpBearer", realm:origin, authInfo:{token:"wire-synthetic"}}]).result;
+    const owner = await insertOwner();
+    await a.invoke("connections.create", ["wire", {identityId:owner, authType:"httpBearer", realm:origin, authInfo:{token:"wire-synthetic"}}]).result;
     const metadata = {url:origin, method:"POST", headers:[], mode:"cors", integrity:"", interactive:false};
     const calls = [];
     setGlobal("fetch", async request => {
         calls.push(await request.text());
         return new Response(null, {status:204});
     });
-    const pending = a.invoke("identities.fetch", [metadata, null]);
+    const pending = a.invoke("connections.fetch", [metadata, null]);
     const bodyRequired = ({type, id}) => type === "fetch-body-required" && id === pending.id;
     const {ticket, revision} = await a.next(bodyRequired);
-    b.post({type:"request", id:pending.id, method:"identities.fetch", args:[metadata, null], revision});
+    b.post({type:"request", id:pending.id, method:"connections.fetch", args:[metadata, null], revision});
     const other = await b.next(bodyRequired);
     assert.notEqual(ticket, other.ticket);
     const handoff = {type:"fetch-body", id:pending.id, ticket, revision, body:{kind:"text", value:"original"}};
@@ -449,7 +458,7 @@ test("Connection body handoff requires its exact port, instance, revision and on
     b.post({...handoff, ticket:other.ticket});
     await flush();
     assert.deepEqual(calls, ["original"]);
-    assert.equal((await a.invoke("connections.list", [owner]).result).value.length, 1);
+    assert.equal((await a.invoke("connections.list", [{identityId:owner}]).result).value.length, 1);
 });
 
 test("Connection test requests accept strict envelopes and cancel only on their owning port and instance", {timeout:10_000}, async () => {
@@ -457,11 +466,11 @@ test("Connection test requests accept strict envelopes and cancel only on their 
     const a = rawPort(worker), b = rawPort(worker);
     await Promise.all([a.open(), b.open()]);
     await a.invoke("initialize", [{password}]).result;
-    const owner = (await a.invoke("identities.create", [{realm:"test-account", subject:"fixture"}]).result).value.id;
-    const input = {authType:"httpBearer", realm:origin, authInfo:{token:"wire-synthetic"}};
+    const owner = await insertOwner();
+    const input = {identityId:owner, authType:"httpBearer", realm:origin, authInfo:{token:"wire-synthetic"}};
     for (const [args, extra] of [
-        [[owner, input, {}], {}], [[owner, input], {resume:true}], [[owner, input], {revision:a.revision() - 1}],
-        [[owner, {...input, method:"PUT"}], {}], [[owner, {...input, name:"mixed"}], {}]
+        [[input, {}], {}], [[input], {resume:true}], [[input], {revision:a.revision() - 1}],
+        [[{...input, method:"PUT"}], {}], [[{...input, name:"mixed"}], {}]
     ]) {
         assert.equal((await a.invoke("connections.test", args, extra).result).type, "failure");
     }
@@ -471,7 +480,7 @@ test("Connection test requests accept strict envelopes and cancel only on their 
         request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
         entered.resolve({signal:request.signal, resolve});
     }));
-    const pending = a.invoke("connections.test", [owner, input]);
+    const pending = a.invoke("connections.test", [input]);
     const {signal} = await entered.promise;
     b.post({type:"fetch-cancel", id:pending.id});
     a.post({type:"fetch-cancel", id:pending.id, instance:"stale-worker"});
@@ -483,7 +492,7 @@ test("Connection test requests accept strict envelopes and cancel only on their 
     assert.equal(signal.aborted, true);
 
     setGlobal("fetch", async () => new Response(null, {status:204}));
-    const next = a.invoke("connections.test", [owner, input]);
+    const next = a.invoke("connections.test", [input]);
     const result = await next.result;
     assert.deepEqual(result.value, {status:204, statusText:"", duration:result.value.duration});
     assert.equal(a.queued.some(message => message.type.startsWith("fetch-")), false);
@@ -493,8 +502,8 @@ test("the worker keeps new provider configurations and intermediate Digest respo
     const port = rawPort(host());
     await port.open();
     await port.invoke("initialize", [{password}]).result;
-    const owner = (await port.invoke("identities.create", [{realm:"test-account", subject:"fixture"}]).result).value.id;
-    const providers = (await port.invoke("identities.listConnectionProviders").result).value;
+    const owner = await insertOwner();
+    const providers = (await port.invoke("connections.listProviders").result).value;
     const signer = signingCredentials().data;
     const fixtures = [
         ["httpAuthorization", {scheme:"Token", token:"wire-private-token"}, "token"],
@@ -513,11 +522,11 @@ test("the worker keeps new provider configurations and intermediate Digest respo
     for (const [type, data, field] of fixtures) {
         const realm = origin + "/" + type + "/";
         assert.equal(providers.find(provider => provider.id === type).optionsSchema.properties[field].writeOnly, true);
-        const created = await port.invoke("connections.create", [owner, type, {authType:type, realm, authInfo:data}]).result;
+        const created = await port.invoke("connections.create", [type, {identityId:owner, authType:type, realm, authInfo:data}]).result;
         const {id:expectedId, revision:expectedRevision} = created.value;
-        const saved = await port.invoke("connections.test", [owner, {name:type, expectedId, expectedRevision}]).result;
-        const draft = await port.invoke("connections.test", [owner, {authType:type, realm, authInfo:data}]).result;
-        const info = await port.invoke("connections.getInfo", [owner, type]).result;
+        const saved = await port.invoke("connections.test", [{identityId:owner, name:type, expectedId, expectedRevision}]).result;
+        const draft = await port.invoke("connections.test", [{identityId:owner, authType:type, realm, authInfo:data}]).result;
+        const info = await port.invoke("connections.getInfo", [type, {identityId:owner}]).result;
         for (const {value} of [saved, draft]) {
             assert.deepEqual(value, {status:403, statusText:"", duration:value.duration});
             assert.ok(Number.isSafeInteger(value.duration) && value.duration >= 0);
@@ -549,7 +558,7 @@ test("the same Vault worker retries storage startup after an incompatible databa
     assert.equal(b.instance, a.instance);
     assert.equal(a.state.status, "uninitialized");
     assert.equal(fresh.opens.length, 1, "reconnecting clients share the successful startup attempt");
-    assert.deepEqual(Object.keys(fresh.schema()).sort(), ["certificates", "connections", "identities", "keys", "metadata", "passkeys", "secrets"]);
+    assert.deepEqual(Object.keys(fresh.schema()).sort(), ["certificates", "connections", "keys", "metadata", "passkeys", "secrets"]);
 });
 
 test("Vault worker initializes once, rejects incompatible handshakes, and allowlists correlated requests", async () => {
@@ -561,7 +570,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
     assert.equal(welcomeA.state.sessionMinutes, 60);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:3}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
     for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
         const rejected = await rawPort(worker).open(options);

@@ -13,13 +13,14 @@ const available = [...listProviders(), {id:"testProvider", label:"Synthetic Test
     optionsSchema:{type:"object", properties:{newSecret:{type:"string", writeOnly:true, minLength:1}}, required:["newSecret"], additionalProperties:false}}];
 const info = {id:"uuid", name:"existing", label:"Label", description:"Description", authType:"testProvider",
     realm:"https://example.test/", createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-03T11:00:00.000Z", revision:1};
-const expected = {expectedId:info.id, expectedRevision:info.revision};
+const expected = {identityId:"owner", expectedId:info.id, expectedRevision:info.revision};
 
 function fixture(editing = false) {
     const state = {...structuredClone(Page.state), identityId:"owner", connectionId:editing ? info.id : ""};
     const calls = [], listeners = new Map(), mounted = new Map();
     const connections = {
-        async list() { calls.push(["info", info.name]); return [await this.getInfo(info.name)]; },
+        async listProviders() { calls.push(["providers"]); return structuredClone(available); },
+        async list(scope) { assert.deepEqual(scope, {identityId:"owner"}); calls.push(["info", info.name]); return [await this.getInfo(info.name)]; },
         async getInfo(name) { return {...info}; },
         async create(...args) { calls.push(["create", ...structuredClone(args)]); },
         async update(...args) { calls.push(["update", ...structuredClone(args)]); },
@@ -29,11 +30,8 @@ function fixture(editing = false) {
             return {status:200, statusText:"", duration:183};
         }
     };
-    const vault = {status:"unlocked", async ready() {}, identities:{
-        async get() { return {id:"owner", connections}; },
-        async has() { return true; },
-        async listConnectionProviders() { calls.push(["providers"]); return structuredClone(available); }
-    }};
+    const vault = {status:"unlocked", async ready() {}, connections};
+    const identities = {async has(id) { return id === "owner"; }};
     const page = {host:{querySelector(selector) { return mounted.get(Number(selector.match(/data-revision="(\d+)"/)?.[1])); }},
         async close() { calls.push(["close"]); }};
     const config = {xshell:{assets:{path:"/_assets/xshell/generation"}}};
@@ -41,7 +39,7 @@ function fixture(editing = false) {
         assert.equal(resource, "esm:/_assets/xshell/generation/services/vault/connections/realm.js");
         return normalizeRealm;
     }};
-    const controller = Page.controller({state, page, vault, bus:{}, config, loader, events:{on(_, types, method) {
+    const controller = Page.controller({state, page, vault, identities, bus:{}, config, loader, events:{on(_, types, method) {
         for (const type of [types].flat()) listeners.set(type, method);
     }}});
     const render = value => {
@@ -52,14 +50,14 @@ function fixture(editing = false) {
         return node;
     };
     const emit = (event, detail) => controller[listeners.get(event)]({detail});
-    return {state, calls, vault, connections, controller, render, emit};
+    return {state, calls, vault, identities, connections, controller, render, emit};
 }
 
 test("the Connection editor validates as an XShell Page and builds fields for registry metadata only", async () => {
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /<x-schema[\s\S]*x-prop:schema="editor.schema"/);
     assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|httpAuthorization|httpSignature|httpDigest|apiKey|username|token/);
-    assert.ok(Manager.template.indexOf("x-attr:label=\"'Identities'") > Manager.template.indexOf("x-attr:label=\"'Certificates'"));
+    assert.doesNotMatch(Manager.template, /addIdentity|editIdentity/);
     const f = fixture();
     await f.controller.load();
     assert.deepEqual(f.calls, [["providers"]]);
@@ -86,7 +84,7 @@ test("the Connection editor validates as an XShell Page and builds fields for re
     assert.deepEqual(f.state.editors[0].schema, available.at(-1).optionsSchema);
     const newEditor = f.render({newSecret:"synthetic"});
     await f.controller.save();
-    assert.deepEqual(f.calls.slice(1), [["create", "test", {label:"", description:"", authInfo:{newSecret:"synthetic"},
+    assert.deepEqual(f.calls.slice(1), [["create", "test", {identityId:"owner", label:"", description:"", authInfo:{newSecret:"synthetic"},
         realm:"https://example.test/", authType:"testProvider"}], ["close"]]);
     assert.deepEqual(newEditor.value, {});
     assert.deepEqual(f.state.editors, []);
@@ -189,8 +187,10 @@ test("parent removal invalidates an unsaved Connection and clears its provider d
     f.state.type = "testProvider";
     f.controller.providerChanged();
     const draft = f.render({newSecret:"unsaved"});
-    f.vault.identities.has = async () => false;
-    await f.emit("vault:changed", {kind:"identity", action:"removed"});
+    await f.emit("identities:changed", {id:"owner", action:"removed"});
+    assert.equal(f.state.ready, true);
+    f.identities.has = async () => false;
+    await f.emit("identities:changed", {id:"owner", action:"removed"});
     assert.deepEqual(draft.value, {});
     assert.equal(f.state.ready, false);
     assert.match(f.state.error, /owning Identity was removed/);
@@ -225,6 +225,7 @@ test("the Test connection section uses saved or draft credentials and does not g
         await f.controller.testConnection();
         const [, options, signal] = f.calls.at(-1);
         assert.deepEqual(options, {
+            identityId:"owner",
             ...(mode === "keep" ? {name:info.name, ...expected} : {authType:info.authType, realm:info.realm, authInfo:{newSecret:"draft"}}),
             ...(mode === "create" ? {} : {url:info.realm + "check"})
         });

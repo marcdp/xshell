@@ -1,6 +1,6 @@
 # Identity
 
-The core `identities` Service manages local principals and their informational metadata. Inject it into a controller or another Service through
+The core `identities` Service is the sole registry for local principals and their informational metadata. Inject it into a controller or another Service through
 ordinary [dependency injection](../10-architecture/100-services.md). Each instance binds to the Profile admitted at startup. Consumers can select
 an Identity UUID for their own application context while Vault is locked, uninitialized, or unavailable for confidential operations.
 
@@ -36,7 +36,7 @@ await identities.update(identity.id, {subject:null}, {expectedRevision:info.revi
 - `get(id)`, `getInfo(id)`, and a handle's `getInfo()` resolve to `undefined` for a missing UUID. `has(id)` returns a boolean. Invalid UUIDs reject.
 - `update(id, options, preconditions?)` applies supplied editable fields to the latest record and returns its snapshot. Omitted fields keep their
   values. A supplied claims array replaces the whole collection. A no-op keeps `revision` and `modifiedAt` and emits no event.
-- `remove(id, preconditions?)` deletes the independent record after the Vault worker verifies that it owns no Secret, Key, or Certificate.
+- `remove(id, preconditions?)` deletes the independent record after the Vault worker verifies that it owns no Secret, Key, Certificate, or Connection.
   Both writes reject missing records and accept an optional `{expectedRevision}` checked in the write transaction. Refresh on `identity-conflict`.
 
 The Service accepts enumerable own data fields and dense claim arrays. It rejects accessors, hidden or unknown fields, and caller-supplied
@@ -56,7 +56,7 @@ and subject as descriptive only. They provide no proof of identity, authorizatio
 
 ## Lifecycle coordination
 
-An independent Identity can own Secrets, Keys, and Certificates by UUID within its Profile. Use the
+An independent Identity can own Secrets, Keys, Certificates, and Connections by UUID within its Profile. Use the
 [scoped Vault APIs](100-vault.md#resource-ownership) to set or inspect ownership. Ownership is immutable.
 
 | Lock | Owner and mode |
@@ -74,13 +74,13 @@ Unreadable or malformed owner records cause the operation to fail.
 ### Restricted removal
 
 The Vault worker holds exclusive lifecycle admission across the authoritative owner lookup, its Vault ownership inventory, and the independent
-Identity deletion transaction. The inventory reads the primary stores for Secrets, Keys, and Certificates and authenticates each record's
-name and ownership. It does this without decrypting Secret values, private keys, or certificate files. Remove owned resources explicitly before
+Identity deletion transaction. The inventory reads the primary stores for Secrets, Keys, Certificates, and Connections and authenticates each record's
+name and ownership. It does this without decrypting Secret values, private keys, certificate files, or Connection credentials. Remove owned resources explicitly before
 deleting the Identity. A damaged inventory prevents removal.
 
 An initialized Vault must be unlocked before removal. An uninitialized Vault can authorize removal when its stores are reliably empty.
 Storage or coordination failures prevent removal. The deletion transaction rechecks the Identity revision, then the worker sends the committed
-notification to documents listening in the same Profile. Ordinary Identity reads, creation, and metadata edits use only the Identity registry.
+notification to documents listening in the same Profile and cancels that owner's active draft Connection tests. Ordinary Identity reads, creation, and metadata edits use only the Identity registry.
 
 Profile removal takes locks in the order documented in [Removing a Profile](170-profiles.md#removing-a-profile). A maintenance request drains
 the Vault generation before acquiring Identity lifecycle and database admission and keeps the Vault barrier until maintenance settles.
@@ -89,22 +89,23 @@ must explicitly invalidate dependent Vault generations and stale document handle
 
 ## Vault authentication during the transition
 
-The independent registry supplies the owners of Secrets, Keys, and Certificates. The encrypted Vault Identity collection continues to own
-Connections and supply authenticated routing. Each collection has its own lifecycle. Matching UUIDs between the collections confer no ownership.
+Every Connection needs an existing owner at creation. [Vault](100-vault.md#connections) authenticates the Connection's ownership and checks the
+independent registry during routing and immediately before each outbound Fetch. Descriptive Identity fields can change without altering a
+Connection's ownership or credentials. Authenticated orphans remain persisted and ineligible while the exact UUID is absent.
 
-See [Vault Identities](100-vault.md#identities) and [Connections](100-vault.md#connections) for the API, ownership, and routing rules.
-Use [Authenticated Fetch](60-authentication.md) to send requests without handling confidential provider credentials in the document.
+Use [Authenticated Fetch](60-authentication.md) to execute requests. Identity handles currently expose metadata. Identity-scoped convenience APIs,
+verified orphan administration, and operational Identity usage tracking remain later work.
 
 ## Identities in Preferences
 
-Open **Preferences → Vault → Identities** to manage the current Vault Identities and their Connections. Independent Identity management is
-available through the Service API. The Vault Preferences lists and editors use the unassociated resource scope. Use the scoped Vault APIs for
-associated resources. Identity convenience APIs and independent Identity Preferences belong to later phases.
+Manage independent Identities through the Service API. The Vault Preferences lists and editors use the unassociated resource scope.
+The retained Connection editor requires an explicit owner UUID supplied by its caller. Independent Identity and ownership-aware Vault Preferences
+belong to later phases.
 
 ## Legacy registrations
 
 Registrations from the retired `x-identity` module are no longer operational. XShell does not migrate them or infer new Identity metadata or
-Connection ownership. Recreate Identities and Connections in Vault using the original credentials or the remote service's enrollment process.
+Connection ownership. Create independent Identities and configure Connections in Vault using the original credentials or the remote service's enrollment process.
 Legacy custom providers and references to separately stored Secrets are not carried forward. Use a supported Vault Connection provider and
 configure its credentials on the Connection.
 

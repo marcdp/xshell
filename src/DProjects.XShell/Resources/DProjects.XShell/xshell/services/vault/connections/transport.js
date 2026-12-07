@@ -1,4 +1,4 @@
-import {binaryView, checkIdentityId, record} from "../protocol.js";
+import {binaryView, checkIdentityId, isJsonValue, record} from "../protocol.js";
 import {matchesRealm, requestTarget} from "./realm.js";
 
 const initFields = ["method", "headers", "body", "signal", "mode", "credentials", "redirect", "cache", "referrer", "referrerPolicy",
@@ -32,19 +32,19 @@ function assertUnusedStream(stream) {
     catch { throw new TypeError("Connection Request body is consumed or locked."); }
 }
 
-export function prepareFetch(input, init = {}, owner = null) {
+export function prepareFetch(input, init = {}) {
     // Validate RequestInit before preparing a metadata-only native Request; leave the caller's body untouched.
-    if (!record(init, [], initFields) || Reflect.ownKeys(init).some(key => !initFields.includes(key))) {
+    if (!record(init, [], initFields) || Reflect.ownKeys(init).some(key => {
+        const field = Object.getOwnPropertyDescriptor(init, key);
+        return !initFields.includes(key) || !field.enumerable || !Object.hasOwn(field, "value");
+    })) {
         throw new TypeError("Unsupported Connection Fetch options.");
     }
     // Web IDL treats undefined dictionary members as absent, but null is an explicit value.
     const overrides = Object.fromEntries(initFields.filter(key => Object.hasOwn(init, key)).map(key => [key, init[key]])
         .filter(([, value]) => value !== undefined));
     const {body, interactive, identity, headers:headerInit, ...requestInit} = overrides;
-    if (identity !== undefined) {
-        checkIdentityId(identity);
-        if (owner !== null && identity !== owner) throw new TypeError("Connection Fetch selector conflicts with the owning Identity.");
-    }
+    if (identity !== undefined) checkIdentityId(identity);
     if (interactive !== undefined && typeof interactive !== "boolean") throw new TypeError("Connection interactive must be a boolean.");
     const source = input instanceof Request ? input : null;
     const url = source?.url ?? (input instanceof URL ? input.href : input);
@@ -65,7 +65,7 @@ export function prepareFetch(input, init = {}, owner = null) {
         throw new TypeError("A Connection streaming upload requires duplex: 'half'.");
     }
     const handoff = prepareBody(payload);
-    return {signal, handoff, identityId:identity ?? owner, metadata:{url, method:probe.method, headers:[...headers], mode:probe.mode,
+    return {signal, handoff, identityId:identity ?? null, metadata:{url, method:probe.method, headers:[...headers], mode:probe.mode,
         integrity:probe.integrity, interactive:interactive !== false}};
 }
 
@@ -99,7 +99,7 @@ function prepareBody(body) {
 
 export function checkFetchMetadata(metadata) {
     // Strict wire validation precedes authentication and admission.
-    if (!record(metadata, metaFields) || typeof metadata.method !== "string" || typeof metadata.integrity !== "string" ||
+    if (!record(metadata, metaFields) || !isJsonValue(metadata) || typeof metadata.method !== "string" || typeof metadata.integrity !== "string" ||
         typeof metadata.interactive !== "boolean" || !headerPairs(metadata.headers)) {
         throw new TypeError("Invalid Connection Fetch metadata.");
     }

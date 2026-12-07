@@ -149,7 +149,7 @@ See [Persistent logging](150-logging.md) for logging and how to inspect historic
 | Remembered tab profile ID | Browser tab and application mount |
 | User-installed module selection | Application mount, root module ID, and profile ID; Default keeps the old application key |
 | Preferences, appearance, layout state | Active profile |
-| Independent Identity metadata and change notifications | Application mount and active profile |
+| Independent Identity metadata, Vault resource owner UUIDs, and Identity change notifications | Application mount and active profile |
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
 | Vault data, authentication, session, worker, and generation lock | Active profile |
 | Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
@@ -234,7 +234,8 @@ After explicit confirmation, removal takes exclusive profile admission and marks
 maintenance. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
 work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity lifecycle admission
 (`xshell:identity-lifecycle:<identity database name>`), takes the exclusive Identity database lock, and finally acquires the remaining
-database locks in stable name order. The worker needs the Identity locks to finish protected work, so maintenance waits for the worker
+database locks in stable name order. Pending Connection work is cancelled, including upload handoffs, remote requests, and response streams.
+The worker needs the Identity locks to finish protected work, so maintenance waits for the worker
 before taking either of them. Preparation failure preserves the Profile's stores for retry.
 Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete

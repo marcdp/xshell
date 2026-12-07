@@ -28,11 +28,15 @@ export function getProvider(type) {
     return providers[type].implementation;
 }
 
-export async function validateData(provider, data, check) {
+export function checkData(provider, data) {
     // Do not surface schema diagnostics: they may include submitted secret values.
     if (!isRecord(data) || !isJsonValue(data) || !validator.validate(data, provider.optionsSchema).valid) {
         throw new TypeError("Connection configuration does not match the provider options schema.");
     }
+}
+
+export async function validateData(provider, data, check) {
+    checkData(provider, data);
     // A provider can prepare an operation-local credential, which must never be serialized.
     check();
     try { return await provider.validate?.(data) ?? data; }

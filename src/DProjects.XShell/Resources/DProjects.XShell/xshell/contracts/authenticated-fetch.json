@@ -1,7 +1,7 @@
 {
     "$schema": "../schemas/contract.schema.json",
     "label": "Authenticated Fetch",
-    "description": "Delegates to vault.identities.fetch() without modifying the input, options, result or errors. Explicit Service resolution returns an instance with fetch(); dependency injection exposes that method as a stable callable function through serviceForConsumer.",
+    "description": "Delegates to vault.connections.fetch() without modifying the input, options, result or errors. Explicit Service resolution returns an instance with fetch(); dependency injection exposes that method as a stable callable function through serviceForConsumer.",
     "methods": {
         "fetch": {
             "description": "Uses the most specific matching Vault Connection realm across eligible Identities. Authenticates Vault interactively when needed unless interactive is false. Routing errors use identity-not-found, connection-not-found or connection-ambiguous. Fetch requires a unique eligible Connection.",

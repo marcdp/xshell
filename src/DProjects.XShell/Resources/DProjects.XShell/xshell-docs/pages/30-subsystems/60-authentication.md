@@ -1,6 +1,6 @@
 # Authentication
 
-Use the `authenticatedFetch` Service to execute authenticated HTTP requests. A [Vault Identity](100-vault.md#identities) owns the [Connections](100-vault.md#connections)
+Use the `authenticatedFetch` Service to execute authenticated HTTP requests. A [independent Identity](70-identity.md) owns the [Connections](100-vault.md#connections)
 that specify the destination scope, provider, and encrypted credentials. The destination server decides whether to trust the credential and authorize
 the operation.
 
@@ -18,9 +18,9 @@ const workResponse = await authenticatedFetch(url, {identity: identityId});
 const response = await services.resolve("authenticatedFetch").fetch(url);
 ```
 
-You can also call `vault.identities.fetch(input, init)` or use `identity.connections.fetch(input, init)` on a Vault Identity handle to scope
-the request. An explicit selector is the Vault Identity's immutable UUID. The most specific eligible Connection realm wins. Equally specific matches reject
-rather than choosing an account.
+The Service delegates to `vault.connections.fetch(input, init)`. An explicit `identity` selector is the independent Identity's immutable UUID.
+Otherwise routing searches across existing owners. The most specific matching realm wins and equally specific matches reject. Authenticated
+Connections whose original owners are missing stay persisted and ineligible. Integrity failures stop routing.
 
 The Vault SharedWorker selects the Connection, reads its encrypted credentials, and executes the request. The caller receives a native Response,
 not a prepared Request containing confidential credentials. Authenticated Fetch omits ambient credentials, disallows redirects, and does not
@@ -52,8 +52,8 @@ with an empty context. Check the header limits of the server and its intermediar
 
 ```js
 try {
-    await work.connections.create("documents", {
-        realm:"https://api.example.com/documents/",
+    await vault.connections.create("documents", {
+        identityId:work.id, realm:"https://api.example.com/documents/",
         authType:"httpSignature",
         authInfo:{algorithm:"ml-dsa-65", keyId:"documents-signing-key", key:privateSeedBase64}
     });

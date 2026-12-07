@@ -8,6 +8,7 @@ import IdentitiesRegistry, {identityChangeChannelName} from "../identities-regis
 import ProfilesRegistry from "../profiles-registry.js";
 import VaultCore, {checkName} from "./core.js";
 import VaultStorage from "./storage.js";
+import {checkConnectionArguments} from "./connections/options.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, INCOMPATIBLE, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS,
@@ -52,22 +53,15 @@ const operations = Object.freeze({
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
     "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)],
-    "identities.create": [1, 1, (c, a, r) => c.identities.create(a[0], r)],
-    "identities.has": [1, 1, (c, a, r) => c.identities.has(a[0], r)],
-    "identities.get": [1, 1, (c, a, r) => c.identities.get(a[0], r)],
-    "identities.getInfo": [1, 1, (c, a, r) => c.identities.getInfo(a[0], r)],
-    "identities.list": [0, 0, (c, a, r) => c.identities.list(r)],
-    "identities.update": [2, 3, (c, a, r) => c.identities.update(a[0], a[1], a[2], r)],
-    "identities.remove": [1, 2, (c, a, r) => c.identities.remove(a[0], a[1], r)],
-    "identities.listConnectionProviders": [0, 0, c => c.identities.listConnectionProviders()],
-    "connections.create": [3, 3, (c, a, r) => c.connections.create(a[0], a[1], a[2], r)],
-    "connections.has": [2, 2, (c, a, r) => c.connections.has(a[0], a[1], r)],
-    "connections.getInfo": [2, 2, (c, a, r) => c.connections.getInfo(a[0], a[1], r)],
-    "connections.list": [1, 1, (c, a, r) => c.connections.list(a[0], r)],
-    "connections.update": [3, 4, (c, a, r) => c.connections.update(a[0], a[1], a[2], a[3], r)],
-    "connections.remove": [2, 3, (c, a, r) => c.connections.remove(a[0], a[1], a[2], r)],
-    "identities.fetch": [2, 2, (c, a, r) => c.identities.fetch(a[0], a[1], r)],
-    "connections.test": [2, 2, (c, a, r) => c.connections.test(a[0], a[1], r)]
+    "connections.create": [2, 2, (c, a, r) => c.connections.create(a[0], creationOptions(a[1]), r)],
+    "connections.has": [2, 2, (c, a, r) => c.connections.has(a[0], r)],
+    "connections.getInfo": [2, 2, (c, a, r) => c.connections.getInfo(a[0], r)],
+    "connections.list": [1, 1, (c, a, r) => c.connections.list(r)],
+    "connections.update": [3, 3, (c, a, r) => c.connections.update(a[0], a[1], r)],
+    "connections.remove": [2, 2, (c, a, r) => c.connections.remove(a[0], r)],
+    "connections.listProviders": [0, 0, c => c.connections.listProviders()],
+    "connections.fetch": [2, 2, (c, a, r) => c.connections.fetch(a[0], a[1], r)],
+    "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)]
 });
 
 function creationOptions(options) {
@@ -269,7 +263,7 @@ export class VaultWorkerHost {
         const {id, method, args, revision, resume} = message;
         if (!sequence(id) || id === 0 || id <= client.highest) return;
         client.highest = id;
-        const fetch = method === "identities.fetch";
+        const fetch = method === "connections.fetch";
         const testing = method === "connections.test";
         const network = fetch || testing;
         const removal = method === REMOVE_INDEPENDENT_IDENTITY;
@@ -304,7 +298,7 @@ export class VaultWorkerHost {
                 (Object.hasOwn(message, "resume") && ((!fetch && method !== "secrets.get") || resume !== true))) {
                 throw new TypeError("Invalid Vault request arguments.");
             }
-            const scope = checkResourceOptions(method, args);
+            const scope = checkResourceOptions(method, args) ?? checkConnectionArguments(method, args);
             const protectedOperation = requiresSession(method, scope);
             if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
                 throw new TypeError("Invalid Vault request session revision.");

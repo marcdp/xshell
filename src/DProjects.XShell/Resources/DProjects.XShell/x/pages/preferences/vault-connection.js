@@ -58,13 +58,13 @@ export default {
         configModes:[{value:"keep", label:"Keep current configuration"}, {value:"replace", label:"Replace entire configuration"}]
     },
 
-    controller({state, page, vault, bus, events, config, loader}) {
+    controller({state, page, vault, identities, bus, events, config, loader}) {
         let alive = true;
         let closing = false;
         let invalid = false;
         let sessionActive = false;
         let original;
-        let connections;
+        const {connections} = vault;
         let providers = [];
         let editorRevision = 0;
         let refreshRevision = 0;
@@ -79,17 +79,16 @@ export default {
                 state.editing = Boolean(connectionId);
                 events.on(bus, "vault:status-changed", "onStatusChanged");
                 events.on(bus, "vault:changed", "onChanged");
+                events.on(bus, "identities:changed", "onIdentityChanged");
                 events.on(state, ["change:realm", "change:testUrl"], "refreshFallbackTestUrl");
                 try {
                     await vault.ready();
                     if (!alive || closing || invalid) return;
                     if (vault.status !== "unlocked") return this.onStatusChanged();
                     sessionActive = true;
-                    const owner = await vault.identities.get(identityId);
-                    if (!owner) return this.invalidate("The owning Identity was removed.");
-                    connections = owner.connections;
+                    if (!await identities.has(identityId)) return this.invalidate("The owning Identity was removed.");
                     const [available, items, normalize] = await Promise.all([
-                        vault.identities.listConnectionProviders(), connectionId ? connections.list() : [],
+                        connections.listProviders(), connectionId ? connections.list({identityId}) : [],
                         loader.load(`esm:${config.xshell.assets.path}/services/vault/connections/realm.js`).catch(() => undefined)
                     ]);
                     if (!this.canAccessVault()) return;
@@ -193,7 +192,7 @@ export default {
                 state.testing = true;
                 let result;
                 try {
-                    const pending = connections.test(options, {signal:controller.signal});
+                    const pending = connections.test({...options, identityId:state.identityId}, {signal:controller.signal});
                     delete options.authInfo;
                     result = this.testStatus(await pending);
                 } catch (error) {
@@ -262,22 +261,23 @@ export default {
                 if (status !== "unlocked" || sessionActive) this.invalidate("The Vault session changed. Reopen the Connection editor.");
             },
 
-            async onChanged({detail} = {}) {
-                // Parent removal also invalidates a new Connection draft with no saved record.
-                if (detail?.kind === "identity" && detail.action === "removed" && this.canAccessVault()) {
-                    try {
-                        if (!await vault.identities.has(state.identityId) && this.canAccessVault()) this.invalidate("The owning Identity was removed.");
-                    } catch {
-                        if (this.canAccessVault()) this.invalidate("Unable to verify the owning Identity.");
-                    }
-                    return;
+            async onIdentityChanged({detail} = {}) {
+                // Confirm a removal notification against the independent registry before invalidating.
+                if (detail?.id !== state.identityId || detail.action !== "removed" || !this.canAccessVault()) return;
+                try {
+                    if (!await identities.has(state.identityId) && this.canAccessVault()) this.invalidate("The owning Identity was removed.");
+                } catch {
+                    if (this.canAccessVault()) this.invalidate("Unable to verify the owning Identity.");
                 }
+            },
+
+            async onChanged({detail} = {}) {
                 // Ignore unrelated changes and stale refreshes, but invalidate an externally modified record.
                 if (detail?.kind !== "connection" || !original || !this.canAccessVault() || state.busy) return;
                 const revision = ++refreshRevision;
                 const snapshot = original;
                 try {
-                    const verifying = recordCheck = connections.getInfo(snapshot.name);
+                    const verifying = recordCheck = connections.getInfo(snapshot.name, {identityId:state.identityId});
                     let current;
                     try { current = await verifying; }
                     finally { if (recordCheck === verifying) recordCheck = undefined; }
@@ -306,13 +306,13 @@ export default {
                 refreshRevision++;
                 this.clearEditor();
                 try {
-                    if (!snapshot) await connections.create(name, {...options, realm, authType:type});
+                    if (!snapshot) await connections.create(name, {...options, identityId:state.identityId, realm, authType:type});
                     else {
                         // Save edits to the original record and require its observed revision.
                         if (label === snapshot.label) delete options.label;
                         if (description === snapshot.description) delete options.description;
                         if (Object.keys(options).length) {
-                            await connections.update(snapshot.name, options, {expectedId:snapshot.id, expectedRevision:snapshot.revision});
+                            await connections.update(snapshot.name, options, {identityId:state.identityId, expectedId:snapshot.id, expectedRevision:snapshot.revision});
                         }
                     }
                     if (this.canAccessVault()) await this.cancel();
