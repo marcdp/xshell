@@ -1,7 +1,7 @@
 // Vault-specific wire constants and structured-clone validation.
 
 import {UUID_PATTERN} from "./storage-schema.js";
-import {validIdentityId} from "../identity-metadata.js";
+import {validIdentityId} from "../identities/metadata.js";
 
 // Older worker generations do not support scoped admission or verified orphan administration.
 export const VERSION = 20;

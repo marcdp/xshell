@@ -1,19 +1,19 @@
 // Document-side Service and entity proxies for the application Vault.
 
-import {normalizeUrlPrefix} from "../utils/urls.js";
-import {indexedDBName} from "../utils/storage-names.js";
-import {activeProfileId} from "./profile-startup.js";
-import {vaultAuthentication} from "./vault/authentication.js";
-import {checkConnectionArguments} from "./vault/connections/options.js";
-import {prepareFetch, readResponse} from "./vault/connections/transport.js";
+import {normalizeUrlPrefix} from "../../utils/urls.js";
+import {indexedDBName} from "../../utils/storage-names.js";
+import {activeProfileId} from "../profiles/startup.js";
+import {vaultAuthentication} from "./authentication.js";
+import {checkConnectionArguments} from "./connections/options.js";
+import {prepareFetch, readResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, INCOMPATIBLE, UNAVAILABLE, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT,
     record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, binaryView, validSnapshot, validConnectionTestResult,
     wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
-} from "./vault/protocol.js";
+} from "./protocol.js";
 
-const workerUrl = new URL("./vault/worker.js", import.meta.url);
+const workerUrl = new URL("./worker.js", import.meta.url);
 const identityRemovers = new WeakMap();
 const identityAccessors = new WeakMap();
 const identityBindings = new WeakMap();

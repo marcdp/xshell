@@ -3,7 +3,7 @@
 Manage [Identities and their Connections](70-identity.md#identities-in-preferences) under **Preferences → Vault → Identities**.
 
 Preferences is the Core browser-local key/value service for non-secret application settings. Its implementation is
-`xshell/services/preferences.js`, its contract is `xshell/contracts/preferences.json`, and XShell registers it as `xshell.services.preferences`.
+`xshell/services/preferences/preferences.js`, its contract is `xshell/contracts/preferences.json`, and XShell registers it as `xshell.services.preferences`.
 The `x` module opens the global Preferences menu through `page:x:/pages/workspace.js?menu-name=preferences`. To open a specific section,
 add its item ID to the [Workspace](10-areas.md#workspace) URL. For example:
 

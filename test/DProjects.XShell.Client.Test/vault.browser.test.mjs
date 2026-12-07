@@ -36,8 +36,8 @@ async function setup(page, origin, {reload = false, generation = version, probeE
     await eventually(() => page.evaluate(`document.querySelector("#activity") !== null && performance.timeOrigin !== ${previousDocument}`),
         "Vault document did not load");
     return page.evaluate(`(async () => {
-        const {default: Vault} = await import(${literal(`/_assets/xshell/${generation}/services/vault.js`)});
-        const {default: Identities} = await import(${literal(`/_assets/xshell/${generation}/services/identities.js`)});
+        const {default: Vault} = await import(${literal(`/_assets/xshell/${generation}/services/vault/vault.js`)});
+        const {default: Identities} = await import(${literal(`/_assets/xshell/${generation}/services/identities/identities.js`)});
         const signals = [];
         const bus = {emit(event, detail) { signals.push({event, detail, local:vault.status, sessionMinutes:vault.sessionMinutes}); }};
         let vault;
@@ -884,7 +884,7 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
                 });
                 // Keep the worker alive across both handshakes, even after it closes the failed client port.
                 window.keeper = new SharedWorker("/_assets/xshell/${version}/services/vault/worker.js", {type:"module", name, extendedLifetime:true});
-                const {default: Vault} = await import("/_assets/xshell/${version}/services/vault.js");
+                const {default: Vault} = await import("/_assets/xshell/${version}/services/vault/vault.js");
                 window.testVault = new Vault();
                 return testVault.ready().then(status => status, error => error.message);
             })()`), /incompatible storage version/);
@@ -1034,7 +1034,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
 
             // The same database identity cannot activate a second generation.
             await assert.rejects(a.evaluate(`(async () => {
-                const {default: OtherGeneration} = await import("/_assets/xshell/2.0.0.dev/services/vault.js");
+                const {default: OtherGeneration} = await import("/_assets/xshell/2.0.0.dev/services/vault/vault.js");
                 return new OtherGeneration({}).ready();
             })()`), /close other application tabs and reload/i);
             assert.equal(await b.evaluate('fixture.vault.secrets.get("token")'), "browser value");

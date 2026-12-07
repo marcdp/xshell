@@ -6,7 +6,7 @@ import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import commonSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
-import Preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/preferences.js";
+import Preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/preferences/preferences.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
@@ -274,7 +274,7 @@ test("Preferences contract validates and the framework manifest registers the se
     assert.deepEqual(Object.keys(contract.events["preferences:changed"].detail), ["name", "action"]);
     assert.deepEqual(contract.events["preferences:changed"].detail.action.schema.enum, ["added", "updated", "removed"]);
     const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
-    assert.match(manifest, /"preferences"\s*:\s*\{\s*"contract"\s*:\s*"preferences",\s*"implementation"\s*:\s*"\/services\/preferences\.js"/u);
+    assert.match(manifest, /"preferences"\s*:\s*\{\s*"contract"\s*:\s*"preferences",\s*"implementation"\s*:\s*"\/services\/preferences\/preferences\.js"/u);
     assert.deepEqual(Preferences.optionsSchema, {
         type:"object", properties:{page:{anyOf:[{type:"string"}, {type:"null"}]}}, additionalProperties:false
     });

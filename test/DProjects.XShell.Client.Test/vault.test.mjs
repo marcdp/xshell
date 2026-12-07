@@ -302,7 +302,7 @@ test("framework registration and Core defaults point to the Vault resources", ()
     assert.equal(Object.hasOwn(framework, "secrets"), false);
     assert.equal(Object.hasOwn(core, "secrets"), false);
     assert.deepEqual(framework.vault, {
-        contract:"vault", implementation:"/services/vault.js", lifetime:"singleton",
+        contract:"vault", implementation:"/services/vault/vault.js", lifetime:"singleton",
         options:{pageUnlock:null, pageManager:null}
     });
     assert.deepEqual(core.vault.options, {pageUnlock:"/pages/preferences/vault-unlock.js", pageManager:"/pages/preferences/vault.js"});

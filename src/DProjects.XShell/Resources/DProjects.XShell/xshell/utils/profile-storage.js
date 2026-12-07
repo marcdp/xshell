@@ -1,7 +1,7 @@
 import {historicalProfileLogName, indexedDBName} from "./storage-names.js";
 import {DEFAULT_PROFILE} from "./profile-id.js";
 import {inspectIndexedDB} from "./storage-estimation.js";
-import {profileDefinition, readProfileRecord} from "../services/profiles-registry.js";
+import {profileDefinition, readProfileRecord} from "../services/profiles/registry.js";
 
 export function profileDatabaseNames(basePath, {id, logNames = []}) {
     // Include only standard databases and previously registered non-default log stores.

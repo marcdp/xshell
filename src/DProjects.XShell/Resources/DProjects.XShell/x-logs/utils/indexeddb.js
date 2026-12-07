@@ -61,7 +61,7 @@ export class LogDatabase {
         const path = config.xshell.assets.path;
         const [{indexedDBName}, {activeProfileId}] = await Promise.all([
             import(resolver.resolve(`esm:${path}/utils/storage-names.js`).url),
-            import(resolver.resolve(`esm:${path}/services/profile-startup.js`).url)
+            import(resolver.resolve(`esm:${path}/services/profiles/startup.js`).url)
         ]);
         return indexedDBName("logs", config.app.basePath ?? "", activeProfileId(services));
     }

@@ -16,7 +16,7 @@ const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell
 const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Substitute the selected runtime's network import with the browser fixture.
 const bootstrapSource = hostScript(readFileSync(bootstrapPath, "utf8"))
-    .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport")
+    .replace('await import("./_bootstrap/xshell/services/profiles/startup.js")', "profileSupport")
     .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";

@@ -10,7 +10,7 @@ import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STOR
 import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION, UUID_PATTERN, MAX_CERTIFICATE_SIZE,
     NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
 import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
-import {validIdentityId, validRevision} from "../identity-metadata.js";
+import {validIdentityId, validRevision} from "../identities/metadata.js";
 import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";

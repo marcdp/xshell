@@ -292,7 +292,7 @@ namespace DProjects.XShell.Test {
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const routes = JSON.parse(load("routes.json"));
                     const bootstrap = load("bootstrap.js").replace(/^import .+;\r?\n/m, "")
-                        .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport");
+                        .replace('await import("./_bootstrap/xshell/services/profiles/startup.js")', "profileSupport");
                     const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
                     if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
                     const source = bootstrap.slice(0, end) + "return order; } catch (error) { throw error; } } main();";
@@ -382,7 +382,7 @@ namespace DProjects.XShell.Test {
                     }
 
                     const bootstrap = load('bootstrap.js').replace(/^import .+;\r?\n/m, "")
-                        .replace('await import("./_bootstrap/xshell/services/profile-startup.js")', "profileSupport");
+                        .replace('await import("./_bootstrap/xshell/services/profiles/startup.js")', "profileSupport");
                     const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
                     if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
                     const source = bootstrap.slice(0, end) +

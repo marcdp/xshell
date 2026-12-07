@@ -76,7 +76,8 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/index.html", "text/html")]
         [InlineData("/app/index.js", "application/javascript")]
         [InlineData("/app/sw.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/services/profile-startup.js", "application/javascript")]
+        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js", "application/javascript")]
+        [InlineData("/app/_bootstrap/xshell/services/profiles/registry.js", "application/javascript")]
         [InlineData("/app/_bootstrap/xshell/utils/storage-names.js", "application/javascript")]
         [InlineData("/app/customers/42", "text/html")]
         public async Task GeneratedResponse_HeadHasGetHeadersWithoutBody(string path, string contentType) {
@@ -99,7 +100,8 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("/app/index.js")]
         [InlineData("/app/sw.js")]
-        [InlineData("/app/_bootstrap/xshell/services/profile-startup.js")]
+        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js")]
+        [InlineData("/app/_bootstrap/xshell/services/profiles/registry.js")]
         [InlineData("/app/_bootstrap/xshell/utils/storage-names.js")]
         public async Task DevelopmentBootstrapScripts_DisableCaching(string path) {
             await using var host = await HostingApplication.StartAsync();

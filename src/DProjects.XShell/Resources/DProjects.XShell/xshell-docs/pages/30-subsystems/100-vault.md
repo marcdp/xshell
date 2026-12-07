@@ -11,7 +11,7 @@ The framework-owned `vault` Service manages five independent entity types in a b
 The [independent Identities Service](70-identity.md) is the authoritative owner registry. Secrets, Keys, and Certificates may have an immutable
 Identity owner. Each Connection requires one.
 
-XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault.js` and its contract is
+XShell Core registers the Service under `xshell.services.vault`. Its implementation is `xshell/services/vault/vault.js` and its contract is
 `xshell/contracts/vault.json`.
 
 Vault uses envelope encryption. Vault creation generates a random 256-bit data encryption key (DEK). The DEK, imported as a non-extractable
@@ -805,7 +805,7 @@ unattended if access should require fresh authentication. A browser restart alwa
 
 ## Service and core
 
-The registered Service (`xshell/services/vault.js`) is a document-side proxy. It exposes frozen entity APIs, coordinates authentication Pages,
+The registered Service (`xshell/services/vault/vault.js`) is a document-side proxy. It exposes frozen entity APIs, coordinates authentication Pages,
 and forwards worker events and sanitized diagnostics to the Bus and Logger. It does not open the Vault database or hold the DEK.
 
 `vault/worker.js` is an exclusive native module SharedWorker. It manages MessagePorts, validates a versioned handshake and allowlisted

@@ -87,7 +87,7 @@
             },
             "identities": {
                 "contract": "identities",
-                "implementation": "/services/identities.js",
+                "implementation": "/services/identities/identities.js",
                 "lifetime": "singleton"
             },
             "jsonValidator": {
@@ -128,12 +128,12 @@
             },
             "profiles": {
                 "contract": "profiles",
-                "implementation": "/services/profiles.js",
+                "implementation": "/services/profiles/profiles.js",
                 "lifetime": "singleton"
             },
             "preferences": {
                 "contract": "preferences",
-                "implementation": "/services/preferences.js",
+                "implementation": "/services/preferences/preferences.js",
                 "lifetime": "singleton",
                 "options": {
                     "page": null
@@ -141,7 +141,7 @@
             },
             "vault": {
                 "contract": "vault",
-                "implementation": "/services/vault.js",
+                "implementation": "/services/vault/vault.js",
                 "lifetime": "singleton",
                 "options": {
                     "pageUnlock": null,

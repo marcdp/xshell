@@ -7,8 +7,8 @@ import Commands from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/dialog.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
-import Preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/preferences.js";
-import Vault from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault.js";
+import Preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/preferences/preferences.js";
+import Vault from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/vault.js";
 import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/search.js";
 import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";

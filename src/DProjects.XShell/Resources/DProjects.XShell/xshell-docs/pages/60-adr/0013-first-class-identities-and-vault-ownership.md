@@ -112,8 +112,8 @@ Publish cross-tab mutation notifications after commit so consumers can refresh. 
 
 Create, get, list, existence checks, selection, and ordinary metadata updates do not invoke Vault. Removal follows the ownership checks below.
 The Identities Service owns no cryptographic operations, credential storage, authentication providers, or authenticated HTTP execution.
-Expected implementation locations are `xshell/services/identities.js`, `xshell/services/identities-registry.js`, and `xshell/contracts/identities.json`,
-subject to the existing [Service conventions](../10-architecture/100-services.md).
+Expected implementation locations are `xshell/services/identities/identities.js`, `xshell/services/identities/registry.js`, and
+`xshell/contracts/identities.json`, subject to the existing [Service conventions](../10-architecture/100-services.md).
 
 Store Identity metadata in a dedicated IndexedDB database with its own schema version, independent of Vault's schema and encrypted record formats.
 Use the existing `indexedDBName("identities", basePath, profileId)` convention. Examples are `xshell-identities` for root Default,

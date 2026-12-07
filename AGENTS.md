@@ -123,6 +123,14 @@ updates to known consumers, schemas, tests/demo code, documentation, and relevan
 Generated file inventories belong to the owning module or framework descriptor. Do not manually maintain generated `files` metadata in authored
 manifests, put `files` on module references, or contribute `xshell.files` from module/root descriptors.
 
+## Client-side service organization
+
+- Keep single-file service implementations directly under `xshell/services/`.
+- Give each multi-file service a subdirectory named after the service and keep the service name as the main implementation filename.
+- Omit redundant service-name prefixes from supporting filenames. Use nested directories where the service's internal complexity warrants them.
+- Keep service-independent utilities in `xshell/utils/` and service contracts in `xshell/contracts/`.
+- Supporting modules may be imported by other services when architecturally appropriate.
+
 ## Coding and validation
 
 Follow the style already used by the edited file and nearby implementation. The repository has no checked-in `.editorconfig`; do not claim one is

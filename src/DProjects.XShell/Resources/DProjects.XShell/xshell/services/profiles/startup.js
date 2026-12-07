@@ -1,6 +1,6 @@
-import {DEFAULT_PROFILE, validProfileId} from "../utils/profile-id.js";
-import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../utils/storage-names.js";
-import ProfilesRegistry, {profileDefinition} from "./profiles-registry.js";
+import {DEFAULT_PROFILE, validProfileId} from "../../utils/profile-id.js";
+import {lastActiveProfileKey, profileLifecycleName, tabProfileKey} from "../../utils/storage-names.js";
+import ProfilesRegistry, {profileDefinition} from "./registry.js";
 
 const tabError = "Unable to remember the profile for this tab. Allow this site to use Session Storage and try again.";
 

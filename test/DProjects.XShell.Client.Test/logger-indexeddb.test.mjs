@@ -5,7 +5,7 @@ import {setImmediate as waitTurn} from "node:timers/promises";
 import LoggerIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-indexeddb.js";
 import LogReaderIndexedDB from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/log-reader-indexeddb.js";
 import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
-import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profile-startup.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/startup.js";
 
 const framework = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 

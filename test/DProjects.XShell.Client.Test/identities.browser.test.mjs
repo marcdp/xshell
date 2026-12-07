@@ -10,8 +10,8 @@ import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
-    import Identities from "/services/identities.js";
-    import Vault from "/services/vault.js";
+    import Identities from "/services/identities/identities.js";
+    import Vault from "/services/vault/vault.js";
     import {indexedDBName} from "/utils/storage-names.js";
     window.fixture = (mount, initialProfile = "default", authenticate) => {
         let scope = initialProfile, cleanup, vault, resolutions = 0;

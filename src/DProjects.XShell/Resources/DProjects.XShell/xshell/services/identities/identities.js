@@ -1,9 +1,9 @@
-import {hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./identity-metadata.js";
-import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from "./identities-registry.js";
-import {activeProfileId} from "./profile-startup.js";
-import {indexedDBName} from "../utils/storage-names.js";
-import {removeIndependentIdentity} from "./vault.js";
-import {identityResources} from "./identity-resources.js";
+import {hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./metadata.js";
+import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from "./registry.js";
+import {activeProfileId} from "../profiles/startup.js";
+import {indexedDBName} from "../../utils/storage-names.js";
+import {removeIndependentIdentity} from "../vault/vault.js";
+import {identityResources} from "../identity-resources.js";
 
 const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];

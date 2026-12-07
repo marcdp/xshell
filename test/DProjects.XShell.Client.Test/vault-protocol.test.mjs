@@ -7,7 +7,7 @@ import {signingCredentials} from "./fixtures/vault-http.mjs";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
     REMOVE_INDEPENDENT_IDENTITY} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
-import IdentitiesRegistry, {identityChangeChannelName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities-registry.js";
+import IdentitiesRegistry, {identityChangeChannelName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/registry.js";
 import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity-lifecycle.js";
 
 const origin = "https://vault.test";

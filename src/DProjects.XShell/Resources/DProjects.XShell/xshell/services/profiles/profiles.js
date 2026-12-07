@@ -1,12 +1,12 @@
-import {checkProfileId, DEFAULT_PROFILE} from "../utils/profile-id.js";
-import {validProfileColor} from "../utils/profile-color.js";
-import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../utils/storage-names.js";
-import {profileDatabaseNames} from "../utils/profile-storage.js";
-import {maintainStorage, storageMaintenanceAvailable} from "../utils/storage-maintenance.js";
-import {estimateIndexedDBSize, estimateOpfsSize} from "../utils/storage-estimation.js";
-import {removeProfileModuleSelections} from "../utils/module-selection-storage.js";
-import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./profile-startup.js";
-import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./profiles-registry.js";
+import {checkProfileId, DEFAULT_PROFILE} from "../../utils/profile-id.js";
+import {validProfileColor} from "../../utils/profile-color.js";
+import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../../utils/storage-names.js";
+import {profileDatabaseNames} from "../../utils/profile-storage.js";
+import {maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
+import {estimateIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
+import {removeProfileModuleSelections} from "../../utils/module-selection-storage.js";
+import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./startup.js";
+import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./registry.js";
 
 const changed = "profiles:changed";
 const coordinationError = "Profile removal requires Web Locks and BroadcastChannel in a supported browser and secure context.";

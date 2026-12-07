@@ -50,7 +50,8 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative) || /^\/_bootstrap\/xshell\/(services|utils)\/[a-z-]+\.js$/.test(relative)) {
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative) ||
+                    /^\/_bootstrap\/xshell\/(?:services\/profiles|utils)\/[a-z-]+\.js$/.test(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
@@ -127,6 +128,20 @@ async function verifyRepository() {
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive: await readFile(archivePath)});
         assert.equal((await worker.register()).type, "registered");
+        if (id === "xshell") {
+            // Require the relocated service entry points and support files in the generated inventory.
+            for (const [service, files] of Object.entries({
+                profiles: ["profiles.js", "registry.js", "startup.js"],
+                identities: ["identities.js", "metadata.js", "registry.js"],
+                preferences: ["preferences.js", "schema.js"],
+                vault: ["vault.js", "worker.js"]
+            })) {
+                for (const file of files) {
+                    const path = `/services/${service}/${file}`;
+                    assert.ok(owner.files.some(file => file.path === path), path);
+                }
+            }
+        }
         for (const file of owner.files) {
             const response = await worker.request(file.path.slice(1).split("/").map(encodeURIComponent).join("/"));
             assert.equal(response.status, 200, id + file.path);
@@ -1418,10 +1433,12 @@ async function runSite(packages, name, prefix) {
         const xshellAssets = assets("xshell", packages.get("xshell"));
         assert.ok(config.xshell.files.some(file => file.path === config.xshell.assets.path + "/utils/storage-names.js"));
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/utils/storage-names.js" && response.fromServiceWorker));
-        assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-            params.response.url === base + "/_bootstrap/xshell/utils/storage-names.js" && params.response.status === 200));
+        for (const file of ["services/profiles/startup.js", "services/profiles/registry.js", "utils/storage-names.js"]) {
+            assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+                params.response.url === base + "/_bootstrap/xshell/" + file && params.response.status === 200), file);
+        }
         await verifyVault(page, app + xshellAssets + "/xshell.js");
-        assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault.js" && response.fromServiceWorker));
+        assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault/vault.js" && response.fromServiceWorker));
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/authenticated-fetch.js" && response.fromServiceWorker));
         // The host never serves virtual asset files directly, including the worker and its imports.
         assert.equal(requests.some(request => request.url.startsWith(app + xshellAssets + "/services/vault/")), false);

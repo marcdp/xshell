@@ -368,8 +368,8 @@ const hooks = registerHooks({load(url, context, next) {
     if (context.parentURL?.startsWith(origin + "/")) return {url:new URL(specifier, context.parentURL).href, shortCircuit:true};
     return next(specifier, context);
 }});
-export const {default: Vault} = await import(origin + "/_assets/xshell/generation/services/vault.js");
-export const {default: Identities} = await import(origin + "/_assets/xshell/generation/services/identities.js");
+export const {default: Vault} = await import(origin + "/_assets/xshell/generation/services/vault/vault.js");
+export const {default: Identities} = await import(origin + "/_assets/xshell/generation/services/identities/identities.js");
 hooks.deregister();
 
 export function withIdentityDatabase(vault, identities = createIndexedDB()) {

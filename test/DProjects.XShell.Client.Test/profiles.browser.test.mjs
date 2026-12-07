@@ -11,13 +11,13 @@ import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
-    import Identities from "/resources/xshell/services/identities.js";
-    import Profiles from "/resources/xshell/services/profiles.js";
-    import Preferences from "/resources/xshell/services/preferences.js";
-    import Vault from "/resources/xshell/services/vault.js";
+    import Identities from "/resources/xshell/services/identities/identities.js";
+    import Profiles from "/resources/xshell/services/profiles/profiles.js";
+    import Preferences from "/resources/xshell/services/preferences/preferences.js";
+    import Vault from "/resources/xshell/services/vault/vault.js";
     import Writer from "/resources/x-logs/providers/logger-indexeddb.js";
     import Reader from "/resources/x-logs/providers/log-reader-indexeddb.js";
-    import ProfilesRegistry from "/resources/xshell/services/profiles-registry.js";
+    import ProfilesRegistry from "/resources/xshell/services/profiles/registry.js";
     import * as storageNames from "/resources/xshell/utils/storage-names.js";
     import {VERSION} from "/resources/xshell/services/vault/protocol.js";
     // Detect even an open of a legacy database that already exists.
@@ -1396,7 +1396,7 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
         const seeded = await root.evaluate(`(async () => {
             const {profiles, lastKey, key, storageNames} = fixture;
             const {moduleSelectionKey} = await import("/resources/xshell/utils/module-selection-storage.js");
-            const {default:Registry} = await import("/resources/xshell/services/profiles-registry.js");
+            const {default:Registry} = await import("/resources/xshell/services/profiles/registry.js");
             const registry = new Registry("/sizes");
             await profiles.create({id:"work", label:"Default", icon:"x-settings", color:"#cc3300"});
             await profiles.create({id:"pending", label:"Pending"});

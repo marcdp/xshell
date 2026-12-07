@@ -18,7 +18,7 @@ function effectiveConfig() {
             services: {
                 navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } },
                 vault: {
-                    contract: "vault", implementation: "/services/vault.js", lifetime: "singleton",
+                    contract: "vault", implementation: "/services/vault/vault.js", lifetime: "singleton",
                     options: {
                         pageUnlock: "page:x:/pages/preferences/vault-unlock.js", pageManager: "page:x:/pages/preferences/vault.js"
                     }

@@ -1,5 +1,5 @@
 import {checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
-import {validIdentityId, validRevision} from "../../identity-metadata.js";
+import {validIdentityId, validRevision} from "../../identities/metadata.js";
 import {checkData, getProvider} from "./registry.js";
 import {normalizeRealm, requestTarget} from "./realm.js";
 

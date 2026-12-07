@@ -1,5 +1,5 @@
-import {hasOnlyIdentityFields} from "./identity-metadata.js";
-import {accessIdentityResource} from "./vault.js";
+import {hasOnlyIdentityFields} from "./identities/metadata.js";
+import {accessIdentityResource} from "./vault/vault.js";
 import {resourceOptionSpecs} from "./vault/protocol.js";
 
 const connectionOptions = Object.freeze({

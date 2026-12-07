@@ -16,7 +16,7 @@ import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/
 import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
-import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profile-startup.js";
+import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/startup.js";
 import LoggerConsole from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-console.js";
 import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/services/log-reader.js";
 import { fillModuleDefaults, fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
@@ -364,7 +364,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         const config = composeManifests(app, contributions);
         // Resolve Core naming modules from source without changing the configured provider resolution.
         config.app.basePath = "/app/";
-        for (const file of ["utils/storage-names.js", "services/profile-startup.js"]) {
+        for (const file of ["utils/storage-names.js", "services/profiles/startup.js"]) {
             config.xshell.resolver.esm[config.xshell.assets.path + "/" + file] = {src:new URL("xshell/" + file, resources).href};
         }
         const effective = config.xshell.services.logger;

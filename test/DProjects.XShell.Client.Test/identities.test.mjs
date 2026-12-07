@@ -4,7 +4,7 @@ import test from "node:test";
 
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
-import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities.js";
+import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/identities.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/identities.json" with {type:"json"};
 import vaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with {type:"json"};
@@ -18,7 +18,7 @@ test("the authored singleton is discovered and injected through production Contr
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
     const source = await readFile(new URL("manifest.jsonc", root), "utf8");
     const registration = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "")).xshell.services.identities;
-    assert.deepEqual(registration, {contract:"identities", implementation:"/services/identities.js", lifetime:"singleton"});
+    assert.deepEqual(registration, {contract:"identities", implementation:"/services/identities/identities.js", lifetime:"singleton"});
     const path = "/_assets/xshell";
     const files = [{path:path + "/contracts/identities.json", size:1}, {path:registration.implementation, size:1}];
     const config = {app:{basePath:"/", baseUrl:"https://example.test/"}, modules:{}, xshell:{files, services:{identities:registration,
@@ -33,7 +33,7 @@ test("the authored singleton is discovered and injected through production Contr
     const loader = {async load(key) {
         const values = {"schema:service":{...serviceSchema, $defs:{...serviceSchema.$defs, [contractSchema.$id]:contractSchema}},
             "contract:identities":structuredClone(contract), "contract:vault":structuredClone(vaultContract),
-            "esm:/services/identities.js":Identities, "esm:/vault.js":Vault};
+            "esm:/services/identities/identities.js":Identities, "esm:/vault.js":Vault};
         return values[key];
     }};
     files.push({path:path + "/contracts/vault.json", size:1});

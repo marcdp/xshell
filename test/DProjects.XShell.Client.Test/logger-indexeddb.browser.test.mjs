@@ -41,7 +41,7 @@ async function verifyIndexedDBLogger() {
     function logger(options, basePath = "") {
         const path = "/_assets/xshell/0.9.0.dev";
         const config = {app: {basePath, baseUrl: location.origin + "/"}, xshell: {assets: {path}, resolver: {
-            esm: Object.fromEntries(["utils/storage-names.js", "services/profile-startup.js"].map(file =>
+            esm: Object.fromEntries(["utils/storage-names.js", "services/profiles/startup.js"].map(file =>
                 [`${path}/${file}`, {src: "/resources/xshell/" + file}]))
         }}};
         return new LoggerIndexedDB({config, resolver: new Resolver({config})}, options);

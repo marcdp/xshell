@@ -1,9 +1,9 @@
 // Browser-local preferences persisted as native structured-clone values.
 
-import {useStorage} from "../utils/storage-maintenance.js";
-import {indexedDBName} from "../utils/storage-names.js";
-import {activeProfileId} from "./profile-startup.js";
-import {NAME_INDEX, preferencesSchema, STORE_NAME} from "./preferences-schema.js";
+import {useStorage} from "../../utils/storage-maintenance.js";
+import {indexedDBName} from "../../utils/storage-names.js";
+import {activeProfileId} from "../profiles/startup.js";
+import {NAME_INDEX, preferencesSchema, STORE_NAME} from "./schema.js";
 
 const [preferencesStore] = preferencesSchema.stores;
 

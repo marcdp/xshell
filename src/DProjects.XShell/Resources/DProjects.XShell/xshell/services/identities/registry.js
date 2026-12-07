@@ -1,5 +1,5 @@
-import {useStorage} from "../utils/storage-maintenance.js";
-import {identitySnapshot} from "./identity-metadata.js";
+import {useStorage} from "../../utils/storage-maintenance.js";
+import {identitySnapshot} from "./metadata.js";
 
 const STORE = "identities";
 const VERSION = 1;

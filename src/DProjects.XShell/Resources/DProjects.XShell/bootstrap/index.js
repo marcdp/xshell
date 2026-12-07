@@ -721,7 +721,7 @@ async function main() {
         // Establish profile admission before reading optional selections or discovering dependencies.
         const rootReference = meta("xshell:app.module");
         const { id: rootId } = parseModuleReference(rootReference);
-        const { initializeProfile } = await import("./_bootstrap/xshell/services/profile-startup.js");
+        const { initializeProfile } = await import("./_bootstrap/xshell/services/profiles/startup.js");
         const profileStartup = await initializeProfile(appBasePath);
         const profileId = profileStartup.profile.id;
         timings.record("profile admitted");
