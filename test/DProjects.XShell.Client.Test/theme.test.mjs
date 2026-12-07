@@ -16,9 +16,10 @@ const stylesDirectory = new URL("../../src/DProjects.XShell/Resources/DProjects.
 const css = readFileSync(new URL("index.css", stylesDirectory), "utf8");
 const xDirectory = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/", import.meta.url);
 const xshellDirectory = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
+const animationsKey = "xshell.theme.animations";
 
 async function withThemeEnvironment(saved, callback) {
-    const attributes = new Map([["data-theme", "stale"], ["data-accent", "stale"]]);
+    const attributes = new Map([["data-theme", "stale"], ["data-accent", "stale"], ["data-animations", "stale"]]);
     const storage = new Map();
     const emitted = [];
     const preferences = {
@@ -108,7 +109,7 @@ test("theme restores saved light and dark preferences", async () => {
 
             assert.equal(theme.mode, saved);
             assert.equal(attributes.get("data-theme"), saved);
-            assert.deepEqual(emitted, [{ type: "x:theme:changed", detail: { mode: saved, accent: "blue" } }]);
+            assert.deepEqual(emitted, [{ type: "x:theme:changed", detail: { mode: saved, accent: "blue", animations: "default" } }]);
         });
     }
 });
@@ -136,9 +137,9 @@ test("setMode applies and announces changes immediately, then persists them in o
         assert.equal(attributes.has("data-theme"), false);
         assert.equal(storage.get("xshell.theme"), "system");
         assert.deepEqual(emitted, [
-            { type: "x:theme:changed", detail: { mode: "light", accent: "blue" } },
-            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue" } },
-            { type: "x:theme:changed", detail: { mode: "system", accent: "blue" } }
+            { type: "x:theme:changed", detail: { mode: "light", accent: "blue", animations: "default" } },
+            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue", animations: "default" } },
+            { type: "x:theme:changed", detail: { mode: "system", accent: "blue", animations: "default" } }
         ]);
         assert.deepEqual(snapshots.map(item => [item.mode, item.attribute]), [["light", "light"], ["dark", "dark"], ["system", undefined]]);
         assert.equal(emitted.some(event => event.type === "xshell:theme:change"), false);
@@ -162,9 +163,9 @@ test("toggleMode cycles system, light, dark, and system with one event per chang
         assert.equal(emitted.length, 3);
         assert.equal(storage.get("xshell.theme"), "system");
         assert.deepEqual(emitted, [
-            { type: "x:theme:changed", detail: { mode: "light", accent: "blue" } },
-            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue" } },
-            { type: "x:theme:changed", detail: { mode: "system", accent: "blue" } }
+            { type: "x:theme:changed", detail: { mode: "light", accent: "blue", animations: "default" } },
+            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue", animations: "default" } },
+            { type: "x:theme:changed", detail: { mode: "system", accent: "blue", animations: "default" } }
         ]);
     });
 });
@@ -179,12 +180,12 @@ test("invalid and repeated modes do not apply or emit notifications", async () =
         assert.equal(theme.mode, "light");
         assert.equal(attributes.get("data-theme"), "light");
         assert.equal(storage.get("xshell.theme"), "light");
-        assert.deepEqual(emitted, [{ type: "x:theme:changed", detail: { mode: "light", accent: "blue" } }]);
+        assert.deepEqual(emitted, [{ type: "x:theme:changed", detail: { mode: "light", accent: "blue", animations: "default" } }]);
 
         theme.setMode("dark");
         theme.setMode("dark");
         assert.deepEqual(emitted.slice(1), [
-            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue" } }
+            { type: "x:theme:changed", detail: { mode: "dark", accent: "blue", animations: "default" } }
         ]);
     });
 });
@@ -200,7 +201,7 @@ test("a selection during restoration wins over the saved theme", async () => {
         assert.equal(theme.mode, "light");
         assert.equal(attributes.get("data-theme"), "light");
         assert.equal(storage.get("xshell.theme"), "light");
-        assert.deepEqual(emitted, [{type:"x:theme:changed", detail:{mode:"light", accent:"blue"}}]);
+        assert.deepEqual(emitted, [{type:"x:theme:changed", detail:{mode:"light", accent:"blue", animations: "default"}}]);
     });
 });
 
@@ -257,7 +258,7 @@ test("accent changes apply immediately and restore independently of theme mode",
         assert.equal(theme.accent, "purple");
         assert.equal(attributes.get("data-accent"), "purple");
         assert.equal(attributes.get("data-theme"), "dark");
-        assert.deepEqual(emitted.at(-1), {type: "x:theme:changed", detail: {mode: "dark", accent: "purple"}});
+        assert.deepEqual(emitted.at(-1), {type: "x:theme:changed", detail: {mode: "dark", accent: "purple", animations: "default"}});
         assert.equal(storage.has("xshell.theme.accent"), false);
         theme.setMode("light");
         assert.equal(theme.accent, "purple");
@@ -269,7 +270,7 @@ test("accent changes apply immediately and restore independently of theme mode",
         await settle();
         assert.equal(attributes.get("data-accent"), "purple");
         assert.equal(attributes.get("data-theme"), "light");
-        assert.deepEqual(emitted.at(-1), {type: "x:theme:changed", detail: {mode: "light", accent: "purple"}});
+        assert.deepEqual(emitted.at(-1), {type: "x:theme:changed", detail: {mode: "light", accent: "purple", animations: "default"}});
 
         theme.setAccent("blue");
         assert.equal(theme.accent, "blue");
@@ -330,12 +331,123 @@ test("restoring Blue during initialization beats a delayed saved accent", async 
     });
 });
 
+test("animations default to 250ms and reject unsupported preferences", async () => {
+    assert.match(css, /:root\s*\{[^}]*--x-transition-duration:\s*250ms;/);
+    assert.match(css, /:root\[data-animations="reduced"\]\s*\{\s*--x-transition-duration:\s*0ms;/);
+    for (const saved of [undefined, "unsupported"]) {
+        await withThemeEnvironment(undefined, async ({ attributes, storage, bus, emitted, preferences }) => {
+            if (saved !== undefined) storage.set(animationsKey, saved);
+            const theme = new Theme({ bus, preferences });
+            assert.equal(theme.animations, "default");
+            assert.equal(attributes.has("data-animations"), false);
+            await settle();
+            for (const invalid of ["unsupported", "Reduced", null, true, "default"]) theme.setAnimations(invalid);
+            await settle();
+            assert.equal(theme.animations, "default");
+            assert.equal(attributes.has("data-animations"), false);
+            assert.equal(storage.get(animationsKey), saved);
+            assert.deepEqual(emitted, []);
+        });
+    }
+});
+
+test("animation changes apply immediately and restore independently of theme mode and accent", async () => {
+    await withThemeEnvironment("dark", async ({ attributes, storage, bus, emitted, preferences }) => {
+        storage.set("xshell.theme.accent", "purple");
+        let theme = new Theme({ bus, preferences });
+        await settle();
+
+        theme.setAnimations("reduced");
+        assert.equal(theme.animations, "reduced");
+        assert.equal(attributes.get("data-animations"), "reduced");
+        assert.equal(attributes.get("data-theme"), "dark");
+        assert.equal(attributes.get("data-accent"), "purple");
+        assert.deepEqual(emitted.at(-1), { type: "x:theme:changed", detail: { mode: "dark", accent: "purple", animations: "reduced" } });
+        assert.equal(storage.has(animationsKey), false);
+
+        theme.setMode("light");
+        theme.setAccent("cyan");
+        assert.equal(theme.animations, "reduced");
+        assert.equal(attributes.get("data-animations"), "reduced");
+        await settle();
+        assert.equal(storage.get(animationsKey), "reduced");
+
+        theme = new Theme({ bus, preferences });
+        await settle();
+        assert.equal(theme.animations, "reduced");
+        assert.equal(attributes.get("data-animations"), "reduced");
+        assert.deepEqual(emitted.at(-1), { type: "x:theme:changed", detail: { mode: "light", accent: "cyan", animations: "reduced" } });
+
+        theme.setAnimations("default");
+        assert.equal(theme.animations, "default");
+        assert.equal(attributes.has("data-animations"), false);
+        assert.equal(attributes.get("data-theme"), "light");
+        assert.equal(attributes.get("data-accent"), "cyan");
+        await settle();
+        assert.equal(storage.get(animationsKey), "default");
+    });
+});
+
+test("rapid animation selections beat a delayed restore and persist in selection order", async () => {
+    await withThemeEnvironment(undefined, async ({ attributes, storage, bus, preferences }) => {
+        const read = Promise.withResolvers(), firstWrite = Promise.withResolvers();
+        const writes = [];
+        const { get, set } = preferences;
+        preferences.get = (name, fallback) => name === animationsKey ? read.promise : get(name, fallback);
+        preferences.set = async (name, value) => {
+            if (name === animationsKey) {
+                writes.push(value);
+                if (writes.length === 1) await firstWrite.promise;
+            }
+            await set(name, value);
+        };
+        const theme = new Theme({ bus, preferences });
+        theme.setAnimations("reduced");
+        theme.setAnimations("default");
+        theme.setAnimations("default");
+        read.resolve("reduced");
+        await settle();
+        assert.deepEqual(writes, ["reduced"]);
+        assert.equal(theme.animations, "default");
+        assert.equal(attributes.has("data-animations"), false);
+
+        theme.setMode("dark");
+        theme.setAccent("purple");
+        await settle();
+        assert.equal(storage.get("xshell.theme"), "dark");
+        assert.equal(storage.get("xshell.theme.accent"), "purple");
+        firstWrite.resolve();
+        await settle();
+        assert.deepEqual(writes, ["reduced", "default"]);
+        assert.equal(storage.get(animationsKey), "default");
+    });
+});
+
+test("explicitly selecting Default during initialization beats a delayed saved animations preference", async () => {
+    await withThemeEnvironment(undefined, async ({ attributes, storage, bus, emitted, preferences }) => {
+        const read = Promise.withResolvers();
+        const { get } = preferences;
+        preferences.get = (name, fallback) => name === animationsKey ? read.promise : get(name, fallback);
+        const theme = new Theme({ bus, preferences });
+        theme.setAnimations("default");
+        read.resolve("reduced");
+        await settle();
+        assert.equal(theme.animations, "default");
+        assert.equal(attributes.has("data-animations"), false);
+        assert.equal(storage.get(animationsKey), "default");
+        assert.deepEqual(emitted, []);
+    });
+});
+
 test("theme contract validates and the configured service resolves as a singleton", async () => {
     assert.equal(new JsonValidator().validate(ThemeContract, ServiceSchema, {"./contract.schema.json":ContractSchema}).valid, true);
-    const {mode, accent} = ThemeContract.events["x:theme:changed"].detail;
-    assert.ok(mode.required && accent.required);
+    const {mode, accent, animations} = ThemeContract.events["x:theme:changed"].detail;
+    assert.ok(mode.required && accent.required && animations.required);
     assert.equal(mode.type, "string");
     assert.equal(accent.type, "string");
+    assert.equal(animations.type, "string");
+    assert.deepEqual(ThemeContract.properties.animations.enum, ["default", "reduced"]);
+    assert.deepEqual(ThemeContract.methods.setAnimations.parameters[0].enum, ThemeContract.properties.animations.enum);
     assert.equal(Object.hasOwn(ThemeContract.events, "xshell:theme:change"), false);
 
     await withThemeEnvironment("dark", async ({ bus, preferences }) => {
@@ -406,39 +518,47 @@ test("Appearance follows service changes and forwards only new selections", () =
     const theme = {
         mode: "dark",
         accent: "purple",
+        animations: "reduced",
         getModes() { return ["system", "light", "dark"]; },
         getAccents() { return [{id: "blue", label: "Blue", color: "#2563eb"}, {id: "purple", label: "Purple", color: "#9333ea"}]; },
         setMode(mode) { selected.push(["mode", mode]); },
-        setAccent(accent) { selected.push(["accent", accent]); }
+        setAccent(accent) { selected.push(["accent", accent]); },
+        setAnimations(animations) { selected.push(["animations", animations]); }
     };
     const controller = appearanceDefinition.controller({
-        state, theme, bus: {}, events: { on(target, name, handler) { listeners.set(name, handler); } }
+        state, theme, bus: {}, page: {host: null}, events: { on(target, name, handler) { listeners.set(name, handler); } }
     });
 
     controller.load();
     assert.equal(state.theme, "dark");
     assert.equal(state.accent, "#9333ea");
+    assert.equal(state.animations, "reduced");
     assert.deepEqual(state.themes, [
         { value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }
     ]);
     theme.mode = "light";
     theme.accent = "blue";
+    theme.animations = "default";
     listeners.get("x:theme:changed")();
     assert.equal(state.theme, "light");
     assert.equal(state.accent, "#2563eb");
+    assert.equal(state.animations, "default");
     listeners.get("change:theme")();
     listeners.get("change:accent")();
+    listeners.get("change:animations")();
     assert.deepEqual(selected, []);
 
     state.theme = "dark";
     state.accent = "#9333ea";
+    state.animations = "reduced";
     listeners.get("change:theme")();
     listeners.get("change:accent")();
+    listeners.get("change:animations")();
     controller.restoreAccent();
-    assert.deepEqual(selected, [["mode", "dark"], ["accent", "purple"], ["accent", "blue"]]);
+    assert.deepEqual(selected, [["mode", "dark"], ["accent", "purple"], ["animations", "reduced"], ["accent", "blue"]]);
 });
 
-test("Chromium renders and applies the Appearance palette in light, dark and system modes", chromiumOnly, () => runInChromium(async () => {
+test("Chromium renders and applies the Appearance palette and animations preference", chromiumOnly, () => runInChromium(async () => {
     // Load the Appearance Page and its Components through the actual definition loaders.
     const load = path => import("/resources/" + path);
     const [{createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy},
@@ -452,12 +572,15 @@ test("Chromium renders and applies the Appearance palette in light, dark and sys
     style.href = assetPath + "/styles/index.css";
     await new Promise((resolve, reject) => { style.onload = resolve; style.onerror = reject; });
 
-    // Hold the accent read until the Page has rendered its initial selection.
-    const savedAccent = Promise.withResolvers();
+    // Hold the accent and animations reads until the Page renders the defaults.
+    const savedAccent = Promise.withResolvers(), savedAnimations = Promise.withResolvers();
     const writes = [];
     const bus = new Bus({});
     const preferences = {
-        get(key) { return key === "xshell.theme" ? "light" : savedAccent.promise; },
+        get(key) {
+            if (key === "xshell.theme") return "light";
+            return key === "xshell.theme.accent" ? savedAccent.promise : savedAnimations.promise;
+        },
         async set(key, value) { writes.push([key, value]); }
     };
     const theme = new Theme({bus, preferences});
@@ -509,10 +632,13 @@ test("Chromium renders and applies the Appearance palette in light, dark and sys
     const radios = label => host.querySelector(`x-datafield[label="${label}"]`)?.shadowRoot?.querySelectorAll('input[type="radio"]');
     const modes = () => radios("Theme");
     const swatches = () => radios("Accent color");
+    const animations = () => radios("Animations");
     const probe = document.body.appendChild(document.createElement("span"));
     probe.style.color = "var(--x-color-primary)";
     const color = () => getComputedStyle(probe).color;
+    const duration = () => getComputedStyle(probe).getPropertyValue("--x-transition-duration").trim();
     await until(() => swatches()?.length === 8 && swatches()[0].checked && modes()?.[1]?.checked, "Initial light/Blue selection did not render");
+    await until(() => animations()?.length === 2 && animations()[0].checked && duration() === "250ms", "Default animations did not render");
     if (color() !== "rgb(0, 108, 224)") throw new Error("Light Blue changed");
     const purple = swatches()[4].labels[0];
     if (getComputedStyle(purple).backgroundColor !== "rgb(147, 51, 234)" || purple.parentElement.title !== "Purple") {
@@ -520,7 +646,9 @@ test("Chromium renders and applies the Appearance palette in light, dark and sys
     }
 
     savedAccent.resolve("purple");
+    savedAnimations.resolve("reduced");
     await until(() => swatches()[4].checked && color() === "rgb(126, 34, 206)", "Restored Purple did not render in light mode");
+    await until(() => animations()[1].checked && duration() === "0ms", "Restored Reduced animations did not render");
     if (writes.length) throw new Error("Restoring a preference wrote it back");
     modes()[2].click();
     await until(() => theme.mode === "dark" && swatches()[4].checked && color() === "rgb(202, 154, 255)", "Dark mode did not retain Purple");
@@ -533,6 +661,15 @@ test("Chromium renders and applies the Appearance palette in light, dark and sys
     await until(() => theme.accent === "blue" && swatches()[0].checked && color() === "rgb(74, 158, 255)", "Reset did not restore dark Blue");
     if (JSON.stringify(writes) !== JSON.stringify([["xshell.theme", "dark"], ["xshell.theme.accent", "yellow"], ["xshell.theme.accent", "blue"]])) {
         throw new Error("Appearance wrote unexpected preferences: " + JSON.stringify(writes));
+    }
+    // Apply Default from the Page, then reverse the click before the next render.
+    animations()[0].click();
+    if (theme.animations !== "default" || duration() !== "250ms") throw new Error("Selecting Default did not immediately restore 250ms");
+    theme.setAnimations("reduced");
+    await until(() => animations()[1].checked && duration() === "0ms", "The Page did not follow the service's animation change");
+    const expectedAnimationsWrites = [["xshell.theme.animations", "default"], ["xshell.theme.animations", "reduced"]];
+    if (JSON.stringify(writes.slice(3)) !== JSON.stringify(expectedAnimationsWrites)) {
+        throw new Error("Appearance wrote unexpected animations preferences: " + JSON.stringify(writes.slice(3)));
     }
     theme.setMode("system");
     theme.setAccent("purple");

@@ -1,3 +1,4 @@
+import {positioningDimensions} from "./chart-context.js";
 import {notify} from "./chart-events.js";
 import {usesScale} from "./chart-model.js";
 import {activateScale, contains, dimensionCssScale, graphicalHit, identifier, indexObservations, matchingObservations,
@@ -490,7 +491,7 @@ export class ChartInteraction {
         const matrix = this.#svg.getScreenCTM(), client = this.#pointer;
         if (!matrix || !client || !this.#snapshot) return this.#setActive(null);
         const {x, y} = new DOMPoint(client.clientX, client.clientY).matrixTransform(matrix.inverse());
-        const region = this.#snapshot.regions.find(region => region.interactive && contains(region.rect, x, y));
+        const region = this.#snapshot.regions.find(region => region.interactive && (region.polar ? region.polar.contains(x, y) : contains(region.rect, x, y)));
         if (!region) return this.#setActive(null);
         const pointer = {x, y, matrix};
         const tolerance = region.tooltip?.mode === "point" ? region.tooltip.tolerance ?? pointTolerance : pointTolerance;
@@ -522,7 +523,7 @@ export class ChartInteraction {
         // Share activation for the same resolved scale and dimension within this overlay update.
         const {region, pointer, observation} = this.#active, {scale, dimension} = part;
         if (!participates(region, part)) return null;
-        if (!snap) return region.project(scale, dimension === "x").invert(pointer[dimension]);
+        if (!snap) return region.polar ? region.polar.invert(scale, dimension, pointer) : region.project(scale, dimension === "x").invert(pointer[dimension]);
         const values = activations[dimension];
         if (!values.has(scale)) {
             const local = region.plot.interaction.tooltip;
@@ -541,7 +542,7 @@ export class ChartInteraction {
         for (const layer of [layers.crosshair, layers.focus, layers.tooltip]) layer.replaceChildren();
         if (!active) return;
         const {region, pointer, observation} = active, {regions, context} = this.#snapshot;
-        const activations = {x: new Map(), y: new Map()};
+        const activations = Object.fromEntries(positioningDimensions.map(dimension => [dimension, new Map()]));
         for (const target of regions) {
             for (const crosshair of target.crosshairs) {
                 const value = this.#value(crosshair, crosshair.snap === "observation", activations);
@@ -562,7 +563,7 @@ export class ChartInteraction {
         }
         const value = this.#value(tooltip, true, activations);
         if (value == null) return;
-        const cssScale = dimensionCssScale(pointer, tooltip.dimension);
+        const cssScale = region.polar ? {pointer, source: region.polar} : dimensionCssScale(pointer, tooltip.dimension);
         const scope = tooltip === region.plot.interaction.tooltip ? [region] : regions;
         const observations = scope.flatMap(target => target.indexes ? matchingObservations(target, tooltip, value, cssScale) : []);
         tooltip.draw(tooltip, {group: layers.tooltip, observations, value, anchor, context});

@@ -1,0 +1,25 @@
+{
+    "tables": [
+        {"name":"directions","rows":[
+            {"direction":"N","count":8,"peak":12},{"direction":"NE","count":5,"peak":7},{"direction":"E","count":12,"peak":15},
+            {"direction":"SE","count":0,"peak":2},{"direction":"S","count":3,"peak":7},{"direction":"SW","count":6,"peak":8},
+            {"direction":"W","count":10,"peak":14},{"direction":"NW","count":7,"peak":10}
+        ]},
+        {"name":"angles","rows":[{"angle":10,"radius":2},{"angle":27,"radius":32},{"angle":50,"radius":15},
+            {"angle":70,"radius":2},{"angle":70,"radius":18},{"angle":83,"radius":54}]},
+        {"name":"utilization","columns":[{"name":"amount","type":"number","label":"Utilization (%)"}],"rows":[{"amount":67}]},
+        {"name":"latency","columns":[{"name":"amount","type":"number","label":"Latency (ms)"}],"rows":[{"amount":40}]},
+        {"name":"missing","columns":[{"name":"amount","type":"number"}],"rows":[{"amount":null}]},
+        {"name":"outside","rows":[{"amount":110}]},
+        {"name":"activity","columns":[{"name":"day","type":"string","label":"Weekday"},{"name":"hour","type":"integer","label":"Hour"},
+            {"name":"amount","type":"number","label":"Requests above baseline"}],
+            "rows":[{"day":"Mon","hour":9,"amount":-20},{"day":"Mon","hour":12,"amount":25},{"day":"Mon","hour":15,"amount":60},
+                {"day":"Tue","hour":9,"amount":40},{"day":"Tue","hour":12,"amount":0},{"day":"Tue","hour":15,"amount":null},
+                {"day":"Wed","hour":9,"amount":70},{"day":"Wed","hour":12,"amount":-40},{"day":"Wed","hour":15,"amount":35},
+                {"day":"Thu","hour":9,"amount":0},{"day":"Thu","hour":12,"amount":60},{"day":"Thu","hour":15,"amount":-10},
+                {"day":"Fri","hour":9,"amount":15},{"day":"Fri","hour":15,"amount":85}]},
+        {"name":"constant","rows":[{"day":"Mon","hour":9,"amount":0},{"day":"Tue","hour":9,"amount":0},{"day":"Tue","hour":12,"amount":0}]},
+        {"name":"scores","rows":[{"category":"Safety","score":86},{"category":"Availability","score":72},{"category":"Speed","score":91},{"category":"Support","score":65}]},
+        {"name":"distribution","rows":[{"category":"API","amount":65},{"category":"Web","amount":25},{"category":"Other","amount":10}]}
+    ]
+}

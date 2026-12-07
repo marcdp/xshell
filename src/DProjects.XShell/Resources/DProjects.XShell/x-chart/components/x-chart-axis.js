@@ -1,6 +1,6 @@
 import {configuration, prop} from "../utils/chart-context.js";
 import {horizontalAxis} from "../utils/chart-layout.js";
-import {numberFormatter, timeFormatter} from "../utils/chart-format.js";
+import {formatScaleLabels} from "../utils/chart-format.js";
 import {color, length, svgElement, svgText} from "../utils/svg.js";
 
 function measure(axis, {measureText, locale}) {
@@ -12,7 +12,7 @@ function measure(axis, {measureText, locale}) {
     if (!Number.isFinite(rotation)) throw new Error("Axis label rotation must be a finite number.");
     const ticks = element.ticks ? 5 : 0;
     const values = axis.values;
-    const format = formatLabels(scale, values, element.format, locale, element.tickInterval ?? (values.length > 1 ? values[1] - values[0] : null));
+    const format = formatScaleLabels(scale, values, element.format, locale, element.tickInterval ?? (values.length > 1 ? values[1] - values[0] : null));
     const labels = element.labels ? values.map(format) : [];
     const radians = (rotation % 360) / 180 * Math.PI;
     const sin = Math.abs(Math.sin(radians)), cos = Math.abs(Math.cos(radians));
@@ -30,17 +30,6 @@ function measure(axis, {measureText, locale}) {
     return {start: along / 2, end: along / 2, size: title ? content + 5 + titleHeight : content,
         values, labels, ticks, font, rotation: rotation % 360, title, labelOffset, titleOffset,
         paint: color(style, "--x-chart-axis-color")};
-}
-
-function formatLabels(scale, values, options, locale, interval) {
-    // Restrict formatting to Intl options and use the application's language and UTC by default.
-    if (options != null && (typeof options !== "object" || Array.isArray(options))) throw new Error("Axis format must be an Intl options object.");
-    if (scale.categorical) {
-        if (options != null) throw new Error("Axis format applies to numerical and time scales.");
-        return String;
-    }
-    if (scale.type !== "time") return numberFormatter(values, locale, options);
-    return timeFormatter(locale, options, interval ?? scale.domain[1] - scale.domain[0]);
 }
 
 function draw(axis, {group, rect, projection}) {

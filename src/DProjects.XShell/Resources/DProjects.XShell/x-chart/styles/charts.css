@@ -22,7 +22,7 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .series-paint:not([color])[data-palette="6"] {color: light-dark(#af4165, #ef90b0);}
 .series-paint:not([color])[data-palette="7"] {color: light-dark(#5f7122, #bbcb6c);}
 .series-paint rect, .serie circle {fill: currentColor;}
-.serie path:not(.area-fill, .sector) {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
+.serie path:not(.area-fill, .sector, .polar-bar, .gauge-track, .gauge-progress) {fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round;}
 .serie .area-fill, .serie .sector {fill: currentColor;}
 .legend-symbol line {stroke-linecap: round;}
 
@@ -31,10 +31,10 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .chart-title .subtitle:not([fill]) {fill: var(--x-color-text-gray, #596370);}
 .grid line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
 .grid line:not([opacity]) {opacity: .25;}
-.reference-line line:not([stroke]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
-.reference-line line:not([stroke-dasharray]) {stroke-dasharray: 4 3;}
-.reference-area rect:not([fill]), .annotation circle:not([fill]) {fill: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
-.reference-area rect:not([fill-opacity]) {fill-opacity: .16;}
+.reference-line :is(line, path):not([stroke]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.reference-line :is(line, path):not([stroke-dasharray]) {stroke-dasharray: 4 3;}
+.reference-area :is(rect, path):not([fill]), .annotation circle:not([fill]) {fill: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.reference-area :is(rect, path):not([fill-opacity]) {fill-opacity: .16;}
 .annotation line:not([stroke]) {stroke: var(--x-color-text-gray, #596370);}
 
 .interaction-overlay {pointer-events: none;}
@@ -77,3 +77,15 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .financial-up:not([color]) {color: light-dark(#217052, #63c8a4);}
 .financial-down:not([color]) {color: light-dark(#a63836, #ffa39e);}
 .financial-neutral:not([color]) {color: var(--x-color-text, light-dark(#353f4f, #dce5f1));}
+
+
+.polar-axis :is(line, path):not([stroke]), .polar-grid :is(line, path, polygon):not([stroke]) {
+    stroke: var(--x-color-text-gray, light-dark(#596370, #aeb8c6));
+}
+.polar-grid :is(line, path, polygon):not([opacity]) {opacity: .3;}
+.polar-axis text, .chart-color-legend text, .gauge-value {dominant-baseline: central;}
+.polar-axis text:not([fill]), .chart-color-legend text:not([fill]), .gauge-value:not([fill]) {fill: var(--x-color-text, currentColor);}
+.polar-bar, .radar-symbol, .polar-scatter-symbol, .gauge-progress {fill: currentColor;}
+.gauge-track:not([fill]), .gauge-hub:not([fill]) {fill: var(--x-color-text-gray, #596370);}
+.gauge-needle:not([stroke]), .gauge-symbol {stroke: currentColor;}
+.gauge-symbol {fill: none;}

@@ -4,8 +4,11 @@ import {tickValues} from "../utils/chart-scales.js";
 import {color, dashArray, length, opacity, svgElement} from "../utils/svg.js";
 
 function prepare(graphic, resolve) {
-    // Validate explicit ticks once, including when a shared grid currently has no participating plot.
     prepareScaleConsumer(graphic, resolve);
+}
+
+function prepareTicks(graphic) {
+    // Validate explicit ticks once the effective domain is known, even without a participating plot.
     const {tickCount, tickInterval} = graphic.element;
     if (tickCount != null || tickInterval != null) graphic.explicitTicks = tickValues(graphic.scale, tickCount, tickInterval, "Grid");
 }
@@ -36,5 +39,5 @@ export default {
         description: "Draws grid lines at ticks of an existing scale.",
         properties: {...scaleConsumerProperties, tickCount: prop("integer", null, {attributeParser: "json"}), tickInterval: prop("number", null)}
     },
-    controller: configuration("graphic", {className: "grid", layer: "grid", prepare, ticks, draw})
+    controller: configuration("graphic", {className: "grid", layer: "grid", prepare, prepareTicks, ticks, draw})
 };

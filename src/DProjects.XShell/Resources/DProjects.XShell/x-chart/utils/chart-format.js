@@ -27,6 +27,17 @@ export function timeFormatter(locale, options, step) {
     return new Intl.DateTimeFormat(locale, {timeZone: "UTC", ...options ?? defaults}).format;
 }
 
+export function formatScaleLabels(scale, values, options, locale, interval) {
+    // Restrict formatting to Intl options and use the application's language and UTC by default.
+    if (options != null && (typeof options !== "object" || Array.isArray(options))) throw new Error("Axis format must be an Intl options object.");
+    if (scale.categorical) {
+        if (options != null) throw new Error("Axis format applies to numerical and time scales.");
+        return String;
+    }
+    if (scale.type !== "time") return numberFormatter(values, locale, options);
+    return timeFormatter(locale, options, interval ?? scale.domain[1] - scale.domain[0]);
+}
+
 export function observationFormatting(locale, translate = text => text) {
     // Keep formatters and prepared field text scoped to one render snapshot.
     const numbers = new Map(), dates = new Map(), fields = new WeakMap();

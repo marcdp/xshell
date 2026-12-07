@@ -40,51 +40,56 @@ export function prepareMarkPositions(serie, ratio) {
     serie.positionMark = {positions, ratio};
 }
 
-export function markPrimitives(group, rect) {
-    // Clip axis-aligned lines and rectangles before creating SVG and recording their geometry.
+export function markPrimitives(group, rect, bounded) {
+    // Track the visible part independently of the shape sent to SVG.
     const primitives = [], right = rect.x + rect.width, bottom = rect.y + rect.height;
-    const add = (tag, shape, paint, width) => {
-        if (group) svgElement(tag, {...shape, ...paint}, group);
-        primitives.push({tag, shape, width});
+    const add = (tag, shape, visible, paint, width, draw = true) => {
+        if (group && draw && (!bounded || visible)) svgElement(tag, {...(bounded ? visible : shape), ...paint}, group);
+        if (visible) primitives.push({tag, shape: visible, width});
     };
     return {
         primitives,
         line(x1, y1, x2, y2, paint = {}, draw = true) {
             if (![x1, y1, x2, y2].every(Number.isFinite)) return;
-            const x = Math.max(rect.x, Math.min(x1, x2)), y = Math.max(rect.y, Math.min(y1, y2));
-            const endX = Math.min(right, Math.max(x1, x2)), endY = Math.min(bottom, Math.max(y1, y2));
+            const shape = {x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2)};
+            const visible = {x1: Math.max(rect.x, shape.x1), y1: Math.max(rect.y, shape.y1),
+                x2: Math.min(right, shape.x2), y2: Math.min(bottom, shape.y2)};
             const width = paint["stroke-width"] ?? 1;
-            if (endX < x || endY < y || !width) return;
-            const shape = {x1: x, y1: y, x2: endX, y2: endY};
-            if (draw) add("line", shape, paint, width);
-            else primitives.push({tag: "line", shape, width});
+            if (width > 0) add("line", shape, visible.x1 <= visible.x2 && visible.y1 <= visible.y2 ? visible : null, paint, width, draw);
         },
         box(x1, y1, x2, y2, paint) {
-            const x = Math.max(rect.x, Math.min(x1, x2)), y = Math.max(rect.y, Math.min(y1, y2));
-            const width = Math.min(right, Math.max(x1, x2)) - x, height = Math.min(bottom, Math.max(y1, y2)) - y;
-            if (width > 0 && height > 0) add("rect", {x, y, width, height}, paint);
+            const x = Math.min(x1, x2), y = Math.min(y1, y2), endX = Math.max(x1, x2), endY = Math.max(y1, y2);
+            const shape = {x, y, width: endX - x, height: endY - y};
+            const vx = Math.max(rect.x, x), vy = Math.max(rect.y, y);
+            const visible = {x: vx, y: vy, width: Math.min(right, endX) - vx, height: Math.min(bottom, endY) - vy};
+            if ((!bounded && !Object.values(shape).every(Number.isFinite)) || !(shape.width > 0 && shape.height > 0)) return;
+            add("rect", shape, visible.width > 0 && visible.height > 0 ? visible : null, paint);
         },
         marker(cx, cy, r) {
-            if (cx >= rect.x && cx <= right && cy >= rect.y && cy <= bottom && r > 0) add("circle", {cx, cy, r}, {});
+            if (!(r > 0) || !Number.isFinite(cx) || !Number.isFinite(cy)) return;
+            const shape = {cx, cy, r};
+            const dx = Math.max(0, rect.x - cx, cx - right), dy = Math.max(0, rect.y - cy, cy - bottom);
+            add("circle", shape, Math.hypot(dx, dy) <= r ? shape : null, {});
         }
     };
 }
 
-export function drawPositionMarks(serie, {group, rect, project, observe}, drawMark) {
-    // Project the same mathematical width through every viewport. Use bounded edges for finite geometry.
+export function drawPositionMarks(serie, {group, rect, project, observe, bounded}, drawMark) {
+    // Keep full mathematical widths, bounding only the projection into a restricted viewport.
     const {scales, positionMark: {timeWidth, ratio}} = serie, x = project(scales.x, true), y = project(scales.y, false);
-    const direction = scales.x.reverse ? -1 : 1;
+    const direction = scales.x.reverse ? -1 : 1, mapX = bounded && x.boundedMap || x.map, mapY = bounded ? y.boundedMap : y.map;
     for (const point of serie.points) {
         if (!point) continue;
-        const center = (x.boundedMap ?? x.map)(point.x);
-        const at = fraction => x.boundedMap ? x.boundedMap(point.x, direction * fraction * timeWidth) : center + fraction * x.bandwidth * ratio;
+        const center = mapX(point.x);
+        const at = fraction => x.mapOffset ? (bounded ? x.boundedMap : x.mapOffset)(point.x, direction * fraction * timeWidth)
+            : center + fraction * x.bandwidth * ratio;
         const left = at(-0.5), right = at(0.5);
-        if (!Number.isFinite(center) || right < rect.x || left > rect.x + rect.width) {
+        if (!Number.isFinite(center) || bounded && (right < rect.x || left > rect.x + rect.width)) {
             observe?.(point, null);
             continue;
         }
-        const mark = markPrimitives(group, rect);
-        drawMark(serie, point, {mark, at, center, left, right, y: value => y.boundedMap(value)});
-        if (observe) observe(point, compoundObservation(mark.primitives, {x: center, y: y.boundedMap(point.coordinates.y)}, rect));
+        const mark = markPrimitives(group, rect, bounded);
+        drawMark(serie, point, {mark, at, center, left, right, y: mapY});
+        if (observe) observe(point, compoundObservation(mark.primitives, {x: center, y: mapY(point.coordinates.y)}, rect));
     }
 }

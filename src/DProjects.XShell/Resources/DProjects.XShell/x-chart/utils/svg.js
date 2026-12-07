@@ -11,10 +11,12 @@ export function svgElement(tag, attributes = {}, parent) {
     return node;
 }
 
-export function clipPlot(defs, rect) {
+export function clipPlot(defs, rect, draw) {
     // Clip references use generated identifiers, independent of user-supplied names.
     const id = `x-chart-clip-${++clipId}`;
-    svgElement("rect", rect, svgElement("clipPath", {id}, defs));
+    const group = svgElement("clipPath", {id}, defs);
+    if (draw) draw(group);
+    else svgElement("rect", rect, group);
     return `url(#${id})`;
 }
 

@@ -17,6 +17,11 @@ which derives sector geometry directly from that rectangle. An implicit plot inf
 A shared chart scale supplies one domain across participating Cartesian plots. An axis shows a named scale at a local edge or an aligned chart
 range. Axes have no domain of their own.
 
+An explicit polar plot defines a mathematical angle and radius in a circular or sector-shaped frame. The chart builds one
+private coordinate context per plot. Its final projections, inversion and clip geometry are shared by the series, polar axes,
+grids, reference graphics and interaction overlays. Pie and doughnut continue to use coordinate-independent geometry. Shared
+positioning roles are validated by scale identity. Cartesian viewport navigation remains independent of polar plots.
+
 Separate a scale's full mathematical domain, its effective viewport domain and its final graphical projection. Contributions and authored
 scale bounds determine the full domain before viewport reconciliation. A declarative viewport owns the visible range for one scale identity.
 Navigators consume that range, reserve space with existing layout participants and draw a range track in the same SVG.
@@ -33,6 +38,10 @@ Multi-field series bind independent source fields to each positioning scale and 
 coordinate per resolved dimension drives matching. Compound primitives and clipping endpoints remain private drawing geometry. One authored
 financial observation, range, summary or bin keeps a single source identity. Temporal marks and bars merge positional accommodation
 in the shared projection while preserving their own interval geometry.
+A series can bind a numerical field to a non-positional encoding. A heatmap owns its full-series color domain and resolved
+mapping. Its cells, tooltip symbols and numerical color legend consume that snapshot. Only X/Y or angle/radius enter positional
+matching. Chart layout allocates the color legend as an ordinary participant.
+
 Declarative interaction Components draw into passive SVG overlay layers above the ordinary content. Shared-scale indexes include only
 observations with resolved positional scales. Exact sector hits and data-only observations use the same private protocol as Cartesian marks.
 Legends share series presentation and use public visibility properties for series and radial categories.

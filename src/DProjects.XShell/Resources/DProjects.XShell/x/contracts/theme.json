@@ -1,6 +1,6 @@
 {
   "label": "Theme",
-  "description": "Controls the application color scheme and accent color.",
+  "description": "Controls the application color scheme, accent color and animations.",
   "properties": {
     "mode": {
       "type": "string",
@@ -13,11 +13,17 @@
       "readonly": true,
       "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
       "description": "Active accent ID. Blue is the default."
+    },
+    "animations": {
+      "type": "string",
+      "readonly": true,
+      "enum": [ "default", "reduced" ],
+      "description": "Active animations preference. Default uses the standard transition duration."
     }
   },
   "events": {
     "x:theme:changed": {
-      "description": "Emitted on the Bus when the theme mode or accent changes.",
+      "description": "Emitted on the Bus when the theme mode, accent or animations preference changes.",
       "detail": {
         "mode": {
           "type": "string",
@@ -28,6 +34,11 @@
           "type": "string",
           "required": true,
           "description": "The active accent ID."
+        },
+        "animations": {
+          "type": "string",
+          "required": true,
+          "description": "The active animations preference."
         }
       }
     }
@@ -91,6 +102,18 @@
           "required": true,
           "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
           "description": "Accent ID to apply."
+        }
+      ]
+    },
+    "setAnimations": {
+      "description": "Applies and persists a supported animations preference.",
+      "parameters": [
+        {
+          "name": "animations",
+          "type": "string",
+          "required": true,
+          "enum": [ "default", "reduced" ],
+          "description": "Animations preference to apply."
         }
       ]
     }

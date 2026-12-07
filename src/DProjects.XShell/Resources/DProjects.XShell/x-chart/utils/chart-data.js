@@ -28,7 +28,7 @@ export function excludedCategory(scale, value) {
     return value != null && scale.categorical && scale.explicit != null && !scale.explicit.includes(value);
 }
 
-export function prepareFields(serie, {rows, bind}, fieldScales) {
+export function prepareFields(serie, {rows, bind}, fieldScales, {keepMissing = false} = {}) {
     // Bind each source field to its own parser, independently of positioning dimensions.
     serie.fieldScales = fieldScales;
     const bindings = Object.entries(fieldScales).map(([field, scale]) => {
@@ -45,7 +45,7 @@ export function prepareFields(serie, {rows, bind}, fieldScales) {
             } catch (error) {
                 throw new Error(`Field '${column.name}' in row ${rowIndex}: ${error.message}`, {cause: error});
             }
-            if (point[field] == null || excludedCategory(scale, point[field])) included = false;
+            if (!keepMissing && point[field] == null || excludedCategory(scale, point[field])) included = false;
         }
         return included ? point : null;
     });

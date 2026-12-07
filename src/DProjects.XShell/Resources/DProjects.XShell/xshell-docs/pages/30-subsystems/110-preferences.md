@@ -18,8 +18,9 @@ page:x:/pages/workspace.js?menu-name=preferences&item=profiles
 
 The Filesystems section is available when the application includes the `x-filesystem` module.
 
-Under **Preferences → Appearance**, theme mode and accent color apply immediately. **Restore default accent** selects Blue.
-The X theme service stores mode in `xshell.theme` and accent in `xshell.theme.accent`, independently for each profile.
+Under **Preferences → Appearance**, theme mode, accent color, and animations apply immediately. **Restore default accent** selects Blue.
+**Default** animations use the shared 250ms transition duration. **Reduced** sets that duration to 0ms for UI that uses it.
+The X theme service stores mode in `xshell.theme`, accent in `xshell.theme.accent`, and animations in `xshell.theme.animations` for each profile.
 The main layout uses `xshell.toggled`, `xshell.dockSrc`, `xshell.dockPosition`, and `xshell.dockSize.*` for menu and dock settings.
 These keys store strings. The settings restore asynchronously, and changes made while a read is pending take precedence over the saved value.
 

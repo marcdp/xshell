@@ -1,3 +1,4 @@
+import {polarContext} from "../utils/chart-polar.js";
 import {chartController, prop} from "../utils/chart-context.js";
 import {chartModel, documentOrder} from "../utils/chart-model.js";
 import {chartLayout, horizontalAxis, participantRect} from "../utils/chart-layout.js";
@@ -45,35 +46,36 @@ function drawChart(host, svg, model, layout, context) {
     const defs = svgElement("defs", {}, svg);
     const names = ["background", "grid", "series", "foreground", "axes", "annotations", "layout"];
     const layers = Object.fromEntries(names.map(name => [name, svgElement("g", {"data-layer": name}, svg)]));
+    Object.assign(context, observationFormatting(context.locale, context.translate));
     const plots = model.plots.map((plot, index) => {
         const rect = layout.rectangles[index], project = projections(rect);
-        const clip = plot.clip || plot.restricted || plot.graphics.length ? clipPlot(defs, rect) : null;
-        return {plot, rect, project, clip};
+        const polar = plot.polar ? polarContext(plot.polar, rect, plot.polarAxes, context) : null;
+        const clip = plot.clip || plot.restricted || plot.graphics.length ? clipPlot(defs, rect, polar?.clip) : null;
+        return {plot, rect, project, clip, polar};
     });
     const focusPaint = prepareInteraction(model, plots, host);
-    Object.assign(context, observationFormatting(context.locale, context.translate));
     if (focusPaint) {
         for (const name of ["crosshair", "selection", "focus", "tooltip"]) {
             layers[name] = svgElement("g", {"data-layer": name, class: "interaction-overlay", "aria-hidden": "true"}, svg);
         }
-        for (const plot of plots.filter(plot => plot.interactive)) plot.interactionClip = plot.clip ?? clipPlot(defs, plot.rect);
+        for (const plot of plots.filter(plot => plot.interactive)) plot.interactionClip = plot.clip ?? clipPlot(defs, plot.rect, plot.polar?.clip);
     }
 
     // Keep series inside their plot groups and give all other graphics an independent plot clip.
     for (const region of plots) {
-        const {plot, rect, project, clip} = region;
+        const {plot, rect, project, clip, polar} = region;
         const plotGroup = svgElement("g", {class: "plot", "data-name": plot.element?.name || null}, layers.series);
         const series = svgElement("g", {class: "series", "clip-path": plot.clip || plot.restricted ? clip : null}, plotGroup);
         for (const serie of plot.series) {
             const group = svgElement("g", {class: `serie series-paint ${serie.className ?? ""}`, ...serie.paint, "aria-label": serie.label || null}, series);
             const observe = region.observations ? (...details) => contributeObservation(region, serie, ...details) : null;
-            serie.draw(serie, {group, rect, project, style: serie.style, observe, bounded: plot.restricted});
+            serie.draw(serie, {group, rect, project, polar, context, style: serie.style, observe, bounded: plot.restricted});
         }
     }
     const graphics = plots.flatMap(plot => plot.plot.graphics.map(graphic => ({...plot, graphic, element: graphic.element}))).sort(documentOrder);
-    for (const {graphic, rect, project, clip} of graphics) {
+    for (const {graphic, rect, project, clip, polar} of graphics) {
         const group = svgElement("g", {class: graphic.className, "clip-path": clip});
-        graphic.draw(graphic, {...context, group, rect, project, style: getComputedStyle(graphic.element), values: graphic.values});
+        graphic.draw(graphic, {...context, group, rect, project, polar, style: getComputedStyle(graphic.element), values: graphic.values});
         if (group.hasChildNodes()) layers[graphic.layer].append(group);
     }
 
@@ -91,13 +93,21 @@ function drawChart(host, svg, model, layout, context) {
         axis.draw(axis, {group, rect, projection: project(axis.scale, horizontalAxis(axis.position))});
     }
 
-    // Navigators, titles and legends share measured strips outside the plot clip.
+    for (const {plot, polar} of plots) {
+        if (!polar) continue;
+        plot.polarAxes.forEach((axis, i) => {
+            const group = svgElement("g", {class: "polar-axis", "data-dimension": axis.dimension}, layers.axes);
+            axis.draw(axis, {group, polar, measurement: polar.measured[i]});
+        });
+    }
+
+    // Navigators, legends and titles share measured strips outside the plot clip.
     const legends = [], registerLegend = (node, element, entry) => legends.push({node, element, entry});
     const navigators = new Map(), registerNavigator = (node, control) => navigators.set(node, {node, ...control});
     for (const [parts, rect] of [[model.decorations, layout.outer], ...plots.map(({plot, rect}) => [plot.decorations, rect])]) {
         for (const part of parts) {
             if (!part.measurement.size) continue;
-            const group = svgElement("g", {class: `chart-${part.kind}`, "data-position": part.position}, layers.layout);
+            const group = svgElement("g", {class: part.className ?? `chart-${part.kind}`, "data-position": part.position}, layers.layout);
             part.draw(part, {group, rect: participantRect(rect, part), registerLegend, registerNavigator, context});
         }
     }

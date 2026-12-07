@@ -110,6 +110,10 @@
     color-scheme: dark;
 }
 
+:root[data-animations="reduced"] {
+    --x-transition-duration:0ms;
+}
+
 /* Accent variants use the active color scheme, including the system scheme. */
 :root[data-accent="slate"] {
     --x-color-primary:light-dark(#475569, #A5B4C7);

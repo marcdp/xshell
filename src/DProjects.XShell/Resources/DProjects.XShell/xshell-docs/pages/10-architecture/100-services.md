@@ -36,10 +36,11 @@ listening. Each service's static
 `optionsSchema` validates its options before construction. Every declarative registration explicitly declares its `lifetime`.
 
 The `theme` service is the one explicit startup exception. The X module controller declares `theme` as a constructor dependency, so normal service
-injection resolves it while modules initialize. The service starts with System mode and the Blue accent, then restores each preference independently
-through Preferences. It applies forced modes using `data-theme` and accents using `data-accent` on the document root. System and Blue use the
-default CSS declarations and omit their respective attributes. Native CSS `color-scheme` and `light-dark()` resolve the visual palette.
-The service emits `x:theme:changed` with `{ mode, accent }` on the Bus when a selection or restoration changes either value.
+injection resolves it while modules initialize. The service starts with System mode, the Blue accent, and Default animations, then restores each
+preference independently through Preferences. It uses `data-theme`, `data-accent`, and `data-animations` on the document root to apply selections.
+System, Blue, and Default animations use the default CSS declarations and omit their respective attributes. Native CSS `color-scheme` and
+`light-dark()` resolve the visual palette. The service emits `x:theme:changed` with `{ mode, accent, animations }` on the Bus when a selection or
+restoration changes any of these values.
 A newer selection takes precedence over an unfinished restore for the same preference.
 
 This startup integration does not run until asynchronous configuration, contract, and implementation discovery reaches `XShell.init()`. A saved forced

@@ -141,19 +141,17 @@ export function project(scale, start, end, accommodation) {
         fraction = value => (value / 2 - min / 2) / halfDistance;
         interpolate = t => (1 - t) * min + t * max;
     }
+    const position = (value, offset) => start + (offset && type === "time" ? (value - min + offset) / distance : fraction(value)) * span;
+    const mapOffset = (value, offset) => {
+        const point = position(value, offset);
+        if (!Number.isFinite(point)) throw new Error(`Scale '${scale.name}' cannot project an observation into a finite position.`);
+        return point;
+    };
     return {
-        type, domain,
-        map(value) {
-            const point = start + fraction(value) * span;
-            if (!Number.isFinite(point)) throw new Error(`Scale '${scale.name}' cannot project an observation into a finite position.`);
-            return point;
-        },
+        type, domain, map: value => mapOffset(value), mapOffset,
         boundedMap(value, offset = 0) {
-            // Guard point and rectangle geometry against extreme off-screen projections.
-            // Apply time offsets after subtracting the domain origin to retain sub-millisecond widths.
-            const t = offset && type === "time" ? (value - min + offset) / distance : fraction(value);
-            const point = start + t * span;
-            return Math.max(edges[0] - 128, Math.min(edges[1] + 128, point));
+            // Bound off-screen coordinates and retain mathematical offsets below epoch precision.
+            return Math.max(edges[0] - 128, Math.min(edges[1] + 128, position(value, offset)));
         },
         invert(position) {
             // Clamp graphical accommodation and outside positions to the mathematical boundaries.

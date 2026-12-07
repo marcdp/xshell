@@ -20,6 +20,9 @@ import boxplotComponent from "../../src/DProjects.XShell/Resources/DProjects.XSh
 import histogramComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-histogram.js";
 import rangeAreaComponent from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-range-area.js";
 
+import {angularProjection, polarContext, radians, turn} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-polar.js";
+import {colorDomain, colorMapping} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-color.js";
+
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
     values.forEach(value => scale.values.add(scale.parse(value)));
@@ -874,4 +877,69 @@ test("compound graphical hits measure thin segments in transformed CSS pixels an
     assert.equal(graphicalHit([compound], point(24, 50), 8), null);
     assert.equal(graphicalHit([compound], point(29, 65), 0), compound);
     assert.ok(Math.abs(pointSegmentDistance(point(24, 50), wick.shape) - 24 / Math.sqrt(5)) < 1e-10);
+});
+test("polar projections keep a canonical seam, distinct point positions and padded angular slots", () => {
+    const rect = {x: 10, y: 20, width: 300, height: 200};
+    const settings = {start: radians(630), sweep: turn, direction: -1, full: true, padding: 6};
+    const polar = polarContext(settings, rect, [], {});
+    assert.equal(polar.outer, 94);
+    assert.deepEqual(polar.coordinates({x: polar.cx, y: polar.cy}), {angle: null, radius: 0});
+    assert.equal(polar.invert(scale("linear", [], {domain: [0, 360]}), "angle", {x: polar.cx, y: polar.cy}), null);
+    assert.equal(polar.contains(rect.x, rect.y), false);
+    const categories = ["A", "B", "C", "D"];
+    const angular = angularProjection(scale("point", categories), turn, true);
+    assert.deepEqual(categories.map(angular.map), [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]);
+    assert.equal(angular.invert(turn - 0.01), "A");
+    assert.equal(angular.invert(turn - Math.PI / 4), "A");
+    const reversed = angularProjection(scale("point", categories, {reverse: true}), Math.PI, false);
+    assert.equal(reversed.map("A"), Math.PI);
+    assert.equal(reversed.map("D"), 0);
+    const band = angularProjection(scale("band", ["only"], {padding: 0.2}), Math.PI, false);
+    assert.deepEqual(band.slot("only"), [0, Math.PI]);
+    assert.ok(Math.abs((band.slot("only", true)[1] - band.slot("only", true)[0]) / Math.PI - 0.8) < 1e-12);
+    assert.equal(angularProjection(scale("point"), turn, true).invert(0), null);
+    for (const reverse of [false, true]) {
+        const angle = scale("time", [], {domain: ["2026-01-01", "2026-01-02"], reverse});
+        const r = scale("logarithmic", [], {domain: [1, 1000], reverse});
+        const instant = parseTime("2026-01-01T06:00:00Z");
+        const point = polar.at(polar.project(angle, "angle").map(instant), polar.project(r, "radius").map(10));
+        assert.equal(polar.invert(angle, "angle", point), instant);
+        assert.ok(Math.abs(polar.invert(r, "radius", point) - 10) < 1e-10);
+        assert.equal(polar.invert(angle, "angle", polar.at(turn, 50)), angle.domain[reverse ? 1 : 0]);
+    }
+    const partial = polarContext({...settings, sweep: Math.PI / 2, full: false}, rect, [], {});
+    assert.equal(partial.contains(...Object.values(partial.at(Math.PI, 30))), false);
+});
+
+test("polar activation distinguishes center, seam hits, nearby angles and radial coordinates", () => {
+    const rect = {x: 0, y: 0, width: 220, height: 220};
+    const polar = polarContext({start: 0, sweep: turn, direction: 1, full: true, padding: 0}, rect, [], {});
+    const angle = scale("linear", [], {domain: [0, 360]}), radius = scale("linear", [], {domain: [0, 10]});
+    const serie = {scales: {angle, radius}};
+    const observations = [0, 5, 358, 360].map((value, i) => ({serie, coordinates: {angle: value, radius: i + 2}}));
+    const region = {polar, observations};
+    region.indexes = indexObservations(region);
+    const pointer = {...polar.at(0, 75), matrix: {a: 2, b: 0, c: 0, d: 1}};
+    assert.equal(activateScale(region, {scale: angle, dimension: "angle"}, pointer, null, [region]), 0);
+    assert.equal(activateScale(region, {scale: angle, dimension: "angle"}, pointer, observations[3], [region]), 360);
+    assert.equal(activateScale(region, {scale: angle, dimension: "angle"}, {x: polar.cx, y: polar.cy}, null, [region]), null);
+    assert.equal(activateScale(region, {scale: radius, dimension: "radius"}, polar.at(1.7, 33), null, [region]), 3);
+    const matches = matchingObservations(region, {scale: angle, dimension: "angle", match: "nearest", tolerance: 2},
+        358.4, {pointer, source: polar});
+    assert.deepEqual(matches, [observations[2]]);
+});
+
+test("heatmap color domains retain explicit, constant and extreme source magnitudes", () => {
+    assert.equal(colorDomain([], 0, 1), null);
+    assert.deepEqual(colorDomain([-2, 0, 5], null, null), [-2, 5]);
+    assert.deepEqual(colorDomain([-2, 0, 5], 10, null), [10, 10]);
+    assert.deepEqual(colorDomain([-2, 0, 5], null, -10), [-10, -10]);
+    assert.throws(() => colorDomain([], 3, 2), /ascending/);
+    const palette = [[0, 0, 0, 255], [100, 200, 80, 255]];
+    const map = colorMapping([-Number.MAX_VALUE, Number.MAX_VALUE], palette);
+    assert.equal(map(0), "rgba(50,100,40,1)");
+    assert.equal(map(-Number.MAX_VALUE), "rgba(0,0,0,1)");
+    assert.equal(map(Number.MAX_VALUE), "rgba(100,200,80,1)");
+    assert.equal(colorMapping([0, 0], palette)(0), map(0));
+    assert.equal(colorMapping([0, 1], palette)(5), map(Number.MAX_VALUE));
 });

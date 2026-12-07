@@ -48,6 +48,8 @@ export const positions = ["top", "bottom", "left", "right"];
 export const directions = ["auto", "horizontal", "vertical"];
 export const referenceLayers = ["background", "foreground"];
 export const dimensions = ["x", "y"];
+export const polarDimensions = ["angle", "radius"];
+export const positioningDimensions = [...dimensions, ...polarDimensions];
 export const scaleName = prop("string", "", {required: true});
 export const scaleValue = prop("any", null, {required: true, attributeParser: "json"});
 

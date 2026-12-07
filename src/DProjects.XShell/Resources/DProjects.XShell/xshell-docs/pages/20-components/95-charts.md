@@ -61,7 +61,7 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 | Component | Properties and defaults |
 | --- | --- |
 | `x-chart` | `value` object `null`, `src` string `""`, `layout` `vertical`, `gap` 12 CSS pixels. `refresh()` schedules a redraw. |
-| `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian` or `none` (default `cartesian`), `clip` and `visible` true. |
+| `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian`, `polar` or `none` (default `cartesian`), `startAngle` -90 degrees, `sweepAngle` 360 degrees, `clockwise`, `clip` and `visible` true. |
 | `x-chart-scale` | `name` required, `type` `linear`, `min`, `max`, `domain` null, `reverse` false, `nice` true, `zero` false, `padding` 0.1, `base` 10. |
 | `x-chart-axis` | `scale` required, `position` `left`, `label` `""`, `visible`, `line`, `ticks`, `labels` true, `tickCount`, `tickInterval`, `format` null, `labelRotation` 0 degrees. |
 | Bars, lines, areas, scatter and bubbles | `name`, `label`, `table` strings `""`, `scaleX`, `scaleY`, `fieldX`, `fieldY` required, `visible` true. The default label comes from the value column, which is X for horizontal bars and Y otherwise. |
@@ -239,7 +239,7 @@ marks. The widths are independent of bar lanes, and financial series or boxplots
 
 Range areas draw a band between lower and upper boundaries in source order. Null or missing rows split the band into runs. A repeated X
 or a change in X direction starts a new fill contour. Boundary lines can follow both limits and markers indicate the source endpoints,
-including a single marker for equal endpoints. A lone range has a vertical indication when lines are enabled. Clipping follows the
+including a single marker for equal endpoints. A lone unequal range has a vertical indication when lines are enabled. Clipping follows the
 final projection, including logarithmic interpolation and categorical filtering.
 
 Histograms use the actual interval boundaries for the horizontal extent and the authored magnitude above zero for the height.
@@ -260,6 +260,73 @@ and their magnitudes, with no binning, aggregation or normalization performed by
     <x-chart-selection></x-chart-selection>
 </x-chart>
 ```
+
+## Polar plots
+
+Use an explicit `<x-chart-plot coordinate="polar">` to position source data by angle and radius. Cartesian plots use X and Y.
+Pie and doughnut plots use `coordinate="none"` and divide a circle into proportions. One chart can host all three coordinate systems.
+
+A polar plot accepts finite `start-angle` and a `sweep-angle` in `(0, 360]`, in degrees. Graphical right is zero and the default
+start of -90 degrees faces up. `clockwise="false"` reverses graphical progression independently of a scale's `reverse` property.
+The circle stays centered in the allocated rectangle and reserves space for measured labels and polar padding.
+
+The regular `x-chart-scale` supplies shared or local mathematical domains. Angular point positions are distinct and evenly spaced
+around a full circle. For a partial sweep, they span the interval, with one category centered. Band scales divide the sweep into
+equal slots and retain band padding. Linear and time scales map continuously across the sweep. The full-circle seam inverts to
+the directed origin, the upper boundary for a reversed scale. A direct hit retains the original coordinate at either boundary.
+The center has no pointer-derived angle. Radius supports nonnegative linear scales and strictly positive logarithmic scales.
+A shared scale can serve Cartesian positioning, angle, or radius. Its participating plots can have different graphical frames.
+
+| Component | Properties and semantics |
+| --- | --- |
+| `x-chart-polar-axis` | `scale` and `dimension` (`angle` or `radius`) required. `label` defaults to empty. `visible`, `line`, `ticks`, and `labels` default to true. `tickCount`, `tickInterval`, and Intl `format` default to null. A radial `angle` defaults to zero relative to the directed origin. Directions outside a partial sweep are omitted. |
+| `x-chart-polar-grid` | `scale` and `dimension` required. `shape` defaults to `circle`. A radial `polygon` grid requires a complete sweep and an `angleScale` with at least three categories. `tickCount` and `tickInterval` default to null. `visible` defaults to true. |
+| Polar series | `name`, `label`, `table` are optional strings, `visible` defaults to true. Radar, polar bars and polar scatter require `scaleAngle`, `scaleRadius`, `fieldAngle` and `fieldRadius`. |
+| `x-chart-serie-radar` | Point or band angle and linear or logarithmic radius. `fill` and `line` default to true and `markers` to false. |
+| `x-chart-serie-polar-bars` | Band angle and linear radius. Bars use angular slots and contribute a radial zero baseline subject to explicit boundaries. |
+| `x-chart-serie-polar-scatter` | Point, band, linear or time angle and linear or logarithmic radius. Coincident observations retain their source identities. |
+| `x-chart-serie-gauge` | Requires `scaleAngle` and `fieldValue`. `track`, `needle` and `showValue` default to true. The scale must have explicit linear or logarithmic bounds. |
+
+Shared polar axes draw inside each participating plot. A grid uses explicit ticks, then a matching visible local axis, a shared
+axis, or default ticks. Angular grids draw spokes. Radial grids draw circles, arcs or polygons. Reference lines and areas accept
+`angle` and `radius` and draw spokes, rings, sectors or annuli. Categorical angular areas include the selected category slots.
+Continuous intervals are clipped in ascending mathematical order. Reference graphics contribute no domain values.
+
+Radar connects vertices in category-domain order and reports observations in source order. A fill requires a full circle,
+three or more categories, and a valid vertex for each. Missing categories break runs. Partial sweeps use open runs. An isolated
+observation needs a visible marker for graphical hits. Polar bars use sectors or annuli and retain zero magnitudes for scale
+matching. Out-of-domain scatter points retain their records for matching in another eligible dimension.
+
+A gauge occupies its own partial-sweep plot and has no radial consumers. It accepts at most one valid value. Progress follows
+the mathematical minimum through the value. The optional track is decorative. Missing and out-of-domain values leave the track
+available. Progress and the needle can activate the source row. Value text uses the chart locale.
+
+Polar series use the authored `clip` setting and circle or sector clips. Guides and interaction overlays use the same frame.
+Point events keep the existing descriptor envelope and source values, with `angle` and `radius` for two-dimensional series and
+`value` for a gauge. Tooltips and crosshairs accept `angle` and `radius`. Non-snapped crosshairs invert the pointer, and
+shared crosshairs draw independent spokes or rings from the synchronized mathematical value. Viewports, navigators and
+coordinate annotations remain Cartesian. General polar navigation and explicit seam-crossing intervals are deferred.
+
+## Heatmaps and color legends
+
+`x-chart-serie-heatmap` uses the ordinary Cartesian series properties and adds required `fieldValue` and optional
+`colorMin` and `colorMax` (both null by default). Both positional scales must be band scales. Category pairs are unique within
+the series. Missing values leave gaps and valid zero or negative values receive colors. The observation envelope includes
+`x`, `y` and `value`. Only the positional fields contribute to those domains or enter scale matching.
+
+The series derives bounds from all eligible values or explicit limits. With just one explicit limit, the other uses the
+eligible extrema, subject to the supplied bound. Values outside the color domain use endpoint colors. A constant domain uses
+the midpoint color. Category viewports filter cells while retaining the full-series color domain. Validated colors are
+resolved in the browser and interpolated as sRGB channels with alpha. Tooltip symbols carry the actual color of the cell.
+
+`x-chart-color-legend` requires `series`, a named color-encoded series in the owning plot or an unambiguous series in the chart.
+`position` defaults to `right` and accepts the four Cartesian sides. `label` defaults to empty, `tickCount` and Intl `format` to null,
+and `visible` to true. It consumes the resolved mapping and displays numerical swatches. Constant domains use one swatch and one
+value. Hidden and empty series reserve no space. Outward layout order is axis, navigator, color legend, ordinary legend, title.
+Continuous interval heatmaps, shared public color scales and interactive color filtering remain deferred.
+
+The Cookbook includes **Radar comparison**, **Polar charts**, **Gauges**, **Heatmaps**, and the mixed-coordinate **Operational
+dashboard**. They use authored synthetic DataSets.
 
 ## Titles, legends and layout
 
@@ -357,7 +424,8 @@ handle toward the corresponding full-domain bound. Reversal changes the directio
 The chart preserves the focused handle or range across redraws. Set `enabled="false"` to disable gestures and navigator controls
 while continuing to accept programmatic requests. `zoom`, `pan`, and `wheel` independently control user operations.
 
-Restricted viewports enforce plot clipping, including on a plot authored with `clip="false"`. Continuous paths still reach
+Ordinary plots with `clip="false"` render financial and statistical marks with their full projected geometry. Ordinary
+`clip="true"` uses the plot's SVG clip while interaction stays plot-scoped. Restricted viewports enforce clipping with either setting. Continuous paths still reach
 the edges they cross. The chart clips their geometry without creating source observations at the edges. Categorical marks are limited to
 visible categories. Temporal bar widths use full-domain spacing so panning does not recompute the lanes from the visible subset.
 
@@ -385,8 +453,9 @@ A plot-level tooltip or crosshair can resolve either local or shared scales. Syn
 scales with the same name stay independent. A chart without observation interaction or an interactive legend is presentation-only.
 
 Each financial or statistical row contributes one logical observation. A compound mark can contain rectangles, thin strokes and
-markers. Exact hits take precedence over proximity, which is measured in screen CSS pixels. Range-area hits use source X positions
-and their visible vertical segments. Continuous clipping adds graphical endpoints without creating public observations. When the main
+markers. Exact hits take precedence over proximity, which is measured in screen CSS pixels. A filled range area can be hit along the vertical span of a source sample.
+Marker-only ranges use their visible markers. Unpainted isolated samples and degenerate runs remain eligible for scale matching
+without graphical focus or selection indicators. Continuous clipping adds graphical endpoints without creating public observations. When the main
 anchor is clipped, an observation can use the nearest visible part of its geometry. Existing selections keep their source identity
 when navigation moves them outside the viewport, and outlines return with the visible geometry.
 
@@ -625,6 +694,15 @@ Presentation Components support the following CSS custom properties.
 | Component | Custom properties |
 | --- | --- |
 | Area | `--x-chart-area-opacity` (0.26), `--x-chart-area-line-width` (2px), `--x-chart-area-marker-radius` (3px) |
+| Polar plot | `--x-chart-polar-padding` |
+| Polar axis | `--x-chart-polar-axis-color`, `--x-chart-polar-axis-width`, `--x-chart-polar-axis-font-size`, `--x-chart-polar-axis-tick-size`, `--x-chart-polar-axis-label-gap` |
+| Polar grid | `--x-chart-polar-grid-color`, `--x-chart-polar-grid-width`, `--x-chart-polar-grid-opacity`, `--x-chart-polar-grid-dasharray` |
+| Radar | `--x-chart-radar-opacity`, `--x-chart-radar-line-width`, `--x-chart-radar-marker-radius` |
+| Polar bars | `--x-chart-polar-bars-width-ratio`, `--x-chart-polar-bars-opacity`, `--x-chart-polar-bars-stroke`, `--x-chart-polar-bars-stroke-width` |
+| Polar scatter | `--x-chart-polar-scatter-radius`, `--x-chart-polar-scatter-stroke`, `--x-chart-polar-scatter-stroke-width` |
+| Gauge | `--x-chart-gauge-track-color`, `--x-chart-gauge-track-opacity`, `--x-chart-gauge-thickness`, `--x-chart-gauge-value-color`, `--x-chart-gauge-value-font-size`, `--x-chart-gauge-needle-color`, `--x-chart-gauge-needle-width`, `--x-chart-gauge-hub-radius` |
+| Heatmap | `--x-chart-heatmap-low-color`, `--x-chart-heatmap-high-color`, `--x-chart-heatmap-opacity`, `--x-chart-heatmap-stroke`, `--x-chart-heatmap-stroke-width`, `--x-chart-heatmap-inset` |
+| Color legend | `--x-chart-color-legend-size`, `--x-chart-color-legend-length`, `--x-chart-color-legend-padding`, `--x-chart-color-legend-color`, `--x-chart-color-legend-font-size`, `--x-chart-color-legend-border-color`, `--x-chart-color-legend-border-width` |
 | Financial | `--x-chart-financial-up-color`, `--x-chart-financial-down-color`, `--x-chart-financial-neutral-color`, `--x-chart-financial-width-ratio` (0.7) |
 | Candlestick | `--x-chart-candlestick-wick-width` (1px), `--x-chart-candlestick-body-stroke-width` (1px), `--x-chart-candlestick-body-opacity` (0.8 for filled bodies) |
 | OHLC | `--x-chart-ohlc-line-width` (1.5px) |

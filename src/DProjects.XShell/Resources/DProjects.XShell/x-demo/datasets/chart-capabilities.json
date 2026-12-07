@@ -1,0 +1,9 @@
+{
+    "tables": [
+        {"name": "scores", "rows": [
+            {"capability":"Security","a":85,"b":93}, {"capability":"Reliability","a":92,"b":79},
+            {"capability":"Efficiency","a":72,"b":null}, {"capability":"Support","a":66,"b":85},
+            {"capability":"Accessibility","a":89,"b":70}
+        ]}
+    ]
+}

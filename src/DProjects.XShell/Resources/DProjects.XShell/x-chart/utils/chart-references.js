@@ -1,4 +1,4 @@
-import {alignments, choice, dimensions, prop, referenceLayers, scaleName} from "./chart-context.js";
+import {alignments, choice, dimensions, prop, referenceLayers, positioningDimensions, scaleName} from "./chart-context.js";
 import {alignedOffset, color, fitText, fontSize, svgText, textAnchor} from "./svg.js";
 
 export const scaleConsumerProperties = {
@@ -6,7 +6,7 @@ export const scaleConsumerProperties = {
 };
 
 export function referenceProperties(align, layer) {
-    return {...scaleConsumerProperties, label: prop("string", ""), labelAlign: prop("string", align, {enum: alignments}),
+    return {...scaleConsumerProperties, dimension: prop("string", "", {required: true, enum: positioningDimensions}), label: prop("string", ""), labelAlign: prop("string", align, {enum: alignments}),
         layer: prop("string", layer, {enum: referenceLayers})};
 }
 
@@ -17,7 +17,8 @@ export function prepareScaleConsumer(graphic, resolve) {
 }
 
 export function prepareReference(graphic, resolve, defaultAlign, defaultLayer) {
-    prepareScaleConsumer(graphic, resolve);
+    graphic.dimension = choice(graphic.element, "dimension", positioningDimensions);
+    graphic.scale = resolve(graphic.element.scale);
     graphic.align = choice(graphic.element, "labelAlign", alignments, defaultAlign);
     graphic.layer = choice(graphic.element, "layer", referenceLayers, defaultLayer);
 }

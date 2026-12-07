@@ -71,7 +71,7 @@ export function radialSectors(points) {
     });
 }
 
-export function sectorGeometry({cx, cy, outer, inner, start, direction, from, to}, bounds) {
+export function sectorGeometry({cx, cy, outer, inner, start, direction, from, to, originHit = true}, bounds) {
     // Build both paths and hit tests from the same angular interval.
     const sweep = to - from;
     if (!(outer > 0 && inner < outer && sweep > 0)) return null;
@@ -89,9 +89,9 @@ export function sectorGeometry({cx, cy, outer, inner, start, direction, from, to
             if (!contains(bounds, x, y)) return false;
             const dx = x - cx, dy = y - cy, radius = Math.hypot(dx, dy);
             if (radius < inner || radius > outer) return false;
+            // The center has no angular position. Proportional pies assign their shared center to the first sector.
+            if (!radius) return originHit && from === 0;
             if (full) return true;
-            // Use half-open angular intervals and assign the shared center of a pie to its first sector.
-            if (!radius) return from === 0;
             const delta = ((Math.atan2(dy, dx) - start) * direction) % turn;
             const angle = delta < 0 ? delta + turn : delta;
             const epsilon = 8 * Number.EPSILON;

@@ -1,4 +1,4 @@
-import {choice, configuration, dimensions, positions, prop} from "../utils/chart-context.js";
+import {choice, configuration, positioningDimensions, positions, prop} from "../utils/chart-context.js";
 import {scaleCoordinate} from "../utils/chart-observations.js";
 import {color, fitText, fontSize, length, opacity, svgElement, svgText} from "../utils/svg.js";
 
@@ -8,7 +8,7 @@ function prepare(part, resolve) {
     // Resolve the scale only for scale-mode tooltips and validate the interaction distance.
     const {element} = part, style = getComputedStyle(element);
     part.mode = choice(element, "mode", modes, "point");
-    part.dimension = choice(element, "dimension", dimensions, "x");
+    part.dimension = choice(element, "dimension", positioningDimensions, "x");
     part.match = choice(element, "match", policies, "exact");
     part.position = choice(element, "position", placements, "auto");
     if (part.mode === "scale") part.scale = resolve(element.scale);
@@ -36,7 +36,7 @@ function draw(part, {group, observations, value, anchor, context}) {
     const first = observations[0];
     if (!first) return;
     const headingKey = scale ? dimension
-        : Object.keys(first.serie.scales).find(key => first.serie.scales[key].categorical || first.serie.scales[key].type === "time") ?? dimension;
+        : Object.keys(first.serie.scales).find(key => first.serie.scales[key].categorical || first.serie.scales[key].type === "time") ?? (dimension in first.serie.scales ? dimension : Object.keys(first.serie.scales)[0] ?? dimension);
     const headingScale = scale ?? first.serie.scales[headingKey];
     const matches = scale && new Set(observations.map(item => scaleCoordinate(item, dimension)));
     const formatHeading = scale && !scale.categorical && scale.type !== "time" && !(matches.size === 1 && matches.has(value))
@@ -105,7 +105,7 @@ function draw(part, {group, observations, value, anchor, context}) {
 export default {
     contract: {
         description: "Displays original observations at a graphical mark or along a scale.",
-        properties: {mode: prop("string", "point", {enum: modes}), scale: prop("string", ""), dimension: prop("string", "x", {enum: dimensions}),
+        properties: {mode: prop("string", "point", {enum: modes}), scale: prop("string", ""), dimension: prop("string", "x", {enum: positioningDimensions}),
             match: prop("string", "exact", {enum: policies}), tolerance: prop("number", null), position: prop("string", "auto", {enum: placements}),
             offset: prop("number", 12), visible: prop("boolean", true)}
     },

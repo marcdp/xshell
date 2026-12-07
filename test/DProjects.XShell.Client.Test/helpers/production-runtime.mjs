@@ -19,8 +19,8 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
-const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram"];
-const viewportComponents = ["viewport", "navigator"];
+const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap"];
+const chartConsumers = ["viewport", "navigator", "polar-axis", "polar-grid", "color-legend"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
 let site = {name: "root", prefix: ""};
@@ -141,7 +141,10 @@ async function verifyRepository() {
             assert.equal(owner.files.some(file => file.path === "/pages/02-pages/02-html-page.html"), false);
             if (scenario === "charts") {
                 for (const path of ["/datasets/chart-market.json", "/datasets/chart-statistics.json",
-                    "/pages/09-charts/14-market-dashboard.js", "/pages/09-charts/15-financial-marks.js", "/pages/09-charts/16-statistical-dashboard.js"]) {
+                    "/datasets/chart-capabilities.json", "/datasets/chart-specialized.json",
+                    "/pages/09-charts/14-market-dashboard.js", "/pages/09-charts/15-financial-marks.js", "/pages/09-charts/16-statistical-dashboard.js",
+                    "/pages/09-charts/17-radar-comparison.js", "/pages/09-charts/18-polar-charts.js", "/pages/09-charts/19-gauges.js",
+                    "/pages/09-charts/20-heatmaps.js", "/pages/09-charts/21-operational-dashboard.js"]) {
                     assert.ok(owner.files.some(file => file.path === path), path);
                 }
             }
@@ -151,7 +154,7 @@ async function verifyRepository() {
             const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
             const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
             assert.deepEqual(packaged.sort(), authored.sort());
-            for (const part of ["tooltip", "crosshair", "selection", ...viewportComponents, ...chartSeries.map(type => "serie-" + type)]) {
+            for (const part of ["tooltip", "crosshair", "selection", ...chartConsumers, ...chartSeries.map(type => "serie-" + type)]) {
                 assert.ok(packaged.includes(`x-chart-${part}.js`));
             }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
@@ -921,7 +924,8 @@ async function observeChartCsp(page) {
 
 const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"],
     ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"],
-    ["market-dashboard", ".candle-wick"], ["financial-marks", ".candle-body"], ["statistical-dashboard", ".histogram-bin"]];
+    ["market-dashboard", ".candle-wick"], ["financial-marks", ".candle-body"], ["statistical-dashboard", ".histogram-bin"], ["radar-comparison", ".radar-fill"],
+    ["polar-charts", ".polar-bar"], ["gauges", ".gauge-progress"], ["heatmaps", ".color-swatch"], ["operational-dashboard", ".gauge-needle"]];
 
 async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
@@ -939,7 +943,7 @@ async function verifyDevelopmentCharts(page, address, config, prefix) {
         assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
     }
     for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
-        ...["tooltip", "crosshair", "selection", ...viewportComponents, ...chartSeries.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
+        ...["tooltip", "crosshair", "selection", ...chartConsumers, ...chartSeries.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
         assert.ok(page.events.slice(firstEvent).some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url === address + prefix + assets + path && params.response.fromServiceWorker), path);
     }
@@ -1009,6 +1013,22 @@ async function verifyPackedCharts(packages, name, prefix) {
                     && Math.abs(+wick.getAttribute("x1") - (+bar.getAttribute("x") + +bar.getAttribute("width") / 2)) < 1e-8;
             }
             if (scenario === "financial-marks") return charts[0]?.querySelectorAll(".candle-wick").length === 6;
+            if (scenario === "radar-comparison") return charts[0]?.querySelectorAll(".radar-fill").length === 1
+                && charts[0]?.querySelectorAll(".radar-line").length === 2 && charts[0]?.querySelector(".polar-grid polygon")
+                && charts[0]?.querySelectorAll(".polar-axis").length === 2;
+            if (scenario === "polar-charts") return charts[0]?.querySelectorAll(".polar-bars .polar-bar").length === 7
+                && charts[0]?.querySelectorAll(".polar-scatter circle").length === 8 && charts[1]?.querySelectorAll(".polar-scatter circle").length === 6;
+            if (scenario === "gauges") return charts[0]?.querySelectorAll(".gauge-progress").length === 2
+                && charts[0]?.querySelectorAll(".gauge-needle").length === 1 && charts[1]?.querySelectorAll(".gauge-track").length === 2
+                && !charts[1].querySelector(".gauge-progress");
+            if (scenario === "heatmaps") return charts[0]?.querySelectorAll(".heatmap-cell").length === 13
+                && charts[0]?.querySelectorAll(".color-swatch").length === 32 && charts[1]?.querySelectorAll(".color-swatch").length === 1;
+            if (scenario === "operational-dashboard") {
+                const [mixed] = charts;
+                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll(".plot").length === 4
+                    && [".heatmap-cell", ".color-swatch", ".radar-fill", ".gauge-progress", ".sector"].every(selector => mixed.querySelector(selector))
+                    && mixed.host.querySelector("x-chart-selection")?.mode === "multiple";
+            }
             if (scenario === "statistical-dashboard") return charts[0]?.querySelectorAll(".serie .boxplot-median").length === 3
                 && charts[0]?.querySelectorAll(".scatter circle").length === 3 && charts[1]?.querySelectorAll(".histogram-bin").length === 6
                 && charts[2]?.querySelectorAll(".range-areas circle").length === 9;
@@ -1122,6 +1142,14 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await waitFor(page, `(${chartsReady})("market-dashboard", "ohlc")`, "The production price representation did not switch");
                 await verifyCompoundChartInput(page, ".ohlc-close", "ohlc", "close");
             }
+            if (pageName === "radar-comparison") await verifyCompoundChartInput(page, ".radar circle", "product-a", "radius");
+            if (pageName === "polar-charts") {
+                await verifyCompoundChartInput(page, ".polar-bars .polar-bar", "count", "radius");
+                await verifyCompoundChartInput(page, ".polar-scatter circle", "peak", "radius");
+            }
+            if (pageName === "gauges") await verifyCompoundChartInput(page, ".gauge-needle", "utilization", "value");
+            if (pageName === "heatmaps") await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
+            if (pageName === "operational-dashboard") await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
             if (pageName === "statistical-dashboard") {
                 await verifyCompoundChartInput(page, ".boxplot-median", "summaries", "median");
                 await verifyCompoundChartInput(page, ".histogram-bin", "counts", "value");
@@ -1142,7 +1170,7 @@ async function verifyPackedCharts(packages, name, prefix) {
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
         const components = ["x-chart", "x-chart-serie-bars",
             ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection",
-                ...viewportComponents, ...chartSeries.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
+                ...chartConsumers, ...chartSeries.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
         for (const path of [...components.map(component => "/components/" + component + ".js"),
             "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/utils/chart-viewport.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
@@ -1169,7 +1197,11 @@ async function verifyCompoundChartInput(page, selector, series, field) {
                 window.compoundPoint = null;
                 element.addEventListener("pointclick", event => window.compoundPoint = event.detail.observation);
                 const number = name => +mark.getAttribute(name);
-                const coordinates = mark.localName === "rect" ? [number("x") + number("width") / 2, number("y") + number("height") / 2]
+                const sector = mark.classList.contains("polar-bar") ? mark.getPointAtLength(mark.getTotalLength() * 0.1) : null;
+                const frame = sector && element.shadowRoot.querySelector("clipPath circle");
+                const coordinates = sector ? [sector.x * 0.65 + +frame.getAttribute("cx") * 0.35,
+                    sector.y * 0.65 + +frame.getAttribute("cy") * 0.35]
+                    : mark.localName === "rect" ? [number("x") + number("width") / 2, number("y") + number("height") / 2]
                     : mark.localName === "circle" ? [number("cx") + 1, number("cy") - 1]
                     : [(number("x1") + number("x2")) / 2, (number("y1") + number("y2")) / 2];
                 const point = new DOMPoint(...coordinates);

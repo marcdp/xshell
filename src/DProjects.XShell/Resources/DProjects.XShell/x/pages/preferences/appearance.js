@@ -15,19 +15,21 @@ export default {
     `,
     template: `
         <x-datafields>
-            <x-datafield type="radios" label="Theme" x-prop:domain="state.themes" x-model="state.theme"></x-datafield>
+            <x-datafield type="radios" label="Theme" x-prop:domain="state.themes" x-model="state.theme" description="Select the application theme."></x-datafield>
             <x-datafield type="radios" class="palette" label="Accent color" description="Primary color used for buttons, links and selected elements."
                 x-prop:domain="state.colors" x-model="state.accent"></x-datafield>
+            <x-datafield type="radios" label="Animations" description="Control interface animations and transitions."
+                domain="default=Default|reduced=Reduced" x-model="state.animations" ref="animations"></x-datafield>
         </x-datafields>
-        <x-button class="anchor" label="Restore default accent" command="restoreAccent"></x-button>
     `,
     state: {
         theme: "system",
         themes: [],
         accent: "",
         colors: [],
+        animations: "default",
     },
-    controller({state, events, theme, bus}) {
+    controller({state, events, theme, bus, page}) {
         return {
             load() {
                 // Use the palette's CSS colors as radio values and keep IDs in the service.
@@ -40,6 +42,11 @@ export default {
                 const sync = () => {
                     state.theme = theme.mode;
                     state.accent = accents.find(option => option.id === theme.accent)?.color ?? "";
+                    if (state.animations === theme.animations) return;
+                    state.animations = theme.animations;
+                    // A service change can reverse a radio click before the next render.
+                    const animations = page.host?.querySelector('x-datafield[ref="animations"]');
+                    if (animations && animations.value !== state.animations) animations.value = state.animations;
                 };
                 sync();
 
@@ -51,12 +58,11 @@ export default {
                     const selected = accents.find(option => option.color === state.accent);
                     if (selected && selected.id !== theme.accent) theme.setAccent(selected.id);
                 });
+                events.on(state, "change:animations", () => {
+                    if (state.animations !== theme.animations) theme.setAnimations(state.animations);
+                });
                 events.on(bus, "x:theme:changed", sync);
-            },
-            restoreAccent() {
-                // Restore Blue through the same persistence path as a swatch selection.
-                theme.setAccent("blue");
-            },
+            }            
         };
     }
 };

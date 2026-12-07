@@ -1786,6 +1786,199 @@ async function verifyCharts() {
         check(fill() === 2, "Filtering the range changed its source order");
         chart.remove();
     }
+    // Keep unrestricted geometry intact while restricting interaction and viewport drawing to the plot.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector);
+        chart.value = data([{from: -2, to: 2, value: 5}, {from: 6, to: 8, value: 7}]);
+        const plot = add(chart, "x-chart-plot", {clip: "false"});
+        add(plot, "x-chart-scale", {name: "x", min: "0", max: "10"});
+        add(plot, "x-chart-scale", {name: "y", min: "0", max: "10"});
+        add(plot, "x-chart-serie-histogram", {"scale-x": "x", "scale-y": "y", "field-from": "from", "field-to": "to", "field-value": "value"});
+        const viewport = add(plot, "x-chart-viewport", {scale: "x", dimension: "x"});
+        add(plot, "x-chart-tooltip");
+        await until(() => find(".histogram-bin"), "Unrestricted histogram did not render");
+        const bounds = find("clipPath rect");
+        check(near(attr(find(".histogram-bin"), "x"), attr(bounds, "x") - attr(bounds, "width") * .2)
+            && near(attr(find(".histogram-bin"), "width"), attr(bounds, "width") * .4) && !find(".series").hasAttribute("clip-path"),
+            "clip=false changed the authored numerical interval");
+        plot.clip = true;
+        await until(() => find(".series")?.hasAttribute("clip-path"), "Ordinary clipping did not apply the chart clip");
+        check(attr(find(".histogram-bin"), "x") < 0, "Ordinary clip discarded original coordinates");
+        plot.clip = false;
+        viewport.value = [1, 6];
+        await until(() => find(".series")?.hasAttribute("clip-path") && root.querySelectorAll(".histogram-bin").length === 1,
+            "Restricted viewport did not enforce clipping");
+        check(near(attr(find(".histogram-bin"), "width"), attr(find("clipPath rect"), "width") / 5), "Restricted interval projected the wrong width");
+        chart.remove();
+    }
+
+    // Invisible ranges still match scales without acquiring point, keyboard or selection geometry.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector);
+        chart.value = data([{x: 1, high: 6, low: 2}, {x: 2, high: null, low: null}, {x: 3, high: 4, low: 4}, {x: 4, high: 4, low: 4}]);
+        add(chart, "x-chart-scale", {name: "x", min: "0", max: "5"});
+        add(chart, "x-chart-scale", {name: "y", min: "0", max: "8"});
+        const range = add(chart, "x-chart-serie-range-area", {line: "false", "scale-x": "x", "scale-y": "y", "field-x": "x",
+            "field-low": "low", "field-high": "high"});
+        const tip = add(chart, "x-chart-tooltip", {mode: "scale", scale: "x"});
+        add(chart, "x-chart-selection");
+        let clicks = 0, hovers = 0;
+        chart.addEventListener("pointclick", () => clicks++);
+        chart.addEventListener("pointhover", event => hovers += Number(event.detail.observation != null));
+        await until(() => find(".range-areas"), "Invisible range fixture did not render");
+        const action = (type, fractionX, fractionY) => {
+            const svg = find("svg"), bounds = find("clipPath rect");
+            const at = new DOMPoint(attr(bounds, "x") + attr(bounds, "width") * fractionX, attr(bounds, "y") + attr(bounds, "height") * fractionY);
+            const {x, y} = at.matrixTransform(svg.getScreenCTM());
+            const args = {clientX: x, clientY: y, pointerType: "mouse", isPrimary: true};
+            svg.dispatchEvent(type === "click" ? new MouseEvent(type, args) : new PointerEvent(type, args));
+        };
+        action("pointermove", .2, .5);
+        await until(() => find(".chart-tooltip")?.textContent.includes("high: 6"), "Invisible source row could not match its scale coordinate");
+        action("click", .2, .5);
+        action("click", .6, .5);
+        check(clicks === 0 && hovers === 0 && !find(".selection-indicator, .observation-focus, .range-areas path"),
+            "Invisible ranges acquired graphical targets");
+        range.markers = true;
+        tip.mode = "point";
+        await until(() => root.querySelectorAll(".range-areas circle").length === 4, "Explicit markers did not render");
+        action("click", .2, .5);
+        check(clicks === 0, "Marker-only range created an invisible connecting hit");
+        action("click", .2, .25);
+        check(clicks === 1 && find(".selection-indicator circle"), "Visible isolated marker could not be selected");
+        chart.remove();
+    }
+
+    // Keep original candle, OHLC, box and range geometry under explicit reversed scales.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector);
+        chart.value = data([0, 5].map(x => ({x, low: -2, high: 14, open: 2, close: 12, q1: 1, median: 7, q3: 12})));
+        const plot = add(chart, "x-chart-plot", {clip: "false"});
+        add(plot, "x-chart-scale", {name: "x", min: "0", max: "10", type: "time", reverse: ""});
+        add(plot, "x-chart-scale", {name: "y", min: "0", max: "10", reverse: ""});
+        const pair = {"scale-x": "x", "scale-y": "y", "field-x": "x", "field-low": "low", "field-high": "high"};
+        add(plot, "x-chart-serie-range-area", pair);
+        add(plot, "x-chart-serie-candlestick", {...pair, "field-open": "open", "field-close": "close"});
+        add(plot, "x-chart-serie-ohlc", {...pair, "field-open": "open", "field-close": "close"});
+        add(plot, "x-chart-serie-boxplot", {...pair, "field-q1": "q1", "field-median": "median", "field-q3": "q3"});
+        add(plot, "x-chart-tooltip");
+        const viewport = add(plot, "x-chart-viewport", {scale: "x", dimension: "x"});
+        await until(() => find(".boxplot-box") && find(".range-area-fill"), "Unrestricted interval marks did not render");
+        const rect = find("clipPath rect"), right = attr(rect, "x") + attr(rect, "width"), bottom = attr(rect, "y") + attr(rect, "height");
+        check(attr(find(".candle-wick"), "y1") < attr(rect, "y") && attr(find(".ohlc-close"), "x2") > right
+            && attr(find(".boxplot-box"), "y") + attr(find(".boxplot-box"), "height") > bottom
+            && find(".range-area-fill").getAttribute("d").includes(String(attr(find(".candle-wick"), "y2"))),
+            "An unrestricted position mark or range was clipped before rendering");
+        viewport.value = [0, 8];
+        await until(() => find(".series")?.hasAttribute("clip-path"), "Restricted financial viewport did not use a clip");
+        check(attr(find(".candle-wick"), "y1") === attr(find("clipPath rect"), "y")
+            && attr(find(".ohlc-open"), "x2") <= right && !/Infinity|NaN/.test(find("svg").innerHTML), "Restricted marks overflowed the finite plot");
+        chart.remove();
+    }
+
+    // Exercise shared polar scales, per-plot frames, coordinate clipping, SVG identity and public descriptors.
+    {
+        await Promise.all(["serie-radar", "serie-polar-bars", "serie-polar-scatter", "serie-gauge", "serie-heatmap",
+            "polar-axis", "polar-grid", "color-legend"].map(type => register("x-chart-" + type)));
+        const chart = add(document.body, "x-chart", {class: "scaled", layout: "horizontal"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector), all = selector => [...root.querySelectorAll(selector)];
+        chart.value = data([{az: "N", level: 8}, {az: "E", level: 6}, {az: "S", level: 4}, {az: "W", level: 0}]);
+        add(chart, "x-chart-scale", {name: "az", type: "band", padding: "0", domain: '["N","E","S","W"]'});
+        add(chart, "x-chart-scale", {name: "level", min: "0", max: "10"});
+        const full = add(chart, "x-chart-plot", {name: "full", coordinate: "polar"});
+        const partial = add(chart, "x-chart-plot", {name: "partial", coordinate: "polar", "sweep-angle": "180", clockwise: "false"});
+        add(chart, "x-chart-polar-axis", {scale: "az", dimension: "angle"});
+        add(full, "x-chart-polar-axis", {scale: "level", dimension: "radius", "tick-interval": "5"});
+        const grid = add(full, "x-chart-polar-grid", {scale: "level", dimension: "radius", shape: "polygon", "angle-scale": "az"});
+        add(partial, "x-chart-polar-grid", {scale: "az", dimension: "angle"});
+        add(partial, "x-chart-reference-area", {scale: "az", dimension: "angle", from: "N", to: "E"});
+        add(full, "x-chart-reference-line", {scale: "level", dimension: "radius", value: "5"});
+        const fields = {"scale-angle": "az", "scale-radius": "level", "field-angle": "az", "field-radius": "level"};
+        add(full, "x-chart-serie-polar-bars", {...fields, name: "bars"});
+        add(full, "x-chart-serie-radar", {...fields, name: "radar", markers: ""});
+        add(partial, "x-chart-serie-polar-scatter", {...fields, name: "scatter"});
+        add(chart, "x-chart-tooltip", {mode: "scale", scale: "az", dimension: "angle"});
+        add(chart, "x-chart-crosshair", {scale: "az", dimension: "angle"});
+        add(chart, "x-chart-crosshair", {scale: "level", dimension: "radius", snap: "none"});
+        const selection = add(chart, "x-chart-selection");
+        await until(() => all(".polar-scatter circle").length === 4 && find(".radar-fill"), "Polar composition failed");
+        check(all(".polar-axis[data-dimension=angle]").length === 2 && all(".polar-grid polygon").length === 2
+            && all("clipPath circle").length === 1 && all("clipPath path").length === 1 && all(".polar-bar").length === 3,
+            "Polar axis, tick inheritance, clip or nonzero sectors are wrong");
+        const [dot] = all(".polar-scatter circle"), svg = find("svg"), circle = find("clipPath circle"), radar = find(".radar-fill");
+        const [n] = all(".radar circle");
+        check(near(Math.hypot(attr(n, "cx") - attr(circle, "cx"), attr(n, "cy") - attr(circle, "cy")), .8 * attr(circle, "r")),
+            "Radar radius did not follow the mathematical scale");
+        let click;
+        chart.addEventListener("pointclick", event => click = event.detail.observation);
+        const point = new DOMPoint(attr(dot, "cx"), attr(dot, "cy")).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new PointerEvent("pointermove", {clientX: point.x, clientY: point.y, pointerType: "mouse", isPrimary: true}));
+        await until(() => all(".crosshair").length === 4 && find(".chart-tooltip")?.textContent.includes("level"),
+            "Polar crosshairs or scale tooltips did not synchronize");
+        svg.dispatchEvent(new MouseEvent("click", {clientX: point.x, clientY: point.y}));
+        check(click?.series === "scatter" && click.values.angle === "N" && click.values.radius === 8 && !("x" in click.values)
+            && selection.value[0]?.rowIndex === 0 && find(".radar-fill") === radar && find(".polar-scatter circle") === dot,
+            "Polar interaction changed source values, failed selection or rebuilt SVG");
+        grid.tickInterval = 2;
+        await until(() => all(".polar-grid polygon").length === 5, "Explicit polar grid interval did not override the axis");
+        full.sweepAngle = 180;
+        await until(() => /full sweep/.test(find("[role=status]").textContent), "Partial polygonal grid was accepted");
+        full.sweepAngle = 360;
+        const wrong = add(chart, "x-chart-plot");
+        add(wrong, "x-chart-scale", {name: "y"});
+        add(wrong, "x-chart-serie-scatter", {"scale-x": "az", "scale-y": "y", "field-x": "az", "field-y": "level"});
+        await until(() => /incompatible positional roles/.test(find("[role=status]").textContent), "A scale was accepted in incompatible coordinate systems");
+        chart.remove();
+    }
+
+    // Verify gauge geometry, heatmap ramps, color legend resolution and mixed coordinate allocation.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized", layout: "horizontal"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector), all = selector => [...root.querySelectorAll(selector)];
+        chart.value = {tables: [{name: "cells", rows: [{x: "A", y: 1, val: -10}, {x: "B", y: 1, val: 0}, {x: "C", y: 1, val: 10},
+            {x: "A", y: 2, val: null}]}, {name: "reading", rows: [{v: 10}]}]};
+        const flat = add(chart, "x-chart-plot", {name: "flat", weight: "2"});
+        add(flat, "x-chart-scale", {name: "x", type: "band"});
+        add(flat, "x-chart-scale", {name: "y", type: "band", reverse: ""});
+        const heatmap = add(flat, "x-chart-serie-heatmap", {name: "values", class: "custom-heat", "scale-x": "x", "scale-y": "y", "field-x": "x",
+            "field-y": "y", "field-value": "val"});
+        const viewport = add(flat, "x-chart-viewport", {scale: "x", dimension: "x"});
+        add(flat, "x-chart-color-legend", {series: "values", position: "bottom", "tick-count": "5"});
+        const gaugePlot = add(chart, "x-chart-plot", {name: "meter", table: "reading", coordinate: "polar", "start-angle": "0", "sweep-angle": "180"});
+        add(gaugePlot, "x-chart-scale", {name: "angle", type: "logarithmic", min: "1", max: "100"});
+        const gauge = add(gaugePlot, "x-chart-serie-gauge", {name: "meter", "scale-angle": "angle", "field-value": "v"});
+        add(chart, "x-chart-tooltip");
+        add(chart, "x-chart-selection");
+        await until(() => all(".heatmap-cell").length === 3 && find(".gauge-progress") && find(".color-swatch"), "Mixed gauge and heatmap failed");
+        const [a, b, c] = all(".heatmap-cell"), swatches = all(".color-swatch"), needle = find(".gauge-needle");
+        check(getComputedStyle(a).fill === getComputedStyle(swatches[0]).fill && getComputedStyle(c).fill === getComputedStyle(swatches.at(-1)).fill
+            && getComputedStyle(b).fill === "rgb(128, 0, 128)"
+            && near(attr(needle, "x1"), attr(needle, "x2")) && attr(needle, "y2") > attr(needle, "y1"), "Color endpoints or logarithmic gauge midpoint is wrong");
+        const fill = getComputedStyle(b).fill, svg = find("svg");
+        const pointer = new DOMPoint(center(b), center(b, true)).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new PointerEvent("pointermove", {clientX: pointer.x, clientY: pointer.y, pointerType: "mouse", isPrimary: true}));
+        await until(() => find(".chart-tooltip .legend-symbol rect"), "Heatmap observation tooltip did not appear");
+        check(find(".heatmap-cell") === a && find(".gauge-needle") === needle && find(".color-swatch") === swatches[0]
+            && getComputedStyle(find(".chart-tooltip .legend-symbol rect")).fill === fill, "Hover rebuilt static SVG or lost the cell's symbol color");
+        viewport.value = ["B", "B"];
+        await until(() => all(".heatmap-cell").length === 1, "Categorical viewport did not filter cells");
+        check(getComputedStyle(find(".heatmap-cell")).fill === fill && find(".gauge-needle"), "Viewport changed the full color domain or unrelated gauge");
+        gauge.needle = false;
+        await until(() => !find(".gauge-needle") && find(".gauge-value")?.textContent === "10", "Gauge option did not update geometry");
+        const source = chart.value;
+        chart.value = {tables: [source.tables[0], {name: "reading", rows: [{v: 10}, {v: 20}]}]};
+        await until(() => /at most one valid source row/.test(find("[role=status]").textContent), "Gauge accepted multiple observations");
+        chart.value = {tables: [{name: "cells", rows: [...source.tables[0].rows, {x: "B", y: 1, val: 5}]}, source.tables[1]]};
+        await until(() => /Duplicate heatmap cell/.test(find("[role=status]").textContent), "Heatmap accepted duplicate cells");
+        chart.value = source;
+        await until(() => find(".heatmap-cell") && find(".gauge-track"), "Valid replacement data did not restore the mixed chart");
+        heatmap.visible = false;
+        await until(() => !find(".heatmap-cell, .color-swatch") && find(".gauge-track"), "A hidden heatmap kept a color legend");
+        chart.remove();
+    }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
@@ -1808,6 +2001,7 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                         --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
                     .bubble-style {--x-chart-bubble-min-radius: 2px; --x-chart-bubble-max-radius: 10px; --x-chart-bubble-stroke: url(/unexpected)}
                     .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
+                    .custom-heat {--x-chart-heatmap-low-color: blue; --x-chart-heatmap-high-color: red}
                     .bad-financial {--x-chart-financial-up-color: url(/unexpected); --x-chart-financial-width-ratio: 2}
                     .bad-navigator {--x-chart-navigator-track-color: url(/unexpected); --x-chart-navigator-handle-size: -1px}
                     .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
