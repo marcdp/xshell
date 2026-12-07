@@ -17,6 +17,10 @@ which derives sector geometry directly from that rectangle. An implicit plot inf
 A shared chart scale supplies one domain across participating Cartesian plots. An axis shows a named scale at a local edge or an aligned chart
 range. Axes have no domain of their own.
 
+Separate a scale's full mathematical domain, its effective viewport domain and its final graphical projection. Contributions and authored
+scale bounds determine the full domain before viewport reconciliation. A declarative viewport owns the visible range for one scale identity.
+Navigators consume that range, reserve space with existing layout participants and draw a range track in the same SVG.
+
 Use the existing DataSet contract and resource loading path. Coordinate bar grouping, signed bar and area stacking, and domain contributions before layout. Build one SVG
 per chart with native DOM APIs. The chart owns layout, clipping and SVG layer order. Axes, titles and legends share layout reservations. Decorative
 graphics consume finalized projections and can use the same tick values as axes. Each drawing Component owns the contents of its own group.
@@ -28,11 +32,15 @@ coordinator consumes the current drawing snapshot and synchronizes interaction t
 Declarative interaction Components draw into passive SVG overlay layers above the ordinary content. Shared-scale indexes include only
 observations with resolved positional scales. Exact sector hits and data-only observations use the same private protocol as Cartesian marks.
 Legends share series presentation and use public visibility properties for series and radial categories.
+The same coordinator owns viewport gestures and delegates to mathematical navigation operations. Graphical clipping can hide a selection
+indicator while the source identity stays valid. Scale matching uses the effective domain and supports valid source values with clipped geometry.
 
 ## Consequences
 
 A series can extend the rendered output by registering a private drawing implementation. Plot-local and shared scales support Cartesian combinations and
 aligned timelines without a separate Chart Definition object. Composition size and label measurement determine layout. Chart redraws rebuild the
 SVG groups, while pointer and keyboard activity updates only the overlays. Cartesian and radial plots share chart layout, selection and the same SVG.
+Viewport input coalesces range changes before normal chart redraws. Source data, full-domain series calculations and authored bounds stay
+independent of the current view.
 See [Charts](../20-components/95-charts.md) for the supported contracts
 and policies.

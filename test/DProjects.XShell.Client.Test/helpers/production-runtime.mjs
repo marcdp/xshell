@@ -20,6 +20,7 @@ const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const phase4Series = ["area", "scatter", "bubble", "pie", "doughnut"];
+const viewportComponents = ["viewport", "navigator"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
 let site = {name: "root", prefix: ""};
@@ -144,7 +145,7 @@ async function verifyRepository() {
             const authored = (await readdir(join(resources, id, "components"))).filter(file => file.endsWith(".js"));
             const packaged = owner.files.filter(file => file.path.startsWith("/components/")).map(file => file.path.slice("/components/".length));
             assert.deepEqual(packaged.sort(), authored.sort());
-            for (const part of ["tooltip", "crosshair", "selection", ...phase4Series.map(type => "serie-" + type)]) {
+            for (const part of ["tooltip", "crosshair", "selection", ...viewportComponents, ...phase4Series.map(type => "serie-" + type)]) {
                 assert.ok(packaged.includes(`x-chart-${part}.js`));
             }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
@@ -915,7 +916,8 @@ async function observeChartCsp(page) {
     `});
 }
 
-const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"]];
+const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["distributions", ".sector"], ["mixed-dashboard", ".plot .sector"],
+    ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"]];
 
 async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
@@ -933,7 +935,7 @@ async function verifyDevelopmentCharts(page, address, config, prefix) {
         assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
     }
     for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
-        ...["tooltip", "crosshair", "selection", ...phase4Series.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
+        ...["tooltip", "crosshair", "selection", ...viewportComponents, ...phase4Series.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
         assert.ok(page.events.slice(firstEvent).some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url === address + prefix + assets + path && params.response.fromServiceWorker), path);
     }
@@ -989,6 +991,12 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && charts[1]?.querySelectorAll(".area-fill").length === 2;
             if (scenario === "points") return charts[0]?.querySelectorAll(".scatter circle").length === 6
                 && charts[1]?.querySelectorAll(".bubble").length === 2 && charts[1]?.querySelectorAll(".bubble circle").length === 6;
+            if (scenario === "financial-navigation") return charts[0]?.querySelectorAll(".plot").length === 2
+                && charts[0]?.querySelectorAll(".bars rect").length === 24 && charts[0]?.querySelector(".lines path")
+                && charts[0]?.querySelectorAll(".chart-navigator [role=slider]").length === 2;
+            if (scenario === "viewport-scales") return charts[0]?.querySelectorAll(".chart-navigator").length === 2
+                && charts[0]?.querySelector(".bubble circle") && charts[1]?.querySelectorAll(".areas circle").length === 3
+                && charts[1]?.querySelectorAll(".sector").length === 5;
             if (scenario === "distributions") {
                 if (binding === "toggle") return buttons.find(button => button.textContent.trim() === "Toggle Services").click();
                 if (binding === "hidden") return charts[1]?.querySelector('[aria-label="Services"][aria-pressed="false"]') && charts[1]?.querySelectorAll(".sector").length === 2;
@@ -1092,6 +1100,7 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await waitFor(page, `(${chartsReady})("presentation", "hidden")`, "The production legend lost the hidden series color");
             }
             if (pageName === "dashboard") await verifyDashboardInteractions(page);
+            if (pageName === "financial-navigation") await verifyFinancialNavigation(page);
             if (pageName === "distributions") {
                 await page.evaluate(`(${chartsReady})("distributions", "toggle")`);
                 await waitFor(page, `(${chartsReady})("distributions", "hidden")`, "The production hidden-categories binding did not update");
@@ -1107,9 +1116,9 @@ async function verifyPackedCharts(packages, name, prefix) {
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
         const components = ["x-chart", "x-chart-serie-bars",
             ...["title", "legend", "grid", "reference-line", "reference-area", "annotation", "tooltip", "crosshair", "selection",
-                ...phase4Series.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
+                ...viewportComponents, ...phase4Series.map(type => "serie-" + type)].map(part => "x-chart-" + part)];
         for (const path of [...components.map(component => "/components/" + component + ".js"),
-            "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/styles/charts.css"]) {
+            "/utils/chart-data.js", "/utils/chart-observations.js", "/utils/chart-interaction.js", "/utils/chart-viewport.js", "/styles/charts.css"]) {
             assert.ok(responses.some(response => response.url === assets + path && response.fromServiceWorker), path);
         }
         const zip = app + "/repository/x-chart/" + chart.version + "." + chart.entry.hash + "/module.zip";
@@ -1118,20 +1127,71 @@ async function verifyPackedCharts(packages, name, prefix) {
     });
 }
 
+async function verifyFinancialNavigation(page) {
+    // Exercise authored bindings and trusted input in a real Service Worker client.
+    await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) {
+            const viewport = root.querySelector("x-chart-viewport");
+            if (!viewport) {
+                for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
+                continue;
+            }
+            const chart = viewport.closest("x-chart"), svg = chart.shadowRoot, card = chart.closest("x-card"), events = [];
+            chart.addEventListener("viewportchange", event => events.push(event.detail));
+            const input = svg.querySelector("svg");
+            window.viewportCheck = {chart, svg, viewport, input, events, captures: 0, clicks: 0,
+                press(label) { [...card.querySelectorAll("x-button")].find(button => button.textContent.trim() === label).click(); },
+                selection: chart.querySelector("x-chart-selection")};
+            input.addEventListener("gotpointercapture", () => viewportCheck.captures++);
+            chart.addEventListener("pointclick", () => viewportCheck.clicks++);
+            chart.scrollIntoView({block: "center"});
+            return;
+        }
+    })()`);
+    await page.evaluate('viewportCheck.press("Select January hardware")');
+    await waitFor(page, 'viewportCheck.svg.querySelector(".selection-indicator")', "The financial dashboard did not bind January selection");
+    await page.evaluate('viewportCheck.press("Show April through June")');
+    await waitFor(page, 'viewportCheck.viewport.value?.[0] === Date.parse("2026-04-01")'
+        + ' && !viewportCheck.svg.querySelector(".selection-indicator")', "The bound viewport did not hide January");
+    assert.equal(await page.evaluate("viewportCheck.selection.value[0]?.rowIndex === 0 && !viewportCheck.events.length"), true);
+    const target = await page.evaluate(`(() => {
+        const {svg, input} = viewportCheck, [a, b] = svg.querySelectorAll("clipPath rect");
+        const aBox = a.getBBox(), bBox = b.getBBox();
+        if (aBox.x !== bBox.x || aBox.width !== bBox.width) throw new Error("Shared window produced different plot ranges");
+        const {x, y} = new DOMPoint(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2).matrixTransform(input.getScreenCTM());
+        return {x, y};
+    })()`);
+    await page.send("Input.dispatchMouseEvent", {type: "mouseWheel", ...target, deltaX: 0, deltaY: -120});
+    await waitFor(page, "viewportCheck.events.length === 1 && viewportCheck.viewport.value[0] > Date.parse('2026-04-01')",
+        "Trusted wheel input did not update the shared window");
+    assert.equal(await page.evaluate("viewportCheck.events[0].domain[0] === Date.parse('2026-01-01')"), true);
+    await page.send("Input.dispatchMouseEvent", {type: "mousePressed", ...target, button: "left", buttons: 1, clickCount: 1});
+    const moved = {x: target.x + 32, y: target.y};
+    await page.send("Input.dispatchMouseEvent", {type: "mouseMoved", ...moved, button: "left", buttons: 1});
+    await page.send("Input.dispatchMouseEvent", {type: "mouseReleased", ...moved, button: "left", clickCount: 1});
+    await waitFor(page, "viewportCheck.captures > 0 && viewportCheck.events.length >= 2 && viewportCheck.clicks === 0",
+        "Trusted drag did not capture and pan without activating a point");
+    await page.evaluate('viewportCheck.press("Reset viewport")');
+    await waitFor(page, 'viewportCheck.viewport.value === null && viewportCheck.svg.querySelector(".selection-indicator")',
+        "The viewport reset did not reveal the original selection");
+}
+
 async function verifyDashboardInteractions(page) {
     // Send trusted pointer and keyboard input to the packed chart in the real application.
-    const {target, february, march} = await page.evaluate(`(() => {
+    const {target, february, march} = await page.evaluate(`(async () => {
         const roots = [document];
         for (const root of roots) {
             const chart = root.querySelector("x-chart.dashboard");
             if (chart) {
+                chart.scrollIntoView({block: "center", behavior: "instant"});
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const svg = chart.shadowRoot, [bar, zero, marchBar] = svg.querySelectorAll(".bars")[1].querySelectorAll("rect");
                 const staticParts = [".series", ".axis", ".chart-title", ".legend-item", "clipPath rect"];
                 window.chartCheck = {chart, svg, staticParts, nodes: staticParts.map(selector => svg.querySelector(selector)), events: []};
                 for (const name of ["pointclick", "pointhover", "selectionchange", "legendchange"]) {
                     chart.addEventListener(name, event => chartCheck.events.push([name, event.detail]));
                 }
-                chart.scrollIntoView({block: "center"});
                 const box = bar.getBoundingClientRect();
                 const plot = svg.querySelector("clipPath rect"), matrix = svg.querySelector("svg").getScreenCTM();
                 const background = rect => {

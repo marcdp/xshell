@@ -2,6 +2,7 @@ import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
 import {contributeCoordinates, prepareCartesian} from "../utils/chart-data.js";
 import {length, svgElement} from "../utils/svg.js";
 import {pointObservation} from "../utils/chart-observations.js";
+import {geometryAxis, pixelAxis, polylinePath} from "../utils/chart-geometry.js";
 
 const lineWidth = style => length(style, "--x-chart-line-width", 2);
 
@@ -11,33 +12,35 @@ function prepare(serie, context) {
     contributeCoordinates(serie);
 }
 
-function draw(serie, {group, rect, project, style, observe}) {
+function draw(serie, {group, rect, project, style, observe, bounded}) {
     // Restart at every gap and preserve the original order of valid points.
     const x = project(serie.scales.x, true), y = project(serie.scales.y, false);
-    const path = [], markers = [];
+    const path = [], markers = [], segment = [];
+    const axes = [x, y].map(axis => axis.domain ? geometryAxis(axis, bounded) : pixelAxis);
     const r = length(style, "--x-chart-marker-radius", 3);
-    let segmentSize = 0, first;
-    const addMarker = (marker, point) => {
-        markers.push(marker);
-        pointObservation(marker, rect, r, observe, point);
+    const flush = () => {
+        if (!segment.length) return;
+        const line = polylinePath(segment.map(({values}) => values), axes);
+        if (line) path.push(line);
+        for (const {point, marker} of segment) {
+            const visible = serie.element.markers || segment.length === 1;
+            if (visible) markers.push(marker);
+            pointObservation(marker, rect, visible ? r : 0, observe, point);
+        }
+        segment.length = 0;
     };
     for (const point of serie.points) {
         if (!point.excluded && point.x != null && point.y != null) {
-            const px = x.map(point.x), py = y.map(point.y);
-            const marker = {cx: px, cy: py};
-            path.push(`${segmentSize ? "L" : "M"}${px},${py}`);
-            if (segmentSize++ === 0) first = {marker, point};
-            if (serie.element.markers) addMarker(marker, point);
-            else if (segmentSize > 1) {
-                if (segmentSize === 2 && observe) pointObservation(first.marker, rect, 0, observe, first.point);
-                if (observe) pointObservation(marker, rect, 0, observe, point);
+            const px = (bounded && x.boundedMap || x.map)(point.x), py = (bounded && y.boundedMap || y.map)(point.y);
+            if (!Number.isFinite(px) || !Number.isFinite(py)) {
+                flush();
+                observe?.(point, null);
+            } else {
+                segment.push({point, marker: {cx: px, cy: py}, values: [x.domain ? point.x : px, y.domain ? point.y : py]});
             }
-        } else {
-            if (segmentSize === 1 && !serie.element.markers) addMarker(first.marker, first.point);
-            segmentSize = 0;
-        }
+        } else flush();
     }
-    if (segmentSize === 1 && !serie.element.markers) addMarker(first.marker, first.point);
+    flush();
     if (path.length) svgElement("path", {d: path.join(" "), "stroke-width": lineWidth(style)}, group);
     for (const marker of markers) svgElement("circle", {...marker, r}, group);
 }

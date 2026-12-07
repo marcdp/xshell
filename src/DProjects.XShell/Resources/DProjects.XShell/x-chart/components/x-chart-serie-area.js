@@ -1,6 +1,7 @@
 import {configuration, prop, seriesProperties} from "../utils/chart-context.js";
 import {contributeCoordinates, prepareCartesian} from "../utils/chart-data.js";
 import {pointObservation} from "../utils/chart-observations.js";
+import {geometryAxis, pixelAxis, polygonPath, polylinePath} from "../utils/chart-geometry.js";
 import {length, opacity, svgElement} from "../utils/svg.js";
 
 function present(serie) {
@@ -62,29 +63,31 @@ export function areaIntervals(left, right, member, baseline) {
     };
     return stops.slice(1).map((end, i) => {
         const start = stops[i], pivot = crossings[own];
-        const negative = pivot == null ? a[own] < level || b[own] < level : (start < pivot ? a[own] : b[own]) < level;
+        const negative = pivot == null ? a[own] < level || b[own] < level || (stacked && !a[own] && !b[own] && left.zeroNegative)
+            : (start < pivot ? a[own] : b[own]) < level;
         return {negative, edges: [edges(start, negative), edges(end, negative)]};
     });
 }
 
-function areaPaths(segment, member, baseline, y) {
+function areaPaths(segment, member, baseline, axes) {
     // Combine compatible intervals into a path, splitting fills at sign and X direction changes.
     const fills = [], lines = [];
     let fill, line;
+    const joins = (edge, point) => edge && edge[0] === point[0] && edge[1] === point[1];
     for (let i = 1; i < segment.length; i++) {
         const a = segment[i - 1], b = segment[i], direction = Math.sign(b.x - a.x);
         for (const {negative, edges} of areaIntervals(a.point.area, b.point.area, member, baseline)) {
             const [p, q] = edges.map(({t, from, to}) => {
                 const x = (1 - t) * a.x + t * b.x;
-                return {top: `${x},${y.map(to)}`, bottom: `${x},${y.map(from)}`, thick: from !== to};
+                return {top: [x, to], bottom: [x, from], thick: from !== to};
             });
-            if (line?.at(-1) !== p.top) lines.push(line = [p.top]);
+            if (!joins(line?.at(-1), p.top)) lines.push(line = [p.top]);
             line.push(q.top);
             if (!direction || (!p.thick && !q.thick)) {
                 fill = null;
                 continue;
             }
-            if (!fill || fill.direction !== direction || fill.negative !== negative || fill.top.at(-1) !== p.top || fill.bottom.at(-1) !== p.bottom) {
+            if (!fill || fill.direction !== direction || fill.negative !== negative || !joins(fill.top.at(-1), p.top) || !joins(fill.bottom.at(-1), p.bottom)) {
                 fills.push(fill = {direction, negative, top: [p.top], bottom: [p.bottom]});
             }
             fill.top.push(q.top);
@@ -94,27 +97,29 @@ function areaPaths(segment, member, baseline, y) {
     return {fill: fills.map(({top, bottom, direction, negative}) => {
         // Match polygon winding across runs, so overlapping subpaths cannot cancel the fill.
         if ((direction < 0) !== negative) [top, bottom] = [bottom, top];
-        return `M${top.join(" L")} L${bottom.reverse().join(" L")} Z`;
-    }).join(" "),
-        line: lines.map(points => `M${points.join(" L")}`).join(" ")};
+        return polygonPath([...top, ...bottom.reverse()], axes);
+    }).filter(Boolean).join(" "),
+        line: lines.map(points => polylinePath(points, axes)).filter(Boolean).join(" ")};
 }
 
-function draw(serie, {group, rect, project, observe}) {
+function draw(serie, {group, rect, project, observe, bounded}) {
     // Draw ordinary runs in source order and stacked runs over their common positional intervals.
     const {element, scales, area, markerRadius} = serie;
     const x = project(scales.x, true), y = project(scales.y, false);
+    const axes = [x.domain ? geometryAxis(x, bounded) : pixelAxis, geometryAxis(y, bounded)];
     const fills = [], lines = [], isolated = new Set();
     let segment = [];
     const flush = () => {
         if (!segment.length) return;
-        const paths = areaPaths(segment, area.member, element.baseline, y);
+        const paths = areaPaths(segment, area.member, element.baseline, axes);
         if (paths.fill) fills.push(paths.fill);
         if (paths.line) lines.push(paths.line);
         if (segment.length === 1) isolated.add(segment[0].point);
         segment = [];
     };
     for (const point of area.pathPoints ?? serie.points) {
-        if (point?.area) segment.push({point, x: x.map(point.x)});
+        const position = point?.area ? (x.domain ? point.x : x.map(point.x)) : NaN;
+        if (Number.isFinite(position)) segment.push({point, x: position});
         else flush();
     }
     flush();
@@ -123,10 +128,14 @@ function draw(serie, {group, rect, project, observe}) {
     // Register the original rows in source order, including for stacks drawn in positional order.
     for (const point of serie.points) {
         if (!point.area) continue;
-        const marker = {cx: x.map(point.x), cy: y.map(point.area.to)};
+        const marker = {cx: (bounded && x.boundedMap || x.map)(point.x), cy: (bounded && y.boundedMap || y.map)(point.area.anchor ?? point.area.to)};
+        if (!Number.isFinite(marker.cx) || !Number.isFinite(marker.cy)) {
+            observe?.(point, null);
+            continue;
+        }
         const radius = isolated.has(point) ? markerRadius || 3 : element.markers ? markerRadius : 0;
         if (radius) svgElement("circle", {...marker, r: radius}, group);
-        pointObservation(marker, rect, radius, observe, point, {retain: true, outline: radius > 0});
+        pointObservation(marker, rect, radius, observe, point, {outline: radius > 0});
     }
 }
 

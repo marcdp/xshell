@@ -5,7 +5,7 @@ export function circlePaint(style, prefix) {
     return {stroke: color(style, prefix + "-stroke"), "stroke-width": length(style, prefix + "-stroke-width", 1)};
 }
 
-export function drawCircles(serie, {group, rect, project, observe}, radiusFor, proximity) {
+export function drawCircles(serie, {group, rect, project, observe, bounded}, radiusFor, proximity) {
     // Keep source drawing order so the topmost overlapping circle wins an exact hit.
     const x = project(serie.scales.x, true), y = project(serie.scales.y, false);
     for (const point of serie.points) {
@@ -16,13 +16,17 @@ export function drawCircles(serie, {group, rect, project, observe}, radiusFor, p
             observe?.(point, null);
             continue;
         }
-        const marker = {cx: x.map(point.x), cy: y.map(point.y)};
+        const marker = {cx: (bounded && x.boundedMap || x.map)(point.x), cy: (bounded && y.boundedMap || y.map)(point.y)};
+        if (!Number.isFinite(marker.cx) || !Number.isFinite(marker.cy)) {
+            observe?.(point, null);
+            continue;
+        }
         svgElement("circle", {...marker, r: radius, ...serie.circlePaint}, group);
         // A clipped circle can be hit only within its actual visible intersection.
         const {cx, cy} = marker;
         const whole = cx - radius >= rect.x && cx + radius <= rect.x + rect.width
             && cy - radius >= rect.y && cy + radius <= rect.y + rect.height;
-        pointObservation(marker, rect, radius, observe, point, {retain: true, proximity: proximity && whole, outline: true});
+        pointObservation(marker, rect, radius, observe, point, {proximity: proximity && whole, outline: true});
     }
 }
 

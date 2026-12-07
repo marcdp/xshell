@@ -93,6 +93,30 @@ function coordinateAreaStacks(series) {
                 y.values.add(to);
             }
         }
+        for (const [member, path] of paths.entries()) resolveAreaZeros(path, member);
+    }
+}
+
+function resolveAreaZeros(path, member) {
+    // At zeros use the preceding sign in the same complete run, then the following sign, then positive.
+    let following = false;
+    for (let i = path.length - 1; i >= 0; i--) {
+        const point = path[i];
+        if (!point) following = false;
+        else if (point.y === 0) point.area.zeroNegative = following;
+        else following = point.y < 0;
+    }
+    let preceding;
+    for (const point of path) {
+        if (!point) preceding = undefined;
+        else if (point.y !== 0) preceding = point.y < 0;
+        else {
+            const {area} = point;
+            area.zeroNegative = preceding ?? area.zeroNegative;
+            if (area.zeroNegative) {
+                area.anchor = area.amounts.slice(0, member).reduce((sum, amount) => sum + Math.min(amount, 0), 0);
+            }
+        }
     }
 }
 
@@ -109,10 +133,13 @@ export function coordinateBarRanges(plots) {
             if (scale.type === "time") {
                 const keys = [...group.keys].sort((a, b) => a - b);
                 let spacing = keys.length > 1 ? 1 : 0.25;
-                const span = scale.domain[1] - scale.domain[0];
+                const domain = scale.fullDomain ?? scale.domain, span = domain[1] - domain[0];
                 for (let i = 1; i < keys.length; i++) spacing = Math.min(spacing, (keys[i] - keys[i - 1]) / span);
                 group.relativeWidth = spacing * 0.8;
+                group.timeWidth = group.relativeWidth * span;
             }
+            // A restricted time viewport keeps its authored edges and the full-domain lane spacing.
+            if (!scale.categorical && scale.viewport?.restricted) continue;
 
             // Merge all requests for this scale and direction. An explicit continuous edge stays at the clip boundary.
             const half = (unit.bandwidth ?? group.relativeWidth) / 2;

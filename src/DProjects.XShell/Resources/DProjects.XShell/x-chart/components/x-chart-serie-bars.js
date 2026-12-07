@@ -17,7 +17,7 @@ function prepare(serie, context) {
     serie.bars = {horizontal, key, value, stack: serie.element.stack || ""};
 }
 
-function draw(serie, {group, rect: bounds, project, style, observe}) {
+function draw(serie, {group, rect: bounds, project, style, observe, bounded}) {
     // Use the lane and stack baselines computed for the whole plot.
     const {horizontal, key: keyAxis, value: valueAxis, lane, group: coordination, segments} = serie.bars;
     const key = project(serie.scales[keyAxis], !horizontal), value = project(serie.scales[valueAxis], horizontal);
@@ -25,18 +25,33 @@ function draw(serie, {group, rect: bounds, project, style, observe}) {
     const laneWidth = width / coordination.lanes.size;
     const paint = barPaint(style);
     for (const segment of segments) {
-        const center = key.map(segment.position), from = value.map(segment.from), to = value.map(segment.to);
-        const start = center - width / 2 + lane * laneWidth;
+        let start, size = laneWidth;
+        if (bounded && key.boundedMap) {
+            // Project the time lane edges independently, including bars that straddle a viewport edge.
+            const slot = coordination.timeWidth / coordination.lanes.size;
+            const direction = Boolean(serie.scales[keyAxis].reverse) === horizontal ? 1 : -1;
+            const first = segment.position + direction * (lane - coordination.lanes.size / 2) * slot;
+            const left = key.boundedMap(first), right = key.boundedMap(first + direction * slot);
+            start = Math.min(left, right);
+            size = Math.abs(right - left);
+        } else {
+            start = key.map(segment.position) - width / 2 + lane * laneWidth;
+        }
+        if (!Number.isFinite(start) || size === 0) {
+            observe?.(segment.point, null);
+            continue;
+        }
+        const edge = bounded ? value.boundedMap : value.map;
+        const from = edge(segment.from), to = edge(segment.to);
         const low = Math.min(from, to), extent = Math.abs(from - to);
         if (!Number.isFinite(extent)) throw new Error(`Series '${serie.element.name || serie.label}' has a bar too large to draw.`);
-        if (!Number.isFinite(start)) continue;
-        const rect = horizontal ? {x: low, y: start, width: extent, height: laneWidth} : {x: start, y: low, width: laneWidth, height: extent};
+        const rect = horizontal ? {x: low, y: start, width: extent, height: size} : {x: start, y: low, width: size, height: extent};
         svgElement("rect", {...rect, ...paint}, group);
         if (observe) {
             // A zero contribution can match its mathematical coordinates even if the lane is clipped.
             const zero = segment.point[valueAxis] === 0;
             const geometry = rectangleObservation(rect, bounds, paint.rx, zero);
-            if (zero || geometry) observe(segment.point, geometry);
+            observe(segment.point, geometry);
         }
     }
 }

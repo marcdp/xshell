@@ -1,0 +1,32 @@
+{
+    "tables": [{
+        "name": "sales",
+        "columns": [{"name": "date", "type": "date", "label": "Month"}, {"name": "hardware", "type": "number", "label": "Hardware"},
+            {"name": "software", "type": "number", "label": "Software"}],
+        "rows": [
+            {"date": "2026-01-01", "hardware": 120, "software": 80},
+            {"date": "2026-02-01", "hardware": 165, "software": 0},
+            {"date": "2026-03-01", "hardware": 150, "software": 85},
+            {"date": "2026-04-01", "hardware": 175, "software": 95},
+            {"date": "2026-05-01", "hardware": 160, "software": 110},
+            {"date": "2026-06-01", "hardware": 184, "software": 108},
+            {"date": "2026-07-01", "hardware": 190, "software": 122},
+            {"date": "2026-08-01", "hardware": 143, "software": -12},
+            {"date": "2026-09-01", "hardware": 165, "software": 130},
+            {"date": "2026-10-01", "hardware": 200, "software": 150},
+            {"date": "2026-11-01", "hardware": 218, "software": 170},
+            {"date": "2026-12-01", "hardware": 240, "software": 155}
+        ]
+    }, {
+        "name": "profit",
+        "columns": [{"name": "date", "type": "date", "label": "Month"}, {"name": "profit", "type": "number", "label": "Profit"}],
+        "rows": [
+            {"date": "2026-01-01", "profit": 30}, {"date": "2026-02-01", "profit": 45},
+            {"date": "2026-03-01", "profit": null}, {"date": "2026-04-01", "profit": 52},
+            {"date": "2026-05-01", "profit": 47}, {"date": "2026-06-01", "profit": 63},
+            {"date": "2026-07-01", "profit": 71}, {"date": "2026-08-01", "profit": 21},
+            {"date": "2026-09-01", "profit": 72}, {"date": "2026-10-01", "profit": 80},
+            {"date": "2026-11-01", "profit": 92}, {"date": "2026-12-01", "profit": 96}
+        ]
+    }]
+}

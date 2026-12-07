@@ -1257,6 +1257,276 @@ async function verifyCharts() {
         await until(() => /implicit chart cannot mix/.test(find("[role=status]").textContent), "Mixed implicit coordinate systems were accepted");
         chart.remove();
     }
+    // Exercise two aligned plots, canonical time binding, viewport gestures and retained selection.
+    {
+        await Promise.all(["viewport", "navigator"].map(part => register("x-chart-" + part)));
+        const chart = add(document.body, "x-chart", {class: "scaled"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        const rows = [0, 100, 300, 500, 700, 900, 1000].map((time, i) => ({time, value: i + 1, size: i === 6 ? 36 : 4}));
+        const data = {tables: [{name: "marks", rows}]}, source = JSON.stringify(data);
+        chart.value = data;
+        const timeline = add(chart, "x-chart-scale", {name: "time", type: "time", min: "0", max: "1000"});
+        add(chart, "x-chart-axis", {scale: "time", position: "bottom", "tick-interval": "100"});
+        add(chart, "x-chart-grid", {scale: "time", dimension: "x"});
+        add(chart, "x-chart-crosshair", {scale: "time", dimension: "x"});
+        const viewport = add(chart, "x-chart-viewport", {scale: "time", dimension: "x", "min-span": "100", value: "[200,800]", wheel: ""});
+        const nav = add(chart, "x-chart-navigator", {scale: "time", dimension: "x", class: "bad-navigator"});
+        add(chart, "x-chart-navigator", {scale: "time", dimension: "x", position: "top"});
+        add(chart, "x-chart-tooltip", {mode: "scale", scale: "time"});
+        const selection = add(chart, "x-chart-selection", {mode: "multiple"});
+        const plots = [
+            add(chart, "x-chart-plot", {name: "bars", clip: "false"}),
+            add(chart, "x-chart-plot", {name: "lines", clip: "false"})
+        ];
+        const fields = {"scale-x": "time", "scale-y": "amount", "field-x": "time", "field-y": "value"};
+        add(plots[0], "x-chart-scale", {name: "amount", min: "0", max: "10"});
+        add(plots[0], "x-chart-serie-bars", {...fields, name: "bars"});
+        add(plots[0], "x-chart-reference-line", {scale: "time", dimension: "x", value: "100"});
+        add(plots[0], "x-chart-reference-area", {scale: "time", dimension: "x", from: "100", to: "400"});
+        add(plots[0], "x-chart-annotation", {"scale-x": "time", "scale-y": "amount", "value-x": "100", "value-y": "3", label: "Outside"});
+        add(plots[1], "x-chart-scale", {name: "amount", min: "0", max: "20"});
+        add(plots[1], "x-chart-serie-lines", {...fields, name: "line", markers: ""});
+        add(plots[1], "x-chart-serie-bubble", {...fields, name: "bubbles", "field-size": "size"});
+        const changes = [], clicked = [], selectionChanges = [];
+        viewport.addEventListener("viewportchange", event => changes.push(event.detail));
+        const bubbled = [];
+        chart.addEventListener("viewportchange", event => bubbled.push(event.detail));
+        chart.addEventListener("pointclick", event => clicked.push(event.detail));
+        chart.addEventListener("selectionchange", event => selectionChanges.push(event.detail));
+        const svg = () => find("svg"), point = (x, y) => {
+            const transformed = new DOMPoint(x, y).matrixTransform(svg().getScreenCTM());
+            return {x: transformed.x, y: transformed.y};
+        };
+        const pointer = (kind, {x, y}, target = svg(), pointerType = "mouse") => target.dispatchEvent(new PointerEvent(kind, {
+            bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType, pointerId: 7, isPrimary: true, button: 0
+        }));
+        const wheel = (deltaY, {x, y}, extra = {}) => svg().dispatchEvent(new WheelEvent("wheel", {bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY, ...extra}));
+        const key = (node, key, extra = {}) => node.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...extra}));
+        const path = () => find(".lines path");
+        const clip = () => find("clipPath rect");
+        const barNodes = () => all(".bars rect");
+        await until(() => path() && all(".chart-navigator").length === 2, "Time viewport fixture did not render");
+        const firstClip = clip(), right = attr(firstClip, "x") + attr(firstClip, "width");
+        const secondClip = all("clipPath rect")[1];
+        check(attr(firstClip, "x") === attr(secondClip, "x") && attr(firstClip, "width") === attr(secondClip, "width"), "Shared viewport did not align plots");
+        check(all(".series").every(group => group.getAttribute("clip-path")) && !find(".reference-line") && !find(".annotation"),
+            "Viewport clipping was bypassed by clip=false or offscreen annotations");
+        check(near(attr(find(".reference-area rect"), "x"), attr(firstClip, "x")), "Reference range was not intersected");
+        const coords = [...path().getAttribute("d").matchAll(/[ML]([^, ]+),/g)].map(match => Number(match[1]));
+        check(near(coords[0], attr(firstClip, "x")) && near(coords.at(-1), right), "Continuous line did not reach both viewport edges");
+        const ticks = [...all(".shared-axis line")].slice(1).map(node => attr(node, "x1"));
+        check(ticks.length === 7 && all(".grid").every(group => [...group.querySelectorAll("line")].every((line, i) => attr(line, "x1") === ticks[i])),
+            "Grid and axis ticks diverged in a shared viewport");
+        const staticNodes = [path(), firstClip, find(".shared-axis"), find(".navigator-track")];
+        pointer("pointermove", point(attr(firstClip, "x") + attr(firstClip, "width") / 6, attr(firstClip, "y") + 12));
+        await until(() => all(".crosshair").length === 2, "Hover did not synchronize the shared viewport");
+        check(staticNodes.every((node, i) => node === [path(), clip(), find(".shared-axis"), find(".navigator-track")][i]),
+            "Hover rebuilt viewport geometry");
+        selection.value = [{plot: "bars", series: "bars", table: "marks", rowIndex: 2}];
+        check(selection.value[0]?.rowIndex === 2 && find(".selection-indicator"), "The initial visible selection was rejected");
+        viewport.value = [600, 800];
+        await until(() => !find(".selection-indicator"), "Off-viewport selection indicator stayed visible");
+        check(selection.value[0]?.rowIndex === 2 && !changes.length && !selectionChanges.length, "Programmatic zoom discarded selection or emitted user events");
+        viewport.reset();
+        await until(() => find(".selection-indicator") && !find('.plot[data-name="bars"] .series').getAttribute("clip-path"), "Reset did not restore selection and ordinary clipping");
+        check(viewport.value === null && timeline.min === 0 && timeline.max === 1000 && JSON.stringify(data) === source, "Viewport mutated scale or source");
+        viewport.value = [200, 800];
+        await until(() => Boolean(find('.plot[data-name="bars"] .series').getAttribute("clip-path")), "Programmatic viewport did not restore clipping");
+        const box = clip(), mouse = point(attr(box, "x") + attr(box, "width") * 0.25, attr(box, "y") + attr(box, "height") / 2);
+        check(wheel(-80, mouse, {ctrlKey: true}) && wheel(-80, mouse, {metaKey: true}), "Browser modifier zoom was intercepted");
+        check(!wheel(-80, mouse) && !wheel(-80, mouse), "Wheel zoom did not consume configured navigation");
+        await until(() => changes.length === 1 && viewport.value[0] > 200 && viewport.value[1] < 800, "Wheel zoom did not coalesce");
+        check(changes[0] === bubbled[0] && changes[0].plot === null && changes[0].scale === "time" && changes[0].domain.join() === "0,1000",
+            "Viewport event did not bubble once with canonical details");
+        check(Math.abs((350 - viewport.value[0]) / (viewport.value[1] - viewport.value[0]) - .25) < .004, "Wheel failed to preserve the anchor");
+        changes[0].value[0] = -1;
+        check(viewport.value[0] > 200, "Viewport event exposed mutable state");
+        const beforeRadius = all(".bubble circle").find(circle => Number(circle.getAttribute("r")) === 8);
+        check(beforeRadius, "Bubble sizes were renormalized after narrowing the viewport");
+
+        // A plot drag uses one frozen window and cannot activate a point on release.
+        await pause();
+        const before = [...viewport.value], hit = clip(), center = point(attr(hit, "x") + attr(hit, "width") / 2, attr(hit, "y") + 12);
+        pointer("pointerdown", center);
+        pointer("pointermove", {...center, x: center.x + 2});
+        await pause();
+        check(viewport.value.join() === before.join(), `Pan started before the movement threshold (${before} → ${viewport.value}, ${changes.length} events)`);
+        const move = {...center, x: center.x + 40};
+        pointer("pointermove", move);
+        pointer("pointerup", move);
+        pointer("click", move);
+        await until(() => viewport.value[0] < before[0], "Pan did not translate left");
+        check(viewport.value[1] - viewport.value[0] === before[1] - before[0] && !clicked.length, "Pan changed span or activated a point");
+        await pause();
+        const kept = viewport.value.join();
+        pointer("pointerdown", center);
+        pointer("pointermove", {...center, x: center.x + 27});
+        pointer("pointercancel", center);
+        await pause();
+        check(viewport.value.join() === kept, "Cancelled pan committed pending work");
+        pointer("pointerdown", center);
+        pointer("pointermove", {...center, x: center.x + 31});
+        pointer("lostpointercapture", center);
+        await pause();
+        check(viewport.value.join() === kept, "Capture loss committed pending work");
+        pointer("pointerdown", center);
+        pointer("pointermove", {...center, x: center.x + 31});
+        key(svg(), "Escape");
+        await pause();
+        check(viewport.value.join() === kept, "Escape committed pending navigation");
+        const handle = () => find('.chart-navigator[data-position="bottom"] [role=slider]'), firstHandle = handle();
+        firstHandle.focus();
+        key(firstHandle, "Home");
+        await until(() => viewport.value[0] === 0 && handle() !== firstHandle, "Navigator Home did not move its lower bound");
+        check(chart.shadowRoot.activeElement === handle() && handle().getAttribute("aria-valuenow") === "0", "Navigator focus or ARIA value was lost");
+        const upper = all('.chart-navigator[data-position="bottom"] [role=slider]')[1];
+        const thumb = upper.querySelector("rect"), touch = point(attr(thumb, "x") + attr(thumb, "width") / 2, attr(thumb, "y") + 3);
+        const end = viewport.value[1];
+        pointer("pointerdown", touch, thumb, "touch");
+        pointer("pointermove", {...touch, x: touch.x + 26}, svg(), "touch");
+        pointer("pointerup", {...touch, x: touch.x + 26}, svg(), "touch");
+        await until(() => viewport.value[1] > end, "Touch handle drag did not resize the viewport");
+        await pause();
+        const track = find('.chart-navigator[data-position="bottom"] .navigator-track'), trackWidth = attr(track, "width");
+        const far = point(attr(track, "x") + trackWidth * .95, attr(track, "y") + attr(track, "height") / 2);
+        const trackSpan = viewport.value[1] - viewport.value[0];
+        pointer("pointerdown", far, track);
+        pointer("pointerup", far);
+        await until(() => viewport.value[1] === 1000, "Track activation did not recenter the window and clamp at the edge");
+        check(viewport.value[1] - viewport.value[0] === trackSpan, "Track activation changed span");
+        await pause();
+        const selected = find('.chart-navigator[data-position="bottom"] .navigator-selection');
+        const middle = point(attr(selected, "x") + attr(selected, "width") / 2, attr(selected, "y") + attr(selected, "height") / 2);
+        pointer("pointerdown", middle, selected);
+        pointer("pointermove", {...middle, x: middle.x - 26});
+        pointer("pointerup", {...middle, x: middle.x - 26});
+        await until(() => viewport.value[1] < 1000, "Dragging the navigator range did not pan");
+        check(viewport.value[1] - viewport.value[0] === trackSpan, "Dragging the navigator range changed span");
+        const span = [...viewport.value];
+        viewport.enabled = false;
+        await until(() => handle().getAttribute("aria-disabled") === "true", "Disabled navigator stayed enabled");
+        check(wheel(-80, mouse) && viewport.value.join() === span.join(), "Disabled viewport consumed input");
+        viewport.value = [300, 800];
+        await until(() => handle().getAttribute("aria-valuenow") === "300", "Disabled viewport rejected a programmatic range");
+        nav.visible = false;
+        await until(() => all(".chart-navigator").length === 1, "Hidden navigator retained a layout strip");
+        const duplicate = add(plots[1], "x-chart-viewport", {scale: "time", dimension: "x"});
+        await until(() => /Duplicate viewport/.test(find("[role=status]").textContent), "Shared viewport accepted multiple owners");
+        duplicate.remove();
+        await until(() => Boolean(path()), "Removing the duplicate did not restore the chart");
+        check(!selectionChanges.length && barNodes().length > 0, "Navigation produced a user selection change");
+        chart.remove();
+    }
+
+    // Keep an ordinal Y viewport shared across horizontal plots with independent local X viewports.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized", layout: "horizontal"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        chart.value = {tables: [{name: "marks", rows: ["A", "B", "C", "D"].map((category, i) => ({category, value: 4 + 2 * i}))}]};
+        const categories = add(chart, "x-chart-scale", {name: "categories", type: "band", domain: '["A","B","C","D"]', reverse: ""});
+        add(chart, "x-chart-axis", {scale: "categories", position: "left"});
+        const shared = add(chart, "x-chart-viewport", {scale: "categories", dimension: "y", value: '["B","C"]', "min-span": "2"});
+        add(chart, "x-chart-navigator", {scale: "categories", dimension: "y", position: "left"});
+        const local = [];
+        for (const [i, name] of ["first", "second"].entries()) {
+            const plot = add(chart, "x-chart-plot", {name});
+            add(plot, "x-chart-scale", {name: "value", min: "0", max: "16"});
+            local.push(add(plot, "x-chart-viewport", {scale: "value", dimension: "x", value: i ? "[5,15]" : "[0,10]"}));
+            const fields = {"scale-x": "value", "scale-y": "categories", "field-x": "value", "field-y": "category"};
+            add(plot, "x-chart-serie-bars", {...fields, orientation: "horizontal"});
+            add(plot, "x-chart-serie-scatter", fields);
+        }
+        await until(() => all(".bars rect").length === 4 && all(".scatter circle").length === 4, "Categorical viewport did not limit both plots");
+        const [first, second] = all("clipPath rect");
+        check(attr(first, "y") === attr(second, "y") && attr(first, "height") === attr(second, "height"), "Shared Y bounds lost alignment");
+        const [a, b, c, d] = all(".scatter circle");
+        check(attr(a, "cy") === attr(c, "cy") && attr(b, "cy") === attr(d, "cy")
+            && attr(a, "cx") - attr(first, "x") > attr(c, "cx") - attr(second, "x"), "Local X viewport identities or reversed Y projections were lost");
+        const svg = find("svg"), matrix = svg.getScreenCTM();
+        const send = (type, fractionX, fractionY) => {
+            const p = new DOMPoint(attr(first, "x") + attr(first, "width") * fractionX,
+                attr(first, "y") + attr(first, "height") * fractionY).matrixTransform(matrix);
+            svg.dispatchEvent(new PointerEvent(type, {clientX: p.x, clientY: p.y, bubbles: true, pointerId: 9, pointerType: "mouse", isPrimary: true}));
+        };
+        const updated = [];
+        chart.addEventListener("viewportchange", event => updated.push(event.detail.dimension));
+        send("pointerdown", .5, .6);
+        send("pointermove", .3, .25);
+        send("pointerup", .3, .25);
+        await until(() => shared.value[0] === "C" && local[0].value[0] > 0, "Diagonal pan did not update both applicable dimensions");
+        check(updated.sort().join() === "x,y" && local[1].value.join() === "5,15", "Diagonal pan touched an unrelated scale or duplicated events");
+        shared.value = ["B", "C"];
+        local[0].value = [0, 10];
+        await until(() => find('[role=slider][aria-valuetext="B"]'), "Programmatic shared Y reset did not redraw");
+        const range = find('.navigator-control[role="group"]');
+        range.focus();
+        range.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowUp", bubbles: true, cancelable: true}));
+        await until(() => shared.value[0] === "A", "Reversed vertical categorical keyboard pan used the wrong direction");
+        check(JSON.stringify(local.map(part => part.value)) === "[[0,10],[5,15]]", "Navigating shared Y changed a local X viewport");
+        categories.domain = ["B", "C", "D"];
+        await until(() => shared.value.join() === "B,C", "Removed categories did not reconcile to the minimum span");
+        shared.remove();
+        await until(() => /needs a viewport/.test(find("[role=status]").textContent), "Orphan navigator did not report its missing owner");
+        chart.querySelector("x-chart-navigator").remove();
+        await until(() => all(".scatter circle").length === 6, "Removing a viewport did not restore the full category domain");
+        chart.remove();
+    }
+
+    // Compare scale-only observations through all Cartesian geometries, including clipped stack segments.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const all = selector => [...chart.shadowRoot.querySelectorAll(selector)];
+        chart.value = {tables: [{name: "marks", rows: [{date: 100, y: 30, size: 3}, {date: 500, y: 35, size: 4}, {date: 900, y: 40, size: 5}]}]};
+        add(chart, "x-chart-scale", {name: "date", type: "time", min: "0", max: "1000", reverse: ""});
+        add(chart, "x-chart-scale", {name: "amount", min: "0", max: "10", reverse: ""});
+        const fields = {"scale-x": "date", "scale-y": "amount", "field-x": "date", "field-y": "y"};
+        add(chart, "x-chart-serie-bars", {...fields, label: "Base", stack: "bars"});
+        add(chart, "x-chart-serie-bars", {...fields, label: "Clipped bar", stack: "bars"});
+        for (const [type, label] of [["lines", "Clipped line"], ["area", "Clipped area"], ["scatter", "Clipped scatter"], ["bubble", "Clipped bubble"]]) {
+            add(chart, "x-chart-serie-" + type, {...fields, label, ...(type === "bubble" && {"field-size": "size"})});
+        }
+        add(chart, "x-chart-viewport", {scale: "date", dimension: "x", value: "[200,800]"});
+        add(chart, "x-chart-tooltip", {scale: "date", mode: "scale"});
+        const selection = add(chart, "x-chart-selection");
+        await until(() => all(".bars").length === 2, "Clipped tooltip fixture did not render");
+        const clip = find("clipPath rect"), svg = find("svg");
+        const p = new DOMPoint(attr(clip, "x") + attr(clip, "width") / 2, attr(clip, "y") + 20).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new PointerEvent("pointermove", {pointerType: "mouse", isPrimary: true, clientX: p.x, clientY: p.y}));
+        const tooltip = () => find(".chart-tooltip")?.textContent ?? "";
+        await until(() => ["bar", "line", "area", "scatter", "bubble"].every(type => tooltip().includes("Clipped " + type)),
+            "Clipped Cartesian observations were reported inconsistently");
+        check(!find(".observation-focus") && selection.value.length === 0 && !/NaN|Infinity/.test(svg.innerHTML), "Clipped observations acquired invalid interaction geometry");
+        chart.remove();
+    }
+
+    // Verify a reversed stacked zero at its rendered boundary with and without a visible marker.
+    {
+        const chart = add(document.body, "x-chart", {class: "sized"});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const rows = [0, 1, 2].map((x, i) => ({x, a: 10, b: -5, c: i === 1 ? 0 : -2}));
+        chart.value = {tables: [{name: "signed", rows}]};
+        add(chart, "x-chart-scale", {name: "x", reverse: ""});
+        add(chart, "x-chart-scale", {name: "y", reverse: "", min: "-10", max: "15"});
+        const fields = {"scale-x": "x", "scale-y": "y", "field-x": "x", stack: "signed"};
+        for (const field of ["a", "b"]) add(chart, "x-chart-serie-area", {...fields, "field-y": field});
+        const zeroes = add(chart, "x-chart-serie-area", {...fields, "field-y": "c", label: "Signed zeros", markers: ""});
+        add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        const area = () => find('.areas[aria-label="Signed zeros"]');
+        await until(() => area()?.querySelectorAll("circle").length === 3, "Signed zero fixture did not render");
+        const marker = area().querySelectorAll("circle")[1], x = attr(marker, "cx"), y = attr(marker, "cy"), clip = find("clipPath rect");
+        check(near(y, attr(clip, "y") + attr(clip, "height") / 5)
+            && area().querySelector(".area-line").getAttribute("d").includes(`${x},${y}`), "Zero marker did not share the rendered negative boundary");
+        zeroes.markers = false;
+        await until(() => !area()?.querySelector("circle"), "Markerless area did not redraw");
+        const svg = find("svg"), p = new DOMPoint(x, y).matrixTransform(svg.getScreenCTM());
+        svg.dispatchEvent(new MouseEvent("click", {bubbles: true, clientX: p.x, clientY: p.y}));
+        check(selection.value[0]?.values.y === 0 && near(attr(find(".selection-indicator circle"), "cy"), y), "Markerless zero hit used the wrong signed boundary");
+        chart.remove();
+    }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
@@ -1279,6 +1549,7 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                         --x-chart-tooltip-border-width: -10px; --x-chart-tooltip-opacity: 3}
                     .bubble-style {--x-chart-bubble-min-radius: 2px; --x-chart-bubble-max-radius: 10px; --x-chart-bubble-stroke: url(/unexpected)}
                     .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
+                    .bad-navigator {--x-chart-navigator-track-color: url(/unexpected); --x-chart-navigator-handle-size: -1px}
                     .valid-dashes {--x-chart-grid-dasharray: 2px, 4}`);
                 return true;
             }

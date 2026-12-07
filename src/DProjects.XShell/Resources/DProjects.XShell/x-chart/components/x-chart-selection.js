@@ -16,6 +16,7 @@ function prepare(part) {
 function draw({paint, size}, {group, observations}) {
     // Ask each geometry to draw its own outline or point indication.
     for (const {geometry, region} of observations) {
+        if (!geometry?.anchor) continue;
         const indicator = svgElement("g", {class: "selection-indicator", "clip-path": region.interactionClip}, group);
         geometry.indicate(indicator, paint, size);
     }

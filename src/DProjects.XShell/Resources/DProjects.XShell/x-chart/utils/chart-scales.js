@@ -90,6 +90,7 @@ export function project(scale, start, end, accommodation) {
     // A band projects to its center so every drawable uses the same position.
     if (scale.reverse) [start, end] = [end, start];
     const {type, domain} = scale;
+    const edges = [Math.min(start, end), Math.max(start, end)];
     const range = end - start, {low = 0, high = 0} = accommodation ?? {};
     const span = range / (1 + low + high);
     start += low * span;
@@ -141,10 +142,16 @@ export function project(scale, start, end, accommodation) {
         interpolate = t => (1 - t) * min + t * max;
     }
     return {
+        type, domain,
         map(value) {
             const point = start + fraction(value) * span;
             if (!Number.isFinite(point)) throw new Error(`Scale '${scale.name}' cannot project an observation into a finite position.`);
             return point;
+        },
+        boundedMap(value, margin = 128) {
+            // Guard point and rectangle geometry against extreme off-screen projections.
+            const point = start + fraction(value) * span;
+            return Math.max(edges[0] - margin, Math.min(edges[1] + margin, point));
         },
         invert(position) {
             // Clamp graphical accommodation and outside positions to the mathematical boundaries.

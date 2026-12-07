@@ -105,7 +105,7 @@ Constant linear values get 5% of their absolute value on each automatic side bef
 time values get 12 hours on each automatic side. Constant logarithmic ranges start at half the value and end at twice the value. Expansions stay
 within the representable range of the scale. An explicit boundary with no representable values on the automatic side produces a validation
 error. `reverse` swaps the graphical endpoints while keeping the mathematical domain in ascending order.
-An observation that would project to a non-finite coordinate produces a chart error, which can occur far outside a very narrow explicit domain.
+On a full-domain plot, a non-finite projection produces a chart error. Restricted viewports clip geometry before projecting extreme coordinates.
 
 Axis positions are `top`, `bottom`, `left`, and `right`. An axis uses its referenced scale's domain. Its `tickCount` is a preference from 1 to 100.
 `tickInterval` is a positive step in raw linear units or whole milliseconds on a time scale. Interval ticks use multiples measured from zero, and
@@ -151,7 +151,7 @@ even with `markers="false"`. Set `line="false"` to hide the upper boundary, or e
 
 Stacked areas use a zero baseline. Visible members with the same stack name and resolved X and Y scales within a plot accumulate in series
 order. The coordinator matches parsed positional values, including equivalent time instants across tables, and rejects duplicate non-null
-positions within a member. Positive and negative amounts accumulate independently, and zero uses the positive boundary. The cumulative
+positions within a member. Positive and negative amounts accumulate independently. The cumulative
 endpoints contribute to automatic Y bounds.
 Bar stacks and area stacks have independent totals.
 
@@ -159,6 +159,11 @@ A stack has a drawable boundary at a key only when every visible member has a va
 another member's table leaves a gap for the entire stack. Stacks draw in common numeric, temporal or categorical order, with breaks at incomplete
 keys and empty explicit categories. A row with no X has no stack key. Source order still determines keyboard order and row indexes. Sign crossings
 split the fill using graphical breakpoints. Tooltips, events and selection report the original contribution.
+
+An area stack places zero observations on the rendered boundary of the preceding nonzero contribution in the same complete run.
+At the start of a run it uses the next nonzero contribution's sign. An isolated zero or an all-zero run uses the positive boundary.
+Consecutive zeros follow the same rule, and incomplete positions break the lookup. Markers, proximity hits, focus and selection
+use that boundary while the source observation remains zero. Bars keep their zero contributions on the positive boundary.
 
 ### Scatter and bubbles
 
@@ -204,7 +209,7 @@ Legends follow series Light DOM order. Cartesian series supply a label and symbo
 label and name. Radial series have one entry per eligible category in source order. Symbols share resolved paint with their marks. Hidden series
 and categories in visible plots are muted by default. Set `show-hidden="false"` to omit them. Chart legends include entries from visible plots.
 
-On each side, axes sit closest to the plot, followed by legends and then titles. Participants of the same kind stack in Light DOM order within their
+On each side, axes sit closest to the plot, followed by navigators, legends and titles. Participants of the same kind stack in Light DOM order within their
 scope. Chart reservations surround plot reservations. Chart titles remain available when all explicit plots are hidden. Hidden and empty participants
 reserve zero space. With `direction="auto"`, top and bottom
 legends wrap horizontally and side legends arrange entries vertically. Alignment runs left to right on horizontal sides and top to bottom on
@@ -240,6 +245,70 @@ Invalid scale references, scale values and enumeration settings produce descript
 text and are kept within the plot when they fit. Layers draw from back to front as background references, grids, series, foreground references,
 axes and annotations. Within a layer, drawings follow Light DOM order, including shared and plot-local graphics. Titles and legends draw outside
 the plot clips.
+
+## Viewports and navigators
+
+A scale's **full domain** comes from authored boundaries and the contributions of its visible series across the original DataSets.
+The **viewport domain** is the visible part of that full domain. The chart projects the viewport into its plot rectangle, then applies
+any graphical range accommodation. Zooming or panning preserves the authored scale bounds, source rows, orthogonal domains, stack totals,
+and bubble size domains. Axis and grid ticks use the viewport domain, with existing calendar and numerical formatting. References and
+annotations are visible only where their scale coordinates or intervals intersect the viewport.
+
+| Component | Properties and methods |
+| --- | --- |
+| `x-chart-viewport` | `scale` string required, `dimension` required (`x` or `y`), `value` array or `null`, `zoom` and `pan` true, `wheel` false, `minSpan` number or `null`, `enabled` true. `reset()` sets `value` to `null`. |
+| `x-chart-navigator` | `scale` string and `dimension` required. `position` defaults to `bottom`. X navigators use `top` or `bottom`, and Y navigators use `left` or `right`. `visible` defaults to true. |
+
+Use `value` in JavaScript, a JSON attribute, or an `x-prop:value` binding. Null follows the complete full domain.
+Continuous bounds use ascending scale units. Time accepts the same inputs as a time scale and publishes epoch milliseconds.
+Linear minimum span uses the scale's units, time uses whole milliseconds with a minimum of one, and logarithmic minimum span is
+a multiplicative ratio greater than one. Logarithmic navigation translates and zooms in log space. An omitted continuous minimum uses
+the smallest representable interval. Requests translate against full-domain edges to preserve span where possible, and use the full domain
+if it is smaller than the minimum span.
+
+Point and band values are pairs of inclusive category identities in full-domain order. They can name the same category, and numbers
+represent category values. Their minimum span is a positive category count, defaulting to one. A new request must name existing
+categories once data is available. If a previously valid endpoint disappears, the chart first looks for the nearest surviving neighbor
+in the old domain, preferring the earlier category on a tie. With no surviving neighbor, it uses the closest available ordinal position.
+An empty category domain leaves the authored request available for reconciliation when data returns.
+
+Chart-level owners resolve shared scales. Plot-level owners resolve local or shared scales. Each resolved scale can have one owner,
+and all plots using that scale share the same viewport. A navigator must reference the owner in the same navigation dimension.
+The viewport projects consistently in both dimensions when a scale is used for X and Y. Plot gestures target the declared dimension,
+and a plot can have one gesture target in each dimension. Radial plots use graphical rectangles and do not accept local viewports or navigators.
+
+Wheel zoom is opt-in. Scroll up or left to zoom in at the pointer, and down or right to zoom out. The wheel's dominant direction
+chooses the viewport when both dimensions accept wheel input. Browser zoom modifiers and wheel input at a navigation limit retain their
+normal behavior. Drag a plot with a mouse or pen to pan enabled dimensions. The navigator supports mouse, pen and touch. Drag its
+range to pan, drag a handle to zoom, or press the track outside the selected range to center it there. Escape and pointer cancellation
+release the gesture and retain the last committed range. A resize also ends an active drag.
+
+Tab to either handle or the selected range. Arrow keys move a handle or pan the range by one category or one percent of a continuous
+full domain. Shift takes five steps, and time arrows always move at least one millisecond when room permits. Home and End move a
+handle toward the corresponding full-domain bound. Reversal changes the direction of graphical movement while values stay in domain order.
+The chart preserves the focused handle or range across redraws. Set `enabled="false"` to disable gestures and navigator controls
+while continuing to accept programmatic requests. `zoom`, `pan`, and `wheel` independently control user operations.
+
+Restricted viewports enforce plot clipping, including on a plot authored with `clip="false"`. Continuous paths still reach
+the edges they cross. The chart clips their geometry without creating source observations at the edges. Categorical marks are limited to
+visible categories. Temporal bar widths use full-domain spacing so panning does not recompute the lanes from the visible subset.
+
+```html
+<x-chart src="dataset:x-demo:chart-navigation">
+    <x-chart-scale name="timeline" type="time"></x-chart-scale>
+    <x-chart-scale name="amount" zero></x-chart-scale>
+    <x-chart-axis scale="timeline" position="bottom"></x-chart-axis>
+    <x-chart-axis scale="amount"></x-chart-axis>
+    <x-chart-serie-lines scale-x="timeline" scale-y="amount" field-x="date" field-y="hardware"></x-chart-serie-lines>
+    <x-chart-viewport scale="timeline" dimension="x" value='["2026-04-01","2026-06-30"]' wheel></x-chart-viewport>
+    <x-chart-navigator scale="timeline" dimension="x"></x-chart-navigator>
+    <x-chart-tooltip mode="scale" scale="timeline"></x-chart-tooltip>
+    <x-chart-selection mode="multiple"></x-chart-selection>
+</x-chart>
+```
+
+See **Financial navigation** in the Cookbook for a shared timeline, bound selection, and programmatic assignment and reset.
+**Viewport scales** combines independent logarithmic and linear viewports with a categorical plot beside a doughnut.
 
 ## Interactions
 
@@ -330,6 +399,8 @@ Selections survive geometry redraws while the same series, table and row remain 
 the series or plot, removing the observation, or replacing the DataSet. Row indices apply to one DataSet snapshot. A replacement clears existing
 selection even when the new rows have the same values. After changing a DataSet in place, call `chart.refresh()`. A selected source row must
 remain the same object with the same serialized contents at the original index. A change to that row clears its selection.
+An existing selection stays valid while a viewport moves its source observation offscreen. Its indicator returns when the observation
+has visible geometry again. Programmatic selection of a new source still requires an eligible graphical anchor.
 
 ### Events and input
 
@@ -339,9 +410,12 @@ remain the same object with the same serialized contents at the original index. 
 | `pointclick` | Chart | `{observation}` after a pointer hit is clicked or a focused observation is activated through the keyboard. |
 | `selectionchange` | Selection | `{value}` with the full selection after a user action changes it. |
 | `legendchange` | Legend | `{plot, series, visible}` after a user toggles a Cartesian series. Radial category toggles add `category` with its original primitive type. |
+| `viewportchange` | Viewport | `{plot, scale, dimension, value, domain}` after a user changes the effective range. `plot` is null for a chart-level owner. `domain` is the full domain. |
 
 Selection and legend events bubble through the root chart once. Setting properties, calling `clear()` or reconciling after a redraw emits no
 user selection or legend event. All observation details are defensive JSON snapshots with the descriptor fields above.
+Viewport events bubble once per coalesced effective user change and contain copies of both ranges. Programmatic assignment, `reset()`,
+and automatic reconciliation do not emit viewport events.
 
 The chart tests visible marks inside the current plot. Exact hits win, with overlapping marks resolved by drawing order. Line and area points
 can be hit by proximity with or without markers. Area fills support interaction at source observations. Pointer movement in a plot gap or
@@ -356,6 +430,10 @@ mathematical domain. A zero bar can be selected by descriptor or keyboard when i
 touching its edge. Its ring appears at the midpoint of the visible intersection. The bar itself has no pointer hit. Fully clipped marks have
 no graphical anchor, and partially clipped marks can receive exact hits within their visible intersection. Scale matching can still include
 valid data-only observations. Null or missing values, excluded categories, hidden series and hidden plots supply no eligible observations.
+All Cartesian series retain valid source observations independently of graphical geometry. An X-scale tooltip can report a
+source observation whose X is visible and whose mark is fully clipped in Y. Adjusting the X viewport to exclude its coordinate also
+excludes it from X matching. Data-only observations have no pointer hit or keyboard position, and incomplete stack positions have
+no cumulative observation.
 
 Use Tab to enter the chart once for observation navigation. Arrow keys move through eligible observations in plot, series and source row order.
 Home and End move to the first and last observation. Enter or Space activates the focused observation, and Escape clears the active interaction
@@ -464,6 +542,7 @@ Presentation Components support the following CSS custom properties.
 | Crosshair | `--x-chart-crosshair-color`, `--x-chart-crosshair-width`, `--x-chart-crosshair-opacity`, `--x-chart-crosshair-dasharray` |
 | Selection | `--x-chart-selection-color`, `--x-chart-selection-width`, `--x-chart-selection-opacity`, `--x-chart-selection-marker-size` (radius) |
 | Observation focus | `--x-chart-focus-color`, `--x-chart-focus-width` |
+| Navigator | `--x-chart-navigator-size`, `--x-chart-navigator-padding`, `--x-chart-navigator-track-color`, `--x-chart-navigator-track-opacity`, `--x-chart-navigator-selection-color`, `--x-chart-navigator-selection-opacity`, `--x-chart-navigator-selection-border-color`, `--x-chart-navigator-selection-border-width`, `--x-chart-navigator-handle-color`, `--x-chart-navigator-handle-size`, `--x-chart-navigator-label-color`, `--x-chart-navigator-label-font-size`, `--x-chart-navigator-focus-color` |
 
 Length overrides accept nonnegative numbers or `px`. Label sizes are capped at 64px, title and subtitle sizes at 96px, and most other lengths
 at 100px. Font weights accept `normal`, `bold`, or integers from 1 to 1000. Opacity ranges from 0 to 1. Dash arrays accept `none` or comma- or
@@ -516,5 +595,7 @@ The tooltip presents built-in label, value and symbol rows. Crowded charts can t
 cannot fit. Lines and areas use source positions for point interaction. Area interpolation is limited to graphical boundaries.
 Bubble sizing is series-local, and radial plots support one distribution each. Sectors with a sweep below representable angular precision
 can have a legend entry without a visible mark. Selection identity has the lifetime of the chart and its source snapshot.
+Viewport navigation uses a range track without a miniature chart. Plot touch input retains normal scrolling and point activation.
+Pinch zoom, follow-latest, animated transitions, and viewport-dependent orthogonal autoscaling are deferred.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.

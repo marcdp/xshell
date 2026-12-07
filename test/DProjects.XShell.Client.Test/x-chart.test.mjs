@@ -11,6 +11,8 @@ import areaComponent, {areaIntervals} from "../../src/DProjects.XShell/Resources
 import {configurations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-context.js";
 import {bubbleDomain, bubbleRadius} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-circles.js";
 import {radialSectors, sectorGeometry} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-radial.js";
+import {prepareViewport, panViewport, pointerFraction, resizeViewport, viewportRange, zoomViewport} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-viewport.js";
+import {polygonPath, polylinePath} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-geometry.js";
 
 function scale(type, values = [], options = {}) {
     const scale = scaleDefinition({name: type, type, nice: true, ...options});
@@ -178,6 +180,126 @@ test("area intervals follow signed boundaries at geometric zero crossings", () =
     assert.equal(ordinary[0].edges[1].to, 0);
     const tiny = areaIntervals({to: -Number.MIN_VALUE}, {to: Number.MIN_VALUE}, null, 0);
     assert.deepEqual(tiny.map(({negative, edges}) => [negative, edges[1].t]), [[true, 0.5], [false, 1]]);
+});
+
+test("stacked zero positions use the rendered signed boundary through zero runs and gaps", () => {
+    for (const [amounts, expected] of [
+        [[-2, 0, -2], [-5]], [[2, 0, 2], [10]], [[2, 0, -2], [10]], [[-2, 0, 2], [-5]],
+        [[-2, 0, 0, 2], [-5, -5]], [[0, 0, -2], [-5, -5]], [[-2, null, 0, null, -2], [10]]
+    ]) {
+        const x = scale("time"), y = scale("linear"), stack = "signed";
+        const series = [amounts.map(() => 10), amounts.map(() => -5), amounts].map((values, i) => ({
+            element: {name: String(i)}, scales: {x, y}, area: {stack}, points: values.map((y, x) => ({x, y}))
+        }));
+        coordinateSeries(series);
+        const points = series.at(-1).points;
+        assert.deepEqual(points.filter(point => point.y === 0).map(({area}) => area.anchor ?? area.to), expected);
+        const path = series.at(-1).area.pathPoints;
+        for (const [i, point] of path.entries()) {
+            if (point?.y !== 0 || !path[i - 1] && !path[i + 1]) continue;
+            const values = [path[i - 1] && areaIntervals(path[i - 1].area, point.area, 2, 0).at(-1).edges[1].to,
+                path[i + 1] && areaIntervals(point.area, path[i + 1].area, 2, 0)[0].edges[0].to];
+            assert.ok(values.includes(point.area.anchor ?? point.area.to));
+        }
+    }
+});
+
+function viewport(type, fullDomain, value = null, minSpan, options = {}) {
+    const element = {value, minSpan}, history = new WeakMap();
+    const axis = {...scale(type, fullDomain, {nice: false, ...options}), fullDomain};
+    const part = {element, scale: axis};
+    prepareViewport(part, history, true);
+    return {part, element, axis, history};
+}
+
+test("continuous viewport requests preserve the full domain and translate excluded intervals", () => {
+    const {part, axis, element, history} = viewport("linear", [0, 100], [-50, -30], 10);
+    assert.deepEqual(axis.fullDomain, [0, 100]);
+    assert.deepEqual(element.value, [0, 20]);
+    assert.deepEqual(panViewport(part, 8), [80, 100]);
+    assert.deepEqual(zoomViewport(part, 0.1, 0.5), [5, 15]);
+    element.value = [110, 122];
+    prepareViewport(part, history, true);
+    assert.deepEqual(axis.domain, [88, 100]);
+    element.value = [40, 41];
+    element.minSpan = 200;
+    prepareViewport(part, history, true);
+    assert.deepEqual(axis.domain, [0, 100]);
+    element.value = [8, 2];
+    assert.throws(() => prepareViewport(part, history, true), /ascending/);
+    element.value = ["2026-03-01"];
+    assert.throws(() => prepareViewport(part, history, true), /two boundaries/);
+    const constant = scale("linear", [5], {nice: false}).domain;
+    assert.deepEqual(viewport("linear", constant, [4.99, 5.01]).part.domain, [4.99, 5.01]);
+});
+
+test("logarithmic and temporal viewports preserve ratio and normalized whole milliseconds", () => {
+    const {part} = viewport("logarithmic", [1, 10000], [10, 100], 2);
+    const [low, high] = panViewport(part, 1);
+    assert.ok(Math.abs(low - 100) < 1e-10 && Math.abs(high - 1000) < 1e-9);
+    const zoomed = zoomViewport(part, 0.5, 0);
+    assert.equal(zoomed[0], 10);
+    assert.ok(Math.abs(zoomed[1] - Math.sqrt(1000)) < 1e-10);
+    assert.throws(() => viewport("logarithmic", [1, 100], null, 1), /minSpan/);
+    const first = Date.parse("2026-01-01"), middle = Date.parse("2026-02-01"), last = Date.parse("2026-03-01");
+    const time = viewport("time", [first, last], ["2026-01-01", "2026-02-01"]).part;
+    assert.deepEqual(time.value, [first, middle]);
+    assert.equal(panViewport(time, 1)[1], last);
+    const small = viewport("time", [100, 110], [104, 106]).part;
+    assert.deepEqual(zoomViewport(small, 0.001, 0.5), [105, 106]);
+    assert.deepEqual(resizeViewport(small, 0, 1), [105, 106]);
+    assert.equal(pointerFraction("y", true, {y: 10, height: 100}, {y: 35}), 0.25);
+});
+
+test("categorical viewports use typed inclusive endpoints and reconcile surviving identities", () => {
+    const {part, axis, element, history} = viewport("band", ["A", 1, "1", false, "Z"], [1, "1"], 2, {reverse: true});
+    assert.deepEqual(part.domain, [1, "1"]);
+    assert.deepEqual(viewportRange(part), [0.2, 0.6]);
+    assert.deepEqual(panViewport(part, 0.5), ["1", false]);
+    assert.deepEqual(resizeViewport(part, 0, 1), [1, "1"]);
+    assert.equal(pointerFraction("x", true, {x: 0, width: 100}, {x: 25}), 0.75);
+    axis.fullDomain = ["A", "1", false, "Z"];
+    prepareViewport(part, history, true);
+    assert.deepEqual(element.value, ["A", "1"]);
+    axis.fullDomain = [];
+    prepareViewport(part, history, true);
+    assert.deepEqual(part.domain, []);
+    assert.deepEqual(element.value, ["A", "1"]);
+    assert.deepEqual(viewport("point", ["one", "two"], ["two", "two"]).part.domain, ["two"]);
+    assert.throws(() => viewport("band", ["1", false], [1, false]), /full-domain order/);
+});
+
+test("viewport requests survive pending data and reconcile across continuous domain changes", () => {
+    const first = Date.parse("2026-03-01"), last = Date.parse("2026-04-01");
+    const request = ["2026-03-01", "2026-04-01"], element = {value: request};
+    const axis = {...scale("time"), fullDomain: [0, 86400000]};
+    const part = {element, scale: axis}, history = new WeakMap();
+    prepareViewport(part, history, false);
+    assert.equal(element.value, request);
+    axis.fullDomain = [Date.parse("2026-01-01"), Date.parse("2026-12-01")];
+    prepareViewport(part, history, true);
+    assert.deepEqual(element.value, [first, last]);
+    axis.fullDomain = [last + 1, last + 10000000000];
+    prepareViewport(part, history, true);
+    assert.deepEqual(element.value, [last + 1, last + 1 + (last - first)]);
+    element.value = null;
+    prepareViewport(part, history, true);
+    assert.equal(axis.domain, axis.fullDomain);
+});
+
+test("extreme continuous windows and clipped paths produce finite coordinates", () => {
+    const huge = viewport("linear", [-Number.MAX_VALUE, Number.MAX_VALUE], [-1, 1]);
+    assert.deepEqual(huge.part.domain, [-1, 1]);
+    assert.deepEqual(zoomViewport(huge.part, 0.5, 0.5), [-0.5, 0.5]);
+    assert.deepEqual(zoomViewport(viewport("linear", [-Number.MAX_VALUE, Number.MAX_VALUE]).part, 4, 0),
+        [-Number.MAX_VALUE, Number.MAX_VALUE]);
+    const tiny = viewport("linear", [0, Number.MIN_VALUE * 4], [Number.MIN_VALUE, Number.MIN_VALUE * 2]);
+    assert.ok(zoomViewport(tiny.part, 0.1, 0.5).every(Number.isFinite));
+    const axes = [project(huge.axis, 0, 100), project(scale("linear", [], {domain: [-1, 1]}), 100, 0)];
+    assert.equal(polylinePath([[-Number.MAX_VALUE, -1], [Number.MAX_VALUE, 1]], axes), "M0,50 L100,50");
+    const path = polygonPath([[-Number.MAX_VALUE, -1], [Number.MAX_VALUE, -1], [Number.MAX_VALUE, 1], [-Number.MAX_VALUE, 1]], axes);
+    assert.ok(path.startsWith("M") && path.endsWith("Z"));
+    assert.doesNotMatch(path, /Infinity|NaN/);
 });
 
 test("ordinary area baselines extend only automatic bounds and preserve reversed projections and gaps", () => {

@@ -1,15 +1,16 @@
-import {choice, configurations} from "./chart-context.js";
+import {choice, configurations, dimensions} from "./chart-context.js";
 import {calculateDomain, scaleDefinition, tickValues} from "./chart-scales.js";
 import {coordinateBarRanges, coordinateSeries} from "./chart-coordinator.js";
 import {bindField, selectTable} from "./chart-data.js";
 import {horizontalAxis} from "./chart-layout.js";
 import {color, opacity} from "./svg.js";
+import {prepareViewport} from "./chart-viewport.js";
 
 export function documentOrder(a, b) {
     return a.element === b.element ? 0 : a.element.compareDocumentPosition(b.element) & 4 ? -1 : 1;
 }
 
-export function chartModel(chart, dataset, vertical, paletteFor, identityFor, categoryPaletteFor) {
+export function chartModel(chart, dataset, vertical, paletteFor, identityFor, categoryPaletteFor, viewportHistory) {
     // Discover immediate children and reject nested or ambiguous composition.
     const root = discover(chart);
     if (root.plot.length && root.series.length) throw new Error("Put all series inside plots when using explicit plots.");
@@ -20,8 +21,10 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
     const shared = scales(root.scale);
     const rootInteraction = interactionParts(root, shared);
     const plots = [], selections = rootInteraction.selection ? [rootInteraction.selection] : [];
+    const viewports = new Map(), allScales = [...shared.values()];
+    registerViewports(root.viewport, shared, null, viewports);
     for (const element of root.plot.length ? root.plot : [null]) {
-        const parts = element ? discover(element) : {...root, scale: [], axis: [], title: [], legend: [], graphic: [], tooltip: [], crosshair: [], selection: []};
+        const parts = element ? discover(element) : {...root, scale: [], axis: [], title: [], legend: [], navigator: [], viewport: [], graphic: [], tooltip: [], crosshair: [], selection: []};
         if (parts.plot.length) throw new Error("Plots must be direct children of the chart.");
         const local = scales(parts.scale, shared);
         uniqueNames(parts.series, "series");
@@ -34,6 +37,8 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
         const interaction = interactionParts(parts, scope);
         const identity = element ? identityFor(element) : 0;
         const id = scopedId(element, root.plot, "plot", identity);
+        allScales.push(...local.values());
+        registerViewports(parts.viewport, scope, id, viewports);
         if (interaction.selection) {
             if (rootInteraction.selection) throw new Error("Chart and plot selections cannot be combined.");
             interaction.selection.owner = element;
@@ -50,8 +55,7 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
         });
         const series = presentations.filter(serie => !serie.hidden);
         coordinateSeries(series);
-        plots.push({element, id, coordinate, interaction, weight, clip: element?.clip ?? true, local, scope, axes, localAxes: [...axes], series, presentations,
-            decorations: layoutParts(parts), graphicElements: parts.graphic});
+        plots.push({element, id, coordinate, interaction, weight, clip: element?.clip ?? true, scope, axes, localAxes: [...axes], series, presentations, parts});
     }
 
     // Shared axes require a common range, or belong to one participating plot.
@@ -66,7 +70,11 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
             sharedAxes.push(axis);
         }
     }
-    for (const scale of [...shared.values(), ...plots.flatMap(plot => [...plot.local.values()])]) scale.domain = calculateDomain(scale);
+    for (const scale of allScales) scale.domain = scale.fullDomain = calculateDomain(scale);
+    for (const part of viewports.values()) {
+        const {scale} = part;
+        prepareViewport(part, viewportHistory, dataset != null || scale.explicit != null || scale.low != null && scale.high != null);
+    }
     coordinateBarRanges(plots);
 
     // Resolve shared graphics against actual dimension usage and keep tick arrays shared with axes.
@@ -77,16 +85,27 @@ export function chartModel(chart, dataset, vertical, paletteFor, identityFor, ca
     for (const plot of plots) {
         const sharedGraphics = plot.coordinate === "cartesian" ? chartGraphics.filter(graphic => !plot.element || usesScale(plot, graphic)
             || (plots.length === 1 && chartAxes.some(axis => axis.scale === graphic.scale && axis.dimension === graphic.dimension))) : [];
-        plot.graphics = [...prepareGraphics(plot.graphicElements, plot.scope), ...sharedGraphics].sort(documentOrder)
+        plot.graphics = [...prepareGraphics(plot.parts.graphic, plot.scope), ...sharedGraphics].sort(documentOrder)
             .map(graphic => ({...graphic, values: graphic.ticks?.(graphic, plot.localAxes, chartAxes)}));
         plot.axes.sort(documentOrder);
         plot.entries = legendEntries(plot);
+        plot.decorations = layoutParts(plot.parts, plot.scope);
+        const participants = [...viewports.values()].filter(part => usesScale(plot, part)
+            || chartAxes.some(axis => axis.scale === part.scale && axis.dimension === part.dimension && !plot.element)
+            || plot.graphics.some(graphic => graphic.scale === part.scale && graphic.dimension === part.dimension));
+        plot.viewports = participants.filter(({element}) => element.enabled !== false
+            && (element.pan !== false || element.zoom !== false && element.wheel === true));
+        plot.restricted = plot.coordinate === "cartesian" && (plot.series.some(serie => Object.values(serie.scales).some(scale => scale.viewport?.restricted))
+            || plot.axes.some(axis => axis.scale.viewport?.restricted) || participants.some(part => part.restricted));
+        if (dimensions.some(dimension => plot.viewports.filter(part => part.dimension === dimension).length > 1)) {
+            throw new Error("A plot can navigate only one viewport per dimension.");
+        }
     }
-    const decorations = layoutParts(root);
+    const decorations = layoutParts(root, shared);
     const entries = plots.flatMap(plot => plot.entries);
     for (const participant of decorations) participant.entries = entries;
     for (const plot of plots) for (const participant of plot.decorations) participant.entries = plot.entries;
-    return {plots, sharedAxes, decorations, interaction: rootInteraction, selections};
+    return {plots, sharedAxes, decorations, interaction: rootInteraction, selections, viewports};
 }
 
 function plotCoordinate(element, parts, root) {
@@ -97,8 +116,8 @@ function plotCoordinate(element, parts, root) {
     if ([...required].some(value => value !== coordinate)) throw new Error(`A series is incompatible with plot coordinate '${coordinate}'.`);
     if (coordinate === "none") {
         if (parts.series.length > 1) throw new Error("Only one radial series is allowed in a non-Cartesian plot.");
-        const {scale, axis, graphic, crosshair, tooltip} = element ? parts : root;
-        if (scale.length || axis.length || graphic.length || crosshair.length || tooltip.some(element => element.mode === "scale")) {
+        const {scale, axis, graphic, crosshair, tooltip, viewport, navigator} = element ? parts : root;
+        if (scale.length || axis.length || graphic.length || crosshair.length || viewport.length || navigator.length || tooltip.some(element => element.mode === "scale")) {
             throw new Error("A non-Cartesian plot cannot contain scales or Cartesian scale consumers.");
         }
     }
@@ -133,11 +152,27 @@ function scopedId(element, siblings, kind, identity) {
     return id;
 }
 
-function layoutParts(parts) {
-    // Reserve room from the data outward in axis, legend, title order.
-    return [...parts.legend, ...parts.title].filter(element => element.visible !== false).map(element => {
+function registerViewports(elements, scope, plot, viewports) {
+    // Shared references resolve to the same scale object even when their owners are in different plots.
+    for (const element of elements) {
+        const scale = scaleReference(scope, element.scale, element);
+        if (viewports.has(scale)) throw new Error(`Duplicate viewport for scale '${scale.name}'.`);
+        viewports.set(scale, {element, scale, plot, dimension: choice(element, "dimension", dimensions)});
+    }
+}
+
+function layoutParts(parts, scope) {
+    // Reserve room from the data outward in axis, navigator, legend, title order.
+    return [...parts.navigator, ...parts.legend, ...parts.title].filter(element => element.visible !== false).map(element => {
         const protocol = configurations.get(element);
-        return {...protocol, element, position: choice(element, "position", protocol.positions, protocol.position)};
+        const part = {...protocol, element, position: choice(element, "position", protocol.positions, protocol.position)};
+        if (part.kind === "navigator") {
+            const scale = scaleReference(scope, element.scale, element), dimension = choice(element, "dimension", dimensions);
+            if (scale.viewport?.dimension !== dimension) throw new Error(`Navigator '${scale.name}' needs a viewport in dimension '${dimension}'.`);
+            if (horizontalAxis(part.position) !== (dimension === "x")) throw new Error("Navigator position must match its dimension.");
+            Object.assign(part, {dimension, viewport: scale.viewport});
+        }
+        return part;
     });
 }
 
@@ -161,7 +196,7 @@ function legendEntries(plot) {
 
 function discover(parent) {
     // Report unregistered children now. Their eventual mount schedules a fresh discovery pass.
-    const parts = {plot: [], scale: [], axis: [], series: [], title: [], legend: [], graphic: [], tooltip: [], crosshair: [], selection: []};
+    const parts = {plot: [], scale: [], axis: [], series: [], title: [], legend: [], graphic: [], tooltip: [], crosshair: [], selection: [], viewport: [], navigator: []};
     for (const child of parent.children) {
         const configuration = configurations.get(child);
         if (!configuration || !Object.hasOwn(parts, configuration.kind)) throw new Error(`Unexpected <${child.localName}> in <${parent.localName}>.`);
@@ -185,7 +220,7 @@ function scales(elements, shared = new Map()) {
         const {name} = element;
         if (typeof name !== "string" || !name.trim()) throw new Error("Every chart scale needs a name.");
         if (scope.has(name) || shared.has(name)) throw new Error(`Duplicate or shadowed scale '${name}'.`);
-        scope.set(name, scaleDefinition(element));
+        scope.set(name, {...scaleDefinition(element), element});
     }
     return scope;
 }

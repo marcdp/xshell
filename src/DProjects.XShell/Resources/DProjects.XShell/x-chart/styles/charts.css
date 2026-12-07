@@ -57,4 +57,17 @@ svg {display: block; inline-size: 100%; block-size: 100%;}
 .legend-item:focus-visible .legend-target:not([color]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
 .chart-announcement {position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);}
 
+.navigator-track[data-active], .navigator-control[aria-disabled="false"] rect {touch-action: none;}
+.navigator-track:not([fill]) {fill: var(--x-color-text-gray, #596370);}
+.navigator-track:not([opacity]) {opacity: .3;}
+.navigator-selection:not([fill]), .navigator-handle:not([fill]) {fill: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.navigator-selection:not([fill-opacity]) {fill-opacity: .55;}
+.navigator-selection:not([stroke]) {stroke: var(--x-color-primary, light-dark(#356ab2, #79b2fa));}
+.navigator-label:not([fill]) {fill: var(--x-color-text-gray, #596370);}
+.navigator-control:not([aria-disabled="true"]) {cursor: grab;}
+.navigator-control[aria-disabled="true"] {opacity: .5;}
+.navigator-control:focus-visible {outline: none;}
+.navigator-control:focus-visible > rect {stroke: currentColor; stroke-width: 2;}
+.navigator-control:not([color]) {color: var(--x-color-text, light-dark(#202934, #f3f5f7));}
+
 [role="status"] {position: absolute; inset: 0 auto auto 0; padding: .5em; pointer-events: none; color: var(--x-color-text-gray, #596370);}

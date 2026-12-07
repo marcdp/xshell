@@ -3,6 +3,7 @@ import {usesScale} from "./chart-model.js";
 import {activateScale, contains, dimensionCssScale, graphicalHit, identifier, indexObservations, matchingObservations,
     observationDescriptor} from "./chart-observations.js";
 import {color, length, svgElement} from "./svg.js";
+import {effectiveDomain, panViewport, pointerFraction, rememberViewport, resizeViewport, sameWindow, viewportRange, zoomViewport} from "./chart-viewport.js";
 
 const pointTolerance = 8;
 
@@ -87,48 +88,63 @@ export class ChartInteraction {
     #navigation = "idle";
     #suspendedOrder;
     #records;
+    #viewportHistory;
     #writing;
+    #gesture;
+    #suppressClick = false;
+    #viewportFrame = null;
+    #pendingViewports = new Map();
+    #appliedViewports = new WeakMap();
 
     // ctor
-    constructor(host, svg, announcement, instructions, records) {
+    constructor(host, svg, announcement, instructions, records, viewportHistory) {
         this.#host = host;
         this.#svg = svg;
         this.#announcement = announcement;
         this.#instructions = instructions;
         this.#records = records;
+        this.#viewportHistory = viewportHistory;
     }
 
     // methods
     captureFocus() {
-        // Remember the focused legend before its SVG group is replaced.
+        // Remember the focused layout control before its SVG group is replaced.
+        const active = this.#host.shadowRoot.activeElement;
+        const navigator = this.#snapshot?.navigators?.get(active);
+        if (navigator) return {navigator};
         const legends = this.#snapshot?.legends;
-        const index = legends?.findIndex(({node}) => node === this.#host.shadowRoot.activeElement);
+        const index = legends?.findIndex(({node}) => node === active);
         return index >= 0 ? {...legends[index], index} : null;
     }
 
     update(snapshot, focusedLegend) {
         // Build lookups from the new geometry and rebase active state using chart-local identities.
-        const {regions, legends, focusPaint} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
+        const {regions, legends, focusPaint, navigators = new Map()} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
         if (focusPaint) {
-            snapshot.observations = regions.filter(region => region.interactive)
-                .flatMap(region => region.observations.filter(item => item.geometry?.anchor));
+            const sources = regions.filter(region => region.interactive).flatMap(region => region.observations);
+            snapshot.observations = sources.filter(item => item.geometry?.anchor);
             snapshot.keys = new Map(snapshot.observations.map(item => [item.key, item]));
-            if (snapshot.selections.length) snapshot.addresses = new Map(snapshot.observations.map(item => [item.address, item]));
+            if (snapshot.selections.length) {
+                snapshot.selectionKeys = new Map(sources.map(item => [item.key, item]));
+                snapshot.addresses = new Map(snapshot.observations.map(item => [item.address, item]));
+            }
             const consumers = regions.flatMap(region => [region.tooltip, ...region.crosshairs.filter(part => part.snap === "observation")]);
             for (const region of regions) {
                 if (region.observations && consumers.some(part => part?.scale && usesScale(region.plot, part))) region.indexes = indexObservations(region);
             }
         }
         if (legends.length) snapshot.legendNodes = new Map(legends.map(legend => [legend.node, legend]));
+        if (this.#gesture && !this.#compatibleGesture(previous, snapshot)) this.#endGesture(false);
         this.#snapshot = snapshot;
-        this.#listen(Boolean(focusPaint), legends.length > 0);
+        this.#listen(Boolean(focusPaint), legends.length > 0, Boolean(navigators.size || regions.some(region => region.plot.viewports.length)));
         for (const part of snapshot.selections) this.#reconcile(part);
         this.#drawSelections();
 
         // Restore keyboard or pointer activity using the new positions, including any changed domain.
         this.#cancelFrame();
         const focused = this.#host.shadowRoot.activeElement === this.#svg;
-        if (focused && (this.#navigation === "keyboard" || (this.#navigation === "idle" && !this.#pointer))) {
+        if (this.#gesture?.dragged) this.#setActive(null);
+        else if (focused && (this.#navigation === "keyboard" || (this.#navigation === "idle" && !this.#pointer))) {
             if (snapshot.observations?.length) {
                 this.#fromKeyboard(reconcileFocus(this.#suspendedOrder ?? previous, keyboard, snapshot));
             } else {
@@ -137,7 +153,12 @@ export class ChartInteraction {
             }
         } else if (this.#pointer) this.#fromPointer();
         else this.#setActive(null);
-        if (focusedLegend) {
+        if (focusedLegend?.navigator) {
+            const focused = focusedLegend.navigator;
+            const replacement = [...navigators.values()].find(control =>
+                control.active && control.role === focused.role && control.part.element === focused.part.element);
+            replacement?.node.focus({preventScroll: true});
+        } else if (focusedLegend) {
             const replacement = legends.find(({element, entry}) => element === focusedLegend.element
                 && entry.serie.element === focusedLegend.entry.serie.element
                 && (Object.hasOwn(entry, "category") ? entry.category === focusedLegend.entry.category : entry.index === focusedLegend.entry.index));
@@ -150,6 +171,8 @@ export class ChartInteraction {
     suspend() {
         // Drop the current drawable geometry when layout or data is unavailable.
         this.#cancelFrame();
+        this.#endGesture(false);
+        this.#cancelViewports();
         const layers = this.#snapshot?.layers;
         if (this.#navigation === "keyboard" && this.#snapshot?.observations?.length) {
             this.#suspendedOrder = {observations: this.#snapshot.observations};
@@ -158,7 +181,7 @@ export class ChartInteraction {
         if (layers?.crosshair) {
             for (const layer of [layers.crosshair, layers.selection, layers.focus, layers.tooltip]) layer.replaceChildren();
         }
-        this.#listen(false, false);
+        this.#listen(false, false, false);
         this.#announcement.textContent = "";
         this.#setActive(null);
     }
@@ -167,6 +190,8 @@ export class ChartInteraction {
         // Detach listeners and pending work without dispatching from a disconnected chart.
         this.#listeners?.abort();
         this.#cancelFrame();
+        this.#endGesture(false);
+        this.#cancelViewports();
         this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = this.#suspendedOrder = null;
     }
 
@@ -180,22 +205,22 @@ export class ChartInteraction {
     }
 
     // methods private
-    #listen(points, legends) {
+    #listen(points, legends, navigation) {
         // Install only the delegated input listeners needed by this composition.
-        const capabilities = String(points) + String(legends);
+        const capabilities = String(points) + String(legends) + String(navigation);
         if (capabilities === this.#capabilities) return;
         this.#capabilities = capabilities;
         this.#listeners?.abort();
         this.#listeners = new AbortController();
         const on = (name, handler) => this.#svg.addEventListener(name, handler, {signal: this.#listeners.signal});
-        this.#svg.setAttribute("role", points || legends ? "group" : "img");
+        this.#svg.setAttribute("role", points || legends || navigation ? "group" : "img");
         if (points || legends || this.#host.shadowRoot.activeElement === this.#svg) this.#svg.setAttribute("tabindex", points ? "0" : "-1");
         else this.#svg.removeAttribute("tabindex");
         this.#instructions.hidden = !points;
         if (points) this.#svg.setAttribute("aria-describedby", this.#instructions.id);
         else this.#svg.removeAttribute("aria-describedby");
         on("keydown", event => this.#key(event));
-        if (points || legends) {
+        if (points || legends || navigation) {
             on("click", event => this.#click(event));
             on("focus", () => {
                 if (points && this.#svg.matches(":focus-visible")) this.#fromKeyboard(this.#snapshot?.observations?.[0]);
@@ -207,19 +232,35 @@ export class ChartInteraction {
             this.#keyboard = this.#suspendedOrder = null;
             if (keyboard) this.#setActive(null);
         });
-        if (!points) {
-            this.#pointer = null;
-            this.#cancelFrame();
-            return;
+        if (navigation) {
+            this.#svg.addEventListener("wheel", event => this.#wheel(event), {passive: false, signal: this.#listeners.signal});
+            on("pointerdown", event => this.#startGesture(event));
+            on("pointerup", event => {
+                if (event.pointerId === this.#gesture?.id) {
+                    if (this.#gesture.dragged) this.#drag(event);
+                    this.#endGesture(true);
+                }
+            });
+            const cancel = event => {
+                if (event.pointerId === this.#gesture?.id) this.#endGesture(false);
+            };
+            on("pointercancel", cancel);
+            on("lostpointercapture", cancel);
         }
-        on("pointermove", event => {
-            if (event.pointerType === "touch" || !event.isPrimary) return;
+        if (points || navigation) on("pointermove", event => {
+            if (navigation && this.#drag(event)) return;
+            if (!points || event.pointerType === "touch" || !event.isPrimary) return;
             this.#rememberPointer(event);
             if (this.#frame === null) this.#frame = requestAnimationFrame(() => {
                 this.#frame = null;
                 this.#fromPointer();
             });
         });
+        if (!points) {
+            this.#pointer = null;
+            this.#cancelFrame();
+            return;
+        }
         const leave = event => {
             if (!event.isPrimary || (event.type === "pointerleave" && event.pointerType === "touch")) return;
             this.#pointer = null;
@@ -233,6 +274,203 @@ export class ChartInteraction {
     #cancelFrame() {
         if (this.#frame !== null) cancelAnimationFrame(this.#frame);
         this.#frame = null;
+    }
+
+    #navigator(target) {
+        // Tracks and focusable controls delegate to the stable SVG input surface.
+        return this.#snapshot?.navigators?.get(target.closest(".navigator-control, .navigator-track"));
+    }
+
+    #point(event) {
+        const matrix = this.#svg.getScreenCTM();
+        return matrix && new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    }
+
+    #region(point) {
+        return point && this.#snapshot?.regions.find(({rect}) => contains(rect, point.x, point.y));
+    }
+
+    #currentViewport(part) {
+        // Use the latest pending or committed window while a render is still scheduled.
+        const pending = this.#pendingViewports.get(part.element);
+        const applied = this.#appliedViewports.get(part.element);
+        if (pending) return {...part, domain: effectiveDomain(part.scale, pending.value)};
+        if (applied && sameWindow(applied.value, part.element.value) && sameWindow(applied.fullDomain, part.scale.fullDomain)) {
+            return {...part, domain: effectiveDomain(part.scale, applied.value)};
+        }
+        return part;
+    }
+
+    #queueViewport(part, value) {
+        if (sameWindow(this.#currentViewport(part).domain, effectiveDomain(part.scale, value))) return false;
+        this.#pendingViewports.set(part.element, {part, value, input: part.element.value});
+        this.#viewportFrame ??= requestAnimationFrame(() => this.#flushViewports());
+        return true;
+    }
+
+    #flushViewports() {
+        // Coalesce inputs by owner, resolving against the latest mounted composition before dispatch.
+        const pending = [...this.#pendingViewports.values()];
+        this.#cancelViewports();
+        for (const {part, value, input} of pending) {
+            const {element} = part;
+            const current = [...this.#snapshot?.viewports?.values() ?? []].find(candidate => candidate.element === element);
+            if (!current || !element.isConnected || element.enabled === false || !sameWindow(element.value, input)
+                || current.scale.element !== part.scale.element || !sameWindow(current.scale.fullDomain, part.scale.fullDomain)) continue;
+            if (sameWindow(this.#currentViewport(current).domain, effectiveDomain(current.scale, value))) continue;
+            element.value = value?.slice() ?? null;
+            rememberViewport(current, this.#viewportHistory);
+            this.#appliedViewports.set(element, {value, fullDomain: current.scale.fullDomain});
+            notify(element, "viewportchange", {plot: current.plot, scale: current.scale.name, dimension: current.dimension,
+                value: value?.slice() ?? null, domain: current.scale.fullDomain.slice()});
+        }
+    }
+
+    #cancelViewports() {
+        if (this.#viewportFrame !== null) cancelAnimationFrame(this.#viewportFrame);
+        this.#viewportFrame = null;
+        this.#pendingViewports.clear();
+    }
+
+    #wheel(event) {
+        // Prefer the wheel's dominant direction, with the other dimension as a fallback.
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || this.#gesture?.dragged) return;
+        const point = this.#point(event), region = this.#region(point);
+        const parts = region?.plot.viewports.filter(({element}) => element.zoom !== false && element.wheel === true);
+        if (!parts?.length) return;
+        const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+        const delta = horizontal ? event.deltaX : event.deltaY;
+        if (!delta) return;
+        const part = this.#currentViewport(parts.find(part => part.dimension === (horizontal ? "x" : "y")) ?? parts[0]);
+        if (!part.domain.length) return;
+        const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? region.rect.height : 1;
+        const factor = Math.exp(Math.max(-2, Math.min(2, delta * multiplier / 300)));
+        const anchor = pointerFraction(part.dimension, part.scale.reverse, region.rect, point);
+        const steps = part.scale.categorical && Math.round(part.domain.length * factor) === part.domain.length
+            ? (part.domain.length + Math.sign(delta)) / part.domain.length : factor;
+        if (this.#queueViewport(part, zoomViewport(part, steps, anchor))) event.preventDefault();
+    }
+
+    #startGesture(event) {
+        // Store only the input origin, relevant scale windows and the stable SVG surface.
+        if (!event.isPrimary || event.button !== 0 || this.#gesture) return;
+        this.#suppressClick = false;
+        const control = this.#navigator(event.target), point = this.#point(event);
+        if (!point) return;
+        if (control?.active) {
+            const part = this.#currentViewport(control.part.viewport);
+            const origin = pointerFraction(part.dimension, part.scale.reverse, control.track, point), range = viewportRange(part);
+            this.#gesture = {id: event.pointerId, control: control.part.element, role: control.role, dragged: true,
+                center: control.role === "track" && (origin < range[0] || origin > range[1]),
+                targets: [{part, rect: control.track, origin, range}]};
+            if (control.role !== "track") control.node.focus({preventScroll: true});
+            this.#consumeGesture(event);
+            if (control.role === "track") this.#drag(event);
+            return;
+        }
+        // Ordinary plot panning uses a mouse or pen. Touch scrolling remains native.
+        if (control || event.pointerType === "touch") return;
+        const region = this.#region(point);
+        const targets = region?.plot.viewports.filter(part => part.element.pan !== false).map(initial => {
+            const part = this.#currentViewport(initial);
+            return {part, rect: region.rect, origin: pointerFraction(part.dimension, part.scale.reverse, region.rect, point)};
+        }).filter(({part}) => !sameWindow(part.domain, part.scale.fullDomain));
+        if (targets?.length) {
+            this.#gesture = {id: event.pointerId, targets, plot: region.plot.id, x: event.clientX, y: event.clientY};
+            this.#capture(event.pointerId);
+        }
+    }
+
+    #consumeGesture(event) {
+        this.#suppressClick = true;
+        this.#cancelFrame();
+        this.#rememberPointer(event);
+        this.#pointer = null;
+        this.#setActive(null);
+        this.#capture(event.pointerId);
+    }
+
+    #capture(id) {
+        // A synthetic event may have no native pointer to capture.
+        try {
+            if (!this.#svg.hasPointerCapture(id)) this.#svg.setPointerCapture(id);
+        } catch (error) {
+            if (error.name !== "NotFoundError") throw error;
+        }
+    }
+
+    #drag(event) {
+        const gesture = this.#gesture;
+        if (!gesture || gesture.id !== event.pointerId) return false;
+        if (!gesture.dragged) {
+            if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 4) return false;
+            gesture.dragged = true;
+            this.#consumeGesture(event);
+        }
+        const point = this.#point(event);
+        if (!point) return true;
+        for (const {part, rect, origin, range} of gesture.targets) {
+            const now = pointerFraction(part.dimension, part.scale.reverse, rect, point), delta = now - origin;
+            let value;
+            if (gesture.role === "start" || gesture.role === "end") {
+                const side = Number(gesture.role === "end");
+                value = resizeViewport(part, side, range[side] + delta);
+            } else if (range) {
+                const span = range[1] - range[0];
+                if (!(span > 0)) continue;
+                const shift = gesture.center ? now - (range[0] + span / 2) : delta;
+                value = panViewport(part, shift / span);
+            } else value = panViewport(part, -delta);
+            this.#queueViewport(part, value);
+        }
+        return true;
+    }
+
+    #compatibleGesture(previous, snapshot) {
+        // Cancel on layout or topology changes that would invalidate the gesture's original coordinate frame.
+        const {control, role, plot, targets} = this.#gesture;
+        if (previous.context.width !== snapshot.context?.width || previous.context.height !== snapshot.context?.height) return false;
+        if (control && ![...snapshot.navigators?.values() ?? []].some(candidate =>
+            candidate.part.element === control && candidate.role === role && candidate.active)) return false;
+        if (!control && !snapshot.regions.some(region => region.plot.id === plot)) return false;
+        return targets.every(({part}) => [...snapshot.viewports?.values() ?? []].some(current =>
+            current.element === part.element && current.scale.element === part.scale.element && current.dimension === part.dimension
+            && current.element.enabled !== false && current.scale.reverse === part.scale.reverse && sameWindow(current.scale.fullDomain, part.scale.fullDomain)));
+    }
+
+    #endGesture(commit) {
+        const gesture = this.#gesture;
+        if (!gesture) return;
+        this.#gesture = null;
+        if (this.#svg.hasPointerCapture(gesture.id)) this.#svg.releasePointerCapture(gesture.id);
+        if (commit && gesture.dragged) this.#flushViewports();
+        else if (!commit) this.#cancelViewports();
+    }
+
+    #navigatorKey(event, control) {
+        // Move by one category or a fraction of the full continuous domain. Shift takes a larger step.
+        const {key} = event, {role} = control, part = this.#currentViewport(control.part.viewport);
+        const {scale} = part, count = scale.fullDomain.length;
+        const arrows = part.dimension === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowDown", "ArrowUp"];
+        const direction = arrows.indexOf(key), range = viewportRange(part);
+        const step = (scale.categorical ? 1 / count : 0.01) * (event.shiftKey ? 5 : 1);
+        const delta = (direction === 0 ? -1 : 1) * (scale.reverse ? -1 : 1) * step;
+        let value;
+        if (role === "range") {
+            if (direction < 0 || !(range[1] > range[0])) return false;
+            value = panViewport(part, delta / (range[1] - range[0]));
+        } else {
+            if (direction < 0 && key !== "Home" && key !== "End") return false;
+            const side = Number(role === "end");
+            let next = key === "Home" ? 0 : key === "End" ? 1 : range[side] + delta;
+            if (scale.type === "time" && direction >= 0) {
+                const tick = 1 / (scale.fullDomain[1] - scale.fullDomain[0]);
+                next = range[side] + Math.sign(delta) * Math.max(Math.abs(delta), tick);
+            }
+            value = resizeViewport(part, side, next);
+        }
+        this.#queueViewport(part, value);
+        return true;
     }
 
     #rememberPointer({clientX, clientY}) {
@@ -354,6 +592,10 @@ export class ChartInteraction {
     }
 
     #click(event) {
+        if (this.#suppressClick || this.#navigator(event.target)) {
+            this.#suppressClick = false;
+            return;
+        }
         const legend = this.#legend(event.target);
         if (legend) return this.#toggleLegend(legend);
         if (!this.#snapshot?.focusPaint) return;
@@ -366,6 +608,16 @@ export class ChartInteraction {
     #key(event) {
         // Legend entries and the single observation tab stop share keyboard delegation.
         if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "Escape" && this.#gesture) {
+            this.#endGesture(false);
+            event.preventDefault();
+            return;
+        }
+        const navigator = this.#navigator(event.target);
+        if (navigator) {
+            if (navigator.active && this.#navigatorKey(event, navigator)) event.preventDefault();
+            return;
+        }
         const legend = this.#legend(event.target), {key} = event;
         if (legend && ["Enter", " "].includes(key)) {
             event.preventDefault();
@@ -421,7 +673,7 @@ export class ChartInteraction {
 
     #selected(part) {
         const record = this.#records.get(part.element);
-        return record ? record.items.map(item => this.#snapshot.keys?.get(item.key)).filter(Boolean) : [];
+        return record ? record.items.map(item => this.#snapshot.selectionKeys?.get(item.key)).filter(Boolean) : [];
     }
 
     #reconcile(part) {
@@ -432,8 +684,9 @@ export class ChartInteraction {
         const eligible = item => item && (!owner || item.region.plot.element === owner);
         if (!retained && this.#snapshot.dataset == null) return;
         const candidates = retained ? record.dataVersion !== this.#snapshot.dataVersion ? [] : record.items.map(previous => {
-            const item = this.#snapshot.keys?.get(previous.key);
-            return item?.row === previous.row && JSON.stringify(item.row) === previous.json ? item : null;
+            const item = this.#snapshot.selectionKeys?.get(previous.key);
+            const eligible = item?.geometry?.anchor || item?.region.plot.restricted;
+            return eligible && item.row === previous.row && JSON.stringify(item.row) === previous.json ? item : null;
         }) : (Array.isArray(value) ? value : []).map(descriptor => {
             const item = this.#snapshot.addresses?.get(selectionAddress(descriptor));
             return item && (!Object.hasOwn(descriptor, "row") || JSON.stringify(descriptor.row) === JSON.stringify(item.row)) ? item : null;

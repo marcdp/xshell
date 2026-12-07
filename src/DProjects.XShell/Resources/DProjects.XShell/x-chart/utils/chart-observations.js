@@ -41,13 +41,13 @@ export function rectangleObservation(rect, bounds, radius, zero = false) {
     };
 }
 
-export function pointObservation({cx, cy}, rect, radius, observe, point, {retain = false, proximity = true, outline = false} = {}) {
-    // A clipped marker can still be hit if its visible edge intersects the plot.
+export function pointObservation({cx, cy}, rect, radius, observe, point, {proximity = true, outline = false} = {}) {
+    // Keep source observations independently of whether their marker intersects the plot.
     if (!observe) return;
     const x = Math.max(rect.x, Math.min(rect.x + rect.width, cx));
     const y = Math.max(rect.y, Math.min(rect.y + rect.height, cy));
     if (Math.hypot(x - cx, y - cy) > radius) {
-        if (retain) observe(point, null);
+        observe(point, null);
         return;
     }
     observe(point, {
