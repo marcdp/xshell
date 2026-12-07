@@ -1,11 +1,12 @@
-function throwCleanupErrors(errors, message) {
-    // preserve one cleanup failure and aggregate independent lifecycle failures
-    if (errors.length === 1) throw errors[0];
-    if (errors.length > 1) throw new AggregateError(errors, message);
-}
-
 // class
 export default class Modules {
+
+    // static
+    static #throwCleanupErrors(errors, message) {
+        // preserve one cleanup failure and aggregate independent lifecycle failures
+        if (errors.length === 1) throw errors[0];
+        if (errors.length > 1) throw new AggregateError(errors, message);
+    }
 
     // options schema
     static optionsSchema = {
@@ -272,7 +273,7 @@ export default class Modules {
                 this.#logger.debug("Modules: module stopped", {moduleId, duration: performance.now() - startedAt});
             }
         }
-        throwCleanupErrors(errors, "Multiple errors occurred while stopping Module controllers.");
+        Modules.#throwCleanupErrors(errors, "Multiple errors occurred while stopping Module controllers.");
     }
 
 
