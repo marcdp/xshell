@@ -14,8 +14,9 @@ Initialization creates Resolver and Loader and then validates against `xshell/sc
 services. There is no separate host-side `xshell.validateConfig(config)` call.
 The X module currently includes a `module.js` controller; configuration validation remains a separate bootstrap and initialization responsibility.
 
-The schema defines `app`, `modules`, and `xshell`, including module `configUrl`, nested `assets`, defaults, optional service `requires`, named
-`xshell.services`, and the required `xshell.i18n` configuration. The Areas service validates its route options during startup.
+The schema defines `app`, `modules`, and `xshell`, including module `configUrl`, nested `assets`, defaults, optional service `requires`, and named
+`xshell.services`. The configuration schema checks service registration shape; [Services](../10-architecture/100-services.md) checks configured
+options against each implementation's static schema during registration. Instance-level checks remain lazy, including validation of Area route syntax.
 
 Authored and published manifests may omit or partially specify [Module defaults](module.md#authored-local-definition). Bootstrap fills omitted
 render and state engines with `x` and `proxy` respectively. The effective schema still requires non-empty names for both engines in both

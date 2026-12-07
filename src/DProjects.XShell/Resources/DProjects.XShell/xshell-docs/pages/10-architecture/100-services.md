@@ -22,20 +22,20 @@ These are three separate objects:
 
 - the **service contract** is a JSON document discovered from an inventoried `contracts/*.json` resource;
 - the **service registration** is the `xshell.services.<name>` entry that selects a contract id and implementation resource; and
-- the **service implementation** is the default-exported class loaded from that resource.
+- the **service implementation** is the default-exported constructible implementation loaded from that resource, typically a class.
 
 During startup, XShell discovers and validates contracts, registers its core/runtime service instances, and calls `Services.init()`. That method
-validates every configured contract reference, starts loading implementation classes concurrently, and registers each as it becomes available.
-Once the registry is initialized, XShell initializes the [Profiles](../30-subsystems/170-profiles.md) singleton to establish the active storage
-context, then initializes the [Logger](../30-subsystems/150-logging.md) singleton before module controllers run.
-XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
-selections and expose global menus. It then awaits initialization of the `modules` singleton. Module controllers can register named menu
-sources during initialization. XShell initializes Menus to contextualize the selected definitions, then calls `Areas.init()` to derive each Area's
-home from its navigation menu. Navigation initializes next, followed by Shortcuts. Components can register shortcuts before Shortcuts starts
-listening. Each service's static
-`optionsSchema` validates its options before construction. Every declarative registration explicitly declares its `lifetime`.
+validates configured contract references and loads implementations concurrently. As each load completes, it checks that the export is
+constructible, validates its mandatory static `optionsSchema` and the effective configured options, and then registers it without constructing
+an instance. An invalid configured service fails startup even if no startup code would have resolved it.
 
-The `theme` service is the one explicit startup exception. The X module controller declares `theme` as a constructor dependency, so normal service
+After registry initialization, XShell explicitly initializes [Profiles](../30-subsystems/170-profiles.md) to establish storage admission,
+resolves Identities when registered to set up notifications, then initializes [Logger](../30-subsystems/150-logging.md) before module controllers run.
+It resolves Areas and Menus to prepare routing and expose global menus, then initializes Modules and starts their controllers. After Modules,
+Menus contextualizes the registered definitions and `areas.init({ menus })` derives Area homes. XShell registers the XPage element, initializes
+Navigation, then initializes Shortcuts if registered. This sequence is explicit; Services does not initialize every registered service.
+
+The X module controller declares `theme` as a constructor dependency, so normal service
 injection resolves it while modules initialize. The service starts with System mode, the Blue accent, and Default animations, then restores each
 preference independently through Preferences. It uses `data-theme`, `data-accent`, and `data-animations` on the document root to apply selections.
 System, Blue, and Default animations use the default CSS declarations and omit their respective attributes. Native CSS `color-scheme` and
@@ -230,6 +230,36 @@ Name-based transient initialization is intentionally unsupported because no cach
 `scope.initialize("formatter")` throws for a transient; callers explicitly resolve and initialize the particular instance they own. Neither
 registration nor the mere presence of `init()` triggers initialization.
 
+#### Declared initialization dependencies
+
+An implementation can optionally declare `static initializationDependencies = ["profiles"]`, using exact, case-sensitive service
+registration names without surrounding whitespace. Registration captures and checks the declaration without resolving any dependencies.
+It is not a public service contract, manifest field, or substitute for constructor injection: declare constructor dependencies separately
+when the consumer needs their instances.
+
+An explicit `initialize(name)` checks the reachable declared graph before starting initialization, then waits for the named dependencies
+to finish before invoking the consumer's no-argument `init()`. A singleton can initialize only other singletons. A scoped service can
+initialize a root-owned singleton or another scoped service in the same child scope. A transient cannot be an initialization dependency
+because it has no cached instance; dependencies must implement a callable no-argument `init()`. Shared dependencies initialize once per
+owner, even when requested concurrently. A failed dependency prevents the consumer's `init()` from running.
+
+Missing names and invalid lifetimes report the dependency chain. Direct, indirect and self-cycles produce an error such as
+`Circular service initialization dependency detected: serviceA -> serviceB -> serviceA`. This check only covers declared edges.
+Arbitrary nested calls to `services.initialize()` in asynchronous code cannot be reliably attributed to a caller and can still deadlock.
+Use the declaration or explicit external startup orchestration when one service needs another to finish initializing first.
+
+#### Implementation lifecycle conventions
+
+| Method | Responsibility |
+|---|---|
+| `constructor()` | Capture dependencies, validated configuration, and necessary synchronous state. Prefer lightweight constructors where practical. |
+| `init()` | Optional no-argument runtime initialization, synchronous or asynchronous, explicitly requested through Services. |
+| `dispose()` | Optional release of owned runtime resources. |
+| Other public methods | Implement the service's business contract. |
+
+Keep construction, initialization, and disposal separate. Parameterized business or setup calls are not the container lifecycle:
+continue calling methods such as `areas.init({ menus })` and Vault initialization directly with their required arguments.
+
 ## Constructor dependency lifetimes
 
 The implementation constructor still receives a lazy service provider and validated options:
@@ -257,9 +287,6 @@ dependency chain and never promote the scoped instance to application lifetime.
 One construction stack detects cycles across every lifetime combination, including singleton-to-singleton, scoped-to-transient-to-scoped, and
 transient-to-singleton-to-transient paths. Failed options validation, construction, contract validation, lifetime validation, or cycle detection
 does not leave an invalid cached instance.
-
-Parameterized service setup remains separate. Areas uses `areas.init({ menus })` to derive homes, and services such as I18n retain their
-existing parameterized semantics rather than using `Services.initialize(name)`.
 
 Each configured service may declare an optional `options` object. Every configured implementation class must declare a static `optionsSchema`
 JSON Schema object describing that private constructor configuration. XShell passes the existing lazy service-injection proxy as the first
@@ -297,10 +324,11 @@ static optionsSchema = {
 implementation configuration, and the public contract remain distinct: dependencies resolve by name through the first constructor argument,
 `options` is private implementation configuration, and the contract describes the public runtime API.
 
-`Services.resolve()` validates the complete configured options object immediately before invoking the constructor. When `options` is absent, it
-validates and passes a new empty object. A missing or invalid `optionsSchema`, or options that fail it, produce a service-specific error before
-invoking the constructor. The service remains registered and may be resolved again. Validation does not mutate
-the schema or options. Options remain private construction data and are not included in `services.registry` or `services.getServiceInfo()` metadata.
+`Services.init()` validates the effective options against a private snapshot of the implementation schema. Omitted options are validated as
+an empty object. Validation does not mutate authored options or the static schema. Deeply immutable configured options are validated once;
+if Services is used directly with mutable options, those options are checked again against the registered schema before each construction.
+Programmatically registered implementations that were not validated during configured registration still validate their schema and options
+at construction. Preconstructed instances need no options schema. Options are not included in registry or service information snapshots.
 
 `Services` owns its mutable runtime service records internally. `services.registry` returns a read-only snapshot of application registration metadata:
 each entry has `id`, `lifetime`, construction `state`, `initializationState`, `contractId`, `contractUrl`, `description`, `icon`, `moduleId`,
@@ -318,15 +346,16 @@ does not require non-readonly properties to have a setter or writable descriptor
 startup
     -> register core/runtime instances
     -> Services.init()
-    -> load configured implementation classes
-    -> register implementation metadata
+    -> check contract references
+    -> load configured implementations concurrently
+    -> check constructibility, schema and configured options, then register each implementation
     -> finalize registry topology
 
 runtime
     -> Services.has(name)        existence only
     -> Services.beginScope()     explicit child ownership context
-    -> Services.resolve(name)    lifetime selection, validation, and synchronous construction
-    -> Services.initialize(name) once per singleton or scope-owned instance; unsupported for transients
+    -> Services.resolve(name)    lifetime selection, synchronous construction, instance contract validation, resource ownership
+    -> Services.initialize(name) declared dependencies, then init() once per singleton or scope-owned instance
     -> Services.dispose()        hierarchical reverse-order cleanup
     -> Services.registry         read-only application registration metadata
 ```
@@ -381,7 +410,7 @@ resolver entries fail bootstrap.
 A module prefix is not required unless it is part of the chosen id. Registration names are independent: multiple services can use one contract.
 
 For example, `x/contracts/toast.json` defines id `toast` and registration `xshell.services.toast.contract = "toast"`.
-The implementation URL is imported through `esm:` and must default-export a class.
+The implementation URL is imported through `esm:` and must default-export a constructible implementation.
 
 Framework contracts use the same JSON format and validation. For example, `xshell/contracts/temp.json` defines `temp`; XShell associates it with
 the framework-owned default provider declared as `xshell.services.temp`, whose implementation is selected by that registration. Bootstrap
@@ -469,15 +498,15 @@ See [Shared contract model](../20-components/10-manifest.md#shared-contract-mode
 
 ## Resolution validation and core services
 
-Runtime implementation validation requires top-level methods to resolve to functions and top-level properties to have descriptors on the
+Instance contract validation requires top-level methods to resolve to functions and top-level properties to have descriptors on the
 instance or prototype chain, excluding `Object.prototype`. It does not evaluate property getters or check nested object methods. This validation
 runs whenever a configured instance is constructed and when a directly registered built-in is associated with a contract. Defaults, enums,
 readonly, and property types are descriptive, as are method parameters, returns, and events. An implementation must emit any promised events itself.
 
-Construction receives the proxy resolving other services by name as its first argument and its implementation `options` as the second. Immediately
-before construction, XShell validates those options against the implementation's mandatory static `optionsSchema`. Resolving a service already
-being constructed detects a circular constructor dependency and reports the resolution chain. Failed options validation, construction, or contract
-validation resets any singleton or scoped cache record so a later resolve can retry; a failed transient is never cached.
+Construction receives the proxy resolving other services by name as its first argument and its implementation `options` as the second. Resolving
+a service already being constructed detects a circular constructor dependency and reports the resolution chain. Options validation at construction,
+constructor errors, and instance contract errors reset any singleton or scoped construction record so a later resolve can retry. An invalid
+instance is never cached or registered for disposal. These are separate from configured registration errors, which close the registry.
 Duplicate registrations, including collisions with core names, fail.
 
 Successful singleton construction updates the state reported by `services.registry`. The Services diagnostics Page reads a fresh registry snapshot

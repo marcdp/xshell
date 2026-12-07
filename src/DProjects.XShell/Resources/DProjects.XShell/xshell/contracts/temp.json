@@ -17,7 +17,7 @@
       }
     },
     "getAbsoluteUrl": {
-      "description": "Converts a temp:/ reference to a URL using the configured temporary-storage endpoint.",
+      "description": "Converts a temp:/ reference to a URL using the configured temporary-storage endpoint. Throws if no endpoint is configured.",
       "parameters": [{"name":"url","type":"string","required":true,"description":"Temporary resource reference beginning with temp:/."}],
       "returns": {"type":"string","description":"Resolved temporary-storage URL."}
     }

@@ -1,25 +1,19 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
-import Commands from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/commands.js";
-import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/dialog.js";
+import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js";
+import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
-import Preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/preferences/preferences.js";
-import Vault from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/vault.js";
-import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/search.js";
-import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
-import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
-import Markdown from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/markdown-default.js";
-import Theme from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/theme-default.js";
-import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast-default.js";
-import XVault from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vault/services/xvault.js";
+import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 
-function createServices(implementation, options, name = "example") {
+function createServices(implementation, options, name = "example", lifetime = "singleton") {
     const bus = { emit() {} };
-    const definition = { contract: name, implementation: `/services/${name}.js`, lifetime: "singleton" };
+    const definition = { contract: name, implementation: `/services/${name}.js`, lifetime };
     if (options !== undefined) definition.options = options;
     const config = {
         app: { baseUrl: "https://example.test/" },
@@ -46,19 +40,48 @@ const timeoutSchema = {
     additionalProperties: false
 };
 
-test("every repository-configured service implementation declares an optionsSchema object", () => {
-    for (const implementation of [
-        Areas, Commands, Dialog, JsonValidator, Navigation, Preferences, Vault, Search, Tasks, Temp,
-        Markdown, Theme, Toast,
-        XVault
-    ]) {
-        assert.equal(Object.hasOwn(implementation, "optionsSchema"), true, implementation.name);
-        assert.equal(typeof implementation.optionsSchema, "object", implementation.name);
-        assert.equal(Array.isArray(implementation.optionsSchema), false, implementation.name);
+test("the Cookbook composition validates every repository-authored configured service implementation", async () => {
+    const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+    const moduleIds = readdirSync(resources, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
+    const appBaseUrl = "https://example.test/";
+    const modules = [], authored = new Set(), checked = new Set();
+    for (const id of moduleIds) {
+        const directory = new URL(id + "/", resources);
+        const file = readdirSync(directory).find(name => name === "manifest.jsonc" || name === "manifest.json");
+        if (!file) continue;
+        const source = readFileSync(new URL(file, directory), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, "");
+        const manifest = JSON.parse(source);
+        const module = { name: id, assetsPath: `/_assets/${id}/audit`, manifestUrl: `${appBaseUrl}${id}/manifest.json`,
+            dependencies: manifest.modules?.[id]?.dependencies ?? {} };
+        modules.push({ ...module, manifest: normalizeManifest(manifest, module, appBaseUrl) });
+        for (const service of Object.values(manifest.xshell?.services ?? {})) {
+            if (service.implementation) authored.add(module.assetsPath + service.implementation);
+        }
     }
+    const config = mergeManifests(modules, modules.find(module => module.name === "x-demo"));
+    config.app = { baseUrl: appBaseUrl };
+    config.xshell.assets.basePath = "/_assets";
+    fillResolverRules(config);
+    const resolver = new Resolver({ config });
+    const services = new Services({
+        config, resolver,
+        loader: { async load(resource) {
+            const path = resource.slice("esm:".length);
+            const [, , id, , ...segments] = path.split("/");
+            const { default: implementation } = await import(new URL([id, ...segments].join("/"), resources));
+            assert.equal(Object.hasOwn(implementation, "optionsSchema"), true, path);
+            checked.add(path);
+            return implementation;
+        } },
+        contracts: { getContractItemById: id => ({ id, contract: {} }) }
+    });
+
+    await services.init();
+    assert.deepEqual(checked, authored);
+    assert.ok(services.registry.every(item => ["", "registered"].includes(item.state)));
 });
 
-test("valid service options are validated immediately before singleton construction", async () => {
+test("valid service options are validated at registration before lazy singleton construction", async () => {
     const order = [];
     const options = { timeout: 30 };
     const originalOptions = structuredClone(options);
@@ -76,7 +99,7 @@ test("valid service options are validated immediately before singleton construct
     const { services } = createServices(Example, options);
 
     await services.init();
-    assert.deepEqual(order, []);
+    assert.deepEqual(order, ["schema"]);
     const first = services.resolve("example");
     const second = services.resolve("example");
 
@@ -99,20 +122,22 @@ test("a service without options receives a validated empty object", async () => 
     assert.deepEqual(services.resolve("example").options, {});
 });
 
-test("missing or non-object optionsSchema declarations fail lazily", async () => {
+test("missing or non-object optionsSchema declarations fail registration", async () => {
+    const cause = new Error("schema failed");
     for (const [implementation, expected] of [
         [class Missing {}, /must define a static optionsSchema object/],
         [class InvalidObject { static optionsSchema = []; }, /invalid static optionsSchema.*expected a JSON Schema object/],
-        [class ThrowingSchema { static get optionsSchema() { throw new Error("schema failed"); } }, /invalid static optionsSchema: schema failed/]
+        [class ThrowingSchema { static get optionsSchema() { throw cause; } }, /invalid static optionsSchema: schema failed/]
     ]) {
         const { services } = createServices(implementation);
-        await services.init();
-        assert.throws(() => services.resolve("example"), expected);
-        assert.equal(services.getServiceInfo("example").state, "registered");
+        await assert.rejects(services.init(), expected);
+        assert.equal(services.has("example"), false);
     }
+    class ThrowingSchema { static get optionsSchema() { throw cause; } }
+    await assert.rejects(createServices(ThrowingSchema).services.init(), { cause });
 });
 
-test("invalid options do not invoke the constructor", async () => {
+test("invalid options, including omitted required options, prevent registration without constructing", async () => {
     let constructions = 0;
     class Example {
         static optionsSchema = timeoutSchema;
@@ -120,16 +145,89 @@ test("invalid options do not invoke the constructor", async () => {
     }
 
     for (const [options, expected] of [
+        [undefined, /required property "timeout"/],
         [{}, /required property "timeout"/],
         [{ timeout: "30" }, /#\/timeout.*type "string" is invalid/],
         [{ timeout: 30, unknown: true }, /additional properties schema/]
     ]) {
         const { services } = createServices(Example, options);
-        await services.init();
-        assert.throws(() => services.resolve("example"), expected);
-        assert.equal(services.getServiceInfo("example").state, "registered");
+        await assert.rejects(services.init(), error => expected.test(error.message) && Array.isArray(error.cause));
+        assert.equal(services.has("example"), false);
+        assert.throws(() => services.register("late", {}), /immutable after failed initialization/);
     }
     assert.equal(constructions, 0);
+});
+
+test("immutable configured options use one validation and a private Draft 2020-12 schema snapshot", async t => {
+    const options = Object.freeze({ timeouts: Object.freeze([30, "retry"]) });
+    const schema = {
+        type: "object",
+        properties: { timeouts: { type: "array", prefixItems: [{ type: "integer" }, { type: "string" }], items: false } }
+    };
+    class Example {
+        static optionsSchema = schema;
+        constructor(services, configuredOptions) { this.options = configuredOptions; }
+    }
+    const validate = t.mock.method(JsonValidator.prototype, "validate");
+    const { services } = createServices(Example, options, "example", "transient");
+
+    await services.init();
+    assert.equal(validate.mock.calls.filter(call => call.arguments[0] === options).length, 1);
+    schema.properties.timeouts.prefixItems[0].type = "boolean";
+    const first = services.resolve("example");
+    const second = services.resolve("example");
+    assert.notStrictEqual(first, second);
+    assert.strictEqual(first.options, options);
+    assert.strictEqual(second.options, options);
+    assert.equal(validate.mock.calls.filter(call => call.arguments[0] === options).length, 1);
+});
+
+test("programmatic implementations validate options lazily on each construction attempt", async () => {
+    const schema = { type: "object" };
+    class Example { static optionsSchema = schema; }
+    const { services } = createServices(undefined, undefined, "unused");
+    services.register("manual", null, { lifetime: "transient", implementationItem: { class: Example } });
+    assert.ok(services.resolve("manual") instanceof Example);
+
+    schema.required = ["timeout"];
+    assert.throws(() => services.resolve("manual"), /Invalid options for service 'manual'.*required property "timeout"/);
+    delete schema.required;
+    assert.ok(services.resolve("manual") instanceof Example);
+});
+
+test("XShell rejects invalid options for an unused service before starting any services", async t => {
+    const definition = { contract: "unused", implementation: "/unused.js", lifetime: "singleton", options: { timeout: "invalid" } };
+    const config = {
+        app: { baseUrl: "https://example.test/", basePath: "" },
+        modules: {},
+        xshell: {
+            services: { unused: definition }, resolver: { esm: { "/unused.js": { src: "/unused.js", moduleId: "xshell" } } },
+            ui: { components: {} }, assets: {}
+        }
+    };
+    class Unused {
+        static optionsSchema = timeoutSchema;
+        constructor() { assert.fail("Registration must not construct unused services."); }
+    }
+    globalThis.window = { document: {} };
+    globalThis.CSSStyleSheet = class { replaceSync() {} };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.CSSStyleSheet;
+    });
+    const { default: XShell } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/xshell.js");
+    const xshell = new XShell();
+    t.after(() => {
+        xshell._bus?._channel.port1.close();
+        xshell._bus?._channel.port2.close();
+    });
+    t.mock.method(xshell, "validateConfig", async () => {});
+    t.mock.method(Contracts.prototype, "getContractItemById", id => id === "unused" ? { id, contract: {} } : undefined);
+    t.mock.method(Loader.prototype, "load", async resource => resource === "esm:/unused.js" ? Unused : assert.fail(resource));
+
+    await assert.rejects(xshell.init(config, {}), /Invalid options for service 'unused' at '#\/timeout'/);
+    assert.equal(xshell._servicesInitialized, false);
+    assert.equal(xshell._services.has("unused"), false);
 });
 
 test("validated constructor injection preserves lazy dependency resolution", async () => {
@@ -227,9 +325,8 @@ test("Areas rejects missing, invalid, and unknown service options without constr
         config.xshell.assets = { basePath: "/_assets" };
         services.register("bus", { addEventListener() {} });
         services.register("config", config);
-        await services.init();
-        assert.throws(() => services.resolve("areas"), expected);
-        assert.equal(services.getServiceInfo("areas").state, "registered");
+        await assert.rejects(services.init(), expected);
+        assert.equal(services.has("areas"), false);
     }
 });
 
@@ -280,8 +377,7 @@ test("Navigation rejects missing, invalid, and unknown service options without c
         [{ mode: "path", unknown: true }, /additional properties schema/]
     ]) {
         const { services } = createServices(Navigation, options, "navigation");
-        await services.init();
-        assert.throws(() => services.resolve("navigation"), expected);
-        assert.equal(services.getServiceInfo("navigation").state, "registered");
+        await assert.rejects(services.init(), expected);
+        assert.equal(services.has("navigation"), false);
     }
 });

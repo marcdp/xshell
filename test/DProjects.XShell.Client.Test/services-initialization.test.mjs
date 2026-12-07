@@ -3,17 +3,27 @@ import test from "node:test";
 
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 
-function createServices(definitions = {}, load = () => { throw new Error("Unexpected load."); }) {
+function createServices(definitions = {}, load = () => { throw new Error("Unexpected load."); }, resolve = () => ({ definition: { moduleId: "xshell" } })) {
     return new Services({
         config: { app: { baseUrl: "https://example.test/" }, modules: {}, xshell: { services: definitions } },
         loader: { load },
         contracts: { getContractItemById: id => ({ id, contract: {} }) },
-        resolver: { resolve: () => ({ definition: { moduleId: "xshell" } }) }
+        resolver: { resolve }
     });
 }
 
 function configuredService(name) {
     return { contract: name, implementation: `/${name}.js`, lifetime: "singleton" };
+}
+
+// class
+class ConfiguredService {
+    // options schema
+    static optionsSchema = { type: "object", additionalProperties: false };
+}
+
+function registerImplementation(services, name, implementation, lifetime = "singleton") {
+    services.register(name, null, { lifetime, implementationItem: { class: implementation } });
 }
 
 test("registry treats prototype property names as ordinary case-sensitive service names", () => {
@@ -158,7 +168,7 @@ test("Services.init finalizes the registry once without initializing registered 
     const first = services.init();
     const overlapping = assert.rejects(services.init(), /Cannot initialize service registry while initializing/);
     assert.equal(services.has("configured"), false);
-    pending.resolve(class ConfiguredService {});
+    pending.resolve(ConfiguredService);
     await Promise.all([first, overlapping]);
 
     // Registry completion leaves construction and instance initialization to their callers.
@@ -190,7 +200,7 @@ test("registry loading failure is terminal and blocks late implementation regist
     // All loads start together, and successful loads can register before the others settle.
     const startup = services.init();
     assert.deepEqual(loads, [...pending.keys()]);
-    early.resolve(class EarlyService {});
+    early.resolve(ConfiguredService);
     await early.promise;
     assert.deepEqual(services.registry.map(item => item.id), ["core", "early"]);
 
@@ -201,13 +211,57 @@ test("registry loading failure is terminal and blocks late implementation regist
     await assert.rejects(services.init(), /Cannot initialize service registry while failed/);
     assert.deepEqual(loads, [...pending.keys()]);
 
-    late.resolve(class LateService {});
+    late.resolve(ConfiguredService);
     await late.promise;
     assert.deepEqual(services.registry.map(item => item.id), ["core", "early"]);
 });
 
+test("configured implementation validation failure blocks even a load completing in the same turn", async () => {
+    const names = ["early", "broken", "late"];
+    const definitions = Object.fromEntries(names.map(name => [name, configuredService(name)]));
+    const pending = new Map(names.map(name => [`esm:/${name}.js`, Promise.withResolvers()]));
+    const services = createServices(definitions, resource => pending.get(resource).promise);
+    const notConstructible = Object.assign(() => assert.fail("Registration must not invoke the implementation."), {
+        optionsSchema: ConfiguredService.optionsSchema
+    });
+
+    const startup = services.init();
+    pending.get("esm:/early.js").resolve(ConfiguredService);
+    await pending.get("esm:/early.js").promise;
+    assert.deepEqual(services.registry.map(item => item.id), ["early"]);
+
+    pending.get("esm:/broken.js").resolve(notConstructible);
+    pending.get("esm:/late.js").resolve(ConfiguredService);
+    await assert.rejects(startup, error => error.message === "Service 'broken' implementation is not constructible: esm:/broken.js"
+        && error.cause instanceof TypeError);
+    assert.deepEqual(services.registry.map(item => item.id), ["early"]);
+    assert.throws(() => services.register("manual", {}), /Service registry is immutable after failed initialization/);
+    await assert.rejects(services.init(), /Cannot initialize service registry while failed/);
+});
+
+test("configured implementation resolution failures identify the service and preserve a resolver cause", async () => {
+    const cause = new Error("Invalid resolver rule.");
+    const definitions = { example: configuredService("example") };
+    const missing = createServices(definitions, () => assert.fail("Unresolved implementations must not load."), () => null);
+    await assert.rejects(missing.init(), { message: "Service 'example' implementation could not be resolved: esm:/example.js" });
+
+    const broken = createServices(definitions, () => assert.fail("Unresolved implementations must not load."), () => { throw cause; });
+    await assert.rejects(broken.init(), { message: "Service 'example' implementation could not be resolved: esm:/example.js", cause });
+});
+
+test("traditional constructor functions remain supported without being invoked at registration", async () => {
+    let constructed = 0;
+    function Example() { constructed++; }
+    Example.optionsSchema = ConfiguredService.optionsSchema;
+    const services = createServices({ example: configuredService("example") }, () => Example);
+    await services.init();
+    assert.equal(constructed, 0);
+    assert.ok(services.resolve("example") instanceof Example);
+    assert.equal(constructed, 1);
+});
+
 test("configured registration collisions fail startup and close the registry", async () => {
-    const services = createServices({ core: configuredService("core") }, () => class ConfiguredService {});
+    const services = createServices({ core: configuredService("core") }, () => ConfiguredService);
     const core = {};
     services.register("core", core);
 
@@ -297,4 +351,162 @@ test("initialize preserves construction contract validation and dependency cycle
     assert.throws(() => cyclicServices.initialize("first"), /Circular service dependency detected: first -> second -> first/);
     assert.equal(cyclicServices.getServiceInfo("first").state, "registered");
     assert.equal(cyclicServices.getServiceInfo("second").state, "registered");
+});
+
+test("configured dependencies are lazy and concurrent consumers await the same singleton initialization", { timeout: 5000 }, async () => {
+    const waiting = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const declaration = ["shared"];
+    const order = [];
+    class Shared extends ConfiguredService {
+        constructor() { super(); order.push("construct shared"); }
+        async init(...args) {
+            assert.deepEqual(args, []);
+            order.push("shared begins");
+            started.resolve();
+            await waiting.promise;
+            this.ready = true;
+            order.push("shared ends");
+        }
+    }
+    class Consumer extends ConfiguredService {
+        static initializationDependencies = declaration;
+        constructor({ services }) { super(); this.services = services; order.push("construct consumer"); }
+        init(...args) {
+            assert.deepEqual(args, []);
+            assert.equal(this.services.resolve("shared").ready, true);
+            order.push("consumer");
+        }
+    }
+    const definitions = Object.fromEntries(["first", "second", "shared"].map(name => [name, configuredService(name)]));
+    const services = createServices(definitions, resource => resource === "esm:/shared.js" ? Shared : Consumer);
+    await services.init();
+    assert.deepEqual(order, []);
+    declaration.push("not-registered"); // Registration captured the declaration.
+    const firstScope = services.beginScope();
+    const secondScope = services.beginScope();
+    const instance = firstScope.resolve("first");
+    assert.deepEqual(order, ["construct consumer"]);
+
+    const first = firstScope.initialize("first");
+    const second = secondScope.initialize("second");
+    assert.strictEqual(secondScope.initialize("first"), first);
+    assert.equal(firstScope.getServiceInfo("shared").initializationState, "initializing");
+    await started.promise;
+    assert.equal(order.includes("consumer"), false);
+    waiting.resolve();
+    assert.strictEqual(await first, instance);
+    await second;
+    assert.deepEqual(order, ["construct consumer", "construct shared", "construct consumer", "shared begins", "shared ends", "consumer", "consumer"]);
+    assert.strictEqual(instance.services, services);
+});
+
+test("cycle detection reports self, direct and indirect dependency paths without starting any operation", { timeout: 5000 }, async () => {
+    for (const [graph, chain] of [
+        [{ a: ["a"] }, "a -> a"],
+        [{ a: ["b"], b: ["a"] }, "a -> b -> a"],
+        [{ a: ["b"], b: ["c"], c: ["a"] }, "a -> b -> c -> a"],
+        [{ a: ["ready", "b"], b: ["c"], c: ["b"], ready: [] }, "a -> b -> c -> b"]
+    ]) {
+        const services = createServices();
+        for (const [name, dependencies] of Object.entries(graph)) {
+            class Node extends ConfiguredService {
+                static initializationDependencies = dependencies;
+                constructor() { super(); assert.fail("An invalid graph must not construct any instances."); }
+            }
+            registerImplementation(services, name, Node);
+        }
+        const first = services.initialize("a");
+        await assert.rejects(first, { message: `Circular service initialization dependency detected: ${chain}` });
+        assert.strictEqual(services.initialize("a"), first);
+        assert.equal(services.getServiceInfo("a").initializationState, "failed");
+    }
+});
+
+test("static initialization dependency declarations require an array of nonblank service names", async () => {
+    for (const declaration of ["dependency", null, [null], [""], [" dependency"], Array(1)]) {
+        class Invalid extends ConfiguredService { static initializationDependencies = declaration; }
+        const services = createServices({ example: configuredService("example") }, () => Invalid);
+        await assert.rejects(services.init(), /Service 'example' static initializationDependencies/);
+        assert.equal(services.has("example"), false);
+    }
+});
+
+test("declared initialization rejects missing, transient, and captive scoped dependencies with their chain", async () => {
+    for (const [lifetime, message] of [
+        [null, /initialization dependency not found: worker/],
+        ["transient", /Transient service 'worker' cannot be initialized by name/],
+        ["scoped", /singleton service 'consumer' cannot depend on scoped service 'worker'/]
+    ]) {
+        class Consumer extends ConfiguredService { static initializationDependencies = ["worker"]; }
+        class Worker extends ConfiguredService {
+            constructor() { super(); assert.fail("An invalid dependency must not construct."); }
+        }
+        const services = createServices();
+        registerImplementation(services, "consumer", Consumer);
+        if (lifetime) registerImplementation(services, "worker", Worker, lifetime);
+
+        await assert.rejects(services.beginScope().initialize("consumer"),
+            error => message.test(error.message) && error.message.includes("dependency chain: consumer -> worker"));
+    }
+});
+
+test("scoped initialization uses the same owner for dependencies and sibling operations are independent", { timeout: 5000 }, async () => {
+    class Worker extends ConfiguredService {
+        constructor({ scopeContext }) { super(); this.context = scopeContext; }
+        async init() {
+            this.context.started.resolve();
+            await this.context.waiting.promise;
+            this.ready = true;
+        }
+        dispose() { this.context.disposed.push("worker"); }
+    }
+    class Consumer extends ConfiguredService {
+        static initializationDependencies = ["worker"];
+        constructor({ worker }) { super(); this.worker = worker; }
+        init() { assert.equal(this.worker.ready, true); }
+        dispose() { this.worker.context.disposed.push("consumer"); }
+    }
+    const services = createServices();
+    registerImplementation(services, "worker", Worker, "scoped");
+    registerImplementation(services, "consumer", Consumer, "scoped");
+    const makeContext = () => ({ waiting: Promise.withResolvers(), started: Promise.withResolvers(), disposed: [] });
+    const left = makeContext(), right = makeContext();
+    const firstScope = services.beginScope({ context: left });
+    const secondScope = services.beginScope({ context: right });
+
+    const first = firstScope.initialize("consumer");
+    const second = secondScope.initialize("consumer");
+    assert.strictEqual(firstScope.initialize("consumer"), first);
+    assert.notStrictEqual(first, second);
+    const disposal = firstScope.dispose();
+    await Promise.all([left.started.promise, right.started.promise]);
+    assert.deepEqual(left.disposed, []);
+    right.waiting.resolve();
+    assert.strictEqual((await second).worker, secondScope.resolve("worker"));
+    assert.deepEqual(left.disposed, []);
+    left.waiting.resolve();
+    assert.strictEqual((await first).worker.context, left);
+    await disposal;
+    assert.deepEqual(left.disposed, ["consumer", "worker"]);
+});
+
+test("a dependency initialization failure prevents consumer init and remains retained for both services", async () => {
+    const services = createServices();
+    const failure = new Error("dependency failed");
+    let attempts = 0;
+    services.register("provider", { init() { attempts++; throw failure; } });
+    class Consumer extends ConfiguredService {
+        static initializationDependencies = ["provider"];
+        init() { assert.fail("The consumer's init must not run."); }
+    }
+    registerImplementation(services, "consumer", Consumer);
+
+    const request = services.initialize("consumer");
+    const dependency = services.initialize("provider");
+    await assert.rejects(request, error => error === failure);
+    await assert.rejects(dependency, error => error === failure);
+    assert.strictEqual(services.initialize("consumer"), request);
+    assert.strictEqual(services.initialize("provider"), dependency);
+    assert.equal(attempts, 1);
 });

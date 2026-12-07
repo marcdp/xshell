@@ -259,11 +259,15 @@ test("an application can select its own provider with omitted options", async ()
     assert.deepEqual(loads.map(({definition, path}) => [definition.moduleId, path]), [["app", "/_assets/app/1.dev/providers/own.js"]]);
 });
 
-test("selected provider configuration, load, construction and contract failures reject initialization", async () => {
+test("invalid Logger provider options fail service registration", async () => {
+    for (const declaration of [{}, {implementation: " "}]) {
+        await assert.rejects(createServices(composeLogger("bad", {bad: declaration})), /Invalid options for service 'logger'.*bad.*implementation/);
+    }
+});
+
+test("provider selection, load, construction and contract failures reject Logger initialization", async () => {
     for (const [id, declaration, implementation, message] of [
         ["constructor", undefined, undefined, /logger.*unknown provider 'constructor'/],
-        ["bad", {}, undefined, /Invalid options for service 'logger'.*bad.*implementation/],
-        ["bad", {implementation: " "}, undefined, /Invalid options for service 'logger'.*bad.*implementation/],
         ["bad", {implementation: "unknown-reference"}, undefined, /logger.*'bad'.*Resource not found/],
         ["bad", {implementation: "/bad.js"}, () => { throw new Error("import failed"); }, /logger.*'bad'.*import failed/],
         ["bad", {implementation: "/bad.js"}, () => class { constructor() { throw null; } }, /logger.*'bad'.*null/],

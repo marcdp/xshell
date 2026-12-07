@@ -77,6 +77,19 @@ function installBrowserFakes() {
     };
 }
 
+test("Temp can be configured without an endpoint and does not attempt uploads", async () => {
+    const restore = installBrowserFakes();
+    FakeXMLHttpRequest.instances = [];
+    try {
+        const temp = new Temp({}, { url: null });
+        assert.deepEqual(await temp.upload(new FakeFile("test.txt")), ["error: Temporary storage has no configured endpoint."]);
+        assert.deepEqual(FakeXMLHttpRequest.instances, []);
+        assert.throws(() => temp.getAbsoluteUrl("temp:/folder/test.txt"), /Temporary storage has no configured endpoint/);
+    } finally {
+        restore();
+    }
+});
+
 test("Temp uploads in parallel, preserves input order, reports named progress, and converts failures to error strings", async () => {
     const restore = installBrowserFakes();
     FakeXMLHttpRequest.instances = [];

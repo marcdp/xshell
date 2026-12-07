@@ -1,6 +1,6 @@
 {
   "label": "Services",
-  "description": "Registers framework and configured services, resolves singleton, scoped, and transient instances lazily, explicitly initializes cached services, creates hierarchical resource-ownership scopes, validates declared contract surfaces, and exposes service metadata.",
+  "description": "Validates configured implementations and options during registration, then constructs and checks service instances lazily. Owns application singletons and hierarchical scopes, initializes cached services explicitly, and exposes registration metadata.",
   "properties": {
     "registry": {
       "type": "array",
@@ -68,7 +68,7 @@
       "returns": {"type":"any","description":"Service instance, its adapted representation when a consumer is supplied and the service has an internal hook, or null if registered without an implementation or instance."}
     },
     "initialize": {
-      "description": "Resolves and explicitly initializes a singleton once per application or a scoped service once per owning scope. Concurrent callers for the same owned instance share one operation and failures are retained. Transient services cannot be initialized by registration name.",
+      "description": "Resolves and explicitly initializes a singleton once per application or a scoped service once per owning scope. Checks declared initialization dependencies for cycles and invalid lifetimes and awaits them before calling init() without arguments. Concurrent callers for the same owned instance share one operation and failures are retained. Transient services cannot be initialized by registration name.",
       "parameters": [{"name":"name","type":"string","required":true}],
       "returns": {"type":"any","description":"Promise resolving to the initialized singleton or scoped service instance."}
     },

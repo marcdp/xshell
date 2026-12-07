@@ -54,12 +54,10 @@ test("Menus is constructed and validated by Services with its declarative option
     const invalidContract = await setup(class { static optionsSchema = Menus.optionsSchema; });
     assert.throws(() => invalidContract.resolve("menus"), /getMenus/);
     options.definitions.global.items[0].shortcut = [];
-    const invalidOptions = await setup(Menus);
-    assert.throws(() => invalidOptions.resolve("menus"), /Invalid options for service 'menus'/);
+    await assert.rejects(setup(Menus), /Invalid options for service 'menus'/);
     delete options.definitions.global.items[0].shortcut;
     options.definitions.global.items[1].loading = "auto";
-    const invalidLoading = await setup(Menus);
-    assert.throws(() => invalidLoading.resolve("menus"), /loading/);
+    await assert.rejects(setup(Menus), /loading/);
 });
 
 test("module controller startup can read global menus and register a source before Area homes are derived", async () => {

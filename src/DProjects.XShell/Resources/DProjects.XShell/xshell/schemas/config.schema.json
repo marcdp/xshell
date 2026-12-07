@@ -223,7 +223,7 @@
         "options": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Service-specific configuration passed as the second argument to the implementation constructor."
+          "description": "Private service configuration. Registration validates it against the implementation's static optionsSchema (an empty object when omitted); construction receives it as the second argument."
         }
       },
       "additionalProperties": false,

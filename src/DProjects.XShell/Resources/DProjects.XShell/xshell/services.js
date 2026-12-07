@@ -1,5 +1,7 @@
 
 import JsonValidator from "./services/json-validator.js";
+import optionsMetaSchema from "./schemas/service-options-meta-schema.js";
+import { deepFreeze } from "./utils/object.js";
 
 // consts
 export const serviceForConsumer = Symbol("serviceForConsumer");
@@ -9,6 +11,7 @@ export default class Services {
 
     // static
     static #lifetimes = new Set(["singleton", "scoped", "transient"]);
+    static #emptyOptions = Object.freeze({});
 
     // fields
     #config = null;
@@ -108,32 +111,7 @@ export default class Services {
             }
 
             // load implementations concurrently and register each as it becomes available
-            await Promise.all(definitions.map(async ([serviceName, service]) => {
-                // resolve the implementation's module ownership from its resource definition
-                const resource = "esm:" + service.implementation;
-                const resolved = this.#resolver.resolve(resource);
-                if (!resolved) throw new Error(`Service '${serviceName}' implementation could not be resolved: ${resource}`);
-                const moduleId = resolved.definition.moduleId;
-                if (!moduleId) throw new Error(`Service '${serviceName}' implementation has no module ownership: ${resource}`);
-                // load the service implementation and measure the time taken
-                const start = performance.now();
-                const serviceImplementation = await this.#loader.load(resource);
-                const owner = moduleId === "xshell" ? this.#config.xshell : this.#config.modules[moduleId];
-                const implementationFile = owner?.files?.find(file => file.path === service.implementation);
-                this.register(serviceName, null, {
-                    contractItem: serviceContractItems.get(serviceName),
-                    lifetime: service.lifetime,
-                    implementationItem: {
-                        class: serviceImplementation,
-                        moduleId: moduleId,
-                        size: implementationFile?.size ?? 0,
-                        time: performance.now() - start,
-                        path: service.implementation,
-                        url: new URL(service.implementation.replace(/^\/+/, ""), this.#config.app.baseUrl).href
-                    }
-                });
-                this.#items.get(serviceName).options = service.options ?? {};
-            }));
+            await Promise.all(definitions.map(([name, service]) => this.#registerConfigured(name, service, serviceContractItems.get(name))));
             this.#registryState = "initialized";
         } catch (error) {
             // close registration to pending loads before propagating the startup error
@@ -143,20 +121,7 @@ export default class Services {
     }
     register(name, instance, { contractItem, implementationItem, lifetime = "singleton" } =  {}) {
         // keep registration topology exclusively owned by the root container
-        if (this !== this.#root) throw new Error("Only the root Services instance can register services.");
-        this.#assertActive();
-        if (this.#registryState === "initialized") throw new Error("Service registry is immutable after initialization.");
-        if (this.#registryState === "failed") throw new Error("Service registry is immutable after failed initialization.");
-        if (this.#items.has(name)) throw new Error(`Service already exists: ${name}`);
-        if (!Services.#lifetimes.has(lifetime)) throw new Error(`Invalid lifetime '${lifetime}' for service '${name}'.`);
-        if (instance != null && lifetime !== "singleton") throw new Error(`Preconstructed service '${name}' must use the singleton lifetime.`);
-        if (instance != null && contractItem) this.#validateImplementation(name, instance, contractItem);
-        this.#items.set(name, {
-            instance, contractItem, implementationItem, lifetime,
-            state: instance == null ? "" : "created",
-            initializationState: "not-initialized",
-            initializationPromise: null
-        });
+        this.#register(name, instance, { contractItem, implementationItem, lifetime });
     }
     has(name) {
         // check the shared root registry without constructing a configured service
@@ -183,6 +148,70 @@ export default class Services {
     }
 
     // methods private
+    async #registerConfigured(name, service, contractItem) {
+        try {
+            // resolve the implementation's module ownership without losing resolver or loader failures
+            const resource = "esm:" + service.implementation;
+            let resolved;
+            try {
+                resolved = this.#resolver.resolve(resource);
+            } catch (cause) {
+                throw new Error(`Service '${name}' implementation could not be resolved: ${resource}`, { cause });
+            }
+            if (!resolved) throw new Error(`Service '${name}' implementation could not be resolved: ${resource}`);
+            const moduleId = resolved.definition?.moduleId;
+            if (!moduleId) throw new Error(`Service '${name}' implementation has no module ownership: ${resource}`);
+
+            // measure only the load before validating this implementation and its private options
+            const start = performance.now();
+            const implementation = await this.#loader.load(resource);
+            const time = performance.now() - start;
+            this.#assertRegistrationOpen();
+            const owner = moduleId === "xshell" ? this.#config.xshell : this.#config.modules[moduleId];
+            const implementationFile = owner?.files?.find(file => file.path === service.implementation);
+            const implementationItem = {
+                class: implementation, moduleId, size: implementationFile?.size ?? 0, time, path: service.implementation,
+                url: new URL(service.implementation.replace(/^\/+/, ""), this.#config.app.baseUrl).href
+            };
+            // A proxy only supports construction if its target does; the probe never invokes the service constructor.
+            try {
+                Reflect.construct(new Proxy(implementation, { construct: () => ({}) }), []);
+            } catch (cause) {
+                throw new Error(`Service '${name}' implementation is not constructible: ${resource}`, { cause });
+            }
+            const options = service.options ?? Services.#emptyOptions;
+            const optionsSchema = this.#readOptionsSchema(name, implementation);
+            this.#validateOptions(name, options, optionsSchema);
+            const configured = { options, optionsSchema, immutableOptions: this.#isImmutableOptions(options) };
+            this.#register(name, null, { contractItem, implementationItem, lifetime: service.lifetime }, configured);
+        } catch (error) {
+            // Close registration in the failing continuation before another load can register.
+            this.#registryState = "failed";
+            throw error;
+        }
+    }
+    #assertRegistrationOpen() {
+        // reject all further registration attempts after finalization or failure
+        if (this !== this.#root) throw new Error("Only the root Services instance can register services.");
+        this.#assertActive();
+        if (this.#registryState === "initialized") throw new Error("Service registry is immutable after initialization.");
+        if (this.#registryState === "failed") throw new Error("Service registry is immutable after failed initialization.");
+    }
+    #register(name, instance, { contractItem, implementationItem, lifetime }, configured) {
+        // validate registration metadata separately from any preconstructed instance
+        this.#assertRegistrationOpen();
+        if (this.#items.has(name)) throw new Error(`Service already exists: ${name}`);
+        if (!Services.#lifetimes.has(lifetime)) throw new Error(`Invalid lifetime '${lifetime}' for service '${name}'.`);
+        if (instance != null && lifetime !== "singleton") throw new Error(`Preconstructed service '${name}' must use the singleton lifetime.`);
+        if (instance != null && contractItem) this.#validateInstance(name, instance, contractItem);
+        const initializationDependencies = this.#readInitializationDependencies(name, implementationItem?.class);
+        this.#items.set(name, {
+            instance, contractItem, implementationItem, lifetime, configured, initializationDependencies,
+            state: instance == null ? "" : "created",
+            initializationState: "not-initialized",
+            initializationPromise: null
+        });
+    }
     #getRegistrySnapshot() {
         // project the current mutable records into independent inspection data
         return Object.freeze(Array.from(this.#items.entries(), ([id, item]) => this.#projectServiceInfo(id, item)));
@@ -212,31 +241,82 @@ export default class Services {
         if (registration.lifetime === "transient") {
             throw new Error(`Transient service '${name}' cannot be initialized by name; resolve and initialize a specific instance instead.`);
         }
+        this.#validateLifetimeResolution(name, registration, context);
+        const owner = registration.lifetime === "singleton" ? this : context;
+        const record = this.#getInitializationRecord(name, registration, owner);
+        if (record.initializationPromise) return record.initializationPromise;
+        if (record.initializationState === "initialized") return Promise.resolve(record.instance);
 
-        // resolve and select the lifetime-owned initialization record
-        const instance = this.#resolve(name, context);
-        const result = registration.lifetime === "singleton" ? registration : context.#scopedInstances.get(name);
-
-        return this.#initializeRecord(name, instance, result);
+        // Check the complete declared graph before starting or awaiting any initialization.
+        try {
+            if (registration.initializationDependencies.length) this.#validateInitializationGraph(name, registration, [], new Set());
+        } catch (error) {
+            return this.#initializeRecord(record, () => { throw error; });
+        }
+        return this.#initializeValidated(name, registration, owner);
     }
-    #initializeRecord(name, instance, result) {
-        // Reuse the completed result or the single in-flight/failed operation
-        if (result.initializationState === "initialized") return Promise.resolve(instance);
-        if (result.initializationPromise) return result.initializationPromise;
+    #getInitializationRecord(name, registration, owner) {
+        return registration.lifetime === "singleton" ? registration : owner.#getScopedRecord(name);
+    }
+    #validateInitializationGraph(name, registration, path, visited) {
+        // Only the current traversal path denotes a cycle; other callers have separate traversals.
+        if (path.includes(name)) {
+            throw new Error(`Circular service initialization dependency detected: ${[...path, name].join(" -> ")}`);
+        }
+        if (visited.has(name)) return;
+        path.push(name);
+        for (const dependencyName of registration.initializationDependencies) {
+            const dependency = this.#items.get(dependencyName);
+            const chain = () => [...path, dependencyName].join(" -> ");
+            if (!dependency) throw new Error(`Service '${name}' initialization dependency not found: ${dependencyName} (dependency chain: ${chain()}).`);
+            if (dependency.lifetime === "transient") {
+                throw new Error(`Transient service '${dependencyName}' cannot be initialized by name (dependency chain: ${chain()}).`);
+            }
+            if (registration.lifetime === "singleton" && dependency.lifetime === "scoped") {
+                throw new Error(`Invalid service initialization lifetime dependency: singleton service '${name}' cannot depend on scoped service '${dependencyName}' (dependency chain: ${chain()}).`);
+            }
+            this.#validateInitializationGraph(dependencyName, dependency, path, visited);
+        }
+        path.pop();
+        visited.add(name);
+    }
+    #initializeValidated(name, registration, owner) {
+        // Reuse the lifetime-owned operation, but keep construction errors synchronous for the caller's requested instance.
+        const record = this.#getInitializationRecord(name, registration, owner);
+        if (record.initializationPromise) return record.initializationPromise;
+        if (record.initializationState === "initialized") return Promise.resolve(record.instance);
+        const instance = this.#resolve(name, owner);
 
-        // establish the shared operation before invoking service code to prevent duplicate initialization
-        result.initializationState = "initializing";
-        result.initializationPromise = Promise.resolve().then(async () => {
+        // Schedule dependencies before returning so an immediate scope disposal can track all scoped operations.
+        const dependencies = [];
+        const operation = this.#initializeRecord(record, async () => {
+            if (dependencies.length) await Promise.all(dependencies);
             if (typeof instance?.init !== "function") throw new Error(`Service '${name}' does not implement init().`);
             await instance.init.call(instance);
-            result.initializationState = "initialized";
-            result.initializationPromise = null;
             return instance;
-        }).catch(error => {
-            result.initializationState = "failed";
+        });
+        try {
+            for (const dependencyName of registration.initializationDependencies) {
+                const dependency = this.#items.get(dependencyName);
+                dependencies.push(this.#initializeValidated(dependencyName, dependency, dependency.lifetime === "singleton" ? this : owner));
+            }
+        } catch (error) {
+            dependencies.push(Promise.reject(error));
+        }
+        return operation;
+    }
+    #initializeRecord(record, initialize) {
+        // Establish one shared operation before invoking service code and retain the original failure.
+        record.initializationState = "initializing";
+        record.initializationPromise = Promise.resolve().then(initialize).then(instance => {
+            record.initializationState = "initialized";
+            record.initializationPromise = null;
+            return instance;
+        }, error => {
+            record.initializationState = "failed";
             throw error;
         });
-        return result.initializationPromise;
+        return record.initializationPromise;
     }
     #resolveCached(name, registration, runtime, context) {
         // reuse a completed lifetime-owned instance or construct it once
@@ -262,10 +342,14 @@ export default class Services {
                     : prop === "scopeContext" ? context.#context
                     : typeof prop === "string" ? context.resolve(prop, consumer) : undefined
             });
-            const options = registration.options ?? {};
-            this.#validateOptions(name, registration.implementationItem.class, options);
-            const instance = new registration.implementationItem.class(dependencies, options);
-            this.#validateImplementation(name, instance, registration.contractItem);
+            const implementation = registration.implementationItem.class;
+            const configured = registration.configured;
+            const options = configured?.options ?? {};
+            if (!configured?.immutableOptions) {
+                this.#validateOptions(name, options, configured?.optionsSchema ?? this.#readOptionsSchema(name, implementation));
+            }
+            const instance = new implementation(dependencies, options);
+            this.#validateInstance(name, instance, registration.contractItem);
             if (runtime) {
                 runtime.instance = instance;
                 runtime.state = "created";
@@ -399,12 +483,42 @@ export default class Services {
             time: item.implementationItem?.time ?? null
         });
     }
-    #validateOptions(serviceName, implementation, options) {
+    #readInitializationDependencies(name, implementation) {
+        // Snapshot implementation metadata without resolving or constructing any dependencies.
+        let declared;
+        try {
+            declared = implementation?.initializationDependencies;
+        } catch (cause) {
+            throw new Error(`Service '${name}' has invalid static initializationDependencies.`, { cause });
+        }
+        if (declared === undefined) return [];
+        if (!Array.isArray(declared)) throw new Error(`Service '${name}' static initializationDependencies must be an array of service names.`);
+        const dependencies = [...declared];
+        for (const [index, dependency] of dependencies.entries()) {
+            if (typeof dependency !== "string" || !dependency.trim() || dependency !== dependency.trim()) {
+                throw new Error(`Service '${name}' static initializationDependencies has an invalid service name at index ${index}.`);
+            }
+        }
+        return Object.freeze(dependencies);
+    }
+    #isImmutableOptions(value, visited = new WeakSet()) {
+        // Only deeply frozen JSON data can reuse the registration-time validation result.
+        if (value === null || typeof value !== "object") return typeof value !== "function";
+        if (visited.has(value)) return true;
+        if (!Object.isFrozen(value)) return false;
+        const prototype = Object.getPrototypeOf(value);
+        if (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null) return false;
+        visited.add(value);
+        return Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor =>
+            Object.hasOwn(descriptor, "value") && this.#isImmutableOptions(descriptor.value, visited));
+    }
+    #readOptionsSchema(serviceName, implementation) {
+        // Capture a private schema so validation cannot annotate the implementation's declaration or use stale mutable data.
         let schema;
         try {
             schema = implementation?.optionsSchema;
         } catch (cause) {
-            throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: ${cause.message}`, { cause });
+            throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: ${cause?.message ?? String(cause)}`, { cause });
         }
         if (schema === undefined) {
             throw new Error(`Service '${serviceName}' implementation must define a static optionsSchema object.`);
@@ -413,6 +527,22 @@ export default class Services {
             throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: expected a JSON Schema object.`);
         }
 
+        let snapshot;
+        try {
+            snapshot = deepFreeze(structuredClone(schema));
+            const prototype = Object.getPrototypeOf(snapshot);
+            if (prototype !== Object.prototype && prototype !== null) throw new TypeError("Expected a JSON Schema object.");
+            const result = this.#jsonValidator.validate(snapshot, optionsMetaSchema);
+            if (!result.valid) {
+                throw new Error(`Invalid JSON Schema${this.#formatValidationFailure(result.errors)}.`, { cause: result.errors });
+            }
+        } catch (cause) {
+            throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: ${cause.message}`, { cause });
+        }
+        return snapshot;
+    }
+    #validateOptions(serviceName, options, schema) {
+        // Validate instance data using the same Draft 2020-12 validator as other runtime configuration.
         let optionsResult;
         try {
             optionsResult = this.#jsonValidator.validate(options, schema);
@@ -431,7 +561,7 @@ export default class Services {
         if (!detail) return "";
         return ` at '${detail.instanceLocation ?? "#"}': ${detail.error}`;
     }
-    #validateImplementation(serviceName, instance, contractItem) {
+    #validateInstance(serviceName, instance, contractItem) {
         // validate the reliable callable surface declared by the contract
         for (const methodName of Object.keys(contractItem?.contract?.methods || {})) {
             if (typeof instance?.[methodName] !== "function") {

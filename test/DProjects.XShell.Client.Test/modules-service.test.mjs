@@ -328,9 +328,8 @@ test("Modules accepts omitted options and rejects unknown options before constru
     globalThis.document = { adoptedStyleSheets: [] };
     const dependencies = createServices({ unknown: true });
 
-    await dependencies.services.init();
-    assert.throws(() => dependencies.services.resolve("modules"), /Invalid options for service 'modules'/);
-    assert.equal(dependencies.services.getServiceInfo("modules").state, "registered");
+    await assert.rejects(dependencies.services.init(), /Invalid options for service 'modules'/);
+    assert.equal(dependencies.services.has("modules"), false);
 });
 
 test("XShell delegates its Modules accessor and explicit initialization to the configured singleton", async () => {

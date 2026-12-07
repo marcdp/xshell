@@ -303,12 +303,11 @@ test("Stack sizes override inherited depth widths on desktop while mobile uses t
         ["75vw", "73vw", "71vw", "69vw", "67vw"]);
 });
 
-test("Dialog invalid configured options fail on first resolution", async () => {
+test("Dialog invalid configured options fail during registration", async () => {
     // Reject bad service options before constructing the singleton
     for (const options of [{ confirm: 1 }, { unknown: null }]) {
         const { services } = createDialogServices(options);
-        await services.init();
-        assert.throws(() => services.resolve("dialog"), /Invalid options for service 'dialog'/);
-        assert.equal(services.getServiceInfo("dialog").state, "registered");
+        await assert.rejects(services.init(), /Invalid options for service 'dialog'/);
+        assert.equal(services.has("dialog"), false);
     }
 });

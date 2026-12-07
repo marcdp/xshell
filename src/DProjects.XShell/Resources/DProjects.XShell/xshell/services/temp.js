@@ -5,7 +5,7 @@ export default class Temp {
     static optionsSchema = {
         type: "object",
         properties: {
-            url: {type: "string", minLength: 1, format: "uri-reference", description: "Base URL of the temporary storage endpoint."}
+            url: {type: ["string", "null"], minLength: 1, format: "uri-reference", description: "Temporary storage endpoint, or null when disabled."}
         },
         required: ["url"],
         additionalProperties: false
@@ -16,6 +16,8 @@ export default class Temp {
 
     // ctor
     constructor(services, options) {
+        // The host can run without temporary storage.
+        if (options.url === null) return;
         // Keep a root endpoint at the document's origin even when the application is mounted below it.
         this.#url = options.url === "/" ? new URL("/", document.baseURI).origin : this.#toAbsoluteUrl(options.url.replace(/\/+$/, ""));
     }
@@ -31,11 +33,13 @@ export default class Temp {
     }
     getAbsoluteUrl(url) {
         // replace urls like "temp:/folder/filename.txt?size=123" to real urls like "https://example.com/temp/folder/filename.txt"
-        return this.#url + "/" + url.substring(6); // remove "temp:/" prefix
+        return this.#requireUrl() + "/" + url.substring(6); // remove "temp:/" prefix
     }
 
     // methods (private)
     async #upload(file, onProgress) {
+        // Reject unconfigured uploads before touching the browser transport.
+        const url = this.#requireUrl();
         return new Promise((resolve, reject) => {
 
             // prepare request
@@ -64,11 +68,15 @@ export default class Temp {
             });
 
             // set up form data and send the request
-            xhr.open("POST", this.#url);
+            xhr.open("POST", url);
             const formData = new FormData();
             formData.append("file", file);
             xhr.send(formData);
         });
+    }
+    #requireUrl() {
+        if (this.#url === null) throw new Error("Temporary storage has no configured endpoint.");
+        return this.#url;
     }
     #toAbsoluteUrl(url) {
         if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(url)) return url;

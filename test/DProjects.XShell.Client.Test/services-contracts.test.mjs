@@ -8,7 +8,7 @@ import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.X
 import ToastContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/toast.json" with { type: "json" };
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
-import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast-default.js";
+import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
@@ -486,8 +486,8 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     await assert.rejects(aborted, error => error === controller.signal.reason);
 
     const invalid = configure({...registration, options:{retry:true}});
-    await invalid.init();
-    assert.throws(() => invalid.resolve("authenticatedFetch"), /authenticatedFetch.*invalid options|invalid options.*authenticatedFetch/i);
+    await assert.rejects(invalid.init(), /authenticatedFetch.*invalid options|invalid options.*authenticatedFetch/i);
+    assert.equal(invalid.has("authenticatedFetch"), false);
 });
 
 test("service options require a valid static JSON Schema object", async () => {
@@ -497,6 +497,9 @@ test("service options require a valid static JSON Schema object", async () => {
         [class ArraySchema { static optionsSchema = []; }, /expected a JSON Schema object/],
         [class MalformedSchema {
             static optionsSchema = { type: "object", patternProperties: { "[": { type: "string" } } };
+        }, /invalid static optionsSchema/],
+        [class MalformedUnusedPropertySchema {
+            static optionsSchema = { type: "object", properties: { optional: { type: "invalid" } } };
         }, /invalid static optionsSchema/]
     ];
 
@@ -505,10 +508,8 @@ test("service options require a valid static JSON Schema object", async () => {
         const implementations = { "esm:/_assets/test/services/example.js": implementation };
         const { services } = createServices(definitions, implementations, { example: createContractItem("example") });
 
-        await services.init();
-
-        assert.throws(() => services.resolve("example"), expected);
-        assert.equal(services.getServiceInfo("example").state, "registered");
+        await assert.rejects(services.init(), expected);
+        assert.equal(services.has("example"), false);
     }
 });
 
@@ -536,15 +537,13 @@ test("service option validation rejects missing, incorrectly typed, and unknown 
         const implementations = { "esm:/_assets/test/services/example.js": ExampleService };
         const { services } = createServices(definitions, implementations, { example: createContractItem("example") });
 
-        await services.init();
-
-        assert.throws(() => services.resolve("example"), expected);
-        assert.equal(services.getServiceInfo("example").state, "registered");
+        await assert.rejects(services.init(), expected);
+        assert.equal(services.has("example"), false);
     }
     assert.equal(constructions, 0);
 });
 
-test("valid service options are validated immediately before construction without mutation", async () => {
+test("valid configured options are validated before registration without mutation", async () => {
     const order = [];
     const options = { timeout: 30 };
     const schema = {
@@ -572,7 +571,7 @@ test("valid service options are validated immediately before construction withou
     const { services } = createServices(definitions, implementations, { example: createContractItem("example") });
 
     await services.init();
-    assert.deepEqual(order, []);
+    assert.deepEqual(order, ["validate"]);
 
     const instance = services.resolve("example");
 
@@ -599,9 +598,9 @@ test("omitted service options validate as an empty object", async () => {
     assert.deepEqual(services.resolve("example").options, {});
 });
 
-test("failed service option validation preserves retry behavior and validation inputs", async () => {
+test("option changes on mutable configured inputs are revalidated before construction", async () => {
     let constructions = 0;
-    const options = { timeout: "30" };
+    const options = { timeout: 30 };
     const schema = {
         type: "object",
         properties: { timeout: { type: "integer", minimum: 0 } },
@@ -622,15 +621,17 @@ test("failed service option validation preserves retry behavior and validation i
 
     await services.init();
 
+    options.timeout = "30";
     assert.throws(() => services.resolve("example"), /#\/timeout.*type "string" is invalid/);
     assert.equal(constructions, 0);
     assert.equal(services.getServiceInfo("example").state, "registered");
-    assert.deepEqual(options, originalOptions);
+    assert.deepEqual(options, { timeout: "30" });
     assert.deepEqual(schema, originalSchema);
 
     options.timeout = 30;
     assert.ok(services.resolve("example") instanceof ExampleService);
     assert.equal(constructions, 1);
+    assert.deepEqual(options, originalOptions);
     assert.equal(services.getServiceInfo("example").state, "created");
 });
 
@@ -858,11 +859,15 @@ test("unknown contract references fail before implementation loading", async () 
 });
 
 test("service creation rejects an implementation missing a required method", async () => {
+    let constructions = 0;
+    let disposals = 0;
     class InvalidService {
         static optionsSchema = {
             type: "object",
             additionalProperties: false
         };
+        constructor() { constructions++; }
+        dispose() { disposals++; }
     }
     const definitions = { toast: { contract: "toast", implementation: "/_assets/test/services/toast.js", lifetime: "singleton" } };
     const implementations = { "esm:/_assets/test/services/toast.js": InvalidService };
@@ -870,8 +875,13 @@ test("service creation rejects an implementation missing a required method", asy
     const { services } = createServices(definitions, implementations, contractItems);
     await services.init();
 
+    assert.equal(constructions, 0);
     assert.throws(() => services.resolve("toast"), /Service 'toast' does not implement required method 'show'\./);
     assert.equal(services.getServiceInfo("toast").state, "registered");
+    assert.throws(() => services.resolve("toast"), /Service 'toast' does not implement required method 'show'\./);
+    assert.equal(constructions, 2);
+    await services.dispose();
+    assert.equal(disposals, 0);
 });
 
 test("service creation accepts a declared own property", async () => {
@@ -884,15 +894,17 @@ test("service creation accepts a declared own property", async () => {
 
         constructor() {
             this.currentUser = null;
+            this.refresh = () => this.currentUser;
         }
     }
     const definitions = { identity: { contract: "identity", implementation: "/_assets/test/services/identity.js", lifetime: "singleton" } };
     const implementations = { "esm:/_assets/test/services/identity.js": IdentityService };
-    const contractItems = { identity: createContractItem("identity", {}, { currentUser: { type: "object", readonly: true } }) };
+    const contractItems = { identity: createContractItem("identity", { refresh: {} }, { currentUser: { type: "object", readonly: true } }) };
     const { services } = createServices(definitions, implementations, contractItems);
     await services.init();
 
     assert.equal(services.resolve("identity").currentUser, null);
+    assert.equal(services.resolve("identity").refresh(), null);
 });
 
 test("service creation accepts an object API getter without executing it during validation", async () => {

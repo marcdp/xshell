@@ -11,7 +11,7 @@ The `temp` service uploads files to ASP.NET Temp middleware and returns logical 
         "implementation": "/services/temp.js",
         "lifetime": "singleton",
         "options": {
-            "url": "app:/temp"
+            "url": null
         }
     }
 }
@@ -21,9 +21,8 @@ Bootstrap resolves the implementation path relative to the XShell framework asse
 `xshell/services/temp.js`; it does not belong to the `x` UI module. Its public contract is `xshell/contracts/temp.json`, discovered from the framework file
 inventory as `contract:temp`.
 
-The implementation class and contract are loaded during service initialization. The singleton is constructed lazily on first resolution, receives
-its constructor dependencies through the normal service proxy, and is validated against the `temp` contract. Consumers use standard controller
-dependency injection:
+The implementation class and contract are loaded and options are validated during service registration. On first resolution, the singleton receives
+its constructor dependencies through the normal service proxy and is validated against the `temp` contract. Consumers use standard controller injection:
 
 ```js
 controller({ temp }) {
@@ -33,7 +32,8 @@ controller({ temp }) {
 
 Applications can replace the implementation through `xshell.services.temp.implementation`; the replacement uses the same merge, loading,
 dependency-injection, singleton, and contract-validation behavior as every configured service. The default implementation receives its endpoint
-from `xshell.services.temp.options.url`.
+from `xshell.services.temp.options.url`. The framework default `null` means that no endpoint is configured and permits applications without
+temporary storage to start. In that case, uploads report an error for each requested file and `getAbsoluteUrl()` throws.
 
 ## Browser API
 

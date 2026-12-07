@@ -76,8 +76,7 @@ test("Services rejects the removed global menu option", async () => {
         contracts: { getContractItemById() { return { id: "areas", contract: AreasContract }; } },
         resolver: { resolve() { return { definition: { moduleId: "xshell" } }; } }
     });
-    await services.init();
-    assert.throws(() => services.resolve("areas"), /Invalid options for service 'areas'.*Property "global".*additional properties schema/);
+    await assert.rejects(services.init(), /Invalid options for service 'areas'.*Property "global".*additional properties schema/);
 });
 
 test("XShell resolves Areas before Modules and composes it before Navigation", async () => {
