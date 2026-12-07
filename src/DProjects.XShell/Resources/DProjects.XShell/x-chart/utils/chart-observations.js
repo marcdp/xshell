@@ -148,6 +148,7 @@ export function observationDescriptor(observation) {
 
 export function contributeObservation(region, serie, point, geometry, presentationIndex = 0, presentation) {
     // Data fields and optional geometry are independent. The series can also supply snapshot presentation.
+    if (serie.paint?.opacity === 0) geometry = null;
     const source = point.observationSource ?? point, {row, rowIndex, kind} = source;
     const table = (source.table ?? serie.table).name, columns = source.columns ?? serie.columns;
     const dimensions = Object.keys(columns);

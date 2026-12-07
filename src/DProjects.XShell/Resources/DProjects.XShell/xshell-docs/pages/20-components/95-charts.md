@@ -60,7 +60,7 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 
 | Component | Properties and defaults |
 | --- | --- |
-| `x-chart` | `value` object `null`, `src` string `""`, `layout` `vertical`, `gap` 12 CSS pixels. `refresh()` schedules a redraw. |
+| `x-chart` | `value` object `null`, `src` string `""`, `layout` `vertical` or `horizontal` (default `vertical`), `gap` 12 CSS pixels. `accessibleLabel` and `accessibleDescription` are strings defaulting to `""`. Methods: `refresh()`, `exportSvg(options?)`, `exportPng(options?)`. |
 | `x-chart-plot` | `name` and `table` strings `""`, `weight` 1 (positive), `coordinate` `cartesian`, `polar` or `none` (default `cartesian`), `startAngle` -90 degrees, `sweepAngle` 360 degrees, `clockwise`, `clip` and `visible` true. |
 | `x-chart-scale` | `name` required, `type` `linear`, `min`, `max`, `domain` null, `reverse` false, `nice` true, `zero` false, `padding` 0.1, `base` 10. |
 | `x-chart-axis` | `scale` required, `position` `left`, `label` `""`, `visible`, `line`, `ticks`, `labels` true, `tickCount`, `tickInterval`, `format` null, `labelRotation` 0 degrees. |
@@ -88,6 +88,57 @@ bounds. For a string category that looks like a number or boolean, use a quoted 
 
 `align` and `labelAlign` accept `start`, `center`, and `end`. Reference layers accept `background` and `foreground`. The six presentation Components
 expose properties and attributes through their inline contracts.
+
+### Component inventory and compatibility
+
+The `x-chart` module supplies 40 Components. In addition to the 22 series listed below, the public inventory is:
+
+| Scope | Components | Compatibility |
+| --- | --- | --- |
+| Composition | `x-chart`, `x-chart-plot`, `x-chart-scale` | Cartesian is the default explicit plot. Polar needs an explicit plot. An independent plot has one independent series and no positional scales. |
+| Cartesian positioning | `x-chart-axis`, `x-chart-grid`, `x-chart-reference-line`, `x-chart-reference-area`, `x-chart-annotation` | Use local or compatible shared scales. Annotations belong to their plot (or to an implicit plot). |
+| Polar positioning | `x-chart-polar-axis`, `x-chart-polar-grid` | Polar plots only. Use `angle` or `radius`; a gauge has an angle only. Polar reference lines and areas use the ordinary reference Components with `angle` or `radius`. |
+| Navigation | `x-chart-viewport`, `x-chart-navigator` | Cartesian only. One viewport per scale identity, at most one navigable viewport per dimension per plot. A navigator must reference a viewport on the same scale and dimension. |
+| Presentation | `x-chart-title`, `x-chart-legend`, `x-chart-color-legend` | Chart or plot. Numerical color legends target an unambiguously named heatmap, not a positioning scale. |
+| Interaction | `x-chart-tooltip`, `x-chart-crosshair`, `x-chart-selection` | Point tooltips and selection apply across families. Scale tooltips and crosshairs require a compatible positional scale and dimension. A plot's tooltip overrides the chart tooltip locally; chart and plot selections cannot be combined. |
+
+Chart-level scales can serve multiple compatible plots, but a scale cannot be both Cartesian and polar, or both angle and radius. A shared
+Cartesian axis has to align across the participants or belong to one participating plot. Independent plots can still participate in shared
+chart-level point interaction, selection, legend, and export.
+
+### Series scales and capabilities
+
+Each name is the suffix of `x-chart-serie-…`. “Positional interaction” means scale tooltips and crosshairs, subject to the representative
+coordinate, scale match policy and effective domain. “Graphical interaction” includes point tooltips, selection and keyboard traversal when
+enabled and when an observation has eligible geometry. All 22 series support graphical interaction, interactive legends and both export
+formats. Pie and doughnut legends toggle categories; other series legends toggle the series. Only Cartesian series participate in viewports.
+
+| Suffix | Plots | Allowed positioning scales | Positional interaction | Cartesian viewport | Additional encoding or source |
+| --- | --- | --- | --- | --- | --- |
+| `bars` | Cartesian | Position: point, band, time; value: linear | X and Y | Yes | Group/stack lanes; horizontal swaps position and value |
+| `lines` | Cartesian | Any compatible X/Y scale | X and Y | Yes | Optional markers |
+| `area` | Cartesian | X: linear, time, point, band; Y: linear | X and Y | Yes | Ordinary or signed stack |
+| `scatter` | Cartesian | Any compatible X/Y scale | X and Y | Yes | — |
+| `bubble` | Cartesian | Any compatible X/Y scale | X and Y | Yes | Numerical marker size (not a color scale) |
+| `candlestick` | Cartesian | X: time, point, band; Y: linear, logarithmic | X and close | Yes | Open, high, low, close; direction paint |
+| `ohlc` | Cartesian | X: time, point, band; Y: linear, logarithmic | X and close | Yes | Open, high, low, close; direction paint |
+| `range-area` | Cartesian | X: linear, time, point, band; Y: linear, logarithmic | X and interval midpoint | Yes | Authored low/high |
+| `boxplot` | Cartesian | X: time, point, band; Y: linear, logarithmic | X and median | Yes | Authored quartiles and whiskers |
+| `histogram` | Cartesian | X/Y: linear | Bin midpoint and magnitude | Yes | Authored intervals |
+| `heatmap` | Cartesian | X/Y: band | X and Y | Yes | Numerical color field and color legend |
+| `radar` | Polar | Angle: point, band; radius: linear, logarithmic | Angle and radius | No | Optional markers and area fill |
+| `polar-bars` | Polar | Angle: band; radius: linear | Angle and radius | No | — |
+| `polar-scatter` | Polar | Angle: linear, time, point, band; radius: linear, logarithmic | Angle and radius | No | — |
+| `gauge` | Polar | Angle: explicit bounded linear or logarithmic | Angle only | No | One valid observation; partial sweep |
+| `pie` | Independent | None | No | No | One category field and magnitude |
+| `doughnut` | Independent | None | No | No | One category field and magnitude |
+| `treemap` | Independent | None | No | No | Weighted hierarchy, one source table |
+| `sunburst` | Independent | None | No | No | Weighted hierarchy, one source table |
+| `tree` | Independent | None | No | No | Unweighted hierarchy, one source table |
+| `sankey` | Independent | None | No | No | Weighted directed acyclic graph; node and edge tables |
+| `network` | Independent | None | No | No | Node and edge tables; circular or fixed layout |
+
+“Any compatible X/Y scale” means linear, logarithmic, time, point or band; the bound source values still have to match the scale's rules.
 
 ## Scale domains and axes
 
@@ -890,6 +941,69 @@ with animation frames and redraws only the passive crosshair, focus and tooltip 
 and its presentation metadata. Call `refresh()` after in-place DataSet edits or external stylesheet edits that do not trigger a chart redraw.
 Disconnection releases geometry, listeners and scheduled work.
 
+## Accessibility
+
+Set `accessible-label` and `accessible-description` for context that is not clear from the visible title. The name falls back to the chart
+host's `aria-labelledby` (IDs in the same document or shadow tree), then `aria-label`, then the first visible chart-level title, then localized
+“Chart.” A description can fall back to `aria-describedby`, `aria-description` or a chart-level subtitle. Observation controls add a short
+keyboard hint to the live SVG's description. If labels referenced elsewhere change independently, call `refresh()`.
+
+A presentation-only SVG has image semantics. An interactive SVG is a named group so that legend buttons and navigator controls remain exposed.
+Charts do not use application mode. A polite live region announces source labels and formatted values while browsing and indicates when the mark
+is selected. A separate status region distinguishes loading, empty data, configuration or load errors, and unavailable layout. Redrawing the
+same status does not re-announce it. Use both text and a visible shape or outline rather than color alone to convey meanings.
+
+| Focus | Keys |
+| --- | --- |
+| Chart observation entry | `Tab` to the SVG; arrows move by source order across plots/series, `Home`/`End` go to the ends, `Enter`/`Space` activate, `Escape` dismisses and clears applicable selection. |
+| Interactive legend entry | `Enter`/`Space` toggle the pressed state. Hidden entries are struck through when shown. |
+| Navigator endpoint slider | Arrows resize; `Home`/`End` apply the relevant bounds. Temporal and categorical endpoints have readable values in addition to numeric ARIA positions. |
+| Navigator range control | Arrows translate the current range; `Home`/`End` move it to a boundary. `Escape` cancels an active drag. Disabled controls do not enter the tab order. |
+
+Observation focus is drawn in the existing overlay without creating a tab stop for each row. A relational series visits its node table in source
+order before its edge table. Focus follows surviving row identities, with a deterministic fallback after changes. A temporary lack of geometry
+does not undo an explicit Escape dismissal. A treemap parent is traversable and selectable only at an exposed header, padding or gap, or if it is
+itself the last drawable representative of the subtree. A whole series painted at zero opacity has no graphical target, but valid positional
+values can still contribute to scale matching. Neither case rewrites source data or emits a user selection event during reconciliation.
+
+For applications where users need the exact underlying values or a nonvisual alternative, present a visible semantic table with a caption and
+row/column headers. Bind it to the same DataSet and use `selectionchange` to show the selected source values separately. The Cookbook's
+**Chart accessibility** example does this. Page or filter large tables separately; XShell does not silently duplicate chart data in the DOM.
+
+## Export
+
+`await chart.exportSvg(options?)` and `await chart.exportPng(options?)` return standard Blobs with MIME types `image/svg+xml` and `image/png`.
+The methods do not save, download, open or upload anything. The Cookbook's **Operational dashboard** shows an explicit local download action.
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `background` | `null` | Transparent, or a supported opaque CSS color such as `"#ffffff"`. Alpha, URLs, CSS substitutions and indirect color expressions are rejected. |
+| `includeSelection` | `false` | Include current visible selection outlines. Off-viewport selections remain omitted. |
+| `pixelRatio` (PNG only) | `1` | Finite positive multiplier, including fractions. Both output dimensions are rounded to the nearest pixel without re-laying out the chart. |
+
+```js
+const svg = await chart.exportSvg({includeSelection: true});
+const png = await chart.exportPng({pixelRatio: 2, background: "#ffffff"});
+```
+
+Export waits for an already scheduled redraw. Disconnected charts and charts with pending source loads, invalid configuration or unusable
+dimensions reject instead of exporting stale output. A valid empty chart can export. PNG is bounded to 8192 pixels on either side and
+16,777,216 total pixels; each rounded dimension must be at least one pixel. Unsupported decoding, allocation or encoding rejects.
+
+The detached snapshot uses the current committed dimensions, theme, geometry, visibility and viewport. It retains a standalone title and
+description, visible legend labels and static navigator geometry, and remaps only referenced chart clip paths. It does not carry the tooltip,
+crosshair, keyboard focus, transient gestures, interactive ARIA or unpublished DataSet values. The supported SVG shapes carry a bounded set
+of resolved paint and font attributes; original fonts are not embedded, so metrics can differ where the viewer lacks those fonts.
+Arbitrary SVG, CSS, external resources and executable content are not exported. PNG decodes that same SVG through a temporary Blob image URL
+under the host's existing `img-src` policy and releases it after encoding; it does not draw a second chart on Canvas.
+
+### Large datasets
+
+Ordinary hover does not rebuild static chart groups. Data, theme, viewport and size changes rebuild the committed drawing; SVG and PNG export
+also have a cost proportional to visible output. Use markers only when useful, keep the visible domain relevant, and consider application-side
+aggregation or a paginated data alternative for dense data. Large datasets are not a promise of interactive frame rates on every machine.
+Charts introduce no animations or transitions; XShell's reduced-animation setting does not need a separate chart preference.
+
 ### Current limits
 
 The tooltip presents built-in label, value and symbol rows. Crowded charts can truncate rows or omit the tooltip when even its heading and a row
@@ -900,5 +1014,8 @@ Viewport navigation uses a range track without a miniature chart. Plot touch inp
 Pinch zoom, follow-latest, animated transitions, and viewport-dependent orthogonal autoscaling are deferred. Financial and statistical
 marks use Cartesian vertical composition. Grouped financial marks and grouped boxplots, logarithmic histogram axes, raw-sample binning,
 automatic summaries and financial indicators remain deferred. Time scales preserve elapsed time rather than compressing trading sessions.
+There is no general polar navigation, public renderer or coordinate provider, shared public color scale, force-directed simulation, graph editing,
+hierarchical drill-down, automatic relationship highlighting, streaming-specific optimization, user-editing UI, arbitrary tooltip templates,
+Canvas/WebGL live renderer, PDF/print layout or server-side chart rendering.
 
 See [ADR-0012](../60-adr/0012-native-svg-charts.md) for the architecture decision.

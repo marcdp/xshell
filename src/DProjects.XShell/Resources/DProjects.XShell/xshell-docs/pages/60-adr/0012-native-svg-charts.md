@@ -63,5 +63,13 @@ aligned timelines without a separate Chart Definition object. Composition size a
 SVG groups, while pointer and keyboard activity updates only the overlays. Cartesian, polar and coordinate-independent plots share chart layout, selection and the same SVG.
 Viewport input coalesces range changes before normal chart redraws. Source data, full-domain series calculations and authored bounds stay
 independent of the current view.
+The stable SVG is named and described from the chart contract and authored context. It exposes image semantics for static charts and group
+semantics when it contains interactive controls. Source-ordered keyboard navigation, focus and announcements use the same observation
+snapshot and graphical eligibility as pointer input. Tabular alternatives are authored separately with the existing DataSet.
+
+Export assembles a detached, allowlisted snapshot of the committed SVG and the effective presentation. It remaps only used internal clip
+definitions and drops transient overlays, interactive semantics and unpublished source data. PNG rasterizes that same standalone SVG with browser
+image decoding and a bounded Canvas, under the existing CSP. Canvas does not participate in live chart rendering or mathematical layout.
+
 See [Charts](../20-components/95-charts.md) for the supported contracts
 and policies.

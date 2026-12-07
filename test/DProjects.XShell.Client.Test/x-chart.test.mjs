@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import {readdir} from "node:fs/promises";
 import test from "node:test";
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type: "json"};
 import {calculateDomain, parseTime, project, scaleDefinition, tickValues} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-scales.js";
 import {coordinateRanges, coordinateSeries, rangeAccommodation} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-coordinator.js";
 import {chartLayout} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-layout.js";
 import {bindField, contributeCoordinates, prepareCartesian} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-data.js";
 import {numberFormatter, observationFormatting} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-format.js";
 import {inDomain, referenceInterval} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-references.js";
-import {activateScale, compoundObservation, pointSegmentDistance, observationDescriptor, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
+import {activateScale, compoundObservation, contains, pointSegmentDistance, observationDescriptor, contributeObservation, graphicalHit, rectangleObservation, pointObservation, indexObservations, matchingObservations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-observations.js";
 import areaComponent, {areaIntervals} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/x-chart-serie-area.js";
 import {configurations} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-context.js";
 import {bubbleDomain, bubbleRadius} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/utils/chart-circles.js";
@@ -35,6 +38,30 @@ function scale(type, values = [], options = {}) {
     scale.domain = calculateDomain(scale);
     return scale;
 }
+
+test("the complete chart Component inventory declares valid inline public contracts", async () => {
+    const components = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-chart/components/", import.meta.url);
+    const files = (await readdir(components)).filter(name => name.endsWith(".js"));
+    const validator = new JsonValidator();
+    assert.equal(files.length, 40);
+    assert.equal(files.filter(name => name.startsWith("x-chart-serie-")).length, 22);
+    for (const file of files) {
+        const {default: {contract}} = await import(new URL(file, components));
+        const result = validator.validate(contract, contractSchema);
+        assert.ok(result.valid, file + " " + JSON.stringify(result.errors));
+        if (file.startsWith("x-chart-serie-")) {
+            for (const name of ["name", "label", "table", "visible"]) {
+                assert.equal(contract.properties[name].default, name === "visible" ? true : "", file + " " + name);
+                assert.equal(contract.properties[name].state && contract.properties[name].attribute, true, file + " " + name);
+            }
+        }
+        if (file === "x-chart.js") {
+            assert.deepEqual(Object.keys(contract.methods).sort(), ["exportPng", "exportSvg", "refresh"]);
+            for (const name of ["accessibleLabel", "accessibleDescription"]) assert.deepEqual(contract.properties[name],
+                {type: "string", default: "", state: true, attribute: true});
+        }
+    }
+});
 
 test("scale inversion uses the mathematical domain inside accommodated and reversed ranges", () => {
     const accommodation = {low: 0.1, high: 0.25};
@@ -1089,6 +1116,36 @@ test("layered tree preserves sibling order and chooses finite positions for both
         assert.ok(root[a] < x[a] && x[a] < z[a] && x[a] === y[a] && root[a] === other[a]);
         assert.ok(root[b] > x[b] && root[b] < y[b] && other[b] > y[b]);
         assert.equal(treeLayout(forest, relationalRect, 1, vertical, 10).items.size, 4);
+    }
+});
+
+test("treemap parents expose only real space left by drawable children", () => {
+    const graph = (...values) => hierarchy([{id: "parent", v: null},
+        ...values.map((v, i) => ({id: i, parent: "parent", v}))]);
+    const spacing = {gap: 0, header: 0, padding: 0};
+    const tiny = {x: 0, y: 0, width: 0.001, height: 0.002};
+    for (const rect of [relationalRect, tiny, {x: .37, y: .53, width: 91.79, height: 142.63}]) {
+        for (const values of [[100], [52, 48], [16, 0, 84], [Number.MIN_VALUE, 100, 0]]) {
+            const [root, ...children] = treemapLayout(graph(...values), rect, Infinity, spacing);
+            assert.deepEqual(root.exposed, []);
+            assert.equal(root.anchorBox, null);
+            assert.equal(children.length, values.filter(value => value >= 1).length);
+        }
+    }
+    const data = graph(30, 70, 0);
+    for (const insets of [{header: 18}, {padding: 8}, {gap: 10}, {padding: 8, header: 18, gap: 6}]) {
+        const [root, ...children] = treemapLayout(data, relationalRect, Infinity, {...spacing, ...insets});
+        assert.ok(root.anchorBox);
+        const x = root.anchorBox.x + root.anchorBox.width / 2, y = root.anchorBox.y + root.anchorBox.height / 2;
+        assert.ok(root.exposed.some(box => contains(box, x, y)));
+        assert.ok(children.every(({box}) => !contains(box, x, y)));
+        if (insets.header) assert.ok(root.headerBox && y < children[0].box.y);
+    }
+    for (const [bounds, depth, padding] of [[relationalRect, 0, 0], [tiny, Infinity, 4]]) {
+        const [last, ...children] = treemapLayout(data, bounds, depth, {...spacing, padding});
+        assert.equal(children.length, 0);
+        assert.deepEqual(last.exposed, [bounds]);
+        assert.equal(last.anchorBox, last.box);
     }
 });
 

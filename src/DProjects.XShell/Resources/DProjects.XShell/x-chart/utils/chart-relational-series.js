@@ -27,10 +27,7 @@ export function relationalSeries(description, type, properties, prepareLayout, d
             serie.font = fontSize(style, key + "label-font-size");
             prepareLayout(serie, key);
         },
-        draw(serie, context) {
-            // Completely transparent paint is presentation-only and cannot receive focus or pointer hits.
-            draw(serie, serie.paint.opacity === 0 ? {...context, observe: null} : context);
-        },
+        draw,
         legend(serie) {
             return [{label: serie.label || serie.element.name || type[0].toUpperCase() + type.slice(1),
                 symbol(group, x, y, size) {symbol(group, x, y, size);}}];

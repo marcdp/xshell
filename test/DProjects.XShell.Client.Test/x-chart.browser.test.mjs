@@ -103,6 +103,155 @@ async function verifyCharts() {
     await pause();
     await Promise.all(["x-chart-plot", "x-chart-scale", "x-chart-axis", "x-chart-serie-bars", "x-chart-serie-lines"].map(name => register(name)));
     await until(() => all(".lines circle").length === 3 && all(".bars rect").length === 3, "Late configuration did not draw both tables: " + find("[role=status]").textContent);
+    if (new URLSearchParams(location.search).has("benchmark")) {
+        // Measure wall-clock latency through the existing frame scheduler; do not impose CI timing thresholds.
+        await Promise.all(["x-chart-legend", "x-chart-selection", "x-chart-tooltip", "x-chart-viewport", "x-chart-crosshair"].map(name => register(name)));
+        const reports = [];
+        const nextDraw = action => new Promise((resolve, reject) => {
+            const start = performance.now(), observer = new MutationObserver(() => {
+                clearTimeout(timeout);
+                observer.disconnect();
+                resolve(performance.now() - start);
+            });
+            const timeout = setTimeout(() => {
+                observer.disconnect();
+                reject(new Error("Benchmark did not commit: " + action + " / " + find("[role=status]").textContent));
+            }, 2000);
+            observer.observe(find("svg"), {childList: true});
+            action();
+        });
+        const sample = async (target, operation, run, iterations = 7) => {
+            const times = [];
+            for (let i = -2; i < iterations; i++) {
+                const start = performance.now(), elapsed = await run(i);
+                if (i >= 0) times.push(elapsed ?? performance.now() - start);
+            }
+            times.sort((a, b) => a - b);
+            reports.push({target, operation, elements: find("svg").querySelectorAll("*").length, iterations,
+                median: +times[Math.floor(times.length / 2)].toFixed(2), p90: +times[Math.ceil(times.length * .9) - 1].toFixed(2)});
+        };
+        const [kind, size] = new URLSearchParams(location.search).get("benchmark").split(":");
+        const count = Number(size ?? kind), target = `${size ? kind : "line"} ${count}`;
+        if (size) {
+            // Use deterministic synthetic inputs for workloads that stress different DOM shapes and layout algorithms.
+            const names = {bars: ["bars"], scatter: ["scatter"], financial: ["candlestick"], heatmap: ["heatmap"],
+                treemap: ["treemap"], network: ["network"], mixed: ["scatter", "polar-bars", "treemap"]}[kind];
+            if (!names) throw new Error("Unknown benchmark workflow " + kind);
+            await Promise.all(["x-chart-plot", ...names.filter(name => name !== "bars").map(name => "x-chart-serie-" + name)]
+                .filter(name => !customElements.get(name)).map(name => register(name)));
+            chart.replaceChildren();
+            const position = {"scale-x": "x", "scale-y": "y", "field-x": "x", "field-y": "y"};
+            const rows = Array.from({length: count}, (_, i) => ({x: i, y: (i * 13) % 97}));
+            const tables = [];
+            const plot = (coordinate, table) => add(chart, "x-chart-plot", {coordinate, table});
+            for (const name of names) {
+                if (name === "treemap" || name === "network") {
+                    const part = plot("none", name);
+                    add(part, "x-chart-serie-" + name, {"field-id": "id", labels: "false",
+                        ...(name === "treemap" ? {"field-parent": "parent", "field-value": "value"} :
+                            {"edge-table": "links", "field-source": "from", "field-target": "to"})});
+                    const nodes = rows.map((row, id) => name === "network" ? {id}
+                        : {id, parent: id === 0 ? null : Math.floor((id - 1) / 5), value: 5 * id + 1 >= count ? 1 + row.y : null});
+                    tables.push({name, rows: nodes});
+                    if (name === "network") {
+                        tables.push({name: "links", rows: nodes.flatMap(({id}) => [{from: id, to: (id + 1) % count}, {from: id, to: (id + 7) % count}])});
+                    }
+                    continue;
+                }
+                if (name === "polar-bars") {
+                    const part = plot("polar", name);
+                    add(part, "x-chart-scale", {name: "a", type: "band"});
+                    add(part, "x-chart-scale", {name: "r", type: "linear"});
+                    add(part, "x-chart-serie-polar-bars", {"scale-angle": "a", "scale-radius": "r", "field-angle": "x", "field-radius": "y"});
+                    tables.push({name, rows: rows.slice(0, 20)});
+                    continue;
+                }
+                const part = plot("cartesian", name), type = name === "candlestick" ? "time" : name === "scatter" ? "linear" : "band";
+                add(part, "x-chart-scale", {name: "x", type});
+                add(part, "x-chart-scale", {name: "y", type: name === "heatmap" ? "band" : "linear"});
+                const fields = name === "candlestick" ? {"field-open": "open", "field-high": "high", "field-low": "low", "field-close": "close"}
+                    : name === "heatmap" ? {"field-value": "amount"} : {};
+                add(part, "x-chart-serie-" + name, {...position, ...fields});
+                if (name === "bars") add(part, "x-chart-serie-bars", {...position, "field-y": "other"});
+                tables.push({name, rows: rows.map(({x, y}) => name === "candlestick"
+                    ? {x: Date.UTC(2020, 0, x + 1), low: y + 3, open: y + 4, close: y + 6, high: y + 8}
+                    : name === "heatmap" ? {x: x % 100, y: Math.floor(x / 100), amount: y}
+                    : {x, y, other: 100 - y})});
+            }
+            add(chart, "x-chart-tooltip");
+            const initial = await nextDraw(() => { chart.value = {tables}; });
+            check(find(".serie :is(rect,circle,line,path)"), "Workload did not draw: " + find("[role=status]").textContent);
+            reports.push({target, operation: "first workload draw on mounted chart", elements: find("svg").querySelectorAll("*").length,
+                iterations: 1, median: +initial.toFixed(2), p90: +initial.toFixed(2)});
+            await sample(target, "refresh", () => nextDraw(() => chart.refresh()), 5);
+            const svg = find("svg"), mark = find(".serie :is(rect,circle,line,path)"), box = svg.getBoundingClientRect();
+            await sample(target, "pointer + overlays (two frame observation)", async i => {
+                svg.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, isPrimary: true, pointerType: "mouse",
+                    clientX: box.left + box.width / 2 + i, clientY: box.top + box.height * .45}));
+                await pause();
+            }, 5);
+            check(mark === find(".serie :is(rect,circle,line,path)"), "Benchmark hover rebuilt the drawn workload");
+            if (kind === "treemap" || kind === "network") {
+                const module = file => import("/resources/x-chart/utils/" + file + ".js");
+                const [{prepareHierarchy, prepareNetwork}, {treemapLayout}, {networkLayout}] = await Promise.all(
+                    ["chart-relationships", "chart-hierarchy-layout", "chart-network-layout"].map(module));
+                const bounds = {x: 0, y: 0, width: 660, height: 320};
+                const series = kind === "treemap" ? prepareHierarchy(tables[0], {fieldId: "id", fieldParent: "parent", fieldValue: "value"}, true)
+                    : prepareNetwork({tables}, tables[0], {fieldId: "id", edgeTable: "links", fieldSource: "from", fieldTarget: "to"}, false);
+                await sample(target, "layout only", () => {
+                    if (kind === "treemap") treemapLayout(series, bounds, Infinity, {padding: 2, gap: 2, header: 18});
+                    else networkLayout(series, bounds, "circle", 5, 16, 0);
+                }, 7);
+            }
+            await fetch("/chart-benchmark", {method: "POST", body: JSON.stringify({userAgent: navigator.userAgent, reports})});
+            return;
+        }
+        const rows = Array.from({length: count}, (_, i) => row(new Date(Date.UTC(2020, 0, i + 1)).toISOString(), (i * 13) % 97));
+        let version = 0;
+        const source = () => data(original.tables[0].rows, [{...rows[0], amount: ++version}, ...rows.slice(1)]);
+        const selection = add(chart, "x-chart-selection", {mode: "single"});
+        const tooltip = add(chart, "x-chart-tooltip", {mode: "scale", scale: "timeline", match: "nearest"});
+        const crosshair = add(chart, "x-chart-crosshair", {scale: "timeline", dimension: "x", snap: "none"});
+        const viewport = add(chart, "x-chart-viewport", {scale: "timeline", dimension: "x", wheel: ""});
+        timelineAxis.tickInterval = null;
+        lines.name = "line";
+        lower.name = "lower";
+        lines.markers = count <= 10000;
+        const label = `line ${count}`;
+        const initial = await nextDraw(() => { chart.value = source(); });
+        reports.push({target: label, operation: "first workload draw on mounted chart", elements: find("svg").querySelectorAll("*").length,
+            iterations: 1, median: +initial.toFixed(2), p90: +initial.toFixed(2)});
+        await sample(label, "DataSet replacement", () => nextDraw(() => { chart.value = source(); }));
+        await sample(label, "refresh", () => nextDraw(() => chart.refresh()));
+        await sample(label, "resize", i => nextDraw(() => chart.classList.toggle("narrow", i % 2 === 0)));
+        await sample(label, "theme", i => nextDraw(() => chart.classList.toggle("dark", i % 2 === 0)));
+        const svg = find("svg"), bounds = all("clipPath rect")[1];
+        const screen = new DOMPoint(attr(bounds, "x") + attr(bounds, "width") / 4, attr(bounds, "y") + attr(bounds, "height") / 2)
+            .matrixTransform(svg.getScreenCTM());
+        const pointAt = i => ({clientX: screen.x + i, clientY: screen.y});
+        const move = async i => {
+            svg.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, isPrimary: true, pointerType: "mouse",
+                ...pointAt(i)}));
+            await pause();
+        };
+        let path = find(".lines path");
+        await sample(label, "pointer + tooltip/crosshair (two frame observation)", move);
+        check(find(".lines path") === path && find(".crosshair") && find(".chart-tooltip"), "Benchmark overlays did not update independently");
+        await nextDraw(() => { tooltip.visible = crosshair.visible = false; });
+        path = find(".lines path");
+        await sample(label, "pointer without visual overlays (two frame observation)", move);
+        check(find(".lines path") === path, "Benchmark pointer rebuilt the line");
+        await sample(label, "selection", i => { selection.value = [{plot: "lower", series: "line", table: "second", rowIndex: i + 2}]; });
+        await sample(label, "viewport", i => nextDraw(() => { viewport.value = [rows[Math.max(0, i + 2)].date, rows.at(-1 - (i + 2)).date]; }));
+        await sample(label, "wheel zoom", i => nextDraw(() => svg.dispatchEvent(new WheelEvent("wheel", {bubbles: true, cancelable: true,
+            ...pointAt(i), deltaY: -30}))));
+        if (typeof chart.exportSvg === "function") {
+            await sample(label, "SVG", async () => { await chart.exportSvg(); }, 5);
+            await sample(label, "PNG", async () => { await chart.exportPng(); }, 5);
+        }
+        await fetch("/chart-benchmark", {method: "POST", body: JSON.stringify({userAgent: navigator.userAgent, reports})});
+        return;
+    }
     check(chart.value === original && original.tables[1].rows[1].amount === null, "The input DataSet was changed");
     check(all("svg").length === 1 && all(".shared-axis").length === 1 && all("clipPath").length === 2, "Wrong chart structure");
     check(find("svg").getAttribute("role") === "img" && !find("svg").hasAttribute("tabindex") && !find(".interaction-overlay"),
@@ -2012,6 +2161,12 @@ async function verifyCharts() {
         await until(() => find(".heatmap-cell") && find(".gauge-track"), "Valid replacement data did not restore the mixed chart");
         heatmap.visible = false;
         await until(() => !find(".heatmap-cell, .color-swatch") && find(".gauge-track"), "A hidden heatmap kept a color legend");
+        const duplicate = add(chart, "x-chart-plot", {name: "duplicate", table: "cells", visible: "false"});
+        add(duplicate, "x-chart-serie-heatmap", {name: heatmap.name});
+        const chartLegend = add(chart, "x-chart-color-legend", {series: heatmap.name});
+        await until(() => /unambiguous color-encoded/.test(find("[role=status]").textContent), "A hidden plot did not count towards color legend ambiguity");
+        chartLegend.remove();
+        duplicate.remove();
         chart.remove();
     }
 
@@ -2160,15 +2315,237 @@ async function verifyCharts() {
         await until(() => /one independent-layout/.test(implicit.shadowRoot.querySelector("[role=status]").textContent), "Overlapping independent layouts were accepted");
         implicit.remove();
     }
+    {
+        // A painted but fully covered treemap parent is not an independent observation.
+        const chart = add(document.body, "x-chart", {class: "sized treemap-header"});
+        const root = chart.shadowRoot, find = selector => root.querySelector(selector);
+        const boxes = () => [...root.querySelectorAll(".treemap rect")];
+        const rows = [{id: "Parent", parent: null, value: null}, {id: "Child", parent: "Parent", value: 100},
+            {id: "Zero", parent: "Parent", value: 0}];
+        chart.value = {tables: [{name: "forest", rows}]};
+        const series = add(chart, "x-chart-serie-treemap", {name: "tree", "field-id": "id", "field-parent": "parent", "field-value": "value"});
+        add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        const parent = {plot: "plot-1", series: "tree", table: "forest", rowIndex: 0};
+        let selectionEvents = 0, activated;
+        chart.addEventListener("selectionchange", () => selectionEvents++);
+        chart.addEventListener("pointclick", event => { activated = event.detail.observation; });
+        await until(() => boxes().length === 2, "Treemap exposure fixture did not render: " + find("[role=status]").textContent);
+        const svg = find("svg"), keyboard = key => svg.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true}));
+        const click = (box, x = .5, y = .5) => {
+            const point = new DOMPoint(attr(box, "x") + attr(box, "width") * x, attr(box, "y") + attr(box, "height") * y)
+                .matrixTransform(svg.getScreenCTM());
+            svg.dispatchEvent(new MouseEvent("click", {bubbles: true, clientX: point.x, clientY: point.y}));
+        };
+        check(find(".treemap text").textContent === "Parent", "An exposed header did not get a label");
+        svg.focus();
+        keyboard("Home");
+        keyboard("Enter");
+        check(activated?.row.id === "Parent" && selectionEvents === 1, "The exposed parent could not be activated");
+        parent.plot = activated.plot;
+        chart.className = "sized treemap-covered";
+        await until(() => !selection.value.length && boxes()[1] && attr(boxes()[0], "height") === attr(boxes()[1], "height"),
+            "The newly covered parent selection was not reconciled");
+        check(selectionEvents === 1 && !find(".selection-indicator") && ![...root.querySelectorAll(".treemap text")].some(node => node.textContent === "Parent"),
+            "Covered parent kept a label, indicator or emitted a user event");
+        check(chart.value.tables[0].rows[0] === rows[0], "Parent coverage changed the source rows");
+        selection.value = [parent];
+        check(!selection.value.length, "Programmatic selection of the covered parent was accepted");
+        keyboard("Home");
+        keyboard("Enter");
+        check(activated.row.id === "Child", "Keyboard still traversed the covered parent");
+        click(boxes()[1]);
+        check(activated.row.id === "Child", "The parent intercepted a visible child");
+        series.maxDepth = 0;
+        await until(() => boxes().length === 1, "Depth cutoff did not redraw the treemap");
+        selection.value = [parent];
+        check(selection.value[0]?.row.id === "Parent" && find(".selection-indicator"), "The depth-limited parent was not selectable");
+        series.maxDepth = null;
+        for (const kind of ["padding", "gap"]) {
+            const before = boxes()[0];
+            chart.className = "sized treemap-" + kind;
+            await until(() => boxes().length === 2 && boxes()[0] !== before, "Missing " + kind + " variation");
+            keyboard("Home");
+            keyboard("Enter");
+            check(activated.row.id === "Parent", kind + " did not expose a keyboard target");
+            click(boxes()[1]);
+            check(activated.row.id === "Child", kind + " let a parent intercept its child");
+        }
+        chart.value = {tables: [{name: "forest", rows: []}]};
+        await until(() => /No chart observations/.test(find("[role=status]").textContent), "An empty treemap counted its label group as data");
+        chart.remove();
+    }
+
+    {
+        // Export under enforced host-compatible CSP and render the result as an independent image.
+        const chart = add(document.body, "x-chart", {class: "sized", "aria-label": "Authored chart", "accessible-label": unsafe});
+        const find = selector => chart.shadowRoot.querySelector(selector);
+        const before = data([row("2026-01-02", 5), row("2026-01-08", 9), row("2026-01-13", 8)]);
+        chart.value = before;
+        const title = add(chart, "x-chart-title", {subtitle: "Monthly totals"});
+        title.textContent = "Visible chart";
+        add(chart, "x-chart-scale", {name: "timeline", type: "time"});
+        add(chart, "x-chart-scale", {name: "amount", min: "0", max: "10"});
+        const series = add(chart, "x-chart-serie-bars", {...mapping, class: "colored", name: "actual"});
+        const hidden = add(chart, "x-chart-serie-bars", {...mapping, name: "private", label: "UNRENDERED-SERIES", visible: "false"});
+        const viewport = add(chart, "x-chart-viewport", {scale: "timeline", dimension: "x", value: '["2026-01-02","2026-01-08"]'});
+        add(chart, "x-chart-navigator", {scale: "timeline", dimension: "x"});
+        add(chart, "x-chart-legend", {interactive: "", "show-hidden": "false"});
+        add(chart, "x-chart-tooltip");
+        const selection = add(chart, "x-chart-selection");
+        await until(() => find(".bars rect") && find(".chart-navigator"), "Export chart did not render: " + find("[role=status]").textContent);
+        const svg = find("svg"), live = find(".bars rect");
+        check(svg.getAttribute("aria-label") === unsafe && find("#x-chart-description").textContent.includes("Monthly totals"), "Accessible name or fallback description is wrong");
+        check(svg.getAttribute("role") === "group" && svg.tabIndex === 0, "Interactive chart put its controls inside an image");
+        svg.focus();
+        svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Home", bubbles: true}));
+        svg.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
+        check(find(".selection-indicator") && find(".observation-focus") && find(".chart-tooltip"), "Selection/overlay fixture is not active");
+        const selected = selection.value, range = viewport.value;
+        const parse = async blob => {
+            check(blob.type === "image/svg+xml", "SVG Blob MIME type is incorrect");
+            const xml = new DOMParser().parseFromString(await blob.text(), "image/svg+xml");
+            check(xml.documentElement.namespaceURI === "http://www.w3.org/2000/svg" && !xml.querySelector("parsererror"), "SVG did not parse as XML");
+            return xml;
+        };
+        const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
+        const pixels = async blob => {
+            const url = URL.createObjectURL(blob), image = new Image(), canvas = document.createElement("canvas");
+            try {
+                image.src = url;
+                await image.decode();
+                canvas.width = image.naturalWidth;
+                canvas.height = image.naturalHeight;
+                const context = canvas.getContext("2d", {willReadFrequently: true});
+                context.drawImage(image, 0, 0);
+                return {width: canvas.width, height: canvas.height, at: (x, y) => [...context.getImageData(x, y, 1, 1).data]};
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        };
+        const reject = async (operation, pattern) => {
+            try { await operation(); } catch (error) {
+                check(pattern.test(error.message), "Unexpected export rejection: " + error.message);
+                return;
+            }
+            throw new Error("Export accepted an invalid request");
+        };
+        // Even trusted application DOM edits cannot make the exporter clone unsupported active content or unresolved references.
+        const injected = document.createElementNS(svg.namespaceURI, "g");
+        const impostor = document.createElementNS(svg.namespaceURI, "rect");
+        impostor.setAttribute("href", "/unexpected");
+        impostor.setAttribute("clip-path", "url(#unknown)");
+        injected.append(impostor, document.createElementNS(svg.namespaceURI, "foreignObject"), document.createElementNS(svg.namespaceURI, "animate"));
+        svg.append(injected);
+        const blob = await chart.exportSvg(), svgXml = await parse(blob);
+        const view = svg.getAttribute("viewBox").split(" ").map(Number), [,, w, h] = view;
+        check(svgXml.documentElement.getAttribute("viewBox") === svg.getAttribute("viewBox")
+            && attr(svgXml.documentElement, "width") === w && attr(svgXml.documentElement, "height") === h, "SVG dimensions are wrong");
+        check(svgXml.querySelector("title").textContent === unsafe && svgXml.querySelector("desc").textContent === "Monthly totals",
+            "Export changed accessible text or included keyboard-only instructions");
+        check(!svgXml.querySelector("script,image,foreignObject,animate,[style],[tabindex],[aria-pressed],[aria-valuetext],[href],[onclick]")
+            && !svgXml.querySelector("[stroke-dasharray='4px, 2px'],[stroke-dasharray='4px 2px']")
+            && !svgXml.documentElement.textContent.includes("UNRENDERED-SERIES"), "SVG copied interactive, hidden or executable markup");
+        const clips = [...svgXml.querySelectorAll("[clip-path]")];
+        check(clips.length && clips.every(node => svgXml.getElementById(node.getAttribute("clip-path").slice(5, -1))?.localName === "clipPath"),
+            "Export clipping references are incomplete");
+        const included = await parse(await chart.exportSvg({includeSelection: true}));
+        check(included.querySelector("[stroke-dasharray='4px, 2px'],[stroke-dasharray='4px 2px']"), "Requested graphical selection was not exported");
+        const independent = await pixels(blob), x = attr(live, "x") + attr(live, "width") / 2, y = attr(live, "y") + attr(live, "height") / 2;
+        check(independent.at(x, y).join() === "102,51,153,255" && independent.at(0, 0)[3] === 0, "Standalone SVG lost resolved series color or transparency");
+        for (const ratio of [1, 1.5, 2]) {
+            const png = await chart.exportPng({pixelRatio: ratio, background: ratio === 2 ? "#f5f0e2" : null, includeSelection: ratio === 1.5});
+            check(png.type === "image/png" && [...(await bytes(png)).slice(0, 8)].join() === "137,80,78,71,13,10,26,10", "Invalid PNG Blob");
+            const raster = await pixels(png);
+            check(raster.width === Math.round(w * ratio) && raster.height === Math.round(h * ratio), "PNG ratio changed dimensions incorrectly");
+            check(raster.at(x * ratio, y * ratio).join() === "102,51,153,255"
+                && (ratio === 2 ? raster.at(0, 0).join() === "245,240,226,255" : !raster.at(0, 0)[3]), "PNG lost resolved color or background");
+        }
+        check(svg === find("svg") && live === find(".bars rect") && chart.value === before && selection.value === selected
+            && viewport.value === range && !hidden.visible && series.visible && chart.shadowRoot.activeElement === svg
+            && find(".observation-focus") && find(".chart-tooltip"), "Export mutated the current live chart");
+        check(injected.isConnected, "Snapshot sanitization changed the live SVG");
+        injected.remove();
+        await reject(() => chart.exportSvg({background: "url(/unexpected)"}), /background/);
+        await reject(() => chart.exportSvg({includeSelection: "true"}), /boolean/);
+        await reject(() => chart.exportPng({pixelRatio: Infinity}), /finite positive/);
+        await reject(() => chart.exportPng({pixelRatio: 1e-10}), /dimensions/);
+        await reject(() => chart.exportPng({pixelRatio: 10000}), /dimensions/);
+        await reject(() => chart.exportSvg({background: "#0004"}), /opaque/);
+        const decode = HTMLImageElement.prototype.decode, create = URL.createObjectURL, revoke = URL.revokeObjectURL, urls = new Set();
+        try {
+            URL.createObjectURL = blob => { const url = create(blob); urls.add(url); return url; };
+            URL.revokeObjectURL = url => { urls.delete(url); revoke(url); };
+            await chart.exportPng();
+            HTMLImageElement.prototype.decode = async () => { throw new Error("Test decoding failure"); };
+            await reject(() => chart.exportPng(), /decode/);
+            check(!urls.size, "PNG did not clean up its Blob URLs");
+        } finally {
+            Object.assign(HTMLImageElement.prototype, {decode});
+            Object.assign(URL, {createObjectURL: create, revokeObjectURL: revoke});
+        }
+
+        chart.accessibleLabel = "";
+        chart.accessibleDescription = "A new description";
+        chart.classList.add("dark");
+        const dark = await parse(await chart.exportSvg());
+        check(dark.querySelector("title").textContent === "Authored chart" && dark.querySelector("desc").textContent === "A new description",
+            "Pending accessible updates were not committed before export");
+        check(dark.querySelector("[fill='rgb(121, 178, 250)']") && !svgXml.querySelector("[fill='rgb(121, 178, 250)']"),
+            "The dark theme did not preserve its resolved navigator paint independently");
+        const zoomStart = find(".bars rect");
+        viewport.value = ["2026-01-08", "2026-01-13"];
+        const zoomed = await parse(await chart.exportSvg());
+        check(find(".bars rect") !== zoomStart && zoomed.querySelector("[aria-valuetext]") == null
+            && find(".navigator-control[role=slider]").getAttribute("aria-valuetext") !== "Jan 2",
+            "Immediate export did not wait for the viewport property binding");
+        const slider = () => find(".navigator-control[role=slider]");
+        slider().focus();
+        await pause();
+        chart.className = "zero";
+        await until(() => /dimensions/.test(find("[role=status]").textContent), "Zero geometry did not park navigator focus");
+        chart.className = "sized dark";
+        await until(() => chart.shadowRoot.activeElement === slider(), "Navigator focus did not return after zero geometry");
+        const rangeControl = find(".navigator-control[role=group]");
+        rangeControl.focus();
+        rangeControl.dispatchEvent(new KeyboardEvent("keydown", {key: "Home", bubbles: true}));
+        await until(() => new Date(viewport.value[0]).toISOString().startsWith("2026-01-02"), "Navigator Home did not translate to the start");
+        find(".navigator-control[role=group]").dispatchEvent(new KeyboardEvent("keydown", {key: "End", bubbles: true}));
+        await until(() => new Date(viewport.value.at(-1)).toISOString().startsWith("2026-01-13"), "Navigator End did not translate to the end");
+        series.classList.add("transparent-relational");
+        await until(() => find(".bars")?.getAttribute("opacity") === "0" && !selection.value.length, "A transparent Cartesian series kept a selection");
+        check(!find(".selection-indicator") && !find(".observation-focus"), "A transparent Cartesian series kept an indicator");
+        chart.src = "dataset:pending-export";
+        await until(() => /Loading/.test(find("[role=status]").textContent), "Loading state was not exposed");
+        await reject(() => chart.exportSvg(), /loading/);
+        delayed.get(chart.src).reject(new Error("Private loader details"));
+        await until(() => /Could not load/.test(find("[role=status]").textContent), "DataSet load error was not exposed");
+        await reject(() => chart.exportSvg(), /Could not load chart DataSet/);
+        chart.value = data([]);
+        await until(() => /No chart observations/.test(find("[role=status]").textContent), "Valid empty state was not exposed");
+        await parse(await chart.exportSvg());
+        chart.className = "zero";
+        await reject(() => chart.exportSvg(), /dimensions/);
+        chart.remove();
+        await reject(() => chart.exportSvg(), /disconnected/);
+    }
     check(violations.length === 0, "CSP violations: " + violations.join(", "));
 }
 
-const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; object-src 'none'; base-uri 'self'";
+const csp = "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
 
 test("XShell charts render and interact under enforced strict CSP", chromiumOnly, async () => {
     let unexpectedRequests = 0;
-    await runInChromium(verifyCharts, [""], {
-        csp, realTime: true, handleRequest(request, response) {
+    const workloads = process.env.XSHELL_CHART_BENCHMARK?.split(",").map(workload => "benchmark=" + encodeURIComponent(workload)) ?? [""];
+    await runInChromium(verifyCharts, workloads, {
+        csp, realTime: true, async handleRequest(request, response) {
+            if (request.url === "/chart-benchmark" && process.env.XSHELL_CHART_BENCHMARK) {
+                const chunks = [];
+                for await (const chunk of request) chunks.push(chunk);
+                console.log(Buffer.concat(chunks).toString("utf8"));
+                response.writeHead(204).end();
+                return true;
+            }
             if (request.url === "/unexpected") unexpectedRequests++;
             if (request.url === "/chart-fixture.css") {
                 response.writeHead(200, {"Content-Type": "text/css"}).end(`.sized {width: 660px} .narrow {width: 480px} .zero {width: 0; height: 0}
@@ -2187,6 +2564,9 @@ test("XShell charts render and interact under enforced strict CSP", chromiumOnly
                     .bad-sector {--x-chart-pie-stroke: url(/unexpected); --x-chart-pie-padding: -1px}
                     .relational-fixture {--x-chart-treemap-gap: 0; --x-chart-treemap-padding: 0; --x-chart-network-edge-color: url(/unexpected);
                         --x-chart-treemap-stroke: url(/unexpected); --x-chart-sunburst-label-color: url(/unexpected)}
+                    .treemap-header {--x-chart-treemap-header-size: 24px; --x-chart-treemap-gap: 0; --x-chart-treemap-padding: 0}
+                    .treemap-covered, .treemap-padding, .treemap-gap {--x-chart-treemap-header-size: 0; --x-chart-treemap-gap: 0; --x-chart-treemap-padding: 0}
+                    .treemap-padding {--x-chart-treemap-padding: 8px} .treemap-gap {--x-chart-treemap-gap: 12px}
                     .custom-heat {--x-chart-heatmap-low-color: blue; --x-chart-heatmap-high-color: red}
                     .bad-financial {--x-chart-financial-up-color: url(/unexpected); --x-chart-financial-width-ratio: 2}
                     .bad-navigator {--x-chart-navigator-track-color: url(/unexpected); --x-chart-navigator-handle-size: -1px}

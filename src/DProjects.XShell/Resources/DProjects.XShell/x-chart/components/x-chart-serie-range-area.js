@@ -107,7 +107,7 @@ function draw(serie, {group, rect, project, observe, bounded}) {
             if (element.markers) mark.marker(cx, cy, radius);
             if (endpoints[field].has(point)) mark.line(cx, cy, cx, cy, stroke, false);
         }
-        if (observe) observe(point, serie.paint.opacity === 0 ? null : compoundObservation(mark.primitives, {x: cx, y: mapY(point.coordinates.y)}, rect));
+        if (observe) observe(point, compoundObservation(mark.primitives, {x: cx, y: mapY(point.coordinates.y)}, rect));
     }
 }
 

@@ -265,8 +265,9 @@ function layoutParts(parts, scope, presentations, hiddenSeries = []) {
             if (horizontalAxis(part.position) !== (dimension === "x")) throw new Error("Navigator position must match its dimension.");
             Object.assign(part, {dimension, viewport: scale.viewport});
         } else if (part.kind === "colorLegend") {
-            const matches = presentations.filter(serie => element.series && serie.element.name === element.series);
-            const target = matches[0] ?? hiddenSeries.find(serie => element.series && serie.element.name === element.series);
+            // Hidden plot membership still counts when validating unambiguous chart-level names.
+            const matches = [...presentations, ...hiddenSeries].filter(serie => element.series && serie.element.name === element.series);
+            const target = matches[0];
             if (matches.length > 1 || !target?.colorEncoded) throw new Error(`Color legend needs an unambiguous color-encoded series '${element.series}'.`);
             part.presentation = target.colorPresentation;
         }

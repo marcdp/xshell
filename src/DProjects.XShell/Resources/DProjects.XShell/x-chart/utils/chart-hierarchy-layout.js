@@ -20,25 +20,55 @@ export function treemapLayout({roots, weight}, rect, maxDepth, {padding, gap, he
     // Slice along each region's longer side, in source order. Spacing is applied after proportional division.
     const result = [], pending = [{nodes: roots, total: weight, rect}];
     while (pending.length) {
-        const {nodes, total, rect: bounds} = pending.pop();
+        const {nodes, total, rect: bounds, parent, label} = pending.pop();
         const horizontal = bounds.width >= bounds.height, side = horizontal ? bounds.width : bounds.height;
+        const drawable = [];
         for (const {node, from, to} of partitionWeights(nodes, total, 0, side)) {
             const inset = Math.min(gap / 2, (to - from) * 0.15);
             const box = horizontal ? {x: bounds.x + from + inset, y: bounds.y, width: to - from - 2 * inset, height: bounds.height}
                 : {x: bounds.x, y: bounds.y + from + inset, width: bounds.width, height: to - from - 2 * inset};
             if (!(box.width > 0 && box.height > 0)) continue;
-            const item = {node, box, header: 0};
+            const item = {node, box, exposed: [box], anchorBox: box, headerBox: null};
             result.push(item);
+            if (parent) drawable.push([from + inset, to - inset]);
             if (node.depth >= maxDepth || !node.children.length) continue;
             const label = Math.min(header, box.height / 3), inner = {x: box.x + padding, y: box.y + padding + label,
                 width: box.width - 2 * padding, height: box.height - 2 * padding - label};
             if (inner.width > 0 && inner.height > 0) {
-                item.header = padding + label;
-                pending.push({nodes: node.children, total: node.weight, rect: inner});
+                pending.push({nodes: node.children, total: node.weight, rect: inner, parent: item, label});
             }
         }
+        if (drawable.length) exposeTreemapParent(parent, bounds, horizontal, side, drawable, label);
     }
     return result;
+}
+
+function exposeTreemapParent(item, inner, horizontal, side, children, label) {
+    // Direct children cover strips of the inset box; deeper descendants cannot cover additional area.
+    const {box} = item, bottom = inner.y + inner.height, right = inner.x + inner.width;
+    const exposed = [];
+    const add = (x, y, width, height) => {
+        if (width > 0 && height > 0) exposed.push({x, y, width, height});
+    };
+    add(box.x, box.y, box.width, inner.y - box.y);
+    add(box.x, bottom, box.width, box.y + box.height - bottom);
+    add(box.x, inner.y, inner.x - box.x, inner.height);
+    add(right, inner.y, box.x + box.width - right, inner.height);
+    let tail = 0;
+    const between = end => {
+        if (horizontal) add(inner.x + tail, inner.y, end - tail, inner.height);
+        else add(inner.x, inner.y + tail, inner.width, end - tail);
+    };
+    for (const [from, to] of children) {
+        between(from);
+        tail = to;
+    }
+    between(side);
+    item.exposed = exposed;
+    // Prefer the dedicated header for the anchor, then the tallest available strip.
+    item.headerBox = label > 0 && inner.y > box.y ? exposed[0] : null;
+    item.anchorBox = item.headerBox ?? exposed.reduce((best, part) => !best || part.height > best.height
+        || (part.height === best.height && part.width > best.width) ? part : best, null);
 }
 
 export function sunburstLayout({roots, weight}, maxDepth, inner, outer) {

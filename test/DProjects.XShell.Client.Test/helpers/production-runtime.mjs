@@ -161,7 +161,7 @@ async function verifyRepository() {
                     "/pages/09-charts/14-market-dashboard.js", "/pages/09-charts/15-financial-marks.js", "/pages/09-charts/16-statistical-dashboard.js",
                     "/pages/09-charts/17-radar-comparison.js", "/pages/09-charts/18-polar-charts.js", "/pages/09-charts/19-gauges.js",
                     "/pages/09-charts/20-heatmaps.js", "/pages/09-charts/21-operational-dashboard.js",
-                    "/pages/09-charts/22-hierarchies.js", "/pages/09-charts/23-relationships.js"]) {
+                    "/pages/09-charts/22-hierarchies.js", "/pages/09-charts/23-relationships.js", "/pages/09-charts/24-chart-accessibility.js"]) {
                     assert.ok(owner.files.some(file => file.path === path), path);
                 }
             }
@@ -175,6 +175,7 @@ async function verifyRepository() {
                 assert.ok(packaged.includes(`x-chart-${part}.js`));
             }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
+            assert.ok(owner.files.some(file => file.path === "/utils/chart-export.js"));
             assert.equal(manifest.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
@@ -943,7 +944,7 @@ const newChartPages = [["areas", ".area-fill"], ["points", ".bubble circle"], ["
     ["financial-navigation", ".chart-navigator [role=slider]"], ["viewport-scales", ".chart-navigator[data-position=right]"],
     ["market-dashboard", ".candle-wick"], ["financial-marks", ".candle-body"], ["statistical-dashboard", ".histogram-bin"], ["radar-comparison", ".radar-fill"],
     ["polar-charts", ".polar-bar"], ["gauges", ".gauge-progress"], ["heatmaps", ".color-swatch"], ["operational-dashboard", ".gauge-needle"],
-    ["hierarchies", ".sunburst .relational-mark"], ["relationships", ".network .relational-arrow"]];
+    ["hierarchies", ".sunburst .relational-mark"], ["relationships", ".network .relational-arrow"], ["chart-accessibility", ".chart-navigator [role=slider]"]];
 
 async function verifyDevelopmentCharts(page, address, config, prefix) {
     // Exercise automatic resolution from live sources through the Development Service Worker mapping.
@@ -960,6 +961,7 @@ async function verifyDevelopmentCharts(page, address, config, prefix) {
         await waitFor(page, `(${domMatches})(${JSON.stringify(selector)})`, "Development chart did not render: " + name);
         assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
     }
+    await verifyChartExports(page);
     for (const path of ["/components/x-chart.js", "/components/x-chart-annotation.js", "/styles/charts.css",
         ...["tooltip", "crosshair", "selection", ...chartConsumers, ...chartSeries.map(type => "serie-" + type)].map(part => "/components/x-chart-" + part + ".js")]) {
         assert.ok(page.events.slice(firstEvent).some(({method, params}) => method === "Network.responseReceived" &&
@@ -1043,10 +1045,14 @@ async function verifyPackedCharts(packages, name, prefix) {
                 && charts[0]?.querySelectorAll(".color-swatch").length === 32 && charts[1]?.querySelectorAll(".color-swatch").length === 1;
             if (scenario === "operational-dashboard") {
                 const [mixed] = charts;
-                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll(".plot").length === 5
-                    && [".heatmap-cell", ".color-swatch", ".radar-fill", ".gauge-progress", ".sector", ".treemap rect", ".chart-navigator"].every(selector => mixed.querySelector(selector))
+                return mixed?.querySelectorAll("svg").length === 1 && mixed.querySelectorAll(".plot").length === 6
+                    && [".heatmap-cell", ".color-swatch", ".boxplot-median", ".radar-fill", ".gauge-progress", ".sector", ".treemap rect",
+                        ".chart-navigator"].every(selector => mixed.querySelector(selector))
                     && mixed.host.querySelector("x-chart-selection")?.mode === "multiple";
             }
+            if (scenario === "chart-accessibility") return charts[0]?.querySelectorAll(".bars").length === 2
+                && charts[0]?.querySelectorAll(".chart-navigator [role=slider]").length === 2
+                && charts[0]?.querySelector("svg").getAttribute("aria-label") === "Monthly orders by product";
             if (scenario === "hierarchies") return charts[0]?.querySelectorAll(".treemap rect").length === 6
                 && charts[0]?.querySelectorAll(".sunburst path").length === 6 && charts[0]?.querySelectorAll(".tree circle").length === 6
                 && charts[0]?.querySelectorAll(".tree line").length === 4;
@@ -1163,6 +1169,11 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await waitFor(page, `(${chartsReady})("presentation", "hidden")`, "The production legend lost the hidden series color");
             }
             if (pageName === "dashboard") await verifyDashboardInteractions(page);
+            if (pageName === "bars") {
+                const {nodes} = await page.send("Accessibility.getFullAXTree");
+                assert.ok(nodes.some(node => node.role?.value === "image" && node.name?.value === "Chart"),
+                    "A presentation-only chart was not exposed as an image");
+            }
             if (pageName === "financial-navigation") await verifyFinancialNavigation(page);
             if (pageName === "market-dashboard") {
                 await verifyCompoundChartInput(page, ".candle-wick", "candles", "open");
@@ -1180,6 +1191,7 @@ async function verifyPackedCharts(packages, name, prefix) {
             if (pageName === "operational-dashboard") {
                 await verifyCompoundChartInput(page, ".heatmap-cell", "activity", "value");
                 await verifyOperationalRelationalViewport(page);
+                await verifyCookbookDownloads(page);
             }
             if (pageName === "hierarchies") {
                 await verifyRelationalInput(page, ".treemap rect:nth-of-type(3)", "allocation", "organization", "node");
@@ -1207,6 +1219,8 @@ async function verifyPackedCharts(packages, name, prefix) {
                 await page.evaluate(`(${chartsReady})("interactions", "toggle")`);
                 await waitFor(page, `(${chartsReady})("interactions", "nearest")`, "The matching binding did not update");
             }
+            if (pageName === "chart-accessibility") await verifyChartAccessibility(page);
+            await verifyChartExports(page);
             assert.deepEqual(await page.evaluate("window.chartCspViolations"), []);
         }
         const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
@@ -1223,6 +1237,105 @@ async function verifyPackedCharts(packages, name, prefix) {
             .map(event => event.params.request.url).filter(url => /^https?:/.test(url) && new URL(url).origin !== app), []);
         assertBrowserHealthy(page);
     });
+}
+
+async function verifyChartExports(page) {
+    // Export representative rendered charts from each Cookbook page with the actual host's CSP and assets.
+    const count = await page.evaluate(`(async () => {
+        const roots = [document];
+        let count = 0;
+        for (const root of roots) for (const element of root.querySelectorAll("*")) {
+            if (element.localName !== "x-chart") {
+                if (element.shadowRoot) roots.push(element.shadowRoot);
+                continue;
+            }
+            const shadow = element.shadowRoot, svg = shadow?.querySelector("svg");
+            const mark = () => svg?.querySelector("[data-layer=series] :is(rect,circle,line,path,polygon)");
+            if (!mark()) continue;
+            const blob = await element.exportSvg({includeSelection: true});
+            const live = mark();
+            const exported = new DOMParser().parseFromString(await blob.text(), "image/svg+xml");
+            const geometry = ["x", "y", "cx", "cy", "x1", "y1", "width", "height", "d", "points"];
+            const candidates = [...exported.querySelectorAll(live.localName)];
+            if (blob.type !== "image/svg+xml" || exported.querySelector("parsererror,script,foreignObject,[href],[tabindex]") ||
+                !candidates.some(node => geometry.every(name => node.getAttribute(name) === live.getAttribute(name)))) {
+                throw new Error("Export did not preserve the rendered series on " + location.pathname + ": " + live.outerHTML
+                    + " / " + (exported.querySelector("parsererror")?.textContent ?? candidates.slice(0, 3).map(node => node.outerHTML).join(", ")));
+            }
+            const image = await element.exportPng({pixelRatio: 1.5});
+            const bytes = new DataView(await image.arrayBuffer());
+            const [, , width, height] = svg.getAttribute("viewBox").split(" ").map(Number);
+            if (image.type !== "image/png" || bytes.getUint32(0) !== 0x89504e47 || bytes.getUint32(16) !== Math.round(1.5 * width)
+                || bytes.getUint32(20) !== Math.round(1.5 * height)) {
+                throw new Error("PNG did not preserve the chart dimensions on " + location.pathname);
+            }
+            count++;
+        }
+        return count;
+    })()`);
+    assert.ok(count, "No rendered Cookbook charts to export");
+}
+
+async function verifyChartAccessibility(page) {
+    // Inspect Chromium's actual accessibility tree and activate an observation with trusted input.
+    await page.send("Accessibility.enable");
+    const {nodes} = await page.send("Accessibility.getFullAXTree");
+    const group = nodes.find(node => node.role?.value === "group" && node.name?.value === "Monthly orders by product");
+    assert.match(group?.description?.value ?? "", /A table below lists all source values.*arrow keys/i);
+    assert.ok(nodes.some(node => node.role?.value === "table" && node.name?.value === "Monthly orders: complete source DataSet"));
+    assert.equal(nodes.filter(node => node.role?.value === "slider" && /visible range/.test(node.name?.value)).length, 2);
+    assert.ok(nodes.some(node => node.role?.value === "button" && node.name?.value === "Hardware orders"));
+    assert.ok(await page.evaluate(`(() => {
+        const roots = [document];
+        for (const root of roots) for (const element of root.querySelectorAll("*")) {
+            if (element.shadowRoot) roots.push(element.shadowRoot);
+            if (element.accessibleLabel !== "Monthly orders by product") continue;
+            const svg = element.shadowRoot.querySelector("svg");
+            svg.focus();
+            window.accessibleChart = element;
+            return element.shadowRoot.activeElement === svg;
+        }
+    })()`));
+    for (const key of ["Home", "Enter"]) for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key});
+    await waitFor(page, `accessibleChart.querySelector("x-chart-selection").value[0]?.row.month === "Jan"
+        && accessibleChart.shadowRoot.querySelector("[aria-live=polite]").textContent.includes("Selected")
+        && accessibleChart.getRootNode().querySelector("[data-chart-selection-summary]")?.textContent.includes("Selected: Jan — Hardware, 42 orders.")`,
+        "Chart keyboard selection was not announced or shown alongside the table");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key: "Escape"});
+    await waitFor(page, `!accessibleChart.querySelector("x-chart-selection").value.length && !accessibleChart.shadowRoot.querySelector(".observation-focus")`,
+        "Escape did not clear the chart selection and focus indicator");
+    const hardware = `accessibleChart.shadowRoot.querySelector('.legend-item[aria-label="Hardware orders"]')`;
+    await page.evaluate(`${hardware}.focus()`);
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", {type, key: " "});
+    await waitFor(page, `${hardware}.getAttribute("aria-pressed") === "false" && accessibleChart.shadowRoot.activeElement === ${hardware}`,
+        "Accessible legend activation did not update visibility and preserve focus");
+}
+
+async function verifyCookbookDownloads(page) {
+    // Intercept the demo's explicit download action without saving to the user's Downloads directory.
+    const downloads = await page.evaluate(`(async () => {
+        const chart = operationalViewport.viewport.closest("x-chart"), card = chart.closest("x-card");
+        const background = card.querySelector("[name=chart-background]"), density = card.querySelector("[name=chart-density]");
+        const urls = new Map(), downloads = [];
+        const create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+        try {
+            URL.createObjectURL = blob => { const url = create(blob); urls.set(url, blob); return url; };
+            HTMLAnchorElement.prototype.click = function() { downloads.push({name: this.download, blob: urls.get(this.href)}); };
+            for (const [type, name] of [["svg", "Download SVG"], ["png", "Download PNG"]]) {
+                background.value = type === "svg" ? "" : "#f5f0e2";
+                density.value = "1.5";
+                [...card.querySelectorAll("x-button")].find(button => button.textContent.trim() === name).click();
+                for (let i = 0; i < 50 && !downloads.some(item => item.name === "operations." + type); i++) {
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                }
+            }
+            return downloads.map(({name, blob}) => ({name, type: blob?.type}));
+        } finally {
+            URL.createObjectURL = create;
+            HTMLAnchorElement.prototype.click = click;
+        }
+    })()`);
+    assert.deepEqual(downloads, [{name: "operations.svg", type: "image/svg+xml"}, {name: "operations.png", type: "image/png"}]);
 }
 
 async function verifyOperationalRelationalViewport(page) {
@@ -1301,7 +1414,7 @@ async function verifyCompoundChartInput(page, selector, series, field) {
                 if (element.localName !== "x-chart") continue;
                 const mark = element.shadowRoot.querySelector(${JSON.stringify(selector)});
                 if (!mark) continue;
-                element.scrollIntoView({block: "center"});
+                mark.scrollIntoView({block: "center", behavior: "instant"});
                 window.compoundPoint = null;
                 element.addEventListener("pointclick", event => window.compoundPoint = event.detail.observation);
                 const number = name => +mark.getAttribute(name);

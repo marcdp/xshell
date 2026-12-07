@@ -83,6 +83,8 @@ export class ChartInteraction {
     #svg;
     #announcement;
     #instructions;
+    #description = "";
+    #keyboardHint = "";
     #snapshot;
     #listeners;
     #capabilities = "";
@@ -93,6 +95,7 @@ export class ChartInteraction {
     #keyboard;
     #navigation = "idle";
     #suspendedOrder;
+    #controlFocus;
     #records;
     #viewportHistory;
     #writing;
@@ -114,16 +117,19 @@ export class ChartInteraction {
 
     // methods
     captureFocus() {
-        // Remember the focused layout control before its SVG group is replaced.
+        // Record control identities without retaining replaced SVG nodes or plot models.
         const active = this.#host.shadowRoot.activeElement;
+        if (active === this.#svg) return this.#controlFocus;
         const navigator = this.#snapshot?.navigators?.get(active);
-        if (navigator) return {navigator};
+        if (navigator) return {kind: "navigator", element: navigator.part.element, role: navigator.role};
         const legends = this.#snapshot?.legends;
         const index = legends?.findIndex(({node}) => node === active);
-        return index >= 0 ? {...legends[index], index} : null;
+        if (!(index >= 0)) return null;
+        const {element, entry} = legends[index];
+        return {kind: "legend", element, series: entry.serie.element, category: entry.category, index};
     }
 
-    update(snapshot, focusedLegend) {
+    update(snapshot, control) {
         // Build lookups from the new geometry and rebase active state using chart-local identities.
         const {regions, legends, focusPaint, navigators = new Map()} = snapshot, previous = this.#snapshot, keyboard = this.#keyboard;
         if (focusPaint) {
@@ -161,7 +167,7 @@ export class ChartInteraction {
         this.#cancelFrame();
         const focused = this.#host.shadowRoot.activeElement === this.#svg;
         if (this.#gesture?.dragged) this.#setActive(null);
-        else if (focused && (this.#navigation === "keyboard" || (this.#navigation === "idle" && !this.#pointer))) {
+        else if (focused && !control && (this.#navigation === "keyboard" || (this.#navigation === "idle" && !this.#pointer))) {
             if (snapshot.observations?.length) {
                 this.#fromKeyboard(reconcileFocus(this.#suspendedOrder ?? previous, keyboard, snapshot));
             } else {
@@ -170,22 +176,17 @@ export class ChartInteraction {
             }
         } else if (this.#pointer) this.#fromPointer();
         else this.#setActive(null);
-        if (focusedLegend?.navigator) {
-            const focused = focusedLegend.navigator;
-            const replacement = [...navigators.values()].find(control =>
-                control.active && control.role === focused.role && control.part.element === focused.part.element);
-            replacement?.node.focus({preventScroll: true});
-        } else if (focusedLegend) {
-            const replacement = legends.find(({element, entry}) => element === focusedLegend.element
-                && entry.serie.element === focusedLegend.entry.serie.element
-                && (Object.hasOwn(entry, "category") ? entry.category === focusedLegend.entry.category : entry.index === focusedLegend.entry.index));
-            const target = replacement?.node ?? legends[Math.min(focusedLegend.index, legends.length - 1)]?.node ?? this.#svg;
-            if (target === this.#svg && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-            target.focus({preventScroll: true});
+        if (control?.kind === "navigator") {
+            const active = [...navigators.values()].filter(item => item.active && item.role !== "track" && item.part.element === control.element);
+            this.#restoreControl(active.find(item => item.role === control.role)?.node ?? active[0]?.node, control);
+        } else if (control) {
+            const replacement = legends.find(({element, entry}) => element === control.element
+                && entry.serie.element === control.series && entry.category === control.category);
+            this.#restoreControl(replacement?.node ?? legends[Math.min(control.index, legends.length - 1)]?.node, control);
         }
     }
 
-    suspend() {
+    suspend(control = this.captureFocus()) {
         // Drop the current drawable geometry when layout or data is unavailable.
         this.#cancelFrame();
         this.#endGesture(false);
@@ -201,6 +202,7 @@ export class ChartInteraction {
         this.#listen(false, false, false);
         this.#announcement.textContent = "";
         this.#setActive(null);
+        if (control) this.#restoreControl(null, control);
     }
 
     dispose() {
@@ -209,7 +211,7 @@ export class ChartInteraction {
         this.#cancelFrame();
         this.#endGesture(false);
         this.#cancelViewports();
-        this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = this.#suspendedOrder = null;
+        this.#snapshot = this.#pointer = this.#active = this.#hover = this.#keyboard = this.#suspendedOrder = this.#controlFocus = null;
     }
 
     selectionChanged(element) {
@@ -221,7 +223,31 @@ export class ChartInteraction {
         if (this.#keyboard && this.#active?.observation) this.#announce(this.#active.observation);
     }
 
+    describe(description, keyboardHint) {
+        this.#description = description;
+        this.#keyboardHint = keyboardHint;
+        this.#describe(this.#capabilities.startsWith("true"));
+    }
+
     // methods private
+    #restoreControl(node, control) {
+        // Park focus on the stable input surface only while a removed control has no usable replacement.
+        this.#controlFocus = node || !control.element.isConnected ? null : control;
+        if (!node && !this.#svg.hasAttribute("tabindex")) this.#svg.setAttribute("tabindex", "-1");
+        (node ?? this.#svg).focus({preventScroll: true});
+    }
+
+    #describe(points) {
+        // Keep authored context and the observation controls in one description, without duplicate names.
+        const text = [this.#description, points ? this.#keyboardHint : ""].filter(Boolean).join(" ");
+        if (this.#instructions.textContent !== text) this.#instructions.textContent = text;
+        this.#instructions.hidden = !text;
+        if (text) {
+            if (this.#svg.getAttribute("aria-describedby") !== this.#instructions.id) this.#svg.setAttribute("aria-describedby", this.#instructions.id);
+        }
+        else this.#svg.removeAttribute("aria-describedby");
+    }
+
     #listen(points, legends, navigation) {
         // Install only the delegated input listeners needed by this composition.
         const capabilities = String(points) + String(legends) + String(navigation);
@@ -233,20 +259,18 @@ export class ChartInteraction {
         this.#svg.setAttribute("role", points || legends || navigation ? "group" : "img");
         if (points || legends || this.#host.shadowRoot.activeElement === this.#svg) this.#svg.setAttribute("tabindex", points ? "0" : "-1");
         else this.#svg.removeAttribute("tabindex");
-        this.#instructions.hidden = !points;
-        if (points) this.#svg.setAttribute("aria-describedby", this.#instructions.id);
-        else this.#svg.removeAttribute("aria-describedby");
+        this.#describe(points);
         on("keydown", event => this.#key(event));
         if (points || legends || navigation) {
             on("click", event => this.#click(event));
             on("focus", () => {
-                if (points && this.#svg.matches(":focus-visible")) this.#fromKeyboard(this.#snapshot?.observations?.[0]);
+                if (points && !this.#controlFocus && this.#svg.matches(":focus-visible")) this.#fromKeyboard(this.#snapshot?.observations?.[0]);
             });
         }
         on("blur", () => {
             const keyboard = this.#navigation === "keyboard";
             this.#navigation = "idle";
-            this.#keyboard = this.#suspendedOrder = null;
+            this.#keyboard = this.#suspendedOrder = this.#controlFocus = null;
             if (keyboard) this.#setActive(null);
         });
         if (navigation) {
@@ -480,8 +504,9 @@ export class ChartInteraction {
         const delta = (direction === 0 ? -1 : 1) * (scale.reverse ? -1 : 1) * step;
         let value;
         if (role === "range") {
-            if (direction < 0 || !(range[1] > range[0])) return false;
-            value = panViewport(part, delta / (range[1] - range[0]));
+            if ((direction < 0 && key !== "Home" && key !== "End") || !(range[1] > range[0])) return false;
+            const shift = key === "Home" ? -1 : key === "End" ? 1 : delta;
+            value = panViewport(part, shift / (range[1] - range[0]));
         } else {
             if (direction < 0 && key !== "Home" && key !== "End") return false;
             const side = Number(role === "end");
@@ -662,6 +687,7 @@ export class ChartInteraction {
             return;
         }
         if (!this.#snapshot?.focusPaint) return;
+        this.#controlFocus = null;
         const observations = this.#snapshot.observations;
         if (["Enter", " "].includes(key)) {
             if (!event.repeat) {
@@ -708,7 +734,7 @@ export class ChartInteraction {
         if (!retained && this.#snapshot.dataset == null) return;
         const candidates = retained ? record.dataVersion !== this.#snapshot.dataVersion ? [] : record.items.map(previous => {
             const item = this.#snapshot.selectionKeys?.get(previous.key);
-            const eligible = item?.geometry?.anchor || item?.region.plot.restricted;
+            const eligible = item && item.serie.paint?.opacity !== 0 && (item.geometry?.anchor || item.region.plot.restricted);
             return eligible && item.row === previous.row && JSON.stringify(item.row) === previous.json ? item : null;
         }) : (Array.isArray(value) ? value : []).map(descriptor => {
             const item = this.#snapshot.addresses?.get(selectionAddress(descriptor));

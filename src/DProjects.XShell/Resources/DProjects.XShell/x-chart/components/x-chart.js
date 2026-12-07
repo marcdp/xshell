@@ -1,5 +1,5 @@
 import {polarContext} from "../utils/chart-polar.js";
-import {chartController, prop} from "../utils/chart-context.js";
+import {chartController, graphicalText, prop} from "../utils/chart-context.js";
 import {chartModel, documentOrder} from "../utils/chart-model.js";
 import {chartLayout, horizontalAxis, participantRect} from "../utils/chart-layout.js";
 import {project} from "../utils/chart-scales.js";
@@ -9,8 +9,14 @@ import {ChartInteraction, prepareInteraction} from "../utils/chart-interaction.j
 import {contributeObservation} from "../utils/chart-observations.js";
 import {observationFormatting} from "../utils/chart-format.js";
 import {legendEvent, pointEvents, selectionEvent, viewportEvent} from "../utils/chart-events.js";
+import {exportDimensions, exportOptions, exportSnapshot, rasterizeSnapshot} from "../utils/chart-export.js";
 
 const paletteSize = 8;
+
+function changedSize(previous, next) {
+    // Computed CSS lengths can round a fractional content-box measurement; do not redraw a stable surface.
+    return (previous > 0) !== (next > 0) || Math.abs(previous - next) >= 1 / 64;
+}
 
 function assignCategoryPalette(previous, categories) {
     // Keep surviving assignments and prefer unused slots for new categories.
@@ -38,6 +44,20 @@ function projections(rect) {
         if (!map.has(scale)) map.set(scale, horizontal ? project(scale, rect.x, rect.x + rect.width, rangeAccommodation(scale, "x"))
             : project(scale, rect.y + rect.height, rect.y, rangeAccommodation(scale, "y")));
         return map.get(scale);
+    };
+}
+
+function accessibleText(host, state, translate) {
+    // Resolve authored references in the chart's own tree before falling back to visible text.
+    const root = host.getRootNode();
+    const references = attribute => (host.getAttribute(attribute) ?? "").trim().split(/\s+/u)
+        .map(id => root.getElementById?.(id)?.textContent?.trim()).filter(Boolean).join(" ");
+    const titles = [...host.children].filter(element => element.localName === "x-chart-title" && element.visible !== false && !element.hidden);
+    return {
+        name: state.accessibleLabel?.trim() || references("aria-labelledby") || host.getAttribute("aria-label")?.trim()
+            || titles.map(graphicalText).find(Boolean) || translate("Chart"),
+        description: state.accessibleDescription?.trim() || references("aria-describedby") || host.getAttribute("aria-description")?.trim()
+            || titles.map(element => element.subtitle?.trim()).find(Boolean) || ""
     };
 }
 
@@ -119,16 +139,22 @@ export default {
         description: "Renders a DataSet using declarative plots, scales and graphics.",
         properties: {
             value: prop("object", null, {attribute: false}), src: prop("string", ""),
-            layout: prop("string", "vertical"), gap: prop("number", 12)
+            layout: prop("string", "vertical", {enum: ["vertical", "horizontal"]}), gap: prop("number", 12),
+            accessibleLabel: prop("string", ""), accessibleDescription: prop("string", "")
         },
         events: {...pointEvents, selectionchange: selectionEvent, legendchange: legendEvent, viewportchange: viewportEvent},
-        methods: { refresh: {description: "Schedules a redraw of the current data and composition."} },
+        methods: {
+            refresh: {description: "Schedules a redraw of the current data and composition."},
+            exportSvg: {description: "Returns a Promise for a standalone SVG Blob of the currently rendered chart."},
+            exportPng: {description: "Returns a Promise for a PNG Blob rasterized from the current chart snapshot."}
+        },
         slots: { "": {description: "Plots, layout participants and graphics, with shared scales and axes or the series of an implicit plot."} }
     },
     dependencies: { datasetSchema: "schema:dataset", chartStyles: "style:x-chart:/styles/charts.css" },
 
     controller({host, state, events, loader, bus, i18n, jsonValidator, dependencies}) {
         let svg, status, resize, observer, scheme, interaction, frame = null, width = 0, height = 0, dataVersion = 0;
+        let renderPending, finishRender, committed, renderError;
         let revision = 0, sourcePending = false, reloadSource = false, sourceWriting = false, sourceOwnsValue = false, sourceError = null;
         const palette = new WeakMap(), categoryPalettes = new WeakMap();
         const identities = new WeakMap(), selections = new WeakMap(), viewportHistory = new WeakMap();
@@ -166,23 +192,22 @@ export default {
                     reloadSource = true;
                     this.loadSource();
                 });
-                events.on(state, ["change:layout", "change:gap"], changed);
+                events.on(state, ["change:layout", "change:gap", "change:accessibleLabel", "change:accessibleDescription"], changed);
             },
             mount() {
                 // Own one SVG and keep configuration children in the flattened tree without displaying them.
                 svg = svgElement("svg", {role: "img", "aria-label": i18n.translate("Chart")});
                 status = document.createElement("div");
                 status.setAttribute("role", "status");
-                status.hidden = true;
+                status.setAttribute("aria-atomic", "true");
                 const announcement = document.createElement("div");
                 announcement.className = "chart-announcement";
                 announcement.setAttribute("aria-live", "polite");
                 announcement.setAttribute("aria-atomic", "true");
                 const instructions = document.createElement("div");
                 instructions.className = "chart-announcement";
-                instructions.id = "x-chart-keyboard";
+                instructions.id = "x-chart-description";
                 instructions.hidden = true;
-                instructions.textContent = i18n.translate("Use the arrow keys to browse observations. Press Enter or Space to activate and Escape to clear.");
                 const slot = document.createElement("slot");
                 slot.addEventListener("slotchange", changed);
                 host.shadowRoot.append(svg, status, announcement, instructions, slot);
@@ -196,8 +221,11 @@ export default {
                     if (ancestor.nodeType === 1) observer.observe(ancestor, {attributes: true});
                 }
                 resize = new ResizeObserver(([entry]) => {
-                    ({width, height} = entry.contentRect);
-                    this.refresh();
+                    const size = entry.contentRect;
+                    if (changedSize(width, size.width) || changedSize(height, size.height)) {
+                        ({width, height} = size);
+                        this.refresh();
+                    }
                 });
                 resize.observe(host);
                 scheme = matchMedia("(prefers-color-scheme: dark)");
@@ -220,6 +248,8 @@ export default {
                 bus.removeEventListener("x:theme:changed", changed);
                 document.fonts.removeEventListener("loadingdone", changed);
                 if (frame !== null) cancelAnimationFrame(frame);
+                finishRender?.();
+                renderPending = finishRender = committed = renderError = null;
                 frame = null;
                 width = height = 0;
                 host.shadowRoot.replaceChildren();
@@ -257,17 +287,67 @@ export default {
             refresh() {
                 // Coalesce updates while allowing stylesheet edits and in-place data edits to be refreshed explicitly.
                 if (!svg || frame !== null) return;
+                const {promise, resolve} = Promise.withResolvers();
+                renderPending = promise;
+                finishRender = resolve;
                 frame = requestAnimationFrame(() => {
                     frame = null;
-                    this.draw();
+                    renderPending = finishRender = null;
+                    try {
+                        this.draw();
+                    } finally {
+                        resolve();
+                    }
                 });
+            },
+            async exportSvg(options) {
+                return this.exportChart(options, false);
+            },
+            async exportPng(options) {
+                return this.exportChart(options, true);
+            },
+            async exportChart(options, raster) {
+                // Yield to pending bindings and use the same scheduler as ordinary chart refreshes.
+                const settings = exportOptions(options, raster), surface = svg;
+                await Promise.resolve();
+                if (!surface || !host.isConnected || surface !== svg) throw new Error("Cannot export a disconnected chart.");
+                if (sourcePending) throw new Error("Cannot export while chart data is loading.");
+                // Child Components report non-reflected changes at their next lifecycle frame.
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                if (!host.isConnected || surface !== svg) throw new Error("Cannot export a disconnected chart.");
+                if (!svg.getClientRects().length) throw new Error("Cannot export chart: " + i18n.translate("Chart dimensions are unavailable."));
+                const usedSize = getComputedStyle(svg), pixels = value => value.endsWith("px") ? parseFloat(value) : NaN;
+                const currentWidth = pixels(usedSize.width), currentHeight = pixels(usedSize.height);
+                if (Number.isFinite(currentWidth) && Number.isFinite(currentHeight)
+                    && (changedSize(width, currentWidth) || changedSize(height, currentHeight))) {
+                    // A synchronous CSS resize may not have reached ResizeObserver yet.
+                    width = currentWidth;
+                    height = currentHeight;
+                    this.refresh();
+                }
+                while (renderPending) await renderPending;
+                if (!host.isConnected || surface !== svg) throw new Error("Cannot export a disconnected chart.");
+                if (sourcePending) throw new Error("Cannot export while chart data is loading.");
+                if (!committed) throw new Error(`Cannot export chart: ${renderError ?? i18n.translate("No current rendering.")}`);
+                const dimensions = raster ? exportDimensions(committed.width, committed.height, settings.pixelRatio) : null;
+                const snapshot = exportSnapshot(svg, committed, settings);
+                return raster ? rasterizeSnapshot(snapshot, dimensions) : snapshot;
             },
             draw() {
                 // Rebuild private geometry from the current configuration; never change the input DataSet.
-                const focusedLegend = interaction.captureFocus();
+                committed = renderError = null;
+                const focusedControl = interaction.captureFocus();
                 svg.replaceChildren();
-                status.hidden = true;
-                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return interaction.suspend();
+                const translate = text => i18n.translate(text);
+                const text = accessibleText(host, state, translate);
+                if (svg.getAttribute("aria-label") !== text.name) svg.setAttribute("aria-label", text.name);
+                interaction.describe(text.description, translate("Use the arrow keys, Home and End to browse observations. Press Enter or Space to activate and Escape to clear."));
+                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+                    interaction.suspend(focusedControl);
+                    svg.removeAttribute("viewBox");
+                    renderError = translate("Chart dimensions are unavailable.");
+                    return this.showStatus(sourcePending ? translate("Loading chart data…") : renderError);
+                }
                 svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
                 try {
                     const layout = state.layout ?? "vertical", gap = state.gap ?? 12;
@@ -284,19 +364,24 @@ export default {
                     if (dataset && new Set(dataset.tables.map(table => table.name)).size !== dataset.tables.length) throw new Error("Duplicate DataSet table name.");
                     const vertical = layout === "vertical", model = chartModel(host, dataset, vertical, element => this.paletteFor(element), identityFor,
                         (element, categories) => this.categoryPaletteFor(element, categories), viewportHistory);
-                    const context = {measureText: textMeasurer(host), locale: i18n.config.lang, width, height,
-                        translate: text => i18n.translate(text)};
+                    const context = {measureText: textMeasurer(host), locale: i18n.config.lang, width, height, translate};
                     for (const axis of [...model.sharedAxes, ...model.plots.flatMap(plot => plot.axes)]) axis.measurement = axis.measure(axis, context);
                     const geometry = chartLayout(model, width, height, vertical, gap, context);
-                    if (geometry) interaction.update({...drawChart(host, svg, model, geometry, context), dataset, dataVersion}, focusedLegend);
-                    else if (!model.plots.length) interaction.update({regions: [], layers: {}, legends: [], selections: model.selections, dataset, dataVersion});
-                    else interaction.suspend();
-                    if (sourcePending && dataset == null) this.showStatus(i18n.translate("Loading chart data…"));
-                    else if (!svg.querySelector(".serie > *")) this.showStatus(i18n.translate("No chart observations."));
+                    if (geometry) interaction.update({...drawChart(host, svg, model, geometry, context), dataset, dataVersion}, focusedControl);
+                    else if (!model.plots.length) interaction.update({regions: [], layers: {}, legends: [], selections: model.selections, dataset, dataVersion}, focusedControl);
+                    else {
+                        interaction.suspend(focusedControl);
+                        renderError = translate("Chart dimensions are too small for the current layout.");
+                        return this.showStatus(sourcePending ? translate("Loading chart data…") : renderError);
+                    }
+                    committed = {width, height, ...text};
+                    const hasMarks = svg.querySelector(".serie :is(path, rect, circle, line, polygon)");
+                    this.showStatus(sourcePending ? translate("Loading chart data…") : hasMarks ? "" : translate("No chart observations."));
                 } catch (error) {
-                    interaction.suspend();
+                    interaction.suspend(focusedControl);
                     svg.replaceChildren();
-                    this.showStatus(error.message);
+                    renderError = error?.constructor === Error ? error.message : translate("Could not render the chart.");
+                    this.showStatus(sourcePending ? translate("Loading chart data…") : renderError);
                 }
             },
             paletteFor(element) {
@@ -314,9 +399,8 @@ export default {
                 return next;
             },
             showStatus(message) {
-                // Configuration and source errors are visible as plain text in the chart.
-                status.textContent = message;
-                status.hidden = false;
+                // Keep the live region mounted and do not re-announce an unchanged status on redraw.
+                if (status.textContent !== message) status.textContent = message;
             }
         };
         return controller;

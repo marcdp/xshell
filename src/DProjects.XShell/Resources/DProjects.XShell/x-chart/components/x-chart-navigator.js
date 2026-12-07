@@ -43,12 +43,19 @@ function draw(part, {group, rect, registerNavigator, context}) {
     const control = (role, label, active, attributes, drawShape) => {
         const node = svgElement("g", {class: "navigator-control", role: role === "range" ? "group" : "slider", tabindex: active ? 0 : null,
             "aria-label": `${scale.name}: ${context.translate(label)}`, "aria-disabled": String(!active), color: paint.grip.color, ...attributes}, group);
-        drawShape(node);
+        const shape = drawShape(node);
+        if (active) {
+            // Separate keyboard focus paint from the static navigator geometry used by export.
+            const outline = shape.cloneNode(false);
+            for (const name of ["fill", "fill-opacity", "stroke", "stroke-width", "color"]) outline.removeAttribute(name);
+            outline.setAttribute("class", "navigator-focus");
+            outline.setAttribute("aria-hidden", "true");
+            node.append(outline);
+        }
         register(node, role, active);
     };
-    control("range", "Move visible range", pan, {"aria-description": `${formatted(low)} – ${formatted(high)}`}, node => {
-        svgElement("rect", {...geometry(first, Math.max(1, extent)), class: "navigator-selection", rx: 2, ...paint.selection}, node);
-    });
+    control("range", "Move visible range", pan, {"aria-description": `${formatted(low)} – ${formatted(high)}`}, node =>
+        svgElement("rect", {...geometry(first, Math.max(1, extent)), class: "navigator-selection", rx: 2, ...paint.selection}, node));
     const cross = Math.min(4, (paint.size - thickness) / 2);
     const handle = Math.min(paint.handle, length / 4);
     for (const [i, role, value, position] of [[0, "start", low, from], [1, "end", high, to]]) {
@@ -56,9 +63,8 @@ function draw(part, {group, rect, registerNavigator, context}) {
         control(role, i === 0 ? "Start of visible range" : "End of visible range", enabled && element.zoom !== false,
             {"aria-orientation": horizontal ? "horizontal" : "vertical", "aria-valuemin": aria(i ? limit : full[0]),
                 "aria-valuemax": aria(i ? full.at(-1) : limit),
-                "aria-valuenow": aria(value), "aria-valuetext": formatted(value)}, node => {
-                svgElement("rect", {...geometry(position - handle / 2, handle, cross), class: "navigator-handle", rx: 2, ...paint.grip}, node);
-            });
+                "aria-valuenow": aria(value), "aria-valuetext": formatted(value)}, node =>
+                svgElement("rect", {...geometry(position - handle / 2, handle, cross), class: "navigator-handle", rx: 2, ...paint.grip}, node));
     }
     // Endpoint labels fit only on roomy horizontal strips.
     if (horizontal && length >= 240 && paint.size >= thickness + paint.font + 12) {
