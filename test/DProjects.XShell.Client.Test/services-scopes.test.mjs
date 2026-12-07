@@ -76,6 +76,7 @@ test("consumer adaptation preserves ordinary lookup, nested identities and lifet
     await b.dispose();
     assert.equal(disposed.at(-1), sibling);
     await root.dispose();
+    assert.deepEqual(disposed, [second, first, scoped, sibling, singleton]);
 });
 
 test("Services scopes do not expose registry, ownership, context, or lifecycle internals", async () => {
@@ -252,18 +253,20 @@ test("scope disposal is isolated, reverse ordered, recursive, and detaches compl
     assert.equal(sibling.has("missing"), false);
 });
 
-test("disposables are validated, deduplicated, and never inferred from resolved singletons", async () => {
+test("disposables are validated and deduplicated, and registered instances can transfer ownership explicitly", async () => {
     const root = createServices();
     let ownedDisposals = 0;
     let singletonDisposals = 0;
     const owned = { dispose() { ownedDisposals++; } };
     const singleton = { dispose() { singletonDisposals++; } };
+    root.register("owned", owned);
     root.register("singleton", singleton);
     const scope = root.beginScope();
 
     assert.throws(() => scope.addDisposable({}), /must expose a callable dispose/);
     assert.strictEqual(scope.addDisposable(owned), owned);
     scope.addDisposable(owned);
+    assert.strictEqual(scope.resolve("owned"), owned);
     assert.strictEqual(scope.resolve("singleton"), singleton);
 
     await scope.dispose();
@@ -271,6 +274,9 @@ test("disposables are validated, deduplicated, and never inferred from resolved 
     assert.equal(ownedDisposals, 1);
     assert.equal(singletonDisposals, 0);
     assert.strictEqual(root.resolve("singleton"), singleton);
+    await root.dispose();
+    assert.equal(ownedDisposals, 1);
+    assert.equal(singletonDisposals, 0);
 });
 
 test("disposal continues after failures and aggregates multiple errors", async () => {
@@ -326,17 +332,27 @@ test("disposal is idempotent, concurrent, and immediately blocks descendant oper
     assert.strictEqual(root.resolve("example"), root.resolve("example"));
 });
 
-test("disposing the root disposes scopes and root-owned resources but not singleton services", async () => {
+test("disposing the root disposes scopes and root-owned resources in order, not externally owned singletons", async () => {
     const root = createServices();
     const order = [];
     let singletonDisposals = 0;
+    class Managed {
+        static optionsSchema = {type: "object", additionalProperties: false};
+        dispose() { order.push("managed"); }
+    }
     root.register("example", { dispose() { singletonDisposals++; } });
+    root.register("managed", null, {implementationItem: {class: Managed}});
+
+    // Container-created singletons share registration order with explicitly owned root resources.
     root.addDisposable({ dispose() { order.push("root"); } });
-    root.beginScope().addDisposable({ dispose() { order.push("child"); } });
+    const child = root.beginScope();
+    child.resolve("managed");
+    child.addDisposable({ dispose() { order.push("child"); } });
+    root.addDisposable({ dispose() { order.push("last-root"); } });
 
     await root.dispose();
 
-    assert.deepEqual(order, ["child", "root"]);
+    assert.deepEqual(order, ["child", "last-root", "managed", "root"]);
     assert.equal(singletonDisposals, 0);
     assert.throws(() => root.resolve("example"), /Services scope is disposed/);
 });

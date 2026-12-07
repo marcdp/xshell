@@ -124,19 +124,20 @@ test("service construction does not publish lifecycle notifications to the Bus",
     await services.dispose();
 });
 
-test("singletons construct once in root context and remain shared across scopes", async () => {
+test("singletons construct once, remain shared across scopes, and dispose in reverse dependency order at the root", async () => {
     const services = createServices();
     let dependencyConstructions = 0;
     let consumerConstructions = 0;
-    let singletonDisposals = 0;
+    const disposalOrder = [];
     class Dependency {
         static optionsSchema = { type: "object", additionalProperties: false };
         constructor() { dependencyConstructions++; }
+        dispose() { disposalOrder.push("dependency"); }
     }
     class Consumer {
         static optionsSchema = { type: "object", additionalProperties: false };
         constructor({ dependency }) { consumerConstructions++; this.dependency = dependency; }
-        dispose() { singletonDisposals++; }
+        async dispose() { await Promise.resolve(); disposalOrder.push("consumer"); }
     }
     registerImplementation(services, "dependency", Dependency);
     registerImplementation(services, "consumer", Consumer);
@@ -150,8 +151,45 @@ test("singletons construct once in root context and remain shared across scopes"
     assert.strictEqual(instance.dependency, services.resolve("dependency"));
     assert.equal(dependencyConstructions, 1);
     assert.equal(consumerConstructions, 1);
+
+    // A child never owns the singleton, and adding it explicitly at the root does not duplicate ownership.
     await first.dispose();
-    assert.equal(singletonDisposals, 0);
+    assert.deepEqual(disposalOrder, []);
+    assert.strictEqual(second.resolve("consumer"), instance);
+    services.addDisposable(instance.dependency);
+    await services.dispose();
+    await services.dispose();
+    assert.deepEqual(disposalOrder, ["consumer", "dependency"]);
+});
+
+test("root disposal does not construct unresolved singletons or register non-callable disposers", async () => {
+    const services = createServices();
+    class Unresolved {
+        static optionsSchema = { type: "object", additionalProperties: false };
+        constructor() { assert.fail("Unresolved singleton was constructed."); }
+        dispose() {}
+    }
+    class NonDisposable {
+        static optionsSchema = { type: "object", additionalProperties: false };
+        dispose = true;
+    }
+    registerImplementation(services, "unresolved", Unresolved);
+    registerImplementation(services, "nonDisposable", NonDisposable);
+
+    assert.ok(services.resolve("nonDisposable") instanceof NonDisposable);
+    await services.dispose();
+});
+
+test("a disposable singleton that fails contract validation is not owned", async () => {
+    const services = createServices();
+    class Invalid {
+        static optionsSchema = { type: "object", additionalProperties: false };
+        dispose() { assert.fail("Contract-invalid singleton was registered for disposal."); }
+    }
+    registerImplementation(services, "invalid", Invalid, "singleton", { contract: { methods: { execute: {} } } });
+
+    assert.throws(() => services.resolve("invalid"), /does not implement required method 'execute'/);
+    await services.dispose();
 });
 
 test("scoped services are cached independently in each explicit child scope", () => {

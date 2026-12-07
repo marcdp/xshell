@@ -4,6 +4,7 @@ import {afterEach, test} from "node:test";
 
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
+import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
     REMOVE_INDEPENDENT_IDENTITY} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
@@ -94,15 +95,51 @@ function ownershipDatabases() {
 }
 
 function identityRuntime(resolve) {
-    let disposable, resolutions = 0;
+    let resolutions = 0;
     const events = [];
     const service = new Identities({config:{app:{}}, bus:{emit:(...args) => events.push(args)}, services:{
-        resolve(name) { assert.equal(name, "vault"); resolutions++; return resolve(); },
-        addDisposable(value) { disposable = value; }
+        resolve(name) { assert.equal(name, "vault"); resolutions++; return resolve(); }
     }});
-    dispose.push(() => disposable.dispose());
-    return {service, events, resolutions:() => resolutions, dispose:() => disposable.dispose()};
+    dispose.push(() => service.dispose());
+    return {service, events, resolutions:() => resolutions, dispose:() => service.dispose()};
 }
+
+test("Vault survives child disposal and page suspension, then disconnects permanently on root disposal", async () => {
+    const lifecycle = new EventTarget();
+    setGlobal("addEventListener", lifecycle.addEventListener.bind(lifecycle));
+    setGlobal("indexedDB", withIdentityDatabase(createIndexedDB()).indexedDB);
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const root = new Services();
+    root.register("bus", {emit() {}});
+    root.register("dialog", {});
+    root.register("config", {app:{}});
+    root.register("logger", {});
+    root.register("vault", null, {implementationItem:{class:Vault}});
+    const child = root.beginScope();
+    try {
+        const vault = child.resolve("vault");
+        await vault.ready();
+        await child.dispose();
+        assert.equal(environment.connections[0].left.closed, false);
+
+        // A persisted page can resume using a new port without creating a new Vault instance.
+        const persistedEvent = type => Object.assign(new Event(type), {persisted:true});
+        lifecycle.dispatchEvent(persistedEvent("pagehide"));
+        assert.equal(environment.connections[0].left.closed, true);
+        await assert.rejects(vault.ready(), {code:"vault-context-invalid"});
+        lifecycle.dispatchEvent(persistedEvent("pageshow"));
+        assert.strictEqual(root.resolve("vault"), vault);
+        await vault.ready();
+        assert.equal(environment.connections.length, 2);
+
+        await root.dispose();
+        assert.equal(environment.connections[1].left.closed, true);
+        lifecycle.dispatchEvent(persistedEvent("pageshow"));
+        await assert.rejects(vault.ready(), {code:"vault-context-invalid"});
+        assert.equal(environment.connections.length, 2);
+    } finally { await root.dispose(); }
+});
 
 test("frozen Identity facades lazily delegate every operation in their exact scope", async () => {
     const {first, second, identities} = ownershipDatabases();

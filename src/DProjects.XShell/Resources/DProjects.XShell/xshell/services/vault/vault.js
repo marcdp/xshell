@@ -155,7 +155,6 @@ export default class Vault {
                 if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
-        services?.addDisposable?.(this);
         const lifetime = {signal:this.#lifetime.signal};
         globalThis.addEventListener?.("pagehide", () => {
             this.#suspended = true;

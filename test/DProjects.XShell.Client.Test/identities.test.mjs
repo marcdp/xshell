@@ -42,15 +42,21 @@ test("the authored singleton is discovered and injected through production Contr
     const services = new Services({config, loader, contracts, resolver:{resolve:() => ({definition:{moduleId:"xshell"}})}});
     services.register("config", config);
     services.register("bus", {emit() {}});
+    let instance;
     try {
         await services.init();
-        const instance = services.resolve("identities");
+        instance = services.resolve("identities");
         const controller = ({identities}) => ({identities});
         assert.equal(controller({identities:services.beginScope().resolve("identities", {type:"page", id:"fixture"})}).identities, instance);
-        assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(name => name !== "constructor").sort(),
+        assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(name => !["constructor", "dispose"].includes(name)).sort(),
             Object.keys(contract.methods).sort());
+        assert.equal(Object.hasOwn(contract.methods, "dispose"), false);
         assert.equal(vaults, 0);
     } finally { await services.dispose(); }
+    // Root disposal invalidates the service without calling any of its business operations.
+    await assert.rejects(instance.list(), {code:"identity-context-invalid"});
+    instance.dispose();
+    await assert.rejects(instance.list(), {code:"identity-context-invalid"});
 });
 
 test("scoped contract options prohibit owner overrides and orphan removal requires an exact observation", () => {
@@ -80,9 +86,7 @@ test("scoped contract options prohibit owner overrides and orphan removal requir
 test("invalid metadata and preconditions reject before any persistence admission", async () => {
     const validator = new JsonValidator();
     const {createOptions, updateOptions, revisionPreconditions, identityId} = contract.types;
-    let disposable;
-    const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }},
-        services:{addDisposable(value) { disposable = value; }}});
+    const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }}});
     try {
         for (const options of [{}, {label:"  "}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
             ...["id", "realm", "createdAt", "modifiedAt", "lastUsedAt", "revision", "credentials", "unknown"].map(key => ({label:"X", [key]:1})),
@@ -123,7 +127,7 @@ test("invalid metadata and preconditions reject before any persistence admission
             }
         }
         assert.ok(validator.validate(id, identityId.schema).valid);
-    } finally { disposable.dispose(); }
+    } finally { identities.dispose(); }
 });
 
 test("the standard Profile inventory identifies the Identity database at the exact mount", () => {

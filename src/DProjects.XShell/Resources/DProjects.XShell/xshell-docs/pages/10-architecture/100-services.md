@@ -95,17 +95,23 @@ try {
 }
 ```
 
-`scope.addDisposable(resource)` gives a scope explicit ownership of a resource with a callable synchronous or asynchronous `dispose()` method.
-Each object is registered at most once per scope. Scoped and transient instances with a callable `dispose()` method are registered automatically
-after successful construction. Non-disposable transients are not retained. Singleton services are never automatically added to child ownership.
-The framework registers `events` and `timer` as disposable transient services, so every resolution creates a new scope-owned helper.
+After successful construction and contract validation, the container automatically takes ownership of a service instance with a callable
+`dispose()` method, whether synchronous or asynchronous. The root owns singletons even when a child resolves them, the scope that caches a scoped
+service owns it, and the resolving scope owns a transient. Disposable services do not register themselves. Services without disposable resources
+do not need a `dispose()` method, and non-disposable transients are not retained. The framework registers `events` and `timer` as disposable
+transient services, so every resolution creates a new scope-owned helper.
+
+Preconstructed instances registered with `register(name, instance)` remain externally owned. Use `scope.addDisposable(resource)` to explicitly
+transfer ownership of an external instance or another disposable resource. Each object is registered at most once per scope.
 
 Disposal immediately closes the scope to new child scopes, resolutions, initialization requests, and disposable registrations. Descendants also
 reject those operations as soon as an ancestor begins disposal. Cleanup recursively disposes immediate children in reverse creation order, then
 directly owned resources in reverse registration order. It awaits asynchronous cleanup and continues after failures. One failure is rethrown; two
 or more are reported with `AggregateError` after all cleanup attempts. Concurrent `dispose()` calls share one operation, later calls do not repeat
-cleanup, and a completed child detaches from its parent. Disposing a child leaves its parent and siblings active. Disposing the root follows the same
-hierarchy but does not automatically dispose its registered singleton instances, and XShell shutdown does not invoke root disposal in this phase.
+cleanup, and a completed child detaches from its parent. Disposing a child leaves its parent, siblings, and root-owned singletons active. Explicit
+root disposal follows the same hierarchy and cleans up constructed disposable singletons alongside other root-owned resources without constructing
+unresolved services. Services disposal is not application shutdown: XShell's lifetime is bound to the browser document, and XShell does not
+automatically invoke root disposal on navigation, reload, or other document lifecycle events.
 
 Module controllers, definition-based Pages and Components, and Command and Query invocations automatically receive independent owner scopes.
 Every automatic owner scope is a direct child of the application root, regardless of Module ownership, DOM, Page composition, or initiating UI. A

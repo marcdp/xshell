@@ -14,7 +14,7 @@ const fixture = `<!doctype html><script type="module">
     import Vault from "/services/vault/vault.js";
     import {indexedDBName} from "/utils/storage-names.js";
     window.fixture = (mount, initialProfile = "default", authenticate) => {
-        let scope = initialProfile, cleanup, vault, resolutions = 0;
+        let scope = initialProfile, vault, resolutions = 0;
         const events = [];
         const profiles = {get current() { return {id:scope}; }};
         const config = {app:{basePath:mount}};
@@ -30,11 +30,10 @@ const fixture = `<!doctype html><script type="module">
                     if (name === "profiles") return profiles;
                     if (name === "vault") { resolutions++; return getVault(); }
                     throw Error("Unexpected dependency " + name);
-                },
-                addDisposable(resource) { cleanup = () => resource.dispose(); }
+                }
             }
         });
-        return {service, events, getVault, dispose:cleanup, resolutions:() => resolutions,
+        return {service, events, getVault, dispose:() => service.dispose(), resolutions:() => resolutions,
             select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
     };
 </script>`;

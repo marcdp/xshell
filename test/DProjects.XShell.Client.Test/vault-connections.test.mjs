@@ -29,7 +29,7 @@ function setGlobal(name, value) {
 }
 afterEach(() => {
     worker?.close();
-    for (const {dispose} of disposables.splice(0)) dispose();
+    for (const resource of disposables.splice(0)) resource.dispose();
     for (const [name, descriptor] of globals) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
         else delete globalThis[name];
@@ -47,8 +47,9 @@ function fixture(onMessage) {
         const bus = {emit:(event, detail) => events.push({event, detail})};
         const vault = new Vault({bus, ...dependencies},
             dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
-        identityServices.set(vault, new Identities({bus, config:{app:{}},
-            services:{resolve:name => name === "vault" ? vault : undefined, addDisposable:item => disposables.push(item)}}));
+        const identities = new Identities({bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+        identityServices.set(vault, identities);
+        disposables.push(identities);
         return vault;
     };
     return {database, identities, make, events};

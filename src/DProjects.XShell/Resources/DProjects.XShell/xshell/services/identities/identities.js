@@ -46,7 +46,6 @@ export default class Identities {
         this.#services = services;
         const {signal} = this.#generation;
         this.#registry = new IdentitiesRegistry(this.#name, signal, this.#dispose);
-        services?.addDisposable?.({dispose:this.#dispose});
         globalThis.addEventListener?.("pagehide", event => { if (!event.persisted) this.#dispose(); }, {signal});
 
         // Broadcasts are refresh hints and carry only the fields accepted by the local event contract.
@@ -61,6 +60,11 @@ export default class Identities {
     }
 
     // methods
+    dispose() {
+        // Use the same cleanup path as registry invalidation and document exit.
+        this.#dispose();
+    }
+
     async create(options) {
         // Secure random generation is the only cryptographic capability needed by the registry.
         const fields = identityMetadata(options, true);
@@ -145,6 +149,7 @@ export default class Identities {
 
     #dispose = () => {
         // Cancel queued work and invalidate this generation without releasing an admitted transaction early.
+        if (this.#generation.signal.aborted) return;
         this.#generation.abort(Object.assign(new Error("The Identity storage context is no longer active."), {code:"identity-context-invalid"}));
         if (!this.#writes) this.#channel?.close();
     };

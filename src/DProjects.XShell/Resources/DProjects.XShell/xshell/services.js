@@ -270,7 +270,7 @@ export default class Services {
                 runtime.instance = instance;
                 runtime.state = "created";
             }
-            if (registration.lifetime !== "singleton" && typeof instance?.dispose === "function") context.addDisposable(instance);
+            if (typeof instance?.dispose === "function") context.addDisposable(instance);
             return instance;
         } catch (error) {
             if (runtime) {

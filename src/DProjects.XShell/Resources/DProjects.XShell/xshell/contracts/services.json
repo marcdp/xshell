@@ -42,12 +42,12 @@
       "returns": {"type":"object","description":"A new child Services instance whose direct parent is the Services instance that created it."}
     },
     "addDisposable": {
-      "description": "Registers a resource for once-only reverse-order disposal by this Services instance. The resource must expose a callable dispose method and is not registered as a service.",
+      "description": "Explicitly takes ownership of a resource with a callable dispose method, including a preconstructed service instance. Each resource is disposed at most once per scope, in reverse registration order. This method does not register services.",
       "parameters": [{"name":"resource","type":"object","required":true,"description":"Scope-owned resource exposing a synchronous or asynchronous dispose() method."}],
       "returns": {"type":"object","description":"The registered disposable resource."}
     },
     "dispose": {
-      "description": "Disposes child scopes and directly owned resources in reverse order. Concurrent calls share the same asynchronous cleanup operation, which reports cleanup failures after all resources have been attempted.",
+      "description": "Disposes child scopes and directly owned resources in reverse order. The root owns container-created disposable singletons, the caching scope owns disposable scoped services, and the resolving scope owns disposable transients. Concurrent calls share one asynchronous cleanup operation, which reports failures after all cleanup attempts. XShell does not call root disposal automatically on document exit.",
       "returns": {"type":"any","description":"Promise that settles when hierarchical cleanup has completed."}
     },
     "has": {

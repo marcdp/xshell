@@ -384,6 +384,7 @@ test("Concurrent Queries isolate scoped and transient dependencies and await asy
     const finishCleanup = deferred();
     const records = [];
     const disposed = [];
+    let singletonDisposals = 0;
     const run = definition({
         parameters: [{name: "value", type: "object", required: true}], returns: {type: "object"}
     }, `({hooks, singleton, session, services, definition, context, module, moduleConfig, identity}) => {
@@ -402,7 +403,7 @@ test("Concurrent Queries isolate scoped and transient dependencies and await asy
             root.register("identity", {[serviceForConsumer]: consumer => consumer});
             class Singleton {
                 static optionsSchema = {type: "object", additionalProperties: false};
-                dispose() { assert.fail("Invocation disposed an application singleton."); }
+                dispose() { singletonDisposals++; }
             }
             class Session {
                 static optionsSchema = {type: "object", additionalProperties: false};
@@ -456,6 +457,10 @@ test("Concurrent Queries isolate scoped and transient dependencies and await asy
     assert.equal(disposed.length, 6);
     for (const {services} of records) assert.throws(() => services.has("session"), /Services scope is disposed/);
     assert.ok(root.has("session"));
+    // Completing both invocations leaves the shared singleton alive until its root owner is disposed.
+    assert.equal(singletonDisposals, 0);
+    await root.dispose();
+    assert.equal(singletonDisposals, 1);
 });
 
 test("Query scope cleanup covers controller, execution and return errors and preserves disposal errors", async t => {

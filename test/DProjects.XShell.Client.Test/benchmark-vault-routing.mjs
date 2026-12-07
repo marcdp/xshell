@@ -52,11 +52,11 @@ for (const connections of [1, 5, 20, 100]) {
         metrics.admissionMs += performance.now() - started;
         return new Response(null, {status:204});
     });
-    let disposable;
+    let identities;
     try {
         const vault = new Vault();
         await vault.initialize({password});
-        const identities = new Identities({bus:{emit() {}}, config:{app:{}}, services:{addDisposable:value => { disposable = value; }}});
+        identities = new Identities({bus:{emit() {}}, config:{app:{}}});
         const {id:identityId} = await identities.create({label:"Benchmark"});
         for (let index = 0; index < connections; index++) {
             await vault.connections.create("realm-" + index, {identityId, authType:"httpBearer", realm:realm(index), authInfo:{token:"synthetic-token"}});
@@ -80,6 +80,6 @@ for (const connections of [1, 5, 20, 100]) {
             rows.push({connections, phase, ...Object.fromEntries(Object.entries(totals)
                 .map(([key, value]) => [key, Number((value / samples).toFixed(3))]))});
         }
-    } finally { disposable?.dispose(); environment.close(); }
+    } finally { identities?.dispose(); environment.close(); }
 }
 console.table(rows);

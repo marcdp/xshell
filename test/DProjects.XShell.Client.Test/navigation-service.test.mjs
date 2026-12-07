@@ -29,7 +29,7 @@ test("Navigation options accept an optional reserved prefix as a string", () => 
     assert.equal(validator.validate({ mode: "path", globalPrefix: 123 }, Navigation.optionsSchema).valid, false);
 });
 
-test("XShell initializes Navigation after Profiles and Areas composition", async () => {
+test("XShell initializes Navigation after Profiles and Areas composition, and Shortcuts after Navigation", async () => {
     const source = await readFile(new URL("xshell.js", frameworkUrl), "utf8");
     const servicesIndex = source.indexOf("await this._services.init()");
     const profilesIndex = source.indexOf('await this._services.initialize("profiles")');
@@ -37,6 +37,7 @@ test("XShell initializes Navigation after Profiles and Areas composition", async
     const areasResolveIndex = source.indexOf('const areas = this._services.resolve("areas")');
     const areasIndex = source.indexOf("areas.init({ menus })");
     const navigationIndex = source.indexOf('await this._services.initialize("navigation")');
+    const shortcutsIndex = source.indexOf('await this._services.initialize("shortcuts")');
 
     assert.doesNotMatch(source, /import Navigation from/);
     assert.doesNotMatch(source, /new Navigation\s*\(/);
@@ -44,6 +45,8 @@ test("XShell initializes Navigation after Profiles and Areas composition", async
     assert.match(source, /const services = this\._services;\s+const XPage = createXPageClass\(\{[\s\S]*?get navigation\(\) \{ return services\.resolve\("navigation"\); \}/);
     assert.ok(servicesIndex >= 0 && servicesIndex < profilesIndex && profilesIndex < areasResolveIndex &&
         areasResolveIndex < resolveModulesIndex && resolveModulesIndex < areasIndex && areasIndex < navigationIndex);
+    assert.ok(navigationIndex < shortcutsIndex);
+    assert.match(source, /if \(this\._services\.has\("shortcuts"\)\)\s*\{\s*await this\._services\.initialize\("shortcuts"\);\s*\}/);
 });
 
 test("HTML link processing reads only Navigation mode from the explicit render context", async () => {
