@@ -25,10 +25,10 @@ These are three separate objects:
 - the **service implementation** is the default-exported class loaded from that resource.
 
 During startup, XShell discovers and validates contracts, registers its core/runtime service instances, and calls `Services.init()`. That method
-validates every configured contract reference, eagerly loads each configured implementation class, registers the implementation metadata, and then
-finalizes the registry. Configured service instances are not constructed during registration. XShell initializes the [Profiles](../30-subsystems/170-profiles.md)
-singleton to establish the active storage context, then initializes the [Logger](../30-subsystems/150-logging.md) singleton before module controllers
-run. XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
+validates every configured contract reference, starts loading implementation classes concurrently, and registers each as it becomes available.
+Once the registry is initialized, XShell initializes the [Profiles](../30-subsystems/170-profiles.md) singleton to establish the active storage
+context, then initializes the [Logger](../30-subsystems/150-logging.md) singleton before module controllers run.
+XShell resolves the declarative `areas` and `menus` singletons to validate Area options, route syntax, and menu
 selections and expose global menus. It then awaits initialization of the `modules` singleton. Module controllers can register named menu
 sources during initialization. XShell initializes Menus to contextualize the selected definitions, then calls `Areas.init()` to derive each Area's
 home from its navigation menu. Navigation initializes next, followed by Shortcuts. Components can register shortcuts before Shortcuts starts
@@ -47,12 +47,18 @@ This startup integration does not run until asynchronous configuration, contract
 mode or accent may take effect after the initial UI render because the preference reads are asynchronous. Preventing an earlier host-document flash would require
 integration before the current asynchronous bootstrap boundary.
 
-`Services.register()` is therefore an initialization-time API. Core/runtime services are registered before `Services.init()`, and configured
-services from `xshell.services` are registered during it. Once initialization completes, the registry topology is immutable: modules, Components,
-and Pages can resolve existing services but cannot dynamically add or replace providers after startup. A later `Services.register()` call throws a
-registry-immutability error. Service objects may still own mutable runtime state; freezing the registry does not freeze those objects.
+The root Services instance owns the registry. The registry starts in the `created` state, when XShell can register preconstructed core and
+runtime services. The first call to `Services.init()` moves it to `initializing`, when configured services are registered. Successful completion
+moves it to `initialized` and makes the registration topology immutable. Additional calls to `Services.init()` reject, including calls made
+while the first attempt is still running.
 
-This fixed topology provides deterministic service resolution and prevents provider mutation while the application is running.
+A validation, implementation-loading, or registration error moves the registry to the terminal `failed` state. `Services.init()` rejects with
+the original error and startup exits through the bootstrap error handling. Registrations completed before the failure stay in the registry.
+Once the registry has failed, new registrations and initialization attempts are rejected, and pending loads cannot add registrations.
+Recovery through the existing bootstrap and reload flow creates a fresh Services instance.
+
+Registry initialization records configured implementations for lazy construction. Individual service initialization and scope disposal have
+their own lifecycles, and service instances can still change their runtime state after the registry is finalized.
 
 ## Lifetimes, scopes, and resource ownership
 

@@ -6,13 +6,15 @@ export const serviceForConsumer = Symbol("serviceForConsumer");
 // class
 export default class Services {
 
+    // static
     static #lifetimes = new Set(["singleton", "scoped", "transient"]);
 
-    // vars
+    // fields
     #config = null;
     #loader = null;
     #contracts = null;
     #items = null;
+    #registryState = null;
     #resolver = null;
     #creationPath = [];
     #jsonValidator = null;
@@ -26,13 +28,6 @@ export default class Services {
     #lifecycleState = "active";
     #disposalPromise = null;
 
-    // props
-    get registry() {
-        // expose the root registration metadata only while this scope is active
-        this.#assertActive();
-        return this.#root.#getRegistrySnapshot();
-    }
-
     // ctor
     constructor( {config, loader, contracts, resolver, context} = {}, parent = null ) {
         // associate child scopes with their direct parent and shared root container
@@ -45,7 +40,8 @@ export default class Services {
 
         // initialize registration and singleton state only for the root container
         this.#root = this;
-        this.#items = {};
+        this.#items = new Map();
+        this.#registryState = "created";
         this.#jsonValidator = new JsonValidator();
         this.#config = config;
         this.#loader = loader;
@@ -53,7 +49,14 @@ export default class Services {
         this.#resolver = resolver;
     }
 
-    //methods
+    // props
+    get registry() {
+        // expose the root registration metadata only while this scope is active
+        this.#assertActive();
+        return this.#root.#getRegistrySnapshot();
+    }
+
+    // methods
     beginScope(options = {}) {
         // create and track a distinct child without constructing any services
         this.#assertActive();
@@ -88,24 +91,23 @@ export default class Services {
         // restrict application registration initialization to the root container
         if (this !== this.#root) throw new Error("Only the root Services instance can initialize the service registry.");
         this.#assertActive();
+        if (this.#registryState !== "created") throw new Error(`Cannot initialize service registry while ${this.#registryState}.`);
+        this.#registryState = "initializing";
 
-        // validate contract references before loading any implementations
-        const serviceContractItems = {};
-        for(const serviceName in this.#config.xshell.services) {
-            const service = this.#config.xshell.services[serviceName];
-            if (!Object.hasOwn(service, "lifetime")) throw new Error(`Configured service '${serviceName}' must declare a lifetime.`);
-            if (!Services.#lifetimes.has(service.lifetime)) throw new Error(`Invalid lifetime '${service.lifetime}' for configured service '${serviceName}'.`);
-            const serviceContractItem = this.#contracts.getContractItemById(service.contract);
-            if (!serviceContractItem) throw new Error(`Service '${serviceName}' references unknown contract '${service.contract}'.`);
-            serviceContractItems[serviceName] = serviceContractItem;
-        }
+        try {
+            // validate contract references before loading any implementations
+            const definitions = Object.entries(this.#config.xshell.services ?? {});
+            const serviceContractItems = new Map();
+            for (const [serviceName, service] of definitions) {
+                if (!Object.hasOwn(service, "lifetime")) throw new Error(`Configured service '${serviceName}' must declare a lifetime.`);
+                if (!Services.#lifetimes.has(service.lifetime)) throw new Error(`Invalid lifetime '${service.lifetime}' for configured service '${serviceName}'.`);
+                const serviceContractItem = this.#contracts.getContractItemById(service.contract);
+                if (!serviceContractItem) throw new Error(`Service '${serviceName}' references unknown contract '${service.contract}'.`);
+                serviceContractItems.set(serviceName, serviceContractItem);
+            }
 
-        // initialize services based on the config
-        const tasks = [];
-        for(const serviceName in this.#config.xshell.services) {
-            const service = this.#config.xshell.services[serviceName];
-            const serviceContractItem = serviceContractItems[serviceName];
-            tasks.push((async () => {
+            // load implementations concurrently and register each as it becomes available
+            await Promise.all(definitions.map(async ([serviceName, service]) => {
                 // resolve the implementation's module ownership from its resource definition
                 const resource = "esm:" + service.implementation;
                 const resolved = this.#resolver.resolve(resource);
@@ -118,7 +120,7 @@ export default class Services {
                 const owner = moduleId === "xshell" ? this.#config.xshell : this.#config.modules[moduleId];
                 const implementationFile = owner?.files?.find(file => file.path === service.implementation);
                 this.register(serviceName, null, {
-                    contractItem: serviceContractItem, 
+                    contractItem: serviceContractItems.get(serviceName),
                     lifetime: service.lifetime,
                     implementationItem: {
                         class: serviceImplementation,
@@ -129,32 +131,36 @@ export default class Services {
                         url: new URL(service.implementation.replace(/^\/+/, ""), this.#config.app.baseUrl).href
                     }
                 });
-                this.#items[serviceName].options = service.options ?? {};
-            })());
+                this.#items.get(serviceName).options = service.options ?? {};
+            }));
+            this.#registryState = "initialized";
+        } catch (error) {
+            // close registration to pending loads before propagating the startup error
+            this.#registryState = "failed";
+            throw error;
         }
-        await Promise.all(tasks);
-        this.#items = Object.freeze(this.#items);
     }
     register(name, instance, { contractItem, implementationItem, lifetime = "singleton" } =  {}) {
         // keep registration topology exclusively owned by the root container
         if (this !== this.#root) throw new Error("Only the root Services instance can register services.");
         this.#assertActive();
-        if (Object.isFrozen(this.#items)) throw new Error("Service registry is immutable after initialization.");
-        if (Object.hasOwn(this.#items, name)) throw new Error(`Service already exists: ${name}`);
+        if (this.#registryState === "initialized") throw new Error("Service registry is immutable after initialization.");
+        if (this.#registryState === "failed") throw new Error("Service registry is immutable after failed initialization.");
+        if (this.#items.has(name)) throw new Error(`Service already exists: ${name}`);
         if (!Services.#lifetimes.has(lifetime)) throw new Error(`Invalid lifetime '${lifetime}' for service '${name}'.`);
         if (instance != null && lifetime !== "singleton") throw new Error(`Preconstructed service '${name}' must use the singleton lifetime.`);
         if (instance != null && contractItem) this.#validateImplementation(name, instance, contractItem);
-        this.#items[name] = {
+        this.#items.set(name, {
             instance, contractItem, implementationItem, lifetime,
             state: instance == null ? "" : "created",
             initializationState: "not-initialized",
             initializationPromise: null
-        };
+        });
     }
     has(name) {
         // check the shared root registry without constructing a configured service
         this.#assertActive();
-        return Object.hasOwn(this.#root.#items, name);
+        return this.#root.#items.has(name);
     }
     resolve(name, consumer) {
         // select root, scope-local, or per-resolution ownership by registration lifetime
@@ -175,13 +181,13 @@ export default class Services {
         return this.#root.#getServiceInfo(id);
     }
 
-    // methods (private)
+    // methods private
     #getRegistrySnapshot() {
         // project the current mutable records into independent inspection data
-        return Object.freeze(Object.entries(this.#items).map(([id, item]) => this.#projectServiceInfo(id, item)));
+        return Object.freeze(Array.from(this.#items.entries(), ([id, item]) => this.#projectServiceInfo(id, item)));
     }
     #resolve(name, context) {
-        const result = this.#items[name];
+        const result = this.#items.get(name);
         if (result == undefined) {
             throw new Error(`Service not found: ${name}`); 
         }
@@ -200,7 +206,7 @@ export default class Services {
         }
     }
     #initialize(name, context) {
-        const registration = this.#items[name];
+        const registration = this.#items.get(name);
         if (registration == undefined) return this.#resolve(name, context);
         if (registration.lifetime === "transient") {
             throw new Error(`Transient service '${name}' cannot be initialized by name; resolve and initialize a specific instance instead.`);
@@ -301,7 +307,8 @@ export default class Services {
         return record;
     }
     #getServiceInfo(id) {
-        return Object.hasOwn(this.#items, id) ? this.#projectServiceInfo(id, this.#items[id]) : undefined;
+        const item = this.#items.get(id);
+        return item ? this.#projectServiceInfo(id, item) : undefined;
     }
     #assertActive() {
         // reject operations when this scope or any ancestor has begun disposal
