@@ -1,3 +1,5 @@
+import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault-generation.js";
+import {vaultInventory, vaultInventoryState} from "../../utils/vault-preferences.js";
 import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
@@ -7,12 +9,12 @@ const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0
 
 export default {
     contract: {
-        description: "Manage the vault, secrets, passkeys, keys, certificates, and Identities."
+        description: "Manage Vault authentication, confidential resources across ownership scopes, and recovery."
     },
 
     meta: {
         title:"Vault",
-        description:"Manage your encrypted vault, secrets, passkeys, keys, certificates, and Identities.",
+        description:"Manage authentication and encrypted Secrets, Keys, Certificates, and Connections.",
         icon:"x-key"
     },
 
@@ -33,14 +35,14 @@ export default {
 
             <x-datafield label="Session" classs="no-padding">
                 <p x-if="state.status == 'uninitialized'">                    
-                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage secrets, passkeys, keys, and certificates.">
+                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage authentication and confidential resources.">
                         <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
                     </x-empty>                    
                 </p>
                 <p x-if="state.status == 'locked'">
                     <x-icon icon="x-lock"></x-icon> 
                     Locked 
-                    <span class="description">(unlock the vault to manage secrets, passkeys, keys, and certificates.)</span>
+                    <span class="description">(unlock the vault to manage authentication and confidential resources.)</span>
                 </p>
                 <p x-if="state.status == 'unlocked'">
                     <x-icon icon="x-unlock"></x-icon> 
@@ -91,96 +93,14 @@ export default {
             </x-details>
 
 
-            <x-datafield x-attr:label="'Certificates' + (state.certificates.length > 0 ? ' (' + state.certificates.length + ')' : ' (0)')" description="Certificates stored in the vault" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.certificates.length == 0">
-                <x-notice x-if="state.certificatesError" type="error" label="Unable to load certificates" x-attr:message="state.certificatesError"></x-notice>
-                <x-listview x-elseif="state.certificates.length > 0" view="details" x-on:activate="editCertificate">
-                    <x-listview-head>
-                        <x-listview-column label="Certificate"></x-listview-column>
-                        <x-listview-column label="Type" width="6em"></x-listview-column>
-                        <x-listview-column label="Format" width="6em"></x-listview-column>
-                        <x-listview-column label="Size" width="8em"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="10em"></x-listview-column>
-                        <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="certificate in state.certificates" x-key="id" x-prop:value="certificate.name" x-attr:path="certificate.id" x-attr:label="certificate.name" x-attr:description="certificate.label" icon="x-file">
-                            <span x-text="certificate.typeDisplay"></span>
-                            <span x-text="certificate.formatDisplay"></span>
-                            <span x-text="certificate.sizeDisplay"></span>
-                            <span x-text="certificate.createdDisplay"></span>
-                            <span x-text="certificate.lastUsedDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="certificate.name" x-on:click="editCertificate" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="certificate.id" x-on:click="removeCertificate" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-else icon="x-file" label="No certificates" message="Add a certificate to your vault.">
-                    <x-button icon="x-add" label="Add certificate" command="addCertificate" x-attr:disabled="state.busy"></x-button>
-                </x-empty>
-            </x-datafield>
-
-            <x-datafield x-attr:label="'Keys' + (state.keys.length > 0 ? ' (' + state.keys.length + ')' : ' (0)')" description="Keys to sign and validate data" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.keys.length == 0">
-                <x-notice x-if="state.keysError" type="error" label="Unable to load keys" x-attr:message="state.keysError"></x-notice>
-                <x-listview x-if="!state.keysError && state.keys.length > 0" view="details" x-on:activate="editKey">
-                    <x-listview-head>
-                        <x-listview-column label="Key"></x-listview-column>
-                        <x-listview-column label="Algorithm" width="16em"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="10em"></x-listview-column>
-                        <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="key in state.keys" x-key="id" x-prop:value="key.name" x-attr:path="key.id" x-attr:label="key.name" x-attr:description="key.label" icon="x-key">
-                            <span x-text="key.algorithmDisplay"></span>
-                            <span x-text="key.createdDisplay"></span>
-                            <span x-text="key.lastUsedDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="key.name" x-on:click="editKey" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="key.name" x-on:click="removeKey" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-else icon="x-key" label="No keys" message="Add a key to your vault.">
-                    <x-button icon="x-add" label="Add key" command="addKey" x-attr:disabled="state.busy"></x-button>
-                </x-empty>
-            </x-datafield>
-
-
-
-            <x-datafield x-attr:label="'Secrets' + (state.items.length > 0 ? ' (' + state.items.length + ')' : ' (0)')" description="Secrets allows you to store and retrieve sensitive information" class="no-padding" x-if="state.status == 'unlocked'" collapsible x-attr:collapsed="state.items.length == 0">
-                <x-listview view="details" x-on:activate="edit" x-if="state.items.length > 0">
-                    <x-listview-head>
-                        <x-listview-column label="Secret"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="10em"></x-listview-column>
-                        <x-listview-column label="Actions" width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.name" x-attr:path="item.id" x-attr:label="item.name" icon="x-password" x-attr:description="(item.id != item.label ? item.label : '')">
-                            <span x-text="item.createdDisplay"></span>
-                            <span x-text="item.lastUsedDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-else icon="x-password" label="No secrets" message="Add a secret to your vault.">
-                    <x-button icon="x-add" label="Add secret" command="add" x-attr:disabled="state.busy"></x-button>
-                </x-empty>
-            </x-datafield>
         </x-datafields>
+
+        <x-notice x-if="state.resourceError" type="error" label="Vault resources" x-attr:message="state.resourceError"></x-notice>
+        <x-preferences-vault-inventory x-if="state.resourceStatus == 'unlocked'" x-prop:groups="state.resourceGroups" x-prop:busy="state.resourceBusy || state.busy"
+            x-on:resource-add="addResource" x-on:resource-edit="editResource" x-on:resource-remove="removeResource"
+            x-prop:owner-filter="state.ownerFilter" x-prop:owner-filters="state.ownerFilters" x-prop:owner-error="state.ownerError"
+            x-on:change-owner="changeOwnerFilter" x-on:orphans-open="openOrphans">
+        </x-preferences-vault-inventory>
 
         <x-details label="Vault recovery" description="Permanently remove confidential Vault data and local authentication registrations for this Profile. Independent Identities and other Profile data are preserved.">
             <x-notice x-if="state.resetPhase == 'blocked'" type="warning" label="Vault reset is still pending"
@@ -201,33 +121,35 @@ export default {
         sessionDurations: [],
         sessionMinutes: "",
         sessionMinutesDraft: "",
-        items: [],
+        ...vaultInventoryState,
         passkeys: [],
-        keys: [],
-        keysError: "",
-        certificates: [],
-        certificatesError: "",
         passkeySupported: false
     },
 
-    controller({state, vault, dialog, bus, events, navigation, page, profiles}) {
+    controller({state, vault, identities, dialog, bus, events, navigation, page, profiles}) {
         let alive = true;
         let refreshRevision = 0;
         let lockRevision = 0;
         let generation = new AbortController();
+        let passkeySession;
+
+        const inventory = vaultInventory({state, getVault:() => vault, identities, bus, events, navigation, dialog, page});
 
         return {
+            ...inventory,
+
             async load() {
                 // Observe lifecycle changes and detect support for new registrations.
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
-                events.on(bus, "vault:changed", "onChanged");
+                events.on(bus, "vault:changed", event => this.onChanged(event));
                 events.on(bus, "vault:settings-changed", () => this.syncSettings());
                 events.on(bus, "vault:generation-invalidated", () => this.invalidateGeneration());
-                events.on(bus, "vault:reset-changed", "onResetChanged");
+                events.on(bus, "vault:reset-changed", event => this.onResetChanged(event));
                 state.resetPhase = vault.resetProgress ?? null;
                 const credentials = globalThis.navigator?.credentials;
                 state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
-                await this.refresh();
+                this.initResources();
+                await Promise.all([this.refresh(), this.syncResources()]);
             },
 
             unload() {
@@ -235,15 +157,12 @@ export default {
                 alive = false;
                 generation.abort();
                 this.clearLists();
+                this.unloadResources();
             },
 
             clearLists() {
-                state.items = [];
+                passkeySession = undefined;
                 state.passkeys = [];
-                state.keys = [];
-                state.keysError = "";
-                state.certificates = [];
-                state.certificatesError = "";
             },
 
             invalidateGeneration() {
@@ -273,7 +192,7 @@ export default {
             async resetVault() {
                 // Obtain informed confirmation outside maintenance admission, then verify the Page and its generation.
                 await this.runAction(async () => {
-                    const {signal} = generation;
+                    const signal = vaultGenerationSignal(vault, generation.signal);
                     const profile = profiles?.current;
                     const profileName = profile?.id ?? "default";
                     const result = await dialog.confirm({title:"Reset vault?", variant:"yesno",
@@ -331,9 +250,9 @@ export default {
                 await this.refresh();
             },
 
-            async onChanged() {
-                // Refresh metadata after successful vault mutations from any caller.
-                if (alive && vault.status === "unlocked") await this.refresh();
+            async onChanged({detail} = {}) {
+                // Protected resource collections are refreshed independently of authentication settings.
+                if ((!detail?.kind || detail.kind === "passkey") && alive && vault.status === "unlocked") await this.refresh();
             },
 
             formatLastUsed(timestamp) {
@@ -349,19 +268,12 @@ export default {
                 return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : "—";
             },
 
-            formatKeyAlgorithm({algorithm, namedCurve, modulusLength}) {
-                // Display the parameters that help identify the key in the list.
-                if (algorithm === "ECDSA") return `${algorithm} ${namedCurve}`;
-                if (algorithm !== "RSA-PSS" && algorithm !== "RSASSA-PKCS1-v1_5") return algorithm;
-                const label = algorithm === "RSASSA-PKCS1-v1_5" ? "RSA PKCS#1 v1.5" : algorithm;
-                return `${label} · ${modulusLength} bits`;
-            },
-
             async refresh() {
                 // Only the newest refresh may publish metadata from the current session.
                 if (!alive || state.resetPhase) return;
                 const revision = ++refreshRevision;
-                const current = () => alive && revision === refreshRevision;
+                const generationSignal = vaultGenerationSignal(vault, generation.signal);
+                const current = () => alive && !generationSignal.aborted && revision === refreshRevision;
                 state.error = "";
                 try {
                     await vault.ready();
@@ -370,37 +282,15 @@ export default {
                     this.syncStatus();
                     if (state.status !== "unlocked") return;
 
-                    // Report Key and Certificate loading errors independently of the other lists.
-                    const [items, passkeys, [keys, certificates]] = await Promise.all([
-                        vault.secrets.list(), vault.passkeys.list(), Promise.allSettled([
-                            vault.keys.list(), vault.certificates.list()
-                        ])
-                    ]);
-
-                    if (!current()) return;
+                    // Keep authentication metadata isolated from the resource inventories.
+                    const session = passkeySession = vaultSessionSignal(vault, generationSignal);
+                    session.addEventListener("abort", () => { if (passkeySession === session) this.clearLists(); }, {once:true});
+                    const passkeys = await vault.passkeys.list();
+                    if (!current() || !currentVaultSession(vault, session)) return;
                     this.syncStatus();
-                    if (state.status !== "unlocked") return;
-
-                    state.items = items.map(item => ({
-                        ...item, createdDisplay:this.formatDate(item.createdAt), modifiedDisplay:this.formatDate(item.modifiedAt),
-                        lastUsedDisplay:this.formatLastUsed(item.lastUsedAt)
-                    }));
                     state.passkeys = passkeys.map(passkey => ({
                         ...passkey, createdDisplay:this.formatDate(passkey.createdAt), lastUsedDisplay:this.formatLastUsed(passkey.lastUsedAt)
                     }));
-                    state.keys = keys.status === "fulfilled" ? keys.value.map(key => ({
-                        id:key.id, name:key.name, label:key.label, algorithmDisplay:this.formatKeyAlgorithm(key),
-                        createdDisplay:this.formatDate(key.createdAt), lastUsedDisplay:this.formatLastUsed(key.lastUsedAt)
-                    })) : [];
-                    state.keysError = keys.status === "rejected" ? keys.reason?.message || "Unable to load keys." : "";
-                    state.certificates = certificates.status === "fulfilled" ? certificates.value.map(certificate => ({
-                        id:certificate.id, name:certificate.name, label:certificate.label, type:certificate.type,
-                        typeDisplay:certificate.type === "personal" ? "Personal" : "Public",
-                        formatDisplay:certificate.format === "pkcs12" ? "PKCS#12" : certificate.format.toUpperCase(),
-                        sizeDisplay:`${certificate.size.toLocaleString()} B`, createdDisplay:this.formatDate(certificate.createdAt),
-                        lastUsedDisplay:this.formatLastUsed(certificate.lastUsedAt)
-                    })) : [];
-                    state.certificatesError = certificates.status === "rejected" ? certificates.reason?.message || "Unable to load certificates." : "";
                 } catch (error) {
                     if (!current()) return;
                     state.available = false;
@@ -415,7 +305,7 @@ export default {
             async runAction(action) {
                 // Serialize management dialogs and mutations independently of status refreshes.
                 if (!alive || state.busy || state.resetPhase) return;
-                const {signal} = generation;
+                const signal = vaultGenerationSignal(vault, generation.signal);
                 state.busy = true;
                 state.error = "";
                 try {
@@ -433,9 +323,9 @@ export default {
                 await this.runAction(async () => {
                     const href = vault.options.pageUnlock;
                     if (!href) throw new Error("Vault unlock Page is not configured.");
-                    const {signal} = generation;
+                    const signal = vaultGenerationSignal(vault, generation.signal);
                     const result = await dialog.open({href, context:{vaultGeneration:signal}});
-                    if (alive && !signal.aborted && result?.unlocked === true && vault.status === "unlocked") await this.refresh();
+                    if (alive && !signal.aborted && result?.unlocked === true && vault.status === "unlocked") await Promise.all([this.refresh(), this.syncResources()]);
                 });
             },
 
@@ -444,17 +334,17 @@ export default {
                 if (!alive || state.busy || vault.status !== "unlocked") return;
                 await this.runAction(async () => {
                     await vault.lock();
-                    if (alive) this.syncStatus();
+                    if (alive) { this.syncStatus(); await this.syncResources(); }
                 });
             },
 
-            async openEditor(href, params = {}) {
+            async openEditor(href, params = {}, generationOnly = false) {
                 // Open management editors as stacked Pages without waiting for close results.
                 if (!alive || state.busy || state.resetPhase) return;
                 if (vault.status !== "unlocked") return void (state.error = "Unlock the vault first.");
                 state.error = "";
                 try {
-                    await navigation.navigate({href, page, open:"stack", params, context:{vaultGeneration:generation.signal}});
+                    await navigation.navigate({href, page, open:"stack", params, context:{vaultGeneration:generationOnly ? vaultGenerationSignal(vault, generation.signal) : vaultSessionSignal(vault, generation.signal)}});
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to open the Vault editor.";
                 }
@@ -463,18 +353,7 @@ export default {
             async changePassword() {
                 // Open the password editor without passing any context or query values.
                 if (!alive || state.busy || vault.status !== "unlocked") return;
-                await this.openEditor("page:x:/pages/preferences/vault-password.js");
-            },
-
-            async add() {
-                // Omit the query identity when creating a Secret.
-                await this.openEditor("page:x:/pages/preferences/vault-secret.js");
-            },
-
-            async edit({event}) {
-                // Accept activation from the list or the edit button.
-                const secretName = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (secretName) await this.openEditor("page:x:/pages/preferences/vault-secret.js", {"secret-name":secretName});
+                await this.openEditor("page:x:/pages/preferences/vault-password.js", {}, true);
             },
 
             async addPasskey() {
@@ -485,51 +364,20 @@ export default {
 
             async editPasskey({event}) {
                 // Pass the registration id through its canonical query parameter.
-                const passkeyId = event.detail?.value ?? event.currentTarget.dataset.id;
+                const passkeyId = event.detail?.value ?? event.currentTarget?.dataset.id;
                 if (passkeyId) await this.openEditor("page:x:/pages/preferences/vault-passkey.js", {"passkey-id":passkeyId});
-            },
-
-            async addKey() {
-                // Open the Key editor in creation mode.
-                if (state.busy || state.keysError) return;
-                await this.openEditor("page:x:/pages/preferences/vault-key.js");
-            },
-
-            async editKey({event}) {
-                // Open the selected Key from the list or edit button.
-                if (state.busy || state.keysError) return;
-                const name = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (name) await this.openEditor("page:x:/pages/preferences/vault-key.js", {"key-name":name});
-            },
-
-            async addCertificate() {
-                // Open the Certificate editor in creation mode.
-                if (state.busy || state.certificatesError) return;
-                await this.openEditor("page:x:/pages/preferences/vault-certificate.js");
-            },
-
-            async editCertificate({event}) {
-                // Open the editor using the selected certificate's current name.
-                if (state.busy || state.certificatesError) return;
-                const name = event.detail?.value ?? event.currentTarget.dataset.name;
-                if (name) await this.openEditor("page:x:/pages/preferences/vault-certificate.js", {"certificate-name":name});
             },
 
             async confirmRemoval(options, remove) {
                 // Recheck the session after the confirmation dialog closes.
-                if (vault.status !== "unlocked") return;
+                if (!currentVaultSession(vault)) return;
                 await this.runAction(async () => {
+                    const signal = vaultSessionSignal(vault, generation.signal);
                     const revision = lockRevision;
                     const result = await dialog.confirm(options);
-                    if (result !== "yes" || !alive || revision !== lockRevision || vault.status !== "unlocked") return;
+                    if (result !== "yes" || !alive || revision !== lockRevision || !currentVaultSession(vault, signal)) return;
                     await remove();
                 });
-            },
-
-            async remove({event}) {
-                // Delete by the secret's current name after confirmation.
-                const name = event.currentTarget.dataset.name;
-                if (name) await this.confirmRemoval({title:"Delete secret", message:`Delete secret '${name}'?`}, () => vault.secrets.remove(name));
             },
 
             async removePasskey({event}) {
@@ -538,29 +386,6 @@ export default {
                 if (passkey) await this.confirmRemoval({
                     title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
                 }, () => vault.passkeys.remove(passkey.id));
-            },
-
-            async removeKey({event}) {
-                // Confirm permanent removal of the local private key.
-                const name = event.currentTarget.dataset.name;
-                if (name) await this.confirmRemoval({
-                    title:"Delete key",
-                    message:`Delete key '${name}'? This permanently removes its locally stored private key and may prevent future signing operations.`
-                }, () => vault.keys.remove(name));
-            },
-
-            async removeCertificate({event}) {
-                // Confirm removal of the selected original file.
-                const item = state.certificates.find(item => item.id === event.currentTarget.dataset.id);
-                if (!item) return;
-                const warning = item.type === "personal" ? " This removes the locally stored original container, which may include private-key material." : "";
-                await this.confirmRemoval({title:"Remove certificate", message:`Remove certificate '${item.name}'?${warning}`}, async () => {
-                    const revision = lockRevision;
-                    const info = await vault.certificates.getInfo(item.name);
-                    if (alive && revision === lockRevision && vault.status === "unlocked" && info?.id === item.id) {
-                        await vault.certificates.remove(item.name);
-                    }
-                });
             }
         };
     }

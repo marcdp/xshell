@@ -11,16 +11,17 @@ import normalizeRealm from "../../src/DProjects.XShell/Resources/DProjects.XShel
 
 const available = [...listProviders(), {id:"testProvider", label:"Synthetic Test Provider", description:"",
     optionsSchema:{type:"object", properties:{newSecret:{type:"string", writeOnly:true, minLength:1}}, required:["newSecret"], additionalProperties:false}}];
-const info = {id:"uuid", name:"existing", label:"Label", description:"Description", authType:"testProvider",
+const owner = "6a3b965f-7c11-4dcc-aec8-ad4c41bb3524";
+const info = {id:"8ba078f2-d1ae-4ce9-a8fe-09495093d324", identityId:owner, name:"existing", label:"Label", description:"Description", authType:"testProvider",
     realm:"https://example.test/", createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-03T11:00:00.000Z", revision:1};
-const expected = {identityId:"owner", expectedId:info.id, expectedRevision:info.revision};
+const expected = {identityId:owner, expectedId:info.id, expectedRevision:info.revision};
 
-function fixture(editing = false) {
-    const state = {...structuredClone(Page.state), identityId:"owner", connectionId:editing ? info.id : ""};
+function fixture(editing = false, ownerMode = "select") {
+    const state = {...structuredClone(Page.state), identityId:owner, ownerMode, connectionId:editing ? info.id : null};
     const calls = [], listeners = new Map(), mounted = new Map();
     const connections = {
         async listProviders() { calls.push(["providers"]); return structuredClone(available); },
-        async list(scope) { assert.deepEqual(scope, {identityId:"owner"}); calls.push(["info", info.name]); return [await this.getInfo(info.name)]; },
+        async list(scope) { assert.deepEqual(scope, {identityId:owner}); calls.push(["info", info.name]); return [await this.getInfo(info.name)]; },
         async getInfo(name) { return {...info}; },
         async create(...args) { calls.push(["create", ...structuredClone(args)]); },
         async update(...args) { calls.push(["update", ...structuredClone(args)]); },
@@ -31,7 +32,8 @@ function fixture(editing = false) {
         }
     };
     const vault = {status:"unlocked", async ready() {}, connections};
-    const identities = {async has(id) { return id === "owner"; }};
+    const identities = {async has(id) { return id === owner; }, async getInfo(id) { return await this.has(id) ? {id, label:"Owner"} : undefined; },
+        async list() { return await this.has(owner) ? [{id:owner, label:"Owner"}] : []; }};
     const page = {host:{querySelector(selector) { return mounted.get(Number(selector.match(/data-revision="(\d+)"/)?.[1])); }},
         async close() { calls.push(["close"]); }};
     const config = {xshell:{assets:{path:"/_assets/xshell/generation"}}};
@@ -49,7 +51,7 @@ function fixture(editing = false) {
         mounted.set(editor.revision, node);
         return node;
     };
-    const emit = (event, detail) => controller[listeners.get(event)]({detail});
+    const emit = (event, detail) => { const method = listeners.get(event); return typeof method === "function" ? method({detail}) : controller[method]({detail}); };
     return {state, calls, vault, identities, connections, controller, render, emit};
 }
 
@@ -67,7 +69,7 @@ test("the Connection editor validates as an XShell Page and builds fields for re
     assert.deepEqual(f.state.editors, []);
     assert.match(Page.template, /label="Provider" placeholder="Select a provider" required/);
     for (const label of ["Save", "Test connection"]) {
-        assert.match(Page.template, new RegExp(`<x-button[^>]*label="${label}"[^>]*x-attr:disabled="[^"]*!state.type"`));
+        assert.match(Page.template, new RegExp(`<x-button[^>]*label="${label}"[^>]*x-attr:disabled="[^"]*!state.type \|\| !state.ownerReady"`));
     }
     Object.assign(f.state, {name:"test", realm:"https://example.test/"});
     await f.controller.save();
@@ -84,7 +86,7 @@ test("the Connection editor validates as an XShell Page and builds fields for re
     assert.deepEqual(f.state.editors[0].schema, available.at(-1).optionsSchema);
     const newEditor = f.render({newSecret:"synthetic"});
     await f.controller.save();
-    assert.deepEqual(f.calls.slice(1), [["create", "test", {identityId:"owner", label:"", description:"", authInfo:{newSecret:"synthetic"},
+    assert.deepEqual(f.calls.slice(1), [["create", "test", {identityId:owner, label:"", description:"", authInfo:{newSecret:"synthetic"},
         realm:"https://example.test/", authType:"testProvider"}], ["close"]]);
     assert.deepEqual(newEditor.value, {});
     assert.deepEqual(f.state.editors, []);
@@ -182,18 +184,18 @@ test("a cross-tab change invalidates a stale editor and clears replacement value
 });
 
 test("parent removal invalidates an unsaved Connection and clears its provider draft", async () => {
-    const f = fixture();
+    const f = fixture(false, "fixed");
     await f.controller.load();
     f.state.type = "testProvider";
     f.controller.providerChanged();
     const draft = f.render({newSecret:"unsaved"});
-    await f.emit("identities:changed", {id:"owner", action:"removed"});
+    await f.emit("identities:changed", {id:owner, action:"removed"});
     assert.equal(f.state.ready, true);
     f.identities.has = async () => false;
-    await f.emit("identities:changed", {id:"owner", action:"removed"});
+    await f.emit("identities:changed", {id:owner, action:"removed"});
     assert.deepEqual(draft.value, {});
     assert.equal(f.state.ready, false);
-    assert.match(f.state.error, /owning Identity was removed/);
+    assert.match(f.state.error, /owning Identity.*removed/);
     await f.controller.save();
     assert.equal(f.calls.some(([method]) => method === "create"), false);
 });
@@ -225,7 +227,7 @@ test("the Test connection section uses saved or draft credentials and does not g
         await f.controller.testConnection();
         const [, options, signal] = f.calls.at(-1);
         assert.deepEqual(options, {
-            identityId:"owner",
+            identityId:owner,
             ...(mode === "keep" ? {name:info.name, ...expected} : {authType:info.authType, realm:info.realm, authInfo:{newSecret:"draft"}}),
             ...(mode === "create" ? {} : {url:info.realm + "check"})
         });
@@ -369,4 +371,34 @@ test("x-schema renders the new providers and keeps replacement confidential fiel
         }
         assert.ok(component.validate(true).length > 0);
     }
+});
+
+test("changing a selectable Connection owner aborts testing and revalidates the new scope", async () => {
+    const f = fixture();
+    const another = "5757da96-8260-489c-8a11-064471e05de3";
+    f.identities.list = async () => [{id:owner, label:"Shared label"}, {id:another, label:"Shared label"}];
+    f.identities.has = async id => [owner, another].includes(id);
+    await f.controller.load();
+    Object.assign(f.state, {name:"connection", realm:"https://example.test/", type:"testProvider"});
+    f.controller.providerChanged();
+    f.render({newSecret:"synthetic"});
+    const started = Promise.withResolvers(), response = Promise.withResolvers();
+    f.connections.test = (options, {signal}) => { started.resolve({options, signal}); return response.promise; };
+    const pending = f.controller.testConnection();
+    const firstTest = await started.promise;
+    assert.equal(firstTest.options.identityId, owner);
+    f.controller.ownerChanged({event:{detail:{newValue:another}}});
+    assert.equal(firstTest.signal.aborted, true);
+    response.resolve({status:200, duration:1});
+    await pending;
+    assert.equal(f.state.testResult, null);
+    await f.controller.save();
+    assert.equal(f.calls.find(([operation]) => operation === "create")[2].identityId, another);
+});
+
+test("Connection diagnostics retain sanitized native ML-DSA capability failures", () => {
+    const f = fixture();
+    const message = "This browser does not support the required Web Crypto operation for ML-DSA-65.";
+    assert.equal(f.controller.testError(new Error(message), "https://example.test/"), message);
+    assert.doesNotMatch(f.controller.testError(new Error(message + " private configuration"), "https://example.test/"), /private configuration/u);
 });

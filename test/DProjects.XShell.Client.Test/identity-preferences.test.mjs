@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+
+import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities.js";
+import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identity.js";
+import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
+import OrphansPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-orphans.js";
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
+import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with {type:"json"};
+
+const first = {id:"6d9fc7bd-abcb-4e75-901d-3d9d4f87c879", revision:1, label:"Shared label", issuer:"Registry", subject:"first",
+    description:"Metadata only", claims:[], createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null};
+const second = {...first, id:"ecbbae5a-c53f-47b6-ac37-c080e70cc8bc", subject:"second"};
+const code = (code, message = code) => Object.assign(new Error(message), {code});
+const fromRow = (id, key) => ({event:{currentTarget:{dataset:{id, key}}}});
+const latest = state => Object.fromEntries(state.resourceGroups.map(group => [group.key, group]));
+const timestamp = "2026-01-02T10:00:00.000Z";
+
+function fixture(definition, settings = {}) {
+    // Mocks record dependency resolution; asynchronous gates control exactly when an operation can complete.
+    const listeners = new Map(), calls = {resolved:[], confirm:[], open:[], navigate:[], list:[], remove:[], update:[], create:[]};
+    const state = {...structuredClone(definition.state), ...settings.state};
+    let records = new Map([first, second].map(item => [item.id, structuredClone(item)]));
+    let generation = new AbortController(), session = new AbortController();
+    const collections = ["secrets", "keys", "certificates", "connections"];
+    const vault = {
+        status:"locked", resetProgress:null, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"},
+        get generationSignal() { return generation.signal; }, get sessionSignal() { return session.signal; },
+        async ready() { return this.status; },
+        ...Object.fromEntries(collections.map(collection => [collection, {
+            async list(scope) { calls.list.push({collection, scope}); return []; },
+            async remove(name, scope) { calls.remove.push({collection, name, scope}); }
+        }])),
+        orphans:{async list() { return []; }, async remove(options) { calls.remove.push(options); }}
+    };
+    const identities = {
+        async list() { return [...records.values()].map(item => structuredClone(item)); },
+        async has(id) { return records.has(id); },
+        async getInfo(id) { return structuredClone(records.get(id)); },
+        async create(options) {
+            calls.create.push(options);
+            records.set(first.id, {...first, ...options});
+            return {id:first.id};
+        },
+        async update(id, changes, options) {
+            calls.update.push({id, changes, options});
+            const current = records.get(id);
+            if (!current) throw code("identity-not-found");
+            if (options.expectedRevision !== current.revision) throw code("identity-conflict");
+            const saved = {...current, ...changes, revision:current.revision + 1};
+            records.set(id, saved);
+            return saved;
+        },
+        async remove(id, options) {
+            calls.remove.push({id, options});
+            records.delete(id);
+        }
+    };
+    const dialog = {
+        async confirm(options) { calls.confirm.push(options); return "yes"; },
+        async open(options) { calls.open.push(options); return null; }
+    };
+    const navigation = {async navigate(options) { calls.navigate.push(options); }};
+    const page = {context:settings.context};
+    const bus = new EventTarget();
+    let controller;
+    const events = {on(target, type, listener) {
+        if (target !== bus) return target.addEventListener(type, listener);
+        listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+    }};
+    const emit = async (type, detail) => {
+        await Promise.all((listeners.get(type) ?? []).map(listener => typeof listener === "string" ? controller[listener]({detail}) : listener({detail})));
+    };
+    const services = {resolve(name) { calls.resolved.push(name); return vault; }};
+    const params = {state, vault, getVault:() => services.resolve("vault"), identities, dialog, services, navigation, page, bus, events};
+    controller = definition.controller(params);
+    return {state, calls, vault, identities, dialog, controller, records, emit, page,
+        changeSession(status, replace = false, notify = true) {
+            // State and direct signals change before the notification, as in the document Vault proxy.
+            vault.status = status;
+            const old = session;
+            session = new AbortController();
+            old.abort();
+            if (replace) { const prior = generation; generation = new AbortController(); prior.abort(); }
+            if (notify) return emit("vault:status-changed", {status});
+        }
+    };
+}
+
+test("Core Preferences registers peer Identities and Vault entries and new Pages validate", async () => {
+    const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
+    assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js", "icon": "x-profile"/u);
+    assert.match(manifest, /"id": "vault", "label": "Vault"/u);
+    for (const definition of [IdentitiesPage, IdentityPage, OrphansPage]) {
+        const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
+        assert.equal(result.valid, true, JSON.stringify(result.errors));
+    }
+});
+
+test("Identity inventory is independent, uniquely keyed and rejects stale or failed registry snapshots", async () => {
+    for (const status of ["locked", "uninitialized", "incompatible"]) {
+        const f = fixture(IdentitiesPage);
+        f.vault.status = status;
+        await f.controller.load();
+        assert.deepEqual(f.calls.resolved, []);
+        assert.deepEqual(f.calls.list, []);
+        assert.deepEqual(f.calls.open, []);
+        assert.deepEqual(f.state.items.map(item => [item.label, item.id]), [[first.label, first.id], [second.label, second.id]]);
+        await f.controller.edit(fromRow(second.id));
+        assert.deepEqual(f.calls.navigate[0].params, {"identity-id":second.id});
+        assert.equal(f.calls.navigate[0].open, "stack");
+    }
+
+    const f = fixture(IdentitiesPage);
+    await f.controller.load();
+    const delayed = Promise.withResolvers();
+    f.identities.list = () => delayed.promise;
+    const old = f.controller.refresh();
+    f.identities.list = async () => [];
+    await f.emit("identities:changed", {id:first.id, action:"removed"});
+    delayed.resolve([first]);
+    await old;
+    assert.deepEqual(f.state.items, []);
+    assert.equal(f.state.loadError, "");
+    f.identities.list = async () => { throw code("identity-record-invalid"); };
+    await f.controller.refresh();
+    assert.equal(f.state.loadError, "identity-record-invalid");
+    assert.equal(f.state.loading, false);
+});
+
+test("Identity creation, exact public fields, ordered duplicate claims, and revision-aware no-op", async () => {
+    const f = fixture(IdentityPage);
+    await f.controller.load();
+    assert.equal(f.state.persistedId, null);
+    f.state.label = "New principal";
+    f.state.issuer = "  ExTernal issuer  ";
+    f.state.subject = " CaseSensitive ";
+    f.controller.addClaim();
+    f.state.claims[0].value = "first";
+    await f.controller.save();
+    assert.match(f.state.error, /nonblank type/u);
+    assert.deepEqual(f.calls.create, []);
+    f.state.claims[0].type = "department";
+    f.controller.addClaim();
+    f.state.claims[1].type = "department";
+    f.controller.moveClaim({event:{currentTarget:{dataset:{id:String(f.state.claims[1].id), offset:"-1"}}}});
+    await f.controller.save();
+    assert.deepEqual(f.calls.create[0], {label:"New principal", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
+        claims:[{type:"department", value:""}, {type:"department", value:"first"}]});
+    assert.equal(f.state.persistedId, first.id);
+    assert.deepEqual(f.calls.resolved, []);
+    await f.controller.save();
+    assert.deepEqual(f.calls.update, []);
+
+    // Even a changed query cannot change the originally admitted identity.
+    f.state.identityId = second.id;
+    f.state.issuer = f.state.subject = "";
+    await f.controller.save();
+    assert.deepEqual(f.calls.update, [{id:first.id, changes:{issuer:null, subject:null}, options:{expectedRevision:1}}]);
+    for (const identityId of ["", "invalid", "2cebafa4-4f3d-41c5-976a-e2d6ae5cc85f"]) {
+        const invalid = fixture(IdentityPage, {state:{identityId}});
+        await invalid.controller.load();
+        assert.equal(invalid.state.ready, false);
+        assert.match(invalid.state.error, /valid Identity UUID|no longer exists/u);
+        await invalid.controller.save();
+        assert.deepEqual(invalid.calls.create, []);
+    }
+});
+
+test("Identity metadata drafts survive usage changes and Vault lock; revisions conflict and removal invalidates", async () => {
+    const f = fixture(IdentityPage, {state:{identityId:first.id}});
+    await f.controller.load();
+    f.state.description = "Unsaved draft";
+    f.records.set(first.id, {...first, lastUsedAt:timestamp});
+    await f.emit("identities:changed", {id:first.id});
+    assert.equal(f.state.conflict, false);
+    assert.equal(f.state.lastUsedDisplay, new Date(timestamp).toLocaleString());
+    assert.equal(f.state.description, "Unsaved draft");
+
+    f.records.set(first.id, {...first, revision:2, description:"Updated remotely"});
+    await f.emit("identities:changed", {id:first.id});
+    assert.equal(f.state.conflict, true);
+    assert.equal(f.state.description, "Unsaved draft");
+    await f.controller.save();
+    assert.deepEqual(f.calls.update, []);
+    await f.controller.reload();
+    assert.equal(f.state.conflict, false);
+    assert.equal(f.state.description, "Updated remotely");
+
+    await f.controller.showResources();
+    assert.equal(f.state.resourceStatus, "locked");
+    assert.deepEqual(f.calls.list, []);
+    await f.changeSession("unlocked");
+    assert.equal(f.calls.list.length, 4);
+    assert.ok(f.calls.list.every(item => item.scope.identityId === first.id));
+    f.state.label = "Keep this draft";
+    await f.changeSession("locked", false, false);
+    assert.deepEqual(f.state.resourceGroups, []);
+    assert.equal(f.state.label, "Keep this draft");
+    f.records.delete(first.id);
+    await f.emit("identities:changed", {id:first.id, action:"removed"});
+    assert.equal(f.state.removed, true);
+    await f.controller.save();
+    assert.deepEqual(f.calls.update, []);
+});
+
+test("restricted removal uses the observed revision and only retries a definitive pre-execution lock", async () => {
+    for (const behavior of ["decline", "uninitialized", "unlock", "cancel", "stale", "owned", "uncertain", "reset"]) {
+        const f = fixture(IdentitiesPage);
+        await f.controller.load();
+        let attempts = 0;
+        f.identities.remove = async (id, expected) => {
+            assert.equal(id, second.id);
+            assert.deepEqual(expected, {expectedRevision:second.revision});
+            attempts++;
+            if (attempts === 2 || behavior === "uninitialized") { f.records.delete(id); return; }
+            if (behavior === "owned") throw code("identity-owned-resources");
+            if (behavior === "uncertain") throw new Error("Vault worker connection was lost.");
+            throw code("identity-removal-locked");
+        };
+        f.dialog.confirm = async options => {
+            assert.match(options.message, new RegExp(second.id));
+            assert.match(options.message, /never deleted automatically/u);
+            return behavior === "decline" ? "no" : "yes";
+        };
+        f.dialog.open = async options => {
+            f.calls.open.push(options);
+            if (behavior === "cancel") return null;
+            if (behavior === "stale") f.records.set(second.id, {...second, revision:2});
+            await f.changeSession("unlocked", behavior === "reset");
+            return {unlocked:true};
+        };
+        await f.controller.remove(fromRow(second.id));
+        assert.equal(attempts, behavior === "unlock" ? 2 : behavior === "decline" ? 0 : 1);
+        assert.equal(f.calls.open.length, ["unlock", "cancel", "stale", "reset"].includes(behavior) ? 1 : 0);
+        if (behavior === "owned") {
+            assert.match(f.state.error, /Remove this Identity’s Secrets/u);
+            await f.controller.openResources();
+            assert.deepEqual(f.calls.navigate[0].params, {"identity-id":second.id, resources:true});
+        }
+        if (behavior === "stale") assert.match(f.state.error, /Identity changed/u);
+        if (behavior === "uncertain") assert.match(f.state.error, /connection was lost/u);
+    }
+});
+
+test("owner filtering, same-name UUID navigation, exact conditional removal and orphan diagnostics", async () => {
+    const f = fixture(VaultPage);
+    const items = [first, second].map(({id, revision}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
+        name:"same-token", label:index ? "Other token" : "First token"}));
+    f.vault.passkeys = {async list() { return []; }};
+    for (const collection of ["secrets", "connections"]) {
+        f.vault[collection].list = async scope => {
+            f.calls.list.push({collection, scope});
+            return items.filter(item => scope.all || scope.identityId === item.identityId);
+        };
+    }
+    await f.changeSession("unlocked");
+    await f.controller.load();
+    assert.equal(latest(f.state).secrets.phase, "loaded");
+    assert.deepEqual(latest(f.state).secrets.items.map(item => item.id), items.map(item => item.id));
+    assert.match(latest(f.state).secrets.items[0].summary, /Shared label.*first.*6d9fc7bd/u);
+    assert.match(latest(f.state).secrets.items[1].summary, /Shared label.*second.*ecbbae5a/u);
+    await f.controller.editResource(fromRow(items[1].id, "secrets"));
+    assert.deepEqual(f.calls.navigate[0].params, {"secret-id":items[1].id, "identity-id":second.id});
+    assert.deepEqual(f.calls.navigate[0].context.resource, {id:items[1].id, identityId:second.id, revision:1, name:"same-token"});
+    await f.controller.removeResource(fromRow(items[1].id, "secrets"));
+    assert.deepEqual(f.calls.remove, [{collection:"secrets", name:"same-token", scope:{identityId:second.id, expectedId:items[1].id, expectedRevision:1}}]);
+
+    const select = value => f.controller.changeOwnerFilter({event:{detail:{newValue:value}}});
+    const old = Promise.withResolvers(), reading = Promise.withResolvers();
+    f.vault.secrets.list = async scope => {
+        if (scope.identityId === first.id) { reading.resolve(); return old.promise; }
+        if (scope.all) throw code("vault-orphaned-resource");
+        return [];
+    };
+    const stale = select(first.id);
+    await reading.promise;
+    await select("unassociated");
+    old.resolve(items);
+    await stale;
+    assert.equal(latest(f.state).connections.phase, "unavailable");
+    assert.equal(latest(f.state).secrets.phase, "empty");
+    assert.equal(f.calls.list.some(item => item.collection === "connections" && item.scope.identityId === null), false);
+    await select("all");
+    assert.equal(latest(f.state).secrets.phase, "failed");
+    assert.match(latest(f.state).secrets.error, /verified orphans/u);
+    await f.controller.openOrphans();
+    assert.match(f.calls.navigate.at(-1).href, /vault-orphans.js$/u);
+});
+
+test("orphan administration uses authoritative results, exact revisions and direct generation invalidation", async () => {
+    const f = fixture(OrphansPage);
+    const orphan = {collection:"keys", identityId:first.id, id:crypto.randomUUID(), revision:3, name:"selected orphan"};
+    const row = fromRow("keys:" + orphan.id);
+    let listCalls = 0, ownerRestored = false;
+    f.vault.orphans.list = async () => { listCalls++; return ownerRestored ? [] : [orphan]; };
+    await f.controller.load();
+    assert.equal(listCalls, 0);
+    assert.deepEqual(f.state.items, []);
+    const unlocked = fixture(OrphansPage);
+    await unlocked.changeSession("unlocked");
+    unlocked.vault.orphans.list = f.vault.orphans.list;
+    unlocked.vault.orphans.remove = async options => {
+        unlocked.calls.remove.push(options);
+        ownerRestored = true;
+        throw code("vault-orphan-ineligible", "The selected Vault record is not an orphan of that Identity.");
+    };
+    // Setup the Page anew after unlocking so it cannot inherit a locked session's generation.
+    const fresh = fixture(OrphansPage);
+    fresh.vault.status = "unlocked";
+    fresh.vault.orphans.list = unlocked.vault.orphans.list;
+    fresh.vault.orphans.remove = unlocked.vault.orphans.remove;
+    await fresh.controller.load();
+    assert.equal(fresh.state.phase, "loaded");
+    assert.match(fresh.state.items[0].details, new RegExp(first.id));
+    await fresh.controller.remove(row);
+    assert.deepEqual(unlocked.calls.remove, [{collection:"keys", id:orphan.id, identityId:first.id, expectedRevision:3}]);
+    assert.match(fresh.state.error, /not an orphan/u);
+    assert.equal(fresh.state.phase, "empty");
+    fresh.vault.orphans.list = async () => { throw code("identity-registry-unavailable"); };
+    await fresh.controller.refresh();
+    assert.equal(fresh.state.registryError, true);
+    fresh.vault.orphans.list = async () => { throw new Error("Authenticated ownership is damaged."); };
+    await fresh.controller.refresh();
+    assert.equal(fresh.state.registryError, false);
+    assert.equal(fresh.state.phase, "failed");
+    ownerRestored = false;
+    fresh.vault.orphans.list = f.vault.orphans.list;
+    await fresh.controller.refresh();
+    const confirm = Promise.withResolvers();
+    fresh.dialog.confirm = () => confirm.promise;
+    const pending = fresh.controller.remove(row);
+    await fresh.changeSession("uninitialized", true, false);
+    confirm.resolve("yes");
+    await pending;
+    assert.equal(unlocked.calls.remove.length, 1);
+    assert.deepEqual(fresh.state.items, []);
+});

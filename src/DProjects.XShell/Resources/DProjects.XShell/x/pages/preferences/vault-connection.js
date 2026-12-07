@@ -1,9 +1,10 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
+import {uuidQuery} from "../../utils/identity-preferences.js";
+import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
 
 export default {
     contract: {
         description:"Create or edit a Vault Connection without retrieving its saved provider configuration.",
-        properties:{identityId:{type:"string", default:"", state:true, query:true}, connectionId:{type:"string", default:"", state:true, query:true}}
+        properties:{...editorOwnerProperties, connectionId:uuidQuery}
     },
 
     meta:{title:"Connection", icon:"x-link", classes:["size-narrow"]},
@@ -12,6 +13,13 @@ export default {
         <x-notice x-if="state.error" type="error" label="Connection editor" x-attr:message="state.error"></x-notice>
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
         <x-form x-if="state.ready" command="save">
+            <x-datafields>
+                <x-datafield x-if="state.selectableOwner" type="select" label="Owner" required x-model="state.ownerSelection"
+                    x-prop:domain="state.ownerDomain" x-on:change="ownerChanged" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-else type="text" label="Owner" readonly x-prop:value="state.ownerDisplay"></x-datafield>
+                <x-notice x-if="state.ownerProblem" type="warning" label="Identity ownership" x-attr:message="state.ownerProblem"></x-notice>
+                <x-button x-if="state.selectableOwner" label="Manage Identities" command="manageOwners" x-attr:disabled="state.busy"></x-button>
+            </x-datafields>
             <x-datafields columns="1">
                 <x-datafield x-if="!state.editing" type="slug" label="ID" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="ID" disabled x-prop:value="state.name"></x-datafield>
@@ -42,31 +50,34 @@ export default {
                     </x-datafields>
                     <p x-if="state.fallbackTestUrl">Testing the realm URL <code x-text="state.fallbackTestUrl"></code></p>
                     <p>Use a read-only endpoint in this realm that requires authentication to check credentials.</p>
-                    <x-button label="Test connection" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing || !state.type"></x-button>
+                    <x-button label="Test connection" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing || !state.type || !state.ownerReady"></x-button>
                     <x-notice x-if="state.testing" type="working" label="Testing connection"></x-notice>
                     <x-notice x-if="state.testResult" x-attr:type="state.testResult.type" x-attr:message="state.testResult.message"></x-notice>
                 </section>
             </x-details>
-            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy || state.testing || !state.type"></x-button>
+            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy || state.testing || !state.type || !state.ownerReady"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
         <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
     `,
 
     state: {
+        ...editorOwnerState,
         ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"", realm:"", type:"",
         createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null,
         providerDomain:[], providerLabel:"", configMode:"keep", editors:[], testUrl:"", fallbackTestUrl:"", testing:false, testResult:null,
         configModes:[{value:"keep", label:"Keep current configuration"}, {value:"replace", label:"Replace entire configuration"}]
     },
 
-    controller({state, page, vault, identities, bus, events, config, loader}) {
+    controller({state, page, vault, identities, bus, events, config, loader, navigation}) {
         let alive = true;
         let closing = false;
         let invalid = false;
         let sessionActive = false;
         let original;
         const {connections} = vault;
+        const scope = vaultEditorScope({state, page, vault, identities, bus, events, navigation,
+            collection:"connections", resourceId:state.connectionId ?? null, ownerRequired:true});
         let providers = [];
         let editorRevision = 0;
         let refreshRevision = 0;
@@ -77,26 +88,24 @@ export default {
         return {
             async load() {
                 // Load declarative metadata from the service, never a provider implementation or stored credentials.
-                const {identityId, connectionId} = state;
-                state.editing = Boolean(connectionId);
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration())) return;
-                events.on(bus, "vault:status-changed", "onStatusChanged");
-                events.on(bus, "vault:changed", "onChanged");
+                state.editing = scope.editing;
+                if (!scope.start(() => this.invalidateGeneration())) return;
+                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "vault:changed", event => this.onChanged(event));
                 events.on(bus, "identities:changed", "onIdentityChanged");
-                events.on(state, ["change:realm", "change:testUrl"], "refreshFallbackTestUrl");
+                events.on(state, ["change:realm", "change:testUrl"], () => { this.resetTest(); this.refreshFallbackTestUrl(); });
                 try {
                     await vault.ready();
                     if (!alive || closing || invalid) return;
                     if (vault.status !== "unlocked") return this.onStatusChanged();
                     sessionActive = true;
-                    if (!await identities.has(identityId)) return this.invalidate("The owning Identity was removed.");
-                    const [available, items, normalize] = await Promise.all([
-                        connections.listProviders(), connectionId ? connections.list({identityId}) : [],
+                    await scope.load();
+                    if (!this.canAccessVault()) return;
+                    const [available, info, normalize] = await Promise.all([
+                        connections.listProviders(), scope.readRecord(),
                         loader.load(`esm:${config.xshell.assets.path}/services/vault/connections/realm.js`).catch(() => undefined)
                     ]);
                     if (!this.canAccessVault()) return;
-                    const info = items.find(item => item.id === connectionId);
-                    if (connectionId && !info) throw new Error("Connection not found.");
                     providers = available;
                     normalizeRealm = normalize;
                     state.providerDomain = available.map(({id, label}) => ({value:id, label}));
@@ -116,7 +125,16 @@ export default {
             },
 
             canAccessVault() {
-                return alive && !closing && !invalid && sessionActive && vault.status === "unlocked";
+                return alive && !closing && !invalid && sessionActive && scope.valid();
+            },
+
+            ownerChanged({event}) {
+                if (scope.select(event.detail?.newValue ?? state.ownerSelection)) this.resetTest();
+            },
+
+            async manageOwners() {
+                try { await scope.manageOwners(); }
+                catch (error) { if (this.canAccessVault()) state.error = error?.message || "Unable to open Identities."; }
             },
 
             editor() {
@@ -195,7 +213,9 @@ export default {
                 state.testing = true;
                 let result;
                 try {
-                    const pending = connections.test({...options, identityId:state.identityId}, {signal:controller.signal});
+                    const owner = await scope.ownerOptions();
+                    if (!owner || controller.signal.aborted || !this.canAccessVault()) return;
+                    const pending = connections.test({...options, ...owner}, {signal:controller.signal});
                     delete options.authInfo;
                     result = this.testStatus(await pending);
                 } catch (error) {
@@ -220,6 +240,7 @@ export default {
             testError(error, endpoint) {
                 // Show only known local diagnostics. A failed request never gates saving.
                 const message = error?.message;
+                if (/^This browser does not support the required Web Crypto operation for ML-DSA-(44|65|87)\.$/u.test(message)) return message;
                 switch (message) {
                     case "Connection test timed out.": return "Connection test timed out.";
                     case "Check the provider configuration.":
@@ -250,6 +271,7 @@ export default {
             invalidate(message) {
                 // Fail closed on a different session or a stale record; discard all input.
                 invalid = true;
+                scope.clear();
                 this.resetTest();
                 this.clearEditor();
                 original = undefined;
@@ -269,14 +291,12 @@ export default {
                 if (alive && !closing && !invalid) this.invalidate("The Vault storage session ended. Reopen the editor.");
             },
 
-            async onIdentityChanged({detail} = {}) {
-                // Confirm a removal notification against the independent registry before invalidating.
-                if (detail?.id !== state.identityId || detail.action !== "removed" || !this.canAccessVault()) return;
-                try {
-                    if (!await identities.has(state.identityId) && this.canAccessVault()) this.invalidate("The owning Identity was removed.");
-                } catch {
-                    if (this.canAccessVault()) this.invalidate("Unable to verify the owning Identity.");
-                }
+            async onIdentityChanged() {
+                // Refresh the public owner domain without replacing an unsaved provider draft.
+                await scope.refreshOwners();
+                if (!this.canAccessVault() || state.ownerReady) return;
+                this.resetTest();
+                if (!state.selectableOwner) this.invalidate("Unable to verify the owning Identity. It may have been removed.");
             },
 
             async onChanged({detail} = {}) {
@@ -285,7 +305,7 @@ export default {
                 const revision = ++refreshRevision;
                 const snapshot = original;
                 try {
-                    const verifying = recordCheck = connections.getInfo(snapshot.name, {identityId:state.identityId});
+                    const verifying = recordCheck = connections.getInfo(snapshot.name, {identityId:snapshot.identityId});
                     let current;
                     try { current = await verifying; }
                     finally { if (recordCheck === verifying) recordCheck = undefined; }
@@ -314,13 +334,15 @@ export default {
                 refreshRevision++;
                 this.clearEditor();
                 try {
-                    if (!snapshot) await connections.create(name, {...options, identityId:state.identityId, realm, authType:type});
+                    const owner = await scope.ownerOptions();
+                    if (!owner || !this.canAccessVault()) return;
+                    if (!snapshot) await connections.create(name, {...options, ...owner, realm, authType:type});
                     else {
                         // Save edits to the original record and require its observed revision.
                         if (label === snapshot.label) delete options.label;
                         if (description === snapshot.description) delete options.description;
                         if (Object.keys(options).length) {
-                            await connections.update(snapshot.name, options, {identityId:state.identityId, expectedId:snapshot.id, expectedRevision:snapshot.revision});
+                            await connections.update(snapshot.name, options, scope.preconditions(snapshot, owner));
                         }
                     }
                     if (this.canAccessVault()) await this.cancel();
@@ -340,6 +362,7 @@ export default {
                 // Clear on cancel and after successful persistence, before leaving the stack Page.
                 if (!alive || closing) return;
                 closing = true;
+                scope.clear();
                 this.resetTest();
                 this.clearEditor();
                 original = undefined;
@@ -348,6 +371,7 @@ export default {
 
             unload() {
                 alive = false;
+                scope.clear();
                 this.resetTest();
                 this.clearEditor();
                 original = undefined;

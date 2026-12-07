@@ -92,8 +92,8 @@ integrity validation before the record can be treated as an orphan.
 
 Unassociated `has()` checks the exact index entry even while locked. Identity-scoped `has()` requires an unlocked Vault and verifies both the
 owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
-work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Existing Vault Preferences uses
-the unassociated resource scope. Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
+work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Vault Preferences manages all scopes.
+Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
 
 ### Verified orphan administration
 
@@ -772,42 +772,43 @@ side effects.
 
 ## Vault Pages
 
+**Preferences → Vault** manages Session, Authentication (master password, Passkeys, and session duration), Secrets, Keys, Certificates,
+Connections, verified Orphans, and Recovery. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
+The Vault inventory offers **All owners**, **Unassociated**, and particular Identities. Connections require an existing Identity and do not have an
+unassociated inventory. All-owner rows identify the owner, including a distinguishing UUID fragment. If the worker reports an authenticated orphan,
+the affected normal all-owner inventory fails explicitly; select an ordinary scope or open **Manage verified orphans**.
+
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | The Vault entry in Preferences shows status, the session countdown, and metadata for unassociated Secrets, Keys, Certificates, and Passkeys. Unlock Vault to edit the duration for the next session or open the password editor. The entry also opens authentication and confirmation dialogs, opens stacked editors, and provides the explicit Lock action. |
-| `x/pages/preferences/vault-password.js` | Confirms and changes the master password without exposing credentials through navigation or a close result. On success it closes, returning to the locked Vault management Page. |
-| `x/pages/preferences/vault-secret.js` | A nonempty `secret-name` query parameter opens the named Secret for editing. Otherwise the Page adds a Text or JSON Secret. It reads stored values with `vault.secrets.get(name, { interactive: false })`. |
-| `x/pages/preferences/vault-passkey.js` | A nonempty `passkey-id` query parameter opens a registration for label and description editing. Otherwise the Page enrolls a Passkey with a user-entered ID and master-password reauthentication. |
-| `x/pages/preferences/vault-key.js` | A nonempty `key-name` query parameter opens a Key for name, label, and description editing and displays its immutable parameters and public metadata. Otherwise the Page opens creation mode with algorithm-specific controls. |
-| `x/pages/preferences/vault-certificate.js` | A nonempty `certificate-name` query parameter opens a Certificate for name, label, and description editing. Otherwise the Page opens an import form with a local file picker. |
-| `x/pages/preferences/vault-connection.js` | Requires `identity-id`; a nonempty `connection-id` UUID opens a saved Connection with a read-only name, provider, and realm. **Replace entire configuration** opens a blank schema-generated editor. A new Connection starts with no provider selected and shows the configuration form after a provider is chosen. |
-| `x/pages/preferences/vault-unlock.js` | Creates or unlocks a vault and offers optional initial passkey enrollment during creation. It returns `{ unlocked: true }` when authentication is complete. The service checks actual vault access before resuming an interactive read. |
+| `x/pages/preferences/vault.js` | Shows session status and countdown, provides explicit unlock and lock, and hosts authentication, resource inventory, and recovery controls. |
+| `x/pages/preferences/vault-password.js` | Changes the master password without passing credentials in navigation or close results. On success it returns to the locked manager. |
+| `x/pages/preferences/vault-secret.js` | Edits a Secret by `secret-id` or creates a Text or JSON Secret. An existing value is read non-interactively in its captured scope, and counts as operational usage. |
+| `x/pages/preferences/vault-key.js` | Edits a Key by `key-id`, showing immutable public metadata, or creates one with the selected algorithm and applicable parameters. |
+| `x/pages/preferences/vault-certificate.js` | Edits a Certificate by `certificate-id` or imports an original local file. Vault stores the file encrypted without validating its certificate contents. |
+| `x/pages/preferences/vault-connection.js` | Edits by `connection-id` and `identity-id` or creates a Connection for an existing Identity. Owner, name, realm, and provider are read-only on saved Connections. |
+| `x/pages/preferences/vault-orphans.js` | Shows only worker-verified orphan metadata, including original Identity UUID, and confirms removal one exact UUID and revision at a time. |
+| `x/pages/preferences/vault-passkey.js` | Edits by `passkey-id` or enrolls a Passkey with master-password reauthentication. |
+| `x/pages/preferences/vault-unlock.js` | Creates or unlocks Vault and may offer initial Passkey enrollment. It returns `{unlocked:true}`; callers still check session admission. |
 
-The management Page opens editors through Navigation as normal stack entries. Their identities use query parameters, and stack navigation
-does not return a child close result. Successful vault mutations emit `vault:changed`, which refreshes the manager while it remains underneath
-the editor. Save and Cancel clear sensitive editor state and close the stack entry. Authentication and destructive confirmation remain modal dialogs. A vault
-status change also refreshes the management view; locking clears the lists and invalidates open editors.
+Both management views open the same stacked editors. A new editor from Vault can select an owner; an Identity filter preselects that Identity,
+and an explicitly unassociated creation stays in that scope. Creation from an Identity has a fixed owner. Editing always uses the captured owner
+(`identity-id` or the explicit unassociated scope) and the immutable resource UUID. The originally displayed name and revision are verified when an
+inventory opens the editor. Query values contain no credentials. Changes from another tab refresh inventories without overwriting an editor draft.
+Lock, reset, or session replacement clears protected UI and makes previous editors obsolete. Recovery stays available without authentication, clears
+only Vault storage for the admitted Profile, and does not initialize a replacement or delete independent Identities.
 
-A secret edit writes changed value or metadata first, then performs a requested rename. If the write succeeds and the rename fails, the editor
-reports the name under which the changes were saved and allows the user to retry the rename.
+Management mutations check the observed resource UUID and revision in the worker's write transaction. Secret creation uses `createOnly:true` to
+prevent a concurrent same-name creation from turning it into an update. Existing API calls without these preconditions retain their existing behavior.
+Secret, Key, and Certificate editors save changed fields before a requested rename, then guard the rename with the resulting revision. If the rename
+fails after a confirmed write, the editor reports the original name. Private Key and personal Certificate removals warn about local private material.
 
-The unlocked manager opens the Key editor at `page:x:/pages/preferences/vault-key.js`. Creation begins on Save and uses
-the selected algorithm and the applicable fields. The editor displays existing keys' algorithm and effective parameters as read-only values.
-The Key editor also saves metadata before attempting a rename, and reports a partial save so the user can retry the rename. Deletion requires
-confirmation because permanently removing the local private key may prevent future signing operations.
+Connection editors discover providers through `listProviders()` and never retrieve stored credential configuration. **Replace entire configuration**
+opens a blank schema-driven form. **Advanced → Test connection** uses saved credentials in keep mode, or the current generated form for a new
+Connection or replacement. Leave **Test URL** blank to use the normalized realm. Test results are invalidated when the test context changes.
+Failed tests do not prevent saving a structurally valid draft.
 
-In the unlocked manager, choose **Add certificate**, select a type and format, and select the original local
-file. Vault reads it in the browser and stores it encrypted. Editing displays metadata and allows changes to the name, label, and description.
-Removing a certificate deletes its locally stored original file after confirmation.
-
-Vault Preferences manages Authentication and unassociated resources. Use the Service APIs to browse independent Identities and manage
-owned Connections. A caller that supplies an existing `identity-id` can open the retained Connection editor directly. It discovers providers
-with `vault.connections.listProviders()` and renders blank replacement fields through `x-schema`. It clears credentials on submission,
-cancellation, provider or mode changes, owner removal, session invalidation, and unload.
-
-Open **Advanced** to test a Connection. The editor uses the saved credentials in keep mode and the current generated form for a new
-Connection or replacement. Leave **Test URL** blank to see and use the normalized realm URL. The URL and result belong to the editor session. Testing leaves
-draft credentials available for saving even if the test fails, and changing the test inputs clears the previous result.
+Orphan removal has no bulk or automatic mode and cannot transfer ownership. It requires the authoritative registry: an unavailable registry or damaged
+ownership is an error, not evidence of an orphan. If the original UUID is restored before a deletion commits, the worker rejects the now-ineligible removal.
 
 ## Unlock-session policy
 
@@ -943,7 +944,7 @@ diagnostics. Incorrect authentication remains an authentication error. Startup p
 or destructive cleanup. An explicit reset can remove it.
 
 Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
-The worker handshake uses protocol 20. The independent Identity database uses schema version 1.
+The worker handshake uses protocol 21 for conditional named-resource operations. The independent Identity database uses schema version 1.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

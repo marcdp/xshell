@@ -1,4 +1,5 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
+import {uuidQuery} from "../../utils/identity-preferences.js";
+import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const INITIAL_FIELDS = {
@@ -10,7 +11,7 @@ export default {
     contract: {
         description: "Import an original certificate file or edit its name and descriptive metadata.",
         properties: {
-            certificateName: {type:"string", default:"", state:true, query:true}
+            ...editorOwnerProperties, certificateId:uuidQuery
         }
     },
 
@@ -25,6 +26,13 @@ export default {
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-form x-if="state.ready" command="save">
+            <x-datafields>
+                <x-datafield x-if="state.selectableOwner" type="select" label="Owner" required x-model="state.ownerSelection"
+                    x-prop:domain="state.ownerDomain" x-on:change="ownerChanged" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-else type="text" label="Owner" readonly x-prop:value="state.ownerDisplay"></x-datafield>
+                <x-notice x-if="state.ownerProblem" type="warning" label="Identity ownership" x-attr:message="state.ownerProblem"></x-notice>
+                <x-button x-if="state.selectableOwner" label="Manage Identities" command="manageOwners" x-attr:disabled="state.busy"></x-button>
+            </x-datafields>
             <x-datafields columns="2">
                 <x-datafield type="slug" label="ID" description="Unique identifier for the certificate" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Certificate type" x-prop:domain="state.types" x-model="state.type" required x-attr:disabled="state.busy"></x-datafield>
@@ -56,13 +64,14 @@ export default {
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
-            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy || !state.ownerReady"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
         <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
     `,
 
     state: {
+        ...editorOwnerState,
         ready:false,
         busy:false,
         editing:false,
@@ -72,32 +81,35 @@ export default {
         formats:[{value:"pem", label:"PEM"}, {value:"der", label:"DER"}]
     },
 
-    controller({state, page, vault, bus, events}) {
+    controller({state, page, vault, bus, events, identities, navigation}) {
         let alive = true;
         let closing = false;
         let locked = false;
         let original = null;
+        const scope = vaultEditorScope({state, page, vault, identities, bus, events, navigation,
+            collection:"certificates", resourceId:state.certificateId ?? null});
         let fileInput = null;
         let selectedFile = null;
         let fileBytes = null;
 
         return {
             async load() {
-                // Require the current vault session and read only editable and display metadata.
-                const name = state.certificateName;
-                state.editing = Boolean(name);
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
+                // Capture the session before awaiting resource metadata and resolve the immutable owner.
+                state.editing = scope.editing;
+                if (!scope.start(() => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "identities:changed", "refreshOwners");
                 try {
                     await vault.ready();
                     if (!alive || closing || locked) return;
                     if (vault.status !== "unlocked") return this.onStatusChanged();
-                    if (name) {
-                        const info = await vault.certificates.getInfo(name);
+                    await scope.load();
+                    if (!this.canAccessVault()) return;
+                    if (state.editing) {
+                        const info = await scope.readRecord();
                         if (!this.canAccessVault()) return;
-                        if (!info) throw new Error("Certificate not found.");
-                        original = {name:info.name, label:info.label, description:info.description};
-                        Object.assign(state, original, {
+                        original = {id:info.id, revision:info.revision, name:info.name, label:info.label, description:info.description};
+                        Object.assign(state, {name:info.name, label:info.label, description:info.description,
                             typeDisplay:info.type === "personal" ? "Personal" : "Public",
                             formatDisplay:info.format === "pkcs12" ? "PKCS#12" : info.format.toUpperCase(),
                             fileName:info.fileName, size:info.size, fingerprint:info.fingerprint, revision:info.revision,
@@ -111,10 +123,21 @@ export default {
                 }
             },
 
+            ownerChanged({event}) { scope.select(event.detail?.newValue ?? state.ownerSelection); },
+
+            async manageOwners() {
+                try { await scope.manageOwners(); }
+                catch (error) { if (this.canAccessVault()) state.error = error?.message || "Unable to open Identities."; }
+            },
+
+            async refreshOwners() {
+                await scope.refreshOwners();
+                if (this.canAccessVault() && !state.ownerReady && !state.selectableOwner) this.onStatusChanged(undefined, true);
+            },
+
             canAccessVault() {
                 // Recheck the Page and absolute session deadline after asynchronous work.
-                return alive && !closing && !locked && vault.status === "unlocked" &&
-                    (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
+                return alive && !closing && !locked && scope.valid();
             },
 
             selectFile({event}) {
@@ -126,12 +149,13 @@ export default {
             },
 
             clear() {
+                scope.clear();
                 // Release local file material, displayed metadata, and the comparison snapshot.
                 if (fileInput) fileInput.value = "";
                 fileInput = selectedFile = null;
                 fileBytes?.fill(0);
                 fileBytes = original = null;
-                Object.assign(state, INITIAL_FIELDS, {ready:false, busy:false, editing:false, error:"", certificateName:"", type:"", format:""});
+                Object.assign(state, INITIAL_FIELDS, {ready:false, busy:false, editing:false, error:"", type:"", format:""});
             },
 
             unload() {
@@ -148,7 +172,7 @@ export default {
                 state.error = obsolete ? "The Vault storage session ended. Reopen the editor." : "The vault is locked. Unlock it and reopen the editor.";
             },
 
-            async importFile(name, {type, format, label, description}) {
+            async importFile(name, {type, format, label, description}, owner) {
                 // Check the file size before reading from the local picker.
                 if (!selectedFile) throw new Error("Select a certificate file.");
                 if (!selectedFile.size || selectedFile.size > MAX_FILE_SIZE) throw new Error("Select a file between 1 byte and 10 MiB.");
@@ -157,7 +181,7 @@ export default {
                 try {
                     if (!this.canAccessVault()) return;
                     fileBytes = data;
-                    await vault.certificates.import(name, data, {type, format:type === "personal" ? "pkcs12" : format, fileName, label, description});
+                    await vault.certificates.import(name, data, {...owner, type, format:type === "personal" ? "pkcs12" : format, fileName, label, description});
                 } finally {
                     data.fill(0);
                     fileBytes = null;
@@ -174,20 +198,23 @@ export default {
                 const originalName = original?.name;
                 let metadataSaved = false;
                 try {
+                    const owner = await scope.ownerOptions();
+                    if (!owner || !this.canAccessVault()) return;
                     if (!originalName) {
-                        await this.importFile(name, {type, format, label, description});
+                        await this.importFile(name, {type, format, label, description}, owner);
                     } else {
                         // Keep the committed metadata baseline if the rename fails.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (Object.keys(metadata).length) {
-                            await vault.certificates.update(originalName, metadata);
+                            await vault.certificates.update(originalName, metadata, scope.preconditions(original, owner));
                             if (!this.canAccessVault()) return;
-                            original = {name:originalName, label, description};
+                            original = {...original, revision:original.revision + 1, label, description};
+                            state.revision = original.revision;
                             metadataSaved = true;
                         }
-                        if (name !== originalName) await vault.certificates.rename(originalName, name);
+                        if (name !== originalName) await vault.certificates.rename(originalName, name, scope.preconditions(original, owner));
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

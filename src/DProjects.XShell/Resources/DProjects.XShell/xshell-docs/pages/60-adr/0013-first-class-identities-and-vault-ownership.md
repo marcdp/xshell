@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — Phases 1 through 5 implemented.
+Accepted — Phases 1 through 6 implemented.
 
 Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
 restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
@@ -13,13 +13,18 @@ The worker checks the authoritative owner and original authenticated Connection 
 during routing, credential decryption, and dispatch. Remote I/O and streams proceed after admission releases. See
 [Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md#connections) for current behavior.
 
-Phase 4 adds frozen, lazy Identity resource facades, single-use pre-execution authentication resume, verified orphan inventory and exact
-removal, and best-effort operational Identity usage. The worker now uses protocol 20; database schemas and encrypted formats are unchanged.
-Preferences retains an explicit-owner Connection editor. The repository retired `x-backup` before Phase 3; no archive path was restored.
+Phase 4 added frozen, lazy Identity resource facades, single-use pre-execution authentication resume, verified orphan inventory and exact
+removal, and best-effort operational Identity usage. It introduced worker protocol 20 without changing database schemas or encrypted formats,
+and retained the explicit-owner Connection editor. The repository retired `x-backup` before Phase 3; no archive path was restored.
 
-Phase 5 finalizes storage diagnostics and implements explicit Vault reset and authentication grant revocation. Vault schema 4, authentication
-format 2, resource format 4, Connection format 5, Identity schema 1, and worker protocol 20 remain in use. Independent Identity replacement,
-ownership-aware Preferences, and synchronization remain deferred.
+Phase 5 finalized storage diagnostics, explicit Vault reset, and authentication grant revocation. It kept the existing storage formats and
+worker protocol 20.
+
+Phase 6 exposes [independent Identity management](../30-subsystems/70-identity.md#identities-in-preferences) and
+[ownership-aware Vault administration](../30-subsystems/100-vault.md#vault-pages) as peer Preferences contributions. Shared stacked editors
+address exact resource UUIDs and immutable owner scopes. The worker now uses protocol 21 to enforce optional exact-record preconditions and
+create-only Secrets; Vault schema 4, authentication format 2, resource format 4, Connection format 5, and Identity schema 1 do not change.
+Independent Identity replacement, backup resources, restoration, and synchronization remain deferred.
 
 [ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
 UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
@@ -311,18 +316,27 @@ existing Vault security model. See [Vault's browser-local boundary](../30-subsys
 Preferences
 ├── Identities
 │   └── Identity
-│       ├── Metadata and claims
+│       ├── Metadata and ordered claims
 │       └── Secrets, Keys, Certificates, Connections
 └── Vault
-    ├── Authentication
-    └── Secrets, Keys, Certificates, Connections
+    ├── Session and Authentication
+    ├── Secrets, Keys, Certificates, Connections
+    ├── Verified Orphans
+    └── Recovery
 ```
 
-The independent Identities contribution supports browsing and editing metadata and claims with Vault locked or uninitialized. Associated resource
-sections require Vault access. While locked, neither view exposes confidential resource metadata or ownership counts. Vault Preferences administers
-resources across ownership scopes. Creation there optionally selects an existing Identity for a Secret, Key, or Certificate and requires one for
-a Connection. In an Identity-oriented Page the scope is already established. Reuse existing XShell Components, Pages, schema-driven forms,
-credential editors, and stacked navigation. Detailed UI design belongs to the Preferences phase.
+The independent Identities contribution supports browsing and editing metadata and ordered claims without Vault authentication. Descriptive
+updates require the observed revision; external changes preserve the local draft and require explicit reload before a conflicting save.
+Restricted deletion verifies resource absence, never cascades, and can request the configured unlock workflow only after a definite
+pre-execution lock rejection.
+
+Associated resource sections require explicit Vault authentication. Both views reuse the same resource editors and do not show confidential
+metadata or counts while locked. The global manager filters across all owners, the unassociated scope, or one Identity. Creation selects an owner
+when applicable and requires one for Connections; an Identity-oriented Page fixes the scope. Editing cannot change ownership. Only the worker's
+verified orphan inventory supports individual orphan removal, and normal all-owner inventories never silently omit orphans.
+
+Status, generation, and reset invalidation clear protected lists, close out stale editor operations, and leave independent metadata intact.
+Committed changes refresh the relevant authoritative state; notifications are not themselves record or ownership proof.
 
 ## Profiles and backup
 

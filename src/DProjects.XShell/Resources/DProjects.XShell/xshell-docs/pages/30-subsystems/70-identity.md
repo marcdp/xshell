@@ -153,9 +153,22 @@ are absent, see [verified orphan administration](100-vault.md#verified-orphan-ad
 
 ## Identities in Preferences
 
-Manage independent Identities through the Service API. The Vault Preferences lists and editors use the unassociated resource scope.
-The retained Connection editor requires an explicit owner UUID supplied by its caller. Independent Identity and ownership-aware Vault Preferences
-belong to later phases.
+Open **Preferences → Identities** to list, create, and edit local Identities. Labels can repeat; each row opens the detail Page by its immutable UUID.
+Metadata and informational claims are available even when Vault is locked, uninitialized, or incompatible. Claims preserve order, repeated types,
+and empty string values. Issuer and subject are informational strings, not validated URLs. Keep credentials and other confidential material out of these
+unencrypted fields. Last used is approximate operational usage, not proof of successful external authentication.
+
+An existing Identity has a **Vault resources** disclosure for its Secrets, Keys, Certificates, and Connections. Explicitly open this section and unlock
+or initialize Vault when needed. The locked view shows neither resource metadata nor counts. Creation here fixes the owner to this Identity. The same
+stacked editors are available from the [Vault manager](100-vault.md#vault-pages), where ownership can be selected during creation.
+
+Removal requires confirmation and is restricted while any Vault resource is associated with the selected UUID. An initialized and locked Vault must
+be authenticated to verify resource absence; an empty uninitialized Vault does not have to be created. Remove resources explicitly before removing
+their owner. The UI never cascades Identity removal or retries a deletion whose result was uncertain.
+
+A committed change from another tab refreshes the relevant registry reads. A changed descriptive revision does not overwrite an open draft;
+reload the detail Page to edit the current version. A verified removal disables editing and invalidates associated resource management. Locking
+or resetting Vault does not discard public drafts or delete independent Identities.
 
 ## Legacy registrations
 

@@ -4,6 +4,18 @@ Use the `authenticatedFetch` Service to execute authenticated HTTP requests. A [
 that specify the destination scope, provider, and encrypted credentials. The destination server decides whether to trust the credential and authorize
 the operation.
 
+## Managing credentials in Preferences
+
+Use **Preferences → Identities** to edit principal metadata and ordered claims without Vault authentication. Use an existing Identity's
+**Vault resources → Connections** section or **Preferences → Vault → Connections** to administer credentials after explicitly unlocking the
+same Profile-local Vault. Connections require an existing owner. The stacked editor keeps owner, name, realm, and provider fixed for a saved
+Connection and supports writing a complete replacement configuration without retrieving the old one. Testing uses a saved or draft configuration
+within its realm and does not require a successful test before saving.
+
+Vault authentication (the master password or Passkey) is independent of Identity selection and is not authentication with the destination server.
+Lock or reset invalidates protected management state and pending tests without removing independent public Identity metadata. See
+[Vault Pages](100-vault.md#vault-pages) for ownership, reset, and verified orphan management.
+
 ## Sending a request
 
 Inject `authenticatedFetch` as a callable Service, or resolve the Service and call its `fetch` method:

@@ -1,10 +1,11 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
+import {uuidQuery} from "../../utils/identity-preferences.js";
+import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
 
 export default {
     contract: {
         description: "Create a signing key or edit its name and descriptive metadata.",
         properties: {
-            keyName: {type:"string", default:"", state:true, query:true}
+            ...editorOwnerProperties, keyId:uuidQuery
         }
     },
 
@@ -19,8 +20,15 @@ export default {
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-form x-if="state.ready" command="save">
+            <x-datafields>
+                <x-datafield x-if="state.selectableOwner" type="select" label="Owner" required x-model="state.ownerSelection"
+                    x-prop:domain="state.ownerDomain" x-on:change="ownerChanged" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-else type="text" label="Owner" readonly x-prop:value="state.ownerDisplay"></x-datafield>
+                <x-notice x-if="state.ownerProblem" type="warning" label="Identity ownership" x-attr:message="state.ownerProblem"></x-notice>
+                <x-button x-if="state.selectableOwner" label="Manage Identities" command="manageOwners" x-attr:disabled="state.busy"></x-button>
+            </x-datafields>
             <x-datafields columns="2">
-                <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="slug" label="ID" description="Unique identifier for the key" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Algorithm" description="ML-DSA provides post-quantum signatures." x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy || state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy || state.editing"></x-datafield>
@@ -44,13 +52,14 @@ export default {
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
             </x-details>
-            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy || !state.ownerReady"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
         <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
     `,
 
     state: {
+        ...editorOwnerState,
         ready: false,
         busy: false,
         editing: false,
@@ -79,31 +88,32 @@ export default {
         revision: null
     },
 
-    controller({state, page, vault, bus, events}) {
+    controller({state, page, vault, bus, events, identities, navigation}) {
         let alive = true;
         let closing = false;
         let locked = false;
         let original = null;
+        const scope = vaultEditorScope({state, page, vault, identities, bus, events, navigation,
+            collection:"keys", resourceId:state.keyId ?? null});
 
         return {
             async load() {
-                // Read the query identity once and require an unlocked vault.
-                const name = state.keyName;
-                state.editing = Boolean(name);
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
+                // Capture the session before awaiting resource metadata and resolve the immutable owner.
+                state.editing = scope.editing;
+                if (!scope.start(() => this.onStatusChanged(undefined, true))) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
+                events.on(bus, "identities:changed", "refreshOwners");
                 try {
                     await vault.ready();
                     if (!alive || closing || locked) return;
                     if (vault.status !== "unlocked") return this.onStatusChanged();
-
-                    // Load the public and editable metadata for an existing Key.
+                    await scope.load();
+                    if (!this.canAccessVault()) return;
                     if (state.editing) {
-                        const info = await vault.keys.getInfo(name);
+                        const info = await scope.readRecord();
                         if (!this.canAccessVault()) return;
-                        if (!info) throw new Error("Key not found.");
-                        original = {name:info.name, label:info.label, description:info.description};
-                        Object.assign(state, original, {
+                        original = {id:info.id, revision:info.revision, name:info.name, label:info.label, description:info.description};
+                        Object.assign(state, {name:info.name, label:info.label, description:info.description,
                             algorithm:info.algorithm, namedCurve:info.namedCurve ?? "", modulusLength:info.modulusLength ?? null, hash:info.hash ?? "",
                             fingerprint:info.fingerprint, publicKey:info.publicKey,
                             createdDisplay:new Date(info.createdAt).toLocaleString(),
@@ -117,15 +127,28 @@ export default {
                 }
             },
 
+            ownerChanged({event}) { scope.select(event.detail?.newValue ?? state.ownerSelection); },
+
+            async manageOwners() {
+                try { await scope.manageOwners(); }
+                catch (error) { if (this.canAccessVault()) state.error = error?.message || "Unable to open Identities."; }
+            },
+
+            async refreshOwners() {
+                await scope.refreshOwners();
+                if (this.canAccessVault() && !state.ownerReady && !state.selectableOwner) this.onStatusChanged(undefined, true);
+            },
+
             canAccessVault() {
-                return alive && !closing && !locked && vault.status === "unlocked";
+                return alive && !closing && !locked && scope.valid();
             },
 
             clear() {
+                scope.clear();
                 // Discard the query identity, metadata, and comparison snapshot.
                 original = null;
                 Object.assign(state, {
-                    ready:false, busy:false, editing:false, error:"", keyName:"", name:"", label:"", description:"",
+                    ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"",
                     algorithm:"", namedCurve:"", modulusLength:null, hash:"",
                     fingerprint:"", publicKey:"", createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null
                 });
@@ -169,21 +192,24 @@ export default {
                 const originalName = original?.name;
                 let metadataSaved = false;
                 try {
+                    const parameters = originalName ? null : this.creationParameters();
+                    const owner = await scope.ownerOptions();
+                    if (!owner || !this.canAccessVault()) return;
                     if (!originalName) {
-                        const parameters = this.creationParameters();
-                        await vault.keys.create(name, {label, description, ...parameters});
+                        await vault.keys.create(name, {...owner, label, description, ...parameters});
                     } else {
                         // Save changed fields first and keep their new baseline if the rename fails.
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
                         if (Object.keys(metadata).length) {
-                            await vault.keys.update(originalName, metadata);
+                            await vault.keys.update(originalName, metadata, scope.preconditions(original, owner));
                             if (!this.canAccessVault()) return;
-                            original = {name:originalName, label, description};
+                            original = {...original, revision:original.revision + 1, label, description};
+                            state.revision = original.revision;
                             metadataSaved = true;
                         }
-                        if (name !== originalName) await vault.keys.rename(originalName, name);
+                        if (name !== originalName) await vault.keys.rename(originalName, name, scope.preconditions(original, owner));
                     }
                     if (this.canAccessVault()) await this.close();
                 } catch (error) {

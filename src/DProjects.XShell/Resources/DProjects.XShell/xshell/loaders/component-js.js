@@ -551,9 +551,11 @@ export async function createComponentClassFromJsDefinition(src, context, definit
         }
         // invoke controller
         onCommand(command, ...params) {
-            const handler = this._controller[command];
+            // A queued DOM event can arrive after the stack removed and disposed its Component.
+            const controller = this._controller;
+            const handler = controller?.[command];
             if (typeof(handler) === "function") {
-                return handler.apply(this._controller, params);
+                return handler.apply(controller, params);
             }
         }
         // reflectPropertyToAttribute

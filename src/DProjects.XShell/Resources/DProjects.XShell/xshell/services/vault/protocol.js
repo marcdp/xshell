@@ -1,10 +1,10 @@
 // Vault-specific wire constants and structured-clone validation.
 
 import {UUID_PATTERN} from "./storage-schema.js";
-import {validIdentityId} from "../identities/metadata.js";
+import {validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Older worker generations do not support scoped admission or verified orphan administration.
-export const VERSION = 20;
+// Older worker generations do not enforce conditional named-resource operations.
+export const VERSION = 21;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -26,12 +26,14 @@ export const RESET_EVENT = "vault:reset-changed";
 export const REMOVE_INDEPENDENT_IDENTITY = "independentIdentity.remove";
 
 const routingMessages = Object.freeze({
+    "identity-removal-locked":"Vault is locked.",
     "identity-not-found":"Identity not found.",
     "identity-conflict":"The Identity changed. Refresh its metadata and retry.",
     "identity-owned-resources":"Remove this Identity's Vault resources before deleting it.",
     "identity-record-invalid":"The Identity registry contains an invalid record.",
     "identity-schema-unsupported":"Unsupported Identity database schema.",
     "identity-registry-unavailable":"The authoritative Identity registry is unavailable.",
+    "vault-resource-conflict":"The selected Vault resource changed. Reopen it or refresh the inventory.",
     "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
     "vault-orphan-not-found":"The selected Vault orphan record was not found.",
     "vault-orphan-ineligible":"The selected Vault record is not an orphan of that Identity.",
@@ -133,13 +135,15 @@ export function checkCredentials(method, options = {}) {
     if (Reflect.ownKeys(options).some(key => !fields.includes(key))) throw new TypeError(`${label} options contain an unknown property.`);
 }
 
+const expectedRecord = ["expectedId", "expectedRevision"];
+
 export const resourceOptionSpecs = Object.freeze({
-    "secrets.set":[2, ["label", "description"]], "secrets.get":[1, ["interactive"]], "secrets.has":[1],
-    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.rename":[2], "secrets.remove":[1],
+    "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecord]], "secrets.get":[1, ["interactive", ...expectedRecord]], "secrets.has":[1],
+    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.rename":[2, expectedRecord], "secrets.remove":[1, expectedRecord],
     "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
-    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2], "keys.rename":[2], "keys.remove":[1], "keys.sign":[2], "keys.verify":[3],
+    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2, expectedRecord], "keys.rename":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
     "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
-    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2], "certificates.rename":[2], "certificates.remove":[1]
+    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2, expectedRecord], "certificates.rename":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
 });
 for (const spec of Object.values(resourceOptionSpecs)) {
     if (spec[1]) Object.freeze(spec[1]);
@@ -169,7 +173,15 @@ export function checkResourceOptions(method, args) {
     if (typeof all !== "boolean" || (all && Object.hasOwn(options, "identityId"))) {
         throw new TypeError("Vault inventory requires a single ownership selector.");
     }
-    return {identityId, ownerScope:identityId ?? "", all, interactive};
+    // Bind conditional operations to an immutable UUID and descriptive revision, or to authoritative absence.
+    const expected = Object.hasOwn(options, "expectedId") || Object.hasOwn(options, "expectedRevision");
+    const createOnly = Object.hasOwn(options, "createOnly");
+    if ((createOnly && (options.createOnly !== true || expected)) ||
+        (expected && (!validIdentityId(options.expectedId) || !validRevision(options.expectedRevision)))) {
+        throw new TypeError("Invalid Vault record preconditions.");
+    }
+    return {identityId, ownerScope:identityId ?? "", all, interactive,
+        ...(createOnly && {createOnly:true}), ...(expected && {expectedId:options.expectedId, expectedRevision:options.expectedRevision})};
 }
 
 export function scopedOperationOwner(method, args, scope) {

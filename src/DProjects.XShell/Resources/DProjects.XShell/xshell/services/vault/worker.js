@@ -69,7 +69,7 @@ const operations = Object.freeze({
 
 function creationOptions(options) {
     // Core receives ownership only through the admitted request context.
-    const {identityId, ...metadata} = options ?? {};
+    const {identityId, createOnly, expectedId, expectedRevision, ...metadata} = options ?? {};
     return metadata;
 }
 

@@ -58,6 +58,7 @@
                                 {"id": "modules", "label": "Modules", "href": "/pages/preferences/modules.js"},
                                 {"id": "profiles", "label": "Profiles", "href": "/pages/preferences/profiles.js"},
                                 {"id": "storage", "label": "Storage", "href": "/pages/preferences/storage.js"},
+                                {"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js", "icon": "x-profile"},
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
                                 {"label": "-", "order": 50},
                                 {"label": "-", "order": 100},

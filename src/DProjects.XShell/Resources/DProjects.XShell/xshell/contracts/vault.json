@@ -164,10 +164,16 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "expectedId": { "type": "string", "format": "uuid", "description": "Immutable UUID observed by the caller." },
+          "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Descriptive revision observed by the caller." },
+          "createOnly": { "const": true, "description": "Create only when the name is absent in this scope." },
+
           "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "label": { "type": "string", "description": "Optional custom display label. Empty clears the custom label." },
           "description": { "type": "string" }
-        }
+        },
+        "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] },
+        "not": { "required": ["createOnly", "expectedId"] }
       }
     },
     "keyInfo": {
@@ -253,6 +259,21 @@
         }
       }
     },
+    "conditionalResourceScope": {
+      "type": "object",
+      "description": "Selects one scope, optionally requiring the observed resource UUID and revision together.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedId": { "type": "string", "format": "uuid", "description": "Immutable UUID observed by the caller." },
+          "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Descriptive revision observed by the caller." },
+
+          "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." }
+        },
+        "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] }
+      }
+    },
     "resourceInventory": {
       "type": "object",
       "description": "Selects one ownership scope or explicitly requests all normal scopes. Omitting both selectors lists unassociated resources.",
@@ -273,9 +294,13 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "expectedId": { "type": "string", "format": "uuid", "description": "Immutable UUID observed by the caller." },
+          "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Descriptive revision observed by the caller." },
+
           "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "interactive": { "type": "boolean", "default": true, "description": "Whether a locked or uninitialized vault may open the configured authentication Page." }
-        }
+        },
+        "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] }
       }
     },
     "passkeyMetadata": {
@@ -296,7 +321,7 @@
       "description": "Confidential value management operations.",
       "methods": {
         "set": {
-          "description": "Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Requires an unlocked Vault.",
+          "description": "Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Use createOnly:true to prohibit replacement, or supply both expectedId and expectedRevision for a conditional update. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "value", "ref": "secret", "required": true },
@@ -323,7 +348,7 @@
           }
         },
         "get": {
-          "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked.",
+          "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked. Optional expectedId and expectedRevision restrict retrieval to the observed record.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
@@ -374,17 +399,17 @@
           }
         },
         "rename": {
-          "description": "Atomically changes a secret's unique case-sensitive name and its authentication ciphertext while preserving the immutable id, value ciphertext, and other metadata. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op.",
+          "description": "Atomically changes a secret's unique case-sensitive name and its authentication ciphertext while preserving the immutable id, value ciphertext, and other metadata. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the secret with the supplied name if present. Requires an unlocked Vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
+          "description": "Removes the secret with the supplied name if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         }
       }
@@ -453,26 +478,26 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault.",
+          "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "metadata", "ref": "keyMetadata", "required": true },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "rename": {
-          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault.",
+          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked Vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
+          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         },
         "sign": {
@@ -617,28 +642,28 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault.",
+          "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "metadata", "ref": "certificateMetadata", "required": true },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "rename": {
-          "description": "Changes the name while preserving the original file and UUID. Rejects collisions within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault.",
+          "description": "Changes the name while preserving the original file and UUID. Rejects collisions within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked Vault.",
+          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "resourceScope", "required": false }
+            { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         }
@@ -1120,6 +1145,14 @@
       "ref": "options",
       "readonly": true,
       "description": "Effective immutable configuration for the optional authentication and management Pages."
+    },
+    "generationSignal": {
+      "type": "any", "readonly": true,
+      "description": "AbortSignal for the current worker/storage generation. Capture it before opening UI or waiting for confirmation."
+    },
+    "sessionSignal": {
+      "type": "any", "readonly": true,
+      "description": "AbortSignal for the current session revision and generation. Capture it with unlocked status; discard protected state and delayed work when it aborts."
     },
     "sessionMinutes": {
       "ref": "sessionMinutes",

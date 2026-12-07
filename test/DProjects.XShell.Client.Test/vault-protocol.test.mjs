@@ -1820,3 +1820,78 @@ for (const committed of [false, true]) {
         assert.deepEqual((await restarted.open()).state, {...locked, sessionMinutes:minutes, revision:0});
     });
 }
+
+test("conditional named operations reject stale revisions and replacement records across worker ports", async () => {
+    const {worker, first, second} = ownershipDatabases();
+    const a = rawPort(worker), b = rawPort(worker);
+    await a.open();
+    await b.open();
+    const call = (port, method, ...args) => port.invoke(method, args).result;
+    await call(a, "initialize", {password});
+    await b.next(message => message.type === "event" && message.state?.status === "unlocked");
+    const scope = {identityId:first.id}, other = {identityId:second.id};
+
+    // Both creates start with the same absent name; only one may commit, and unrelated scopes still succeed.
+    const writes = await Promise.all([call(a, "secrets.set", "shared", "A", {...scope, createOnly:true}),
+        call(b, "secrets.set", "shared", "B", {...scope, createOnly:true})]);
+    assert.deepEqual(writes.map(item => item.type).sort(), ["failure", "result"]);
+    assert.equal((await call(a, "secrets.set", "shared", "unrelated", {...other, createOnly:true})).type, "result");
+    const value = await call(a, "secrets.get", "shared", {...scope, interactive:false});
+    assert.equal(value.value, writes[0].type === "result" ? "A" : "B");
+    assert.equal((await call(a, "secrets.get", "shared", {...other, interactive:false})).value, "unrelated");
+    assert.equal((await call(a, "secrets.set", "shared", "unsafe", {...scope, expectedRevision:1})).error.name, "TypeError");
+    assert.equal((await call(a, "secrets.set", "shared", "unsafe", {...scope, createOnly:true, expectedRevision:1, expectedId:first.id})).error.name, "TypeError");
+
+    const createKey = (port, name) => call(port, "keys.create", name, scope);
+    const importCertificate = (port, name) => call(port, "certificates.import", name, Uint8Array.of(48, 1),
+        {...scope, type:"public", format:"der", fileName:"fixture.der"});
+    for (const [collection, create, update] of [
+        ["secrets", (port, name) => call(port, "secrets.set", name, null, {...scope, createOnly:true}),
+            (port, name, options) => call(port, "secrets.set", name, null, {...options, label:"edited"})],
+        ["keys", createKey, (port, name, options) => call(port, "keys.update", name, {label:"edited"}, options)],
+        ["certificates", importCertificate, (port, name, options) => call(port, "certificates.update", name, {label:"edited"}, options)]
+    ]) {
+        const name = "target";
+        assert.equal((await create(a, name)).type, "result");
+        const {id, revision} = (await call(a, collection + ".getInfo", name, scope)).value;
+        const expected = {...scope, expectedId:id, expectedRevision:revision};
+        assert.equal((await update(b, name, expected)).type, "result");
+        assert.equal((await call(a, collection + ".rename", name, "stale", expected)).error.code, "vault-resource-conflict");
+        assert.equal((await call(a, collection + ".remove", name, expected)).error.code, "vault-resource-conflict");
+        assert.equal((await update(a, name, expected)).error.code, "vault-resource-conflict");
+        const current = {...expected, expectedRevision:revision + 1};
+        assert.equal((await call(b, collection + ".remove", name, current)).type, "result");
+        assert.equal((await create(b, name)).type, "result");
+        assert.equal((await call(a, collection + ".remove", name, expected)).error.code, "vault-resource-conflict");
+        if (collection === "secrets") {
+            assert.equal((await call(a, "secrets.get", name, {...expected, interactive:false})).error.code, "vault-resource-conflict");
+        }
+        assert.notEqual((await call(a, collection + ".getInfo", name, scope)).value.id, id);
+    }
+    await call(b, "lock");
+    await a.next(message => message.type === "event" && message.state?.status === "locked");
+    assert.equal((await call(a, REMOVE_INDEPENDENT_IDENTITY, first.id, first.revision)).error.code, "identity-removal-locked");
+});
+
+test("Vault invalidates captured session and generation signals before related Bus notifications", async () => {
+    setGlobal("indexedDB", withIdentityDatabase(createIndexedDB()).indexedDB);
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    let selected;
+    const vault = new Vault({bus:{emit(type) {
+        if (type === "vault:status-changed" && vault.status === "locked" && selected) assert.equal(selected.aborted, true);
+    }}});
+    await vault.ready();
+    await vault.initialize({password});
+    const generation = vault.generationSignal;
+    selected = vault.sessionSignal;
+    await vault.lock();
+    assert.equal(selected.aborted, true);
+    assert.equal(generation.aborted, false);
+    await vault.unlock({password});
+    assert.notEqual(vault.sessionSignal, selected);
+    const replacement = vault.sessionSignal;
+    vault.dispose();
+    assert.equal(replacement.aborted, true);
+    assert.equal(generation.aborted, true);
+});

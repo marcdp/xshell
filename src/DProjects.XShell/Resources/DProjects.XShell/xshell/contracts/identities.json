@@ -129,11 +129,16 @@
     },
     "secretWrite": {
       "type": "object",
-      "description": "Secret upsert metadata and interaction policy.",
+      "description": "Secret metadata, interaction policy, and optional create-only or exact-record preconditions.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
+        "dependentRequired": {"expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"]},
+        "not": {"required": ["createOnly", "expectedId"]},
         "properties": {
+          "createOnly": {"const": true},
+          "expectedId": {"type": "string", "format": "uuid"},
+          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
           "label": {"type": "string", "description": "Optional custom display label. Empty clears the custom label."},
           "description": {"type": "string"},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
@@ -210,6 +215,20 @@
             "writeOnly": true,
             "description": "Complete confidential configuration validated against the selected provider's optionsSchema."
           },
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+        }
+      }
+    },
+    "resourcePreconditions": {
+      "type": "object",
+      "description": "Interaction policy and optional exact record UUID and revision. Supply both preconditions together.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "dependentRequired": {"expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"]},
+        "properties": {
+          "expectedId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
+          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -626,7 +645,7 @@
           "description": "Read the stored JSON value, or undefined when absent.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false, "default": {}}
+            {"name": "options", "ref": "resourcePreconditions", "required": false, "default": {}}
           ],
           "returns": {
             "ref": "secret",
@@ -651,7 +670,7 @@
           "parameters": [
             {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -659,7 +678,7 @@
           "description": "Remove a Secret.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         }
@@ -703,7 +722,7 @@
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -712,7 +731,7 @@
           "parameters": [
             {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -720,7 +739,7 @@
           "description": "Remove a Key.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -804,7 +823,7 @@
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -813,7 +832,7 @@
           "parameters": [
             {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
@@ -821,7 +840,7 @@
           "description": "Remove a Certificate.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourceAccess", "required": false}
+            {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         }
@@ -1021,7 +1040,7 @@
       "returns": {"ref": "identityInfo"}
     },
     "remove": {
-      "description": "Remove an independent Identity only after the Vault worker verifies it owns no Secret, Key, Certificate, or Connection. An initialized Vault must be unlocked. A missing Identity or stale revision rejects the operation.",
+      "description": "Remove an independent Identity only after the Vault worker verifies it owns no Secret, Key, Certificate, or Connection. An initialized Vault must be unlocked. An identity-removal-locked rejection occurs before execution and does not prompt automatically. A missing Identity or stale revision rejects the operation.",
       "parameters": [
         {"name": "id", "ref": "identityId", "required": true},
         {"name": "preconditions", "ref": "revisionPreconditions", "required": false}

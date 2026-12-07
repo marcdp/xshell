@@ -457,5 +457,6 @@ test("unload aggregates controller and scope failures after existing cleanup", a
     assert.deepEqual(order.slice(0, 2), ["controller-unload", "helper-dispose"]);
     assert.equal(component._servicesScope, null);
     assert.equal(component._controller, null);
+    assert.equal(component.onCommand("onTransitionEnd", {}), undefined, "a queued event cannot invoke a disposed controller");
     await component.unload();
 });

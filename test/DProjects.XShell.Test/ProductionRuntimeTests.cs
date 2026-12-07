@@ -17,6 +17,9 @@ namespace DProjects.XShell.Test {
         [Fact]
         public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() => RunProductionRuntimeAsync("profiles");
 
+        [Fact]
+        public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() => RunProductionRuntimeAsync("identity-preferences");
+
         private static async Task RunProductionRuntimeAsync(string scenario) {
             Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XSHELL_TEST_BROWSER")),
                 "Set XSHELL_TEST_BROWSER to a Chromium executable.");
@@ -83,6 +86,7 @@ namespace DProjects.XShell.Test {
                     Assert.True(process.ExitCode == 0, output + errors);
                     Assert.Contains(scenario switch {
                         "charts" => "Verified packed Cookbook charts",
+                        "identity-preferences" => "Verified packed Identity and Vault Preferences",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

@@ -201,6 +201,14 @@ function assertExpectedRecord(current, expected) {
     }
 }
 
+function assertNamedPrecondition(current, scope) {
+    // Conditional document operations must target the observed record, even inside the final write transaction.
+    if (scope?.createOnly && current) throw new Error("A secret with this name already exists.");
+    if (scope?.expectedId !== undefined && (current?.id !== scope.expectedId || current.revision !== scope.expectedRevision)) {
+        throw routingError("vault-resource-conflict");
+    }
+}
+
 function encryptName(key, name, purpose) {
     // Preserve exact JavaScript strings through UTF-8 encoding, including unpaired surrogates.
     return encryptText(key, JSON.stringify(name), purpose);
@@ -544,7 +552,10 @@ export default class VaultCore {
             this.#assertCurrent(epoch, false);
             if (this.#status !== "uninitialized" || this.#attempt) throw new Error("Vault initialization is in progress or its state has changed.");
         };
-        if (request.epoch === null && !uninitialized) throw new Error("Vault is locked.");
+        if (request.epoch === null && !uninitialized) {
+            // No Identity removal was admitted or attempted; the manager may explicitly authenticate and try again.
+            throw Object.assign(new Error("Vault is locked."), {code:"identity-removal-locked"});
+        }
         check();
         await withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
             check();
@@ -857,6 +868,7 @@ export default class VaultCore {
             do {
                 const existing = await this.#findNamedRecord(SECRET_STORE, name, session);
                 this.assertSession(session);
+                assertNamedPrecondition(existing, session.scope);
                 if (existing) {
                     this.#validateNamedRecord(existing);
                     await this.#authenticateName(existing, session, secretNamePurpose, "Secret");
@@ -873,6 +885,7 @@ export default class VaultCore {
                 retry = false;
                 await this.#writeRecord(SECRET_STORE, session, store => this.#namedIndex(store, name, session), (store, current) => {
                     this.assertSession(session);
+                    assertNamedPrecondition(current, session.scope);
                     if (!existing && current) {
                         if (retried) throw new Error("Secret changed repeatedly during the operation.");
                         retry = true;
@@ -905,6 +918,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(SECRET_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) return undefined;
         this.#validateNamedRecord(record);
         await this.#authenticateName(record, session, secretNamePurpose, "Secret");
@@ -947,6 +961,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(SECRET_STORE, oldName, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) throw new Error(`Secret '${oldName}' was not found.`);
         this.#validateNamedRecord(record);
         await this.#authenticateName(record, session, secretNamePurpose, "Secret");
@@ -968,6 +983,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(SECRET_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) return;
         this.#validateNamedRecord(record);
         await this.#authenticateName(record, session, secretNamePurpose, "Secret");
@@ -1049,6 +1065,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(KEY_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) throw new Error(`Key '${name}' was not found.`);
         await this.#authenticateKeyName(record, session);
         if (!Object.keys(metadata).length) return;
@@ -1070,6 +1087,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(KEY_STORE, oldName, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) throw new Error(`Key '${oldName}' was not found.`);
         await this.#authenticateKeyName(record, session);
         if (oldName === newName) return;
@@ -1091,6 +1109,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(KEY_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) return;
         await this.#authenticateKeyName(record, session);
         await this.#deleteNamedRecord(KEY_STORE, record, keyNamePurpose, session, "Key");
@@ -1241,6 +1260,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) return;
         this.#validateCertificateRecord(record);
         await this.#authenticateName(record, session, certificateNamePurpose, "Certificate");
@@ -2001,6 +2021,7 @@ export default class VaultCore {
     #updateNamedRecord(storeName, record, fields, purpose, session, kind, validate) {
         // Merge with the current revision only after confirming the immutable identity.
         return this.#writeRecord(storeName, session, store => this.#namedIndex(store, record.name, session), (store, current) => {
+            assertNamedPrecondition(current, session.scope);
             this.#assertNamedSnapshot(current, record, purpose, kind);
             validate(current);
             return store.put({...current, ...fields, ...this.#nextNamedRevision(current, kind)});
@@ -2011,6 +2032,7 @@ export default class VaultCore {
         // Delete only the identity whose name was authenticated before this transaction.
         return this.#writeRecord(storeName, session, store => this.#namedIndex(store, record.name, session), (store, current) => {
             this.assertSession(session);
+            assertNamedPrecondition(current, session.scope);
             this.#assertNamedSnapshot(current, record, purpose, kind);
             this.#validateNamedRecord(current, kind);
             return store.delete(current.id);
@@ -2124,6 +2146,7 @@ export default class VaultCore {
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, session);
         this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
         if (!record) throw new Error(`Certificate '${name}' was not found.`);
         this.#validateCertificateRecord(record);
         await this.#authenticateName(record, session, certificateNamePurpose, "Certificate");

@@ -4,13 +4,16 @@ import test from "node:test";
 import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
 
 const original = {
-    name:"company", label:"CA", description:"Original details", type:"public", format:"der", fileName:"original.cer",
+    id:"b1be49d5-0013-40c2-b9dd-f838b3d975f5", identityId:null, name:"company", label:"CA", description:"Original details", type:"public", format:"der", fileName:"original.cer",
     size:4, fingerprint:"a".repeat(64), createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
 
+const expected = {identityId:null, expectedId:original.id, expectedRevision:original.revision};
+const afterUpdate = {...expected, expectedRevision:original.revision + 1};
+
 function createEditor(certificateName = "") {
     // Record calls at the local file, Vault, and Page boundaries.
-    const state = {...structuredClone(CertificatePage.state), certificateName};
+    const state = {...structuredClone(CertificatePage.state), certificateId:certificateName ? original.id : null};
     const calls = {getInfo:[], import:[], update:[], rename:[], close:0};
     const vault = {
         status:"unlocked",
@@ -18,14 +21,14 @@ function createEditor(certificateName = "") {
         certificates:{
             async getInfo(name) { calls.getInfo.push(name); return name === original.name ? original : undefined; },
             async import(name, data, options) { calls.import.push({name, data:data.slice(), options}); },
-            async update(name, metadata) { calls.update.push({name, metadata}); },
-            async rename(oldName, newName) { calls.rename.push({oldName, newName}); },
+            async update(name, metadata, scope) { calls.update.push({name, metadata, scope}); },
+            async rename(oldName, newName, scope) { calls.rename.push({oldName, newName, scope}); },
             async export() { assert.fail("Editing must not export file data."); }
         }
     };
     let onStatusChanged;
     const controller = CertificatePage.controller({
-        state, vault, page:{async close() { calls.close++; }},
+        state, vault, identities:{async list() { return []; }}, page:{context:certificateName ? {resource:original} : {}, async close() { calls.close++; }},
         events:{on(bus, name, listener) {
             if (name !== "vault:status-changed") return;
             onStatusChanged = listener;
@@ -65,7 +68,7 @@ test("certificate editor imports a local personal file on Save and clears the or
     assert.equal(reads, 1);
     assert.deepEqual(calls.import, [{
         name:"signing", data:Uint8Array.of(255, 0, 3, 5),
-        options:{type:"personal", format:"pkcs12", fileName:"original.pfx", label:"Work", description:"Local copy"}
+        options:{identityId:null, type:"personal", format:"pkcs12", fileName:"original.pfx", label:"Work", description:"Local copy"}
     }]);
     assert.deepEqual(bytes, new Uint8Array(4));
     assert.equal(input.value, "");
@@ -98,7 +101,7 @@ test("certificate editor validates size before reading and can retry a failed pu
     vault.certificates.import = importFile;
     await controller.save();
     assert.deepEqual(calls.import, [{
-        name:"ca", data:bytes, options:{type:"public", format:"der", fileName:"local.cer", label:"", description:""}
+        name:"ca", data:bytes, options:{identityId:null, type:"public", format:"der", fileName:"local.cer", label:"", description:""}
     }]);
     assert.equal(calls.close, 1);
 });
@@ -119,12 +122,12 @@ test("certificate editor displays immutable metadata and retries only a failed r
     vault.certificates.rename = async (...args) => { await rename(...args); throw new Error("Name already exists."); };
     await controller.save();
     assert.match(state.error, /saved under 'company'.*rename failed/u);
-    assert.deepEqual(calls.update, [{name:original.name, metadata:{label:"Updated label"}}]);
+    assert.deepEqual(calls.update, [{name:original.name, metadata:{label:"Updated label"}, scope:expected}]);
     assert.equal(calls.close, 0);
     vault.certificates.rename = rename;
     await controller.save();
     assert.equal(calls.update.length, 1);
-    assert.deepEqual(calls.rename, Array(2).fill({oldName:original.name, newName:"new-name"}));
+    assert.deepEqual(calls.rename, Array(2).fill({oldName:original.name, newName:"new-name", scope:afterUpdate}));
     assert.equal(calls.close, 1);
     assert.equal(state.fingerprint, "");
 });

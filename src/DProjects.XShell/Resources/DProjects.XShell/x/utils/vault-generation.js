@@ -1,10 +1,27 @@
-export function observeVaultGeneration(page, vault, bus, events, invalidate) {
-    // A delayed navigation can carry the generation of its original management action.
-    if (page.context?.vaultGeneration?.aborted || vault.resetProgress) {
+export function vaultGenerationSignal(vault, ...signals) {
+    // Capture the current Service generation together with any originating Page lifetime.
+    const active = [vault.generationSignal, ...signals].filter(Boolean);
+    return active.length ? AbortSignal.any(active) : undefined;
+}
+
+export function vaultSessionSignal(vault, ...signals) {
+    return vaultGenerationSignal(vault, vault.sessionSignal, ...signals);
+}
+
+export function currentVaultSession(vault, signal) {
+    // Check the signal directly as well as the acknowledged status and deadline.
+    return !!vault && !signal?.aborted && !vault.resetProgress && vault.status === "unlocked" &&
+        (!vault.sessionExpiresAt || Date.parse(vault.sessionExpiresAt) > Date.now());
+}
+
+export function observeVaultGeneration(page, vault, bus, events, invalidate, signal = vaultGenerationSignal(vault, page.context?.vaultGeneration)) {
+    // An editor can arrive after the generation or session that opened it has already ended.
+    if (signal?.aborted || vault.resetProgress) {
         invalidate();
         return false;
     }
 
+    if (signal) events.on(signal, "abort", invalidate);
     events.on(bus, "vault:generation-invalidated", invalidate);
     events.on(bus, "vault:reset-changed", ({detail}) => {
         if (["preparing", "deleting", "blocked"].includes(detail.phase)) invalidate();

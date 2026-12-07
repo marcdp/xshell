@@ -73,7 +73,6 @@ export default {
         :host(.profile-icon) .primary x-icon {
             display:flex;
             width:1.6em;
-            
             font-size:.9em;
             height:1.6em;
             border-radius: 50%;
@@ -102,12 +101,20 @@ export default {
 
         /* details */
         @container style(--x-listview-view: 'details') {
-            :host {line-height: 1.8em;}
-            .row {display: grid; grid-template-columns: var(--x-listview-grid-template-columns);padding: 0 .35em; border-radius: 0; width:100%; }
+            :host {line-height: 1.4em; }
+            .row {
+                display: grid; grid-template-columns: var(--x-listview-grid-template-columns); border-radius: 0; width:100%; 
+                padding-top: .2em;
+                padding-bottom: .2em;
+                padding-left: .35em;
+                padding-right: .35em;
+                align-items: start;
+            }
+            .primary x-icon {transform: translateY(-.05em);}
             x-anchor.item-anchor::part(a), ::slotted(*) {padding: 0em .15em; min-width: 0; box-sizing: border-box;}
             .description::before {content:"("; padding-left:.25em; }
             .description::after {content:")"}
-            slot {display:contents;color:var(--x-color-text-gray);}
+            slot {display:contents;color:var(--x-color-text-gray); _line-height:1.5;}
             :host([data-category-visible]) .category {display: block;}
             .category:empty {display:none;}
         }

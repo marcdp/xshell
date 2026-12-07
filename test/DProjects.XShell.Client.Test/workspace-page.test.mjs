@@ -144,7 +144,8 @@ test("bundled manifests select named Area navigation menus and compose global sh
         const module = { name, assetsPath, manifestUrl: "https://example.test/" + name + "/manifest.json" };
         const definition = manifest.modules?.[name];
         if (definition) definition.files = [{ path: name === "xshell-docs" ? "/pages/index.md" : "/pages/index.js" }];
-        if (name === "x") definition.files.push({ path: "/pages/preferences/vault.js", resource: { type: "page" } });
+        if (name === "x") definition.files.push(...["identities", "vault"].map(id =>
+            ({ path: `/pages/preferences/${id}.js`, resource: { type: "page" } })));
         assert.ok(!Object.hasOwn(definition?.dependencies ?? {}, "x-identity"), `${name} depends on the retired module`);
         if (name === "xshell-diagnostics") {
             const pages = [...diagnosticPages, ...detailPages.map(id => `/pages/detail/${id}.js`)];
@@ -182,13 +183,15 @@ test("bundled manifests select named Area navigation menus and compose global sh
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
     assert.equal(menu.items[0].href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     const preferenceIds = menu.items.filter(item => item.href).map(item => item.id);
-    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "keyboard-shortcuts", "modules", "vault"]) {
+    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard-shortcuts", "modules", "vault"]) {
         assert.ok(preferenceIds.includes(id), `Missing Preferences item: ${id}`);
     }
     assert.equal(createPage("preferences", "keyboard-shortcuts", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/keyboard-shortcuts.js");
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
-    assert.ok(!menu.items.some(item => item.id === "identities"));
+    const identitiesHref = "/_assets/x/0.9.0.dev/pages/preferences/identities.js";
+    assert.equal(createPage("preferences", "identities", menus).navigations[0].href, identitiesHref);
+    assert.equal(resolver.resolve("page:" + identitiesHref).definition.moduleId, "x");
     const vaultHref = "/_assets/x/0.9.0.dev/pages/preferences/vault.js";
     assert.equal(createPage("preferences", "vault", menus).navigations[0].href, vaultHref);
     assert.equal(resolver.resolve("page:" + vaultHref).definition.moduleId, "x");

@@ -117,6 +117,8 @@ export default class Vault {
     #disposed = false;
     #lifetime = new AbortController();
     #activity = new AbortController();
+    #generation = new AbortController();
+    #session = new AbortController();
     #resetting = null;
     #resetChannel;
     #remoteReset;
@@ -173,6 +175,8 @@ export default class Vault {
 
     // props
     get status() { return this.#state?.status ?? "locked"; }
+    get generationSignal() { return this.#generation.signal; }
+    get sessionSignal() { return this.#session.signal; }
     get resetProgress() { return this.#resetProgress; }
     get options() { return this.#options; }
     get sessionMinutes() { return this.#state?.sessionMinutes ?? this.#lastSessionMinutes; }
@@ -268,6 +272,7 @@ export default class Vault {
         const {phase} = detail;
         if (phase === "preparing" || phase === "completed") this.#resetRevision++;
         this.#resetProgress = ["preparing", "deleting", "blocked"].includes(phase) ? phase : null;
+        if (phase === "preparing") this.#invalidateGeneration();
         this.#emit(RESET_EVENT, detail);
     }
 
@@ -334,7 +339,10 @@ export default class Vault {
         connection.port.removeEventListener("close", connection.onError);
         connection.port.onmessage = connection.port.onmessageerror = null;
         connection.port.close();
-        if (connection.instance) this.#emit(GENERATION_EVENT, {});
+        if (connection.instance) {
+            this.#invalidateGeneration();
+            this.#emit(GENERATION_EVENT, {});
+        }
         if (wasUnlocked) this.#emit(STATUS_EVENT, {status:"locked", sessionExpiresAt:null});
         if (!this.#suspended) this.#diagnostic("error", connection.instance ? "Vault: worker connection lost" : "Vault: SharedWorker startup failed");
     }
@@ -591,6 +599,11 @@ export default class Vault {
 
         // Apply lifecycle snapshots before notifying consumers of the session or its settings.
         this.#state = next;
+        if (previous && previous.revision !== next.revision) {
+            const session = this.#session;
+            this.#session = new AbortController();
+            session.abort(new Error(STALE_ACCESS));
+        }
         if (previous && previous.barrier !== next.barrier) this.#cancelUnlock(new Error(STALE_ACCESS));
         if (this.#unlock && next.status === "unlocked") this.#unlock.revision ??= next.revision;
         if (event === STATUS_EVENT || previous?.status !== next.status || previous?.sessionExpiresAt !== next.sessionExpiresAt) {
@@ -689,6 +702,15 @@ export default class Vault {
             connection.interactions.delete(id);
             if (value?.prfOutput?.byteLength) value.prfOutput.fill(0);
         }
+    }
+
+    #invalidateGeneration() {
+        // Abort directly before broadcasting so a continuation cannot act on a superseded generation.
+        const generation = this.#generation, session = this.#session;
+        this.#generation = new AbortController();
+        this.#session = new AbortController();
+        generation.abort(new Error(STALE_ACCESS));
+        session.abort(new Error(STALE_ACCESS));
     }
 
     #emit(type, detail) {
