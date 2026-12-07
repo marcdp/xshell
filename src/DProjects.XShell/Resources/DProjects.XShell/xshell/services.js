@@ -1,6 +1,7 @@
 
 import JsonValidator from "./services/json-validator.js";
 
+// consts
 export const serviceForConsumer = Symbol("serviceForConsumer");
 
 // class
