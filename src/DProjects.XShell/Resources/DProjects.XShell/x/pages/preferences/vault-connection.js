@@ -10,7 +10,15 @@ export default {
         }
     },
 
-    meta:{title:"Connection", icon:"x-link", classes:["stack-size-narrow"]},
+    meta:{
+        title:"Connection", 
+        classes:["stack-size-narrow"]
+    },
+
+    style:`
+        .test-connection {display:flex;gap:.5em; align-items:end;}
+        .test-connection > x-datafield {flex:1;}
+    `,
 
     template: `
         <x-notice x-if="state.error" type="error" label="Connection editor" x-attr:message="state.error"></x-notice>
@@ -30,8 +38,9 @@ export default {
                 <x-datafield type="url" label="Realm URL" required x-model="state.realm" x-on:change="clearTest" x-attr:readonly="state.editing" x-attr:disabled="state.busy || state.testing"></x-datafield>
                 <x-datafield x-if="state.editing" type="select" label="Provider configuration" x-prop:domain="state.configModes" x-model="state.configMode" x-on:change="configModeChanged" x-attr:disabled="state.busy || state.testing"></x-datafield>
             </x-datafields>
-            <x-schema x-for="provider in state.configurationProviders" x-key="id" ref="configuration" x-prop:schema="provider.optionsSchema"
-                x-on:change="clearTest" x-attr:disabled="state.busy || state.testing"></x-schema>
+            
+            <x-schema x-for="provider in state.configurationProviders" x-key="id" ref="configuration" x-prop:schema="provider.optionsSchema" x-on:change="clearTest" x-attr:disabled="state.busy || state.testing"></x-schema>
+
             <x-details label="Advanced">
                 <x-datafields>
                     <x-datafield type="text" label="Label" x-model="state.label" x-attr:disabled="state.busy || state.testing"></x-datafield>
@@ -45,14 +54,15 @@ export default {
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
                 </x-datafields>
                 <x-datafields>
-                    <x-datafield type="text" label="Test URL" placeholder="Uses the realm URL" x-model="state.testUrl"
-                        x-on:change="clearTest" x-attr:disabled="state.busy || state.testing"></x-datafield>
+                    <div class="test-connection">
+                        <x-datafield type="text" label="Test URL" placeholder="Uses the realm URL" x-model="state.testUrl" x-on:change="clearTest" x-attr:disabled="state.busy || state.testing"></x-datafield>
+                        <x-button label="Test" tooltip="Test connection" command="testConnection" x-attr:disabled="state.busy || state.testing || !state.type || !state.identitySelection"></x-button>
+                    </div>
+                    <x-notice x-if="state.testing" type="working" label="Testing connection"></x-notice>
+                    <x-notice x-if="state.testResult" x-attr:type="state.testResult.type" x-attr:message="state.testResult.message"></x-notice>
                 </x-datafields>
             </x-details>
-            <x-button label="Test" tooltip="Test connection" command="testConnection"
-                x-attr:disabled="state.busy || state.testing || !state.type || !state.identitySelection"></x-button>
-            <x-notice x-if="state.testing" type="working" label="Testing connection"></x-notice>
-            <x-notice x-if="state.testResult" x-attr:type="state.testResult.type" x-attr:message="state.testResult.message"></x-notice>
+
             <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy || state.testing || !state.type || !state.identitySelection"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>

@@ -19,14 +19,13 @@ export default {
 
             <x-datafields>
                 <x-datafield label="Name" type="slug" x-model="state.name" required x-attr:disabled="!!state.persistedId || state.busy"></x-datafield>
-                <x-datafield x-if="!state.persistedId" label="Label" type="text" x-model="state.label" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield label="Issuer" type="text" x-model="state.issuer" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield label="Subject" type="text" x-model="state.subject" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty."
                     x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy">
                     <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy" x-attr:remove="!state.busy">
                         <x-datafield type="text" label="Type" required x-model="claim.type" x-attr:disabled="state.busy"></x-datafield>
-                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:disabled="state.busy"></x-datafield>
+                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:disabled="state.busy" style="flex:1"></x-datafield>
                     </x-datafields>
                 </x-datafield>
             </x-datafields>

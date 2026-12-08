@@ -64,9 +64,9 @@ export default {
                 <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
                     <x-listview-head>
                         <x-listview-column label="Connection" width="minmax(9em, 1.2fr)"></x-listview-column>
-                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Provider" width="7em"></x-listview-column>
                         <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="6em"></x-listview-column>
                         <x-listview-column label="Last used" width="8em"></x-listview-column>
                         <x-listview-column width="5em" style="text-align:right">
@@ -76,9 +76,9 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="item in state.connections" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
                             x-attr:description="item.label" icon="x-link">
-                            <span x-text="item.identity"></span>
                             <span x-text="item.provider"></span>
                             <span x-text="item.realm"></span>
+                            <span x-text="item.identity"></span>
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
@@ -96,10 +96,10 @@ export default {
                 <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
                     <x-listview-head>
                         <x-listview-column label="Certificate"></x-listview-column>
-                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Type" width="5em"></x-listview-column>
                         <x-listview-column label="Format" width="5em"></x-listview-column>
                         <x-listview-column label="Size" width="5em"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="6em"></x-listview-column>
                         <x-listview-column label="Last used" width="8em"></x-listview-column>
                         <x-listview-column width="5em" style="text-align:right">
@@ -109,10 +109,10 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="item in state.certificates" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
                             x-attr:description="item.label" icon="x-file">
-                            <span x-text="item.identity"></span>
                             <span x-text="item.type"></span>
                             <span x-text="item.format"></span>
                             <span x-text="item.size"></span>
+                            <span x-text="item.identity"></span>
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
@@ -130,8 +130,8 @@ export default {
                 <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
                     <x-listview-head>
                         <x-listview-column label="Key"></x-listview-column>
-                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Algorithm" width="10em"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="6em"></x-listview-column>
                         <x-listview-column label="Last used" width="8em"></x-listview-column>
                         <x-listview-column width="5em" style="text-align:right">
@@ -141,8 +141,8 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="item in state.keys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
                             x-attr:description="item.label" icon="x-key">
-                            <span x-text="item.identity"></span>
                             <span x-text="item.algorithm"></span>
+                            <span x-text="item.identity"></span>
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
