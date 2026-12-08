@@ -1,11 +1,11 @@
 {
   "label": "Loader",
-  "description": "Resolves and loads XShell resources using registered loader implementations, with optional caching and load diagnostics.",
+  "description": "Resolves and materializes XShell resources. Each Loader shares in-flight handler initialization and initialized instances by implementation URL; failed initialization is evicted for retry independently of resource caching. Native module loading failures may persist.",
   "properties": {
     "registry": {
       "type": "array",
       "readonly": true,
-      "description": "Snapshot of resource load metadata. Entries expose resource, url, path, status, time, moduleId, and description; loaded values are not exposed.",
+      "description": "Snapshot of concrete resource attempt metadata: resource, url, path, status, time, moduleId, and description. Diagnostic history does not retain loaded values.",
       "schema": {
         "type": "array",
         "items": {
@@ -26,7 +26,7 @@
   },
   "events": {
     "xshell:loader:resource:fetch": {
-      "description": "Emitted through the application bus when a resource begins loading.",
+      "description": "Emitted through the application bus when a concrete resource load begins, not for cache hits or handler initialization.",
       "detail": {
         "resource": { "type": "string", "required": true },
         "url": { "type": "string", "required": true },
@@ -44,7 +44,7 @@
       }
     },
     "xshell:loader:resource:error": {
-      "description": "Emitted through the application bus when a resource loader fails.",
+      "description": "Emitted through the application bus when a concrete resource load fails, not for resolution or handler setup failures.",
       "detail": {
         "resource": { "type": "string", "required": true },
         "url": { "type": "string", "required": true },
@@ -55,7 +55,7 @@
   },
   "methods": {
     "load": {
-      "description": "Loads one resource, an array of resources, or an object of named resources. Returns a Promise resolving to a single loaded value, an array, or an object with the same keys, respectively. Undefined or empty-string input resolves to null. Failed resources cause a LoaderException (AggregateError). Cached values are reused according to resolver definitions; cloneable loaded values may be cloned on return.",
+      "description": "Loads a locator, an array of locators, or an object of named locators, preserving the result shape, array order, and object keys. Omitted, null, and empty-string inputs resolve to null; empty collections retain their shape. The batch waits for all resolution, setup, and materialization operations to settle. One failed request rejects with a ResourceError; multiple failures reject with an AggregateError of ResourceErrors. Successful resources remain cached according to resolver rules, failed cached loads can be retried, and values with callable cloning methods are cloned on return.",
       "parameters": [
         { "name": "resources", "type": "any", "required": false, "description": "Resource identifier string, array of identifiers, or object whose values are resource identifiers." }
       ],

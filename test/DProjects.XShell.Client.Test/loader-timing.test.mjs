@@ -3,7 +3,7 @@ import test from "node:test";
 
 const { default: Loader } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js");
 
-async function createLoader(testName, events, onResolve = () => {}) {
+async function createLoader(testName, events, onResolve = () => {}, onFetch = () => {}) {
     // isolate each test's concrete loader and capture its resource events
     const loaderUrl = new URL(`./fixtures/counting-loader.mjs?test=timing-${testName}`, import.meta.url).href;
     const fixture = await import(loaderUrl);
@@ -19,7 +19,10 @@ async function createLoader(testName, events, onResolve = () => {}) {
         app: { basePath: "" },
         xshell: { assets: { basePath: "/_assets", path: "/_assets/xshell" }, services: { navigation: { options: { mode: "path" } } }, ui: { component: { lazy: null } } }
     };
-    const bus = { emit(name, detail) { events.push({ name, detail }); } };
+    const bus = { emit(name, detail) {
+        events.push({ name, detail });
+        if (name === "xshell:loader:resource:fetch") onFetch();
+    } };
     return { fixture, loader: new Loader({ bus, resolver }, { appBasePath: "", xshellAssetsPath: "/_assets/xshell", componentLazy: null }) };
 }
 
@@ -62,7 +65,8 @@ test("resources in one batch have independent timers and remain concurrent", asy
     let now = 10;
     t.mock.method(performance, "now", () => now);
     const events = [];
-    const { fixture, loader } = await createLoader("batch", events, () => now += 30);
+    // Stagger concrete starts independently of when each resource was resolved.
+    const { fixture, loader } = await createLoader("batch", events, undefined, () => now += 30);
     fixture.deferLoads();
 
     const pending = loader.load(["resource:/a", "resource:/b", "resource:/c"]);

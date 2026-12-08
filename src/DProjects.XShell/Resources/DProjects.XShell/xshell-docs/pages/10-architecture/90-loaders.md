@@ -2,7 +2,7 @@
 
 Loaders are responsible for loading resources after they have been resolved.
 
-The Resolver decides **where** a resource is and **which loader** should handle it.
+The Resolver decides **where** a resource is and may provide metadata identifying **which loader** should handle it.
 
 The Loader coordinates the actual load.
 
@@ -11,7 +11,6 @@ The Loader coordinates the actual load.
 The Loader is responsible for:
 
 * asking the Resolver to resolve a logical resource;
-* accepting an already-resolved internal resource from a domain Service when that Service owns its provider namespace;
 * selecting the resource-specific loader;
 * invoking that loader with the resolved resource location and context;
 * returning the loaded runtime result.
@@ -42,6 +41,35 @@ dataset-static / dataset-url
 ```
 
 See [DataSets](95-datasets.md) for the supported `dataset:` locators, module-owned assets, JSON shape, and V0 boundaries.
+
+## Requests, results, and errors
+
+`loader.load(locators)` accepts a single resource locator string, an array of locators, or a named object whose values are locators. It does not
+accept already-resolved resources. The result is a single value, an array in request order, or an object with the original keys, respectively.
+Empty arrays and named objects return `[]` and `{}`; an omitted argument, `null`, or an empty string returns `null`. A successful resource can
+itself return `null` or another scalar.
+
+Independent requests can run concurrently. A batch waits for resolution, handler setup, and materialization operations to settle. One failed request
+rejects with a `ResourceError`; multiple failures reject with an `AggregateError` whose `errors` are ordered by request. A resource error identifies
+the requested locator and includes the resolved URL and path when known. Dispatch errors identify the requested handler when specified and retain
+the original cause. A rule that does not resolve produces `RESOURCE_NOT_FOUND`; a rule that resolves need not specify a handler unless used to load
+a resource.
+
+Loading is not atomic. A failed request does not roll back successful materialization or evict another resource's successful cache entry.
+While assembling results, the Loader uses a callable `cloneNode(true)` or, otherwise, a callable `clone()` when available. This gives callers
+independent DOM nodes or Responses where applicable. Other values, including cached classes, are returned unchanged. A cloning exception propagates
+to the caller without turning successful materialization into a failed concrete attempt or evicting its cache entry.
+
+## Handler initialization
+
+The Loader resolves a built-in handler name to the framework's `loaders/<name>.js`, resolves application-relative handler references under the
+application base path, and accepts scheme-qualified implementation URLs. A handler module must default-export a constructor that can be called
+without arguments and yields an instance with a callable `load(url, context)` method.
+
+Within one Loader, references to the same resolved implementation URL share pending initialization and then reuse the same instance.
+An initialization failure evicts that pending entry so a later request can retry. Browser-native ESM failures may persist in the module map,
+so retrying initialization does not guarantee a fresh native import. Handler-instance caching is separate from Loader resource caching,
+native ESM module caching, browser HTTP caching, JSON Schema resource caching, and Service Worker archive caching.
 
 ## Absolute HTTP(S) resources
 
@@ -78,9 +106,12 @@ loader.load("esm:...")
 ## Timing
 
 Each Loader registry item's `time`, and the matching `xshell:loader:resource:loaded` or `xshell:loader:resource:error` Bus event's `time`, is the
-duration in milliseconds of that individual concrete resource loader operation. It is measured from immediately before `loader.load(url, context)`
-until that operation resolves or rejects. Resolution, cache lookup, loader selection, and loader implementation import are outside this duration.
-Cached requests do not start another concrete load or create another timed registry item.
+duration in milliseconds of that individual concrete resource operation. It covers the specialized handler's `load(url, context)`, not resolution,
+handler selection, import or construction, cache lookup, or result cloning. Handler setup failures do not create concrete attempt records or events.
+Cache hits and callers sharing a pending resource operation do not produce additional records or events.
+
+The Loader registry retains attempt metadata (locator, URL, path, module, status, time, and an optional Component or Page description), not the
+resource payload or Resolver definition. The diagnostics page's **Clear** action advances its view offset without clearing runtime history.
 
 ## Cache identity
 
@@ -93,7 +124,8 @@ A resolver rule can opt into Loader caching and choose how the logical resource 
 
 `full` is the default when `cacheMode` is omitted. It uses the full logical resource reference, including its query, so `object:/data.json?page=1`
 and `object:/data.json?page=2` remain separate cache entries. `path` excludes only the query from cache identity, so query variants share the same
-cached value and any in-flight load promise. The logical resource scheme is preserved, and fragments remain part of identity.
+cached value and any in-flight load promise. The logical resource scheme is preserved, and fragments remain part of identity. Failed cached
+operations are evicted so a later request can retry.
 
 `cacheMode` affects only the Loader's internal cache key. It does not rewrite the requested resource, resolved resource location, registry diagnostics, or values
 such as a Page instance's `src`. Use `path` only for resource types whose implementation identity is genuinely independent of query state.
@@ -217,9 +249,8 @@ controller({ dependencies }) → dependencies.fileIcon
 This feature does not add a dependency container or a second loading model. It declares resources known when a Component or Page definition is
 loaded. Controller code can still use its `loader` service and `loader.load(...)` for dynamic/runtime resource loading.
 
-If a resource in a declared dependency object cannot be resolved, the Loader rejects the request. If resolution succeeds but one or more loads
-fail, the Loader waits for its requested loads to settle and then rejects. The enclosing Component or Page loader cannot finish creating its class
-or controller in either case.
+If any declared dependency fails to resolve or load, the Loader waits for the dependency batch to settle and then rejects. The enclosing Component
+or Page loader cannot finish creating its class or controller in either case.
 
 ## Engines
 

@@ -114,8 +114,9 @@ deliberately illustrative pattern-validation examples and are not claims that th
 ## Resolution, suffixes, and caching
 
 `resolver.js` reads the nested `config.xshell.resolver` rule objects. `Resolver.has()` and `Resolver.resolve()` remove query and fragment suffixes
-before rule matching. The removed suffixes are therefore not substituted into the rule, returned in the resolved `path` or `url`, or passed to the
-resource-specific loader. For example, `page:x-demo:/pages/index.js?mode=edit#details` resolves the same location as the unsuffixed locator.
+before rule matching. The removed suffixes are therefore not substituted into the rule or returned in the resolved `path` or `url`. For example,
+`page:x-demo:/pages/index.js?mode=edit#details` resolves the same location as the unsuffixed locator. The resource-specific loader receives the
+resolved URL separately from the original locator in `context.resource`, allowing, for example, DataSet loaders to read logical query options.
 
 This resolution behavior is separate from Loader cache identity. The Loader receives the original logical reference. With the default
 `cacheMode: "full"`, its cache key includes that original query and fragment. With `cacheMode: "path"`, it removes only the query and preserves a
