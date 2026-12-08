@@ -1,6 +1,7 @@
 // IndexedDB storage for the fresh Vault layout.
 
-import {STORES, vaultSchema} from "./storage-schema.js";
+import {isSlug} from "../../utils/slugs.js";
+import {NAMED_STORES, NAME_INDEX, STORES, vaultSchema} from "./storage-schema.js";
 import {storageError} from "./protocol.js";
 export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
 
@@ -55,9 +56,10 @@ export default class VaultStorage {
                 const database = request.result;
                 if (blocked) return database.close();
                 // Verify the exact store and index constraints before allowing any operation.
+                let transaction;
                 try {
                     if (database.objectStoreNames.length !== STORES.length) throw new Error();
-                    const transaction = database.transaction(STORES, "readonly");
+                    transaction = database.transaction(STORES, "readonly");
                     for (const layout of vaultSchema.stores) {
                         const store = transaction.objectStore(layout.name);
                         if (store.keyPath !== layout.keyPath || store.autoIncrement !== layout.autoIncrement ||
@@ -73,12 +75,32 @@ export default class VaultStorage {
                     reject(storageError("vault-schema-incompatible", "Vault database has an incompatible store or index layout."));
                     return;
                 }
-                this.#database = database;
+                // Scan index keys without reading encrypted payloads. Legacy names remain on disk.
+                let incompatibleName = false;
+                transaction.onabort = () => {
+                    database.close();
+                    reject(storageError(incompatibleName ? "vault-resource-name-incompatible" : "vault-storage-unavailable"));
+                };
+                for (const name of NAMED_STORES) {
+                    const cursor = transaction.objectStore(name).index(NAME_INDEX).openKeyCursor();
+                    cursor.onsuccess = () => {
+                        const entry = cursor.result;
+                        if (!entry) return;
+                        if (isSlug(entry.key[1])) entry.continue();
+                        else {
+                            incompatibleName = true;
+                            abort(transaction);
+                        }
+                    };
+                }
+                transaction.oncomplete = () => {
+                    this.#database = database;
+                    resolve();
+                };
                 database.onversionchange = () => {
                     try { onVersionChange(); }
                     finally { database.close(); }
                 };
-                resolve();
             };
         });
     }

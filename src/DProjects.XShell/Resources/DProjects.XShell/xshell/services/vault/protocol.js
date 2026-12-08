@@ -1,10 +1,11 @@
 // Vault-specific wire constants and structured-clone validation.
 
+import {isSlug} from "../../utils/slugs.js";
 import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Older workers reject persisted Identity and Passkey records with empty labels.
-export const VERSION = 24;
+// Named resources use immutable slugs and no longer support rename requests.
+export const VERSION = 25;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -46,6 +47,7 @@ const routingMessages = Object.freeze({
 const storageMessages = Object.freeze({
     "vault-schema-incompatible":"Vault database uses an incompatible storage version, store layout, or index layout.",
     "vault-format-unsupported":"Unsupported Vault format version.",
+    "vault-resource-name-incompatible":"Vault contains a Secret, Key, or Certificate whose name is not a lowercase slug. Use a fresh Profile or explicitly reset Vault.",
     "vault-metadata-damaged":"Vault authentication metadata is damaged.",
     "vault-storage-blocked":"Opening the Vault database is blocked. Close tabs or tools holding the database open.",
     "vault-storage-unavailable":"Vault storage is unavailable. Check this site's browser storage access.",
@@ -161,15 +163,22 @@ const expectedRecord = ["expectedId", "expectedRevision"];
 
 export const resourceOptionSpecs = Object.freeze({
     "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecord]], "secrets.get":[1, ["interactive", ...expectedRecord]], "secrets.has":[1],
-    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.rename":[2, expectedRecord], "secrets.remove":[1, expectedRecord],
+    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.remove":[1, expectedRecord],
     "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
-    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2, expectedRecord], "keys.rename":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
+    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
     "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
-    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2, expectedRecord], "certificates.rename":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
+    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
 });
 for (const spec of Object.values(resourceOptionSpecs)) {
     if (spec[1]) Object.freeze(spec[1]);
     Object.freeze(spec);
+}
+
+const resourceKinds = {secrets:"Secret", keys:"Key", certificates:"Certificate"};
+
+export function checkResourceName(name, kind = "Secret") {
+    // Reject invalid identifiers without transforming the supplied name.
+    if (!isSlug(name)) throw new TypeError(`${kind} name is required and must use lowercase ASCII letters or digits separated by single hyphens.`);
 }
 
 export function checkResourceOptions(method, args) {
@@ -177,6 +186,8 @@ export function checkResourceOptions(method, args) {
     if (!Object.hasOwn(resourceOptionSpecs, method)) return;
     const [index, fields = []] = resourceOptionSpecs[method];
     if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Vault request arguments.");
+    const [collection, operation] = method.split(".");
+    if (operation !== "list") checkResourceName(args[0], resourceKinds[collection]);
     if (method === "keys.update" || method === "certificates.update") {
         if (!record(args[1], [], ["label", "description"]) || !isJsonValue(args[1])) {
             throw new TypeError("Resource metadata contains invalid or unknown properties.");

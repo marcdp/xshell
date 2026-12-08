@@ -1,5 +1,5 @@
 
-const SAMPLE_ID = "x-demo:vault-example";
+const SAMPLE_ID = "x-demo-vault-example";
 const SAMPLE_VALUE = {
     demo: "xshell-vault-example",
     message: "Hello from XShell"
@@ -57,7 +57,7 @@ export default {
         </p>
 
         <x-datafields columns="2">
-            <x-datafield label="Identifier">x-demo:vault-example</x-datafield>
+            <x-datafield label="Identifier">x-demo-vault-example</x-datafield>
             <x-datafield label="Exists">{{ state.exists }}</x-datafield>
         </x-datafields>
 
@@ -69,17 +69,17 @@ export default {
         unlocking if necessary. The other operations then use the unlocked vault.</p>
 
         <x-code language="javascript" x-pre>// Automatically authenticate when needed
-const value = await vault.secrets.get("x-demo:vault-example");
+const value = await vault.secrets.get("x-demo-vault-example");
 
 // These methods require an unlocked vault
-await vault.secrets.set("x-demo:vault-example", {
+await vault.secrets.set("x-demo-vault-example", {
     message: "Hello from XShell"
 }, {
     label: "XShell demo secret"
 });
 
 const entries = await vault.secrets.list();
-await vault.secrets.remove("x-demo:vault-example");</x-code>
+await vault.secrets.remove("x-demo-vault-example");</x-code>
 
         <h2>Authenticated requests</h2>
         <p>Discover provider schemas even when locked. Add a Connection to an Identity in Vault Preferences, then request a URL in the Connection realm.

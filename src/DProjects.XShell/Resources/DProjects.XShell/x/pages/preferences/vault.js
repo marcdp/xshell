@@ -57,11 +57,9 @@ export default {
 
 
         <x-datafields x-if="state.status == 'unlocked'">
-            <x-datafield type="select" label="Identity" x-prop:domain="state.identityOptions" x-prop:value="state.identity" x-on:change="changeIdentity"
-                x-attr:disabled="state.busy || state.loading"></x-datafield>
-            <x-notice x-if="state.loading" type="working" label="Loading Vault resources"></x-notice>
+            <x-datafield type="select" label="Identity" x-prop:domain="state.identityOptions" x-prop:value="state.identity" x-on:change="changeIdentity" x-attr:disabled="state.busy || state.loading"></x-datafield>
 
-            <x-datafield x-if="state.identity != 'unassociated'" label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible x-attr:collapsed="state.connections.length == 0">
+            <x-datafield label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible x-attr:collapsed="state.connections.length == 0">
                 <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
                 <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
                     <x-listview-head>

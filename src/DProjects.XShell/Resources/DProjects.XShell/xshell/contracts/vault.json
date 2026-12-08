@@ -140,7 +140,7 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
             "description": "Immutable UUID generated when the secret is created."
           },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive logical identifier unique within the Secret ownership scope." },
+          "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the Secret collection and ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
@@ -153,7 +153,7 @@
           "revision": {
             "type": "integer",
             "minimum": 1,
-            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
+            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set()."
           }
         }
       }
@@ -187,7 +187,7 @@
         "properties": {
           "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Key ownership scope." },
+          "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the Key collection and ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] },
@@ -337,7 +337,7 @@
         "set": {
           "description": "Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Use createOnly:true to prohibit replacement, or supply both expectedId and expectedRevision for a conditional update. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "value", "ref": "secret", "required": true },
             { "name": "options", "ref": "secretMetadata", "required": false }
           ],
@@ -352,7 +352,7 @@
               "required": true,
               "schema": {
                 "minLength": 1,
-                "pattern": "\\S"
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"
               }
             },
             { "name": "options", "ref": "resourceScope", "required": false }
@@ -364,14 +364,14 @@
         "get": {
           "description": "Decrypts and returns a secret, or undefined if absent. By default, a locked or uninitialized vault opens the configured authentication Page and resumes after successful authentication. Cancellation rejects with AbortError. interactive:false and a null implementation page option never prompt and reject while locked. Optional expectedId and expectedRevision restrict retrieval to the observed record.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "secretAccess", "required": false, "default": {} }
           ],
           "returns": { "ref": "secret", "description": "Decrypted JSON value or undefined when the authenticated vault does not contain the name." }
         },
         "getInfo": {
           "description": "Returns decrypted metadata, timestamps, and the current revision for a secret, or undefined if absent. Requires an unlocked Vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "ref": "secretInfo", "description": "Secret metadata or undefined." }
         },
         "list": {
@@ -392,7 +392,7 @@
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
                     "description": "Immutable UUID generated when the secret is created."
                   },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                  "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" },
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "createdAt": { "type": "string", "format": "date-time" },
@@ -405,25 +405,16 @@
                   "revision": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
+                    "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set()."
                   }
                 }
               }
             }
           }
         },
-        "rename": {
-          "description": "Atomically changes a secret's unique case-sensitive name and its authentication ciphertext while preserving the immutable id, value ciphertext, and other metadata. A successful rename updates modifiedAt and increments revision; renaming to the current name is a no-op. When supplied together, the expected UUID and revision are verified inside the write transaction.",
-          "parameters": [
-            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "options", "ref": "conditionalResourceScope", "required": false }
-          ],
-          "returns": { "type": "void" }
-        },
         "remove": {
           "description": "Removes the secret with the supplied name if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         }
       }
@@ -435,19 +426,19 @@
         "create": {
           "description": "Generates an ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, or ML-DSA Key and returns its metadata with effective parameters. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "keyCreation", "required": false }
           ],
           "returns": { "ref": "keyInfo" }
         },
         "has": {
           "description": "Checks existence for the exact name in one scope. Unassociated checks use the plaintext index even while locked. Identity-scoped checks require an unlocked Vault and authenticate ownership.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "type": "boolean" }
         },
         "getInfo": {
           "description": "Returns public and descriptive metadata for a named Key, or undefined if absent. Requires an unlocked Vault.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "resourceScope", "required": false }],
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "resourceScope", "required": false }],
           "returns": { "ref": "keyInfo", "description": "Key metadata or undefined." }
         },
         "list": {
@@ -464,7 +455,7 @@
                 "properties": {
                   "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Key ownership scope." },
+                  "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the Key collection and ownership scope." },
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "algorithm": { "type": "string", "enum": ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] },
@@ -494,39 +485,30 @@
         "update": {
           "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "metadata", "ref": "keyMetadata", "required": true },
-            { "name": "options", "ref": "conditionalResourceScope", "required": false }
-          ],
-          "returns": { "type": "void" }
-        },
-        "rename": {
-          "description": "Changes the name of an existing Key while preserving its UUID and key pair. Rejects a name already in use within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
-          "parameters": [
-            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
           "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
-          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
+          "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         },
         "sign": {
-          "description": "Signs bytes with the private key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked Vault.",
+          "description": "Signs bytes with the private key for the immutable lowercase slug using its stored algorithm parameters. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." },
             { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "any", "description": "Fresh JavaScript ArrayBuffer containing the signature in native Web Crypto format." }
         },
         "verify": {
-          "description": "Verifies a signature with the public key for the exact case-sensitive name using its stored algorithm parameters. Requires an unlocked Vault.",
+          "description": "Verifies a signature with the public key for the immutable lowercase slug using its stored algorithm parameters. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the message bytes, which may be empty." },
             { "name": "signature", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or ArrayBuffer-backed typed array or DataView containing the native Web Crypto signature bytes." },
             { "name": "options", "ref": "resourceScope", "required": false }
@@ -545,7 +527,7 @@
         "properties": {
           "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
           "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Certificate ownership scope." },
+          "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the Certificate collection and ownership scope." },
           "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
           "description": { "type": "string" },
           "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
@@ -599,7 +581,7 @@
         "import": {
           "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or typed-array view of the original file bytes." },
             { "name": "options", "ref": "certificateImport", "required": true }
           ],
@@ -608,7 +590,7 @@
         "has": {
           "description": "Checks existence for the exact name in one scope. Unassociated checks use the plaintext index even while locked. Identity-scoped checks require an unlocked Vault and authenticate ownership.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "type": "boolean" }
@@ -616,7 +598,7 @@
         "getInfo": {
           "description": "Reads certificate metadata without opening the file. Requires an unlocked Vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "resourceScope", "required": false }
           ],
           "returns": { "ref": "certificateInfo", "description": "Certificate metadata or undefined if absent." }
@@ -635,7 +617,7 @@
                 "properties": {
                   "identityId": { "type": ["string", "null"], "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true, "description": "Owning independent Identity UUID, or null for the unassociated scope." },
                   "id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "Case-sensitive name unique within the Certificate ownership scope." },
+                  "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the Certificate collection and ownership scope." },
                   "label": { "type": "string", "description": "Custom display label, or an empty string when unset." },
                   "description": { "type": "string" },
                   "type": { "type": "string", "enum": ["public", "personal"], "description": "User-selected classification of the opaque file." },
@@ -658,17 +640,8 @@
         "update": {
           "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "metadata", "ref": "certificateMetadata", "required": true },
-            { "name": "options", "ref": "conditionalResourceScope", "required": false }
-          ],
-          "returns": { "type": "void" }
-        },
-        "rename": {
-          "description": "Changes the name while preserving the original file and UUID. Rejects collisions within the current ownership scope. Renaming to the current name is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
-          "parameters": [
-            { "name": "oldName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
-            { "name": "newName", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
             { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
@@ -676,7 +649,7 @@
         "remove": {
           "description": "Removes the certificate and its encrypted file if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "conditionalResourceScope", "required": false }
           ],
           "returns": { "type": "void" }
@@ -747,7 +720,7 @@
                     "format": "uuid",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
                   },
-                  "name": {"type": "string"},
+                  "name": {"type": "string", "description": "Immutable name. Secret, Key, and Certificate names are lowercase slugs."},
                   "label": {"type": "string"},
                   "description": {"type": "string"},
                   "createdAt": {"type": "string", "format": "date-time"},

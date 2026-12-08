@@ -64,15 +64,15 @@ Each API object is stable and frozen and shares the Vault Service's authenticati
 
 ### Resource ownership
 
-Secret, Key, and Certificate names are exact, case-sensitive, and unique per collection and ownership scope. The same name can occur in the unassociated scope and under
-each independent Identity. Public metadata always contains `identityId`, with `null` for unassociated resources. Renames, Secret upserts,
+Secret, Key, and Certificate names are immutable lowercase slugs, unique per collection and ownership scope. The same name can occur in the unassociated scope and under
+each independent Identity. Public metadata always contains `identityId`, with `null` for unassociated resources. Secret upserts,
 metadata edits, cryptographic operations, and usage updates preserve ownership.
 
 | Collection | Signatures |
 | --- | --- |
-| Secrets | `set(name, value, options?)`, `get(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `rename(name, newName, options?)`, `remove(name, options?)` |
-| Keys | `create(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `rename(name, newName, options?)`, `sign(name, data, options?)`, `verify(name, data, signature, options?)`, `remove(name, options?)` |
-| Certificates | `import(name, data, options)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `rename(name, newName, options?)`, `remove(name, options?)` |
+| Secrets | `set(name, value, options?)`, `get(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `remove(name, options?)` |
+| Keys | `create(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `sign(name, data, options?)`, `verify(name, data, signature, options?)`, `remove(name, options?)` |
+| Certificates | `import(name, data, options)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `remove(name, options?)` |
 
 Pass `{identityId}` in options to select an independent Identity. Omit the option or pass `{identityId:null}` for the unassociated scope.
 Named operations search exactly this scope. Secret `set()` upserts within that scope. Key and Certificate edits accept ownership only in the
@@ -280,7 +280,7 @@ timers, background flushing, extra stores, or extra credential decryption.
 
 Recording is best effort. Usage does not change `createdAt`, `modifiedAt`, `revision`, Connection mutation preconditions, routing state, or the
 session deadline. It does not emit `vault:changed` or any usage event; normal metadata reads and Preferences refreshes show committed values.
-Renames and configuration replacements preserve usage; removing and recreating an entity starts with `null`.
+Metadata updates and configuration replacements preserve usage; removing and recreating an entity starts with `null`.
 
 Successful associated Secret reads, Key operations, and qualifying saved Connection activity also update
 [Identity usage](70-identity.md#operational-usage) independently of the resource timestamp. Vault authentication never records Identity usage.
@@ -289,6 +289,17 @@ it holds no lifecycle lock for remote I/O or streaming.
 
 The timestamp is plaintext local metadata, so code with database access can observe patterns of activity. It is not tamper-proof or a complete
 audit history. Earlier alpha records that lack required usage metadata are incompatible; Vault neither migrates nor deletes them.
+
+### Resource names
+
+| Resource | Name required | Lowercase slug | Immutable |
+| --- | --- | --- | --- |
+| Secret | Yes | Yes | Yes |
+| Key | Yes | Yes | Yes |
+| Certificate | Yes | Yes | Yes |
+
+Choose a name at creation, using lowercase ASCII letters or digits with single hyphens between segments. Names are unique within each collection
+and ownership scope. The same name can be reused after deletion, which creates a new UUID. For a human-readable display name, edit the optional Label.
 
 ### Secrets
 
@@ -299,8 +310,7 @@ const token = await vault.secrets.get("api-token");
 const tokenWithoutPrompt = await vault.secrets.get("api-token", { interactive: false });
 const info = await vault.secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
 const entries = await vault.secrets.list(); // unassociated Secret metadata
-await vault.secrets.rename("api-token", "api-token-production");
-await vault.secrets.remove("api-token-production");
+await vault.secrets.remove("api-token");
 ```
 
 Reading Secret values or metadata and changing Secrets require an unlocked vault. `vault.secrets.get()` can authenticate transparently.
@@ -324,16 +334,13 @@ The same authentication flight serves interactive [Identity-scoped calls](70-ide
 `secrets.get()` and `connections.fetch()` can prompt by default. Direct protected management and `connections.test()` do not prompt.
 
 Each Secret has an immutable UUID generated with `crypto.randomUUID()` as its IndexedDB primary key and encryption identity. Its
-`identityId` selects the immutable ownership scope. The required `name` is unique and case-sensitive within that scope.
-`label` is an optional display value and can repeat.
-An unset label is reported as an empty string. A custom label survives a rename.
-Labels are for display. Lookup uses the exact name. Renaming removes the old name without creating an alias, so application references to it must be updated.
+`identityId` selects the immutable ownership scope. The immutable `name` is used for lookup within that scope.
+The optional `label` can repeat. An unset label is reported as an empty string.
 
 `vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `identityId`, `name`, decrypted `label`, decrypted `description`, `createdAt`, `modifiedAt`,
 nullable `lastUsedAt`, and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
-Every successful `vault.secrets.set()` preserves `id` and `createdAt`, replaces `modifiedAt`, and increments the revision exactly once, even when the value is
-unchanged. A successful `vault.secrets.rename()` also updates `modifiedAt` and increments the revision; renaming to the current name is a no-op. Renaming to a
-name already used in the same scope fails atomically.
+Every successful `vault.secrets.set()` update preserves `id`, `name`, ownership, and `createdAt`. It sets `modifiedAt` and increments
+the revision exactly once, even when the value is unchanged.
 
 Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `vault.secrets.set()` changes that encrypted field; omitting a field
 preserves it. An empty string clears the corresponding field.
@@ -373,8 +380,7 @@ const exists = await vault.keys.has("document-signing");
 const info = await vault.keys.getInfo("document-signing");
 const keys = await vault.keys.list();
 await vault.keys.update("document-signing", { label: "Production signing" });
-await vault.keys.rename("document-signing", "production-signing");
-await vault.keys.remove("production-signing");
+await vault.keys.remove("document-signing");
 ```
 
 | Method | Behavior |
@@ -384,16 +390,14 @@ await vault.keys.remove("production-signing");
 | `vault.keys.getInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
 | `vault.keys.list()` | Lists Key metadata in the same name order as `vault.secrets.list()`. |
 | `vault.keys.update(name, metadata, options?)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
-| `vault.keys.rename(oldName, newName)` | Changes the name without leaving an alias. Renaming to the current name leaves the record unchanged. A collision fails atomically. |
 | `vault.keys.remove(name)` | Removes the Key and its encrypted private material if present. |
 | `vault.keys.sign(name, data)` | Signs the data with the selected private key and returns a fresh `ArrayBuffer` containing the signature. |
 | `vault.keys.verify(name, data, signature)` | Uses the selected public key and returns `true` for a valid signature or `false` for an invalid signature. |
 
-Names must contain a non-whitespace character. They are case-sensitive and unique within each Key ownership scope. A Key and a Secret can
-share the same name. Returned metadata includes the immutable UUID `id`, `identityId`, `name`, display `label` and `description`, `algorithm`,
+Returned metadata includes the immutable UUID `id`, `identityId`, `name`, display `label` and `description`, `algorithm`,
 `usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, nullable `lastUsedAt`, and `revision`. The public key is standard Base64-encoded
 DER SubjectPublicKeyInfo (SPKI). The fingerprint is the lowercase hexadecimal SHA-256 digest of the DER bytes before Base64 encoding. Both
-timestamps start with the creation time. A committed update or rename advances the revision from its initial value of 1 and sets `modifiedAt`.
+timestamps start with the creation time. A committed metadata update advances the revision from its initial value of 1 and sets `modifiedAt`.
 ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and `hash`. Ed25519 and ML-DSA have only the `algorithm` identifier.
 Irrelevant parameters are omitted from storage and returned metadata. Edits preserve the UUID, algorithm and its effective parameters, key pair,
 public key, fingerprint, and creation time.
@@ -487,7 +491,7 @@ Certificates store opaque encrypted files independently of Keys. Select the clas
 Importing a file does not establish certificate validity, trust, private-key availability, or PKCS#12 password correctness.
 Vault preserves every original byte internally, including any protection already applied to a personal container. The public Vault API exposes
 only metadata for both classifications and provides no way to retrieve the stored bytes. Import accepts an `ArrayBuffer` or
-typed-array view of 1 byte to 10 MiB and requires a safe original filename. It copies the supplied bytes and rejects duplicate case-sensitive names.
+typed-array view of 1 byte to 10 MiB and requires a safe original filename. It copies the supplied bytes and rejects duplicate names within the ownership scope.
 
 ```js
 await vault.certificates.import("company-ca", bytes, {
@@ -497,15 +501,14 @@ const exists = await vault.certificates.has("company-ca");
 const info = await vault.certificates.getInfo("company-ca");
 const entries = await vault.certificates.list();
 await vault.certificates.update("company-ca", { description: "Internal CA file" });
-await vault.certificates.rename("company-ca", "production-ca");
-await vault.certificates.remove("production-ca");
+await vault.certificates.remove("company-ca");
 ```
 
 Unassociated `has()` works while locked. The other Certificate operations require an unlocked Vault and use noninteractive authentication.
 `getInfo()` returns `undefined` for missing names. `list()` returns metadata sorted by name.
 Metadata includes the immutable UUID and owner, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
-file. The digest identifies the original file bytes. Name, label, and description can be changed. Revisions start at 1 and increment on
-committed changes, alongside `modifiedAt`. Empty updates, same-name renames, and removal of missing records are no-ops.
+file. The digest identifies the original file bytes. Label and description can be changed. Revisions start at 1 and increment on
+committed changes, alongside `modifiedAt`. Empty updates and removal of missing records are no-ops.
 Certificate processing and cryptographic operations may be added separately in the future.
 
 ### Identities
@@ -816,8 +819,8 @@ Independent Identities remain available.
 
 Management mutations check the observed resource UUID and revision in the worker's write transaction. Secret creation uses `createOnly:true` to
 prevent a concurrent same-name creation from turning it into an update. Existing API calls without these preconditions retain their existing behavior.
-Secret, Key, and Certificate editors save changed fields before a requested rename, then guard the rename with the resulting revision. If the rename
-fails after a confirmed write, the editor reports the original name. Private Key and personal Certificate removals warn about local private material.
+The Secret, Key, and Certificate editors require a Name on creation and show it read-only when editing. Label and Description remain editable
+under Advanced. Private Key and personal Certificate removals warn about local private material.
 
 Connection editors discover providers through `listProviders()` and never retrieve stored credential configuration. **Replace entire configuration**
 opens a blank schema-driven form. **Advanced → Test connection** uses saved credentials in keep mode, or the current generated form for a new
@@ -965,8 +968,12 @@ diagnostics. Incorrect authentication remains an authentication error. Startup p
 or destructive cleanup. An explicit reset can remove it.
 
 Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
-The worker handshake uses protocol 22, including conditional named-resource and Passkey operations. The independent Identity database uses schema
-version 1. Close old tabs and reload if an older worker is still running. Protocol 22 reads the existing persistence formats.
+The schema and encrypted record versions stay the same because the store layouts, authenticated fields, and ciphertext formats are unchanged.
+At startup, Vault checks the indexed Secret, Key, and Certificate names and rejects an incompatible Vault with `vault-resource-name-incompatible`.
+Existing records with valid names continue to work. Vault leaves incompatible records intact. Use a fresh Profile, or explicitly
+[reset Vault](#resetting-the-vault) if its contents can be discarded. To keep legacy data, recover it with the previous version before resetting.
+
+Worker protocol 25 enforces the slug contract and rejects removed operations. Close old tabs and reload if an older worker is running.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals
@@ -994,9 +1001,9 @@ serialization of these fixed-order tuples.
 
 The Secret field is `value`, `name`, `label`, or `description`. Key fields are `private`, `name`, `label`, and `description`. Key parameters are
 `[namedCurve]` for ECDSA, `[modulusLength, hash]` for RSA, and `[]` for Ed25519 and ML-DSA. Key generation temporarily exports an extractable
-private key to PKCS#8, encrypts it with the DEK, and clears the temporary bytes. Key edits and renames authenticate the encrypted description.
+private key to PKCS#8, encrypts it with the DEK, and clears the temporary bytes. Key metadata edits authenticate the encrypted description.
 
-Certificate fields are `data`, `fileName`, `name`, `label`, and `description`. Updates and renames authenticate the encrypted filename.
+Certificate fields are `data`, `fileName`, `name`, `label`, and `description`. Metadata updates authenticate the encrypted filename.
 Metadata operations leave private key and certificate payload ciphertext unopened. Connection ownership and the authenticated name must
 verify before the worker relies on an indexed owner or realm. The Connection tuple binds every encrypted field, including the authenticated name, description, label, and credentials.
 
@@ -1079,14 +1086,13 @@ supported browser:
   persist and the Vault starts locked.
 - Open a second application base path to verify isolation. With an old asset generation still open, try a newer generation of the same application
   and confirm it cannot activate a second session. After closing the conflicting tabs, reload and authenticate again.
-- Create text and structured secrets; edit values, labels, and descriptions; rename and delete them; and verify revision and `modifiedAt` changes
+- Create text and structured secrets; edit values, labels, and descriptions; delete them; and verify revision and `modifiedAt` changes
   while immutable ids and `createdAt` remain stable.
 - Add a passkey with a unique ID through the Manager, edit its label and description, and remove it by ID. Verify the list refreshes after each change.
 - In each supported browser, create Keys with all three ECDSA curves, Ed25519, RSA-PSS, and RSASSA-PKCS1-v1_5. Exercise the RSA defaults and
   alternate sizes and hashes. Verify the form shows only applicable parameters and reports any browser generation error for the requested
   algorithm without adding a list entry. Record supported combinations for each browser version.
-- Reopen the mixed Keys list after locking and unlocking. Inspect the public key and fingerprint, edit the label or description, and rename
-  a Key without changing its public identity or algorithm parameters. Delete a Key and verify the list refreshes.
+- Reopen the mixed Keys list after locking and unlocking. Inspect the public key and fingerprint, and edit the label or description while preserving the name and UUID.
 - Import synthetic public and personal files from Certificates. Check the original filename and file fingerprint in metadata, edit the label
   or description, and confirm the list clears on lock and refreshes after removal.
 - Complete and cancel each stacked editor and verify it returns to the management Page. Confirm that a cancelled edit leaves the list unchanged.

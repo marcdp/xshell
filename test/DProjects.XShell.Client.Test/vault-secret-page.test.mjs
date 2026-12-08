@@ -9,12 +9,11 @@ const metadata = {
 };
 
 const expected = {identityId:null, expectedId:metadata.id, expectedRevision:metadata.revision};
-const afterUpdate = {...expected, expectedRevision:metadata.revision + 1};
 
 function createPage({secretName = "", identityId = null, identities = {async list() { return []; }}, value = "decrypted value", status = "unlocked"} = {}) {
     // Record service calls and deliver status events to the Page's subscription.
     const state = {...structuredClone(SecretPage.state), secretId:secretName ? metadata.id : null, identityId};
-    const calls = {get:[], getInfo:[], set:[], rename:[], close:[]};
+    const calls = {get:[], getInfo:[], set:[], close:[]};
     const vault = {
         status,
         async ready() { return this.status; },
@@ -25,7 +24,6 @@ function createPage({secretName = "", identityId = null, identities = {async lis
                 calls.set.push(args);
                 if (args[0] === metadata.name && args[2].createOnly) throw new Error("A secret with this name already exists.");
             },
-            async rename(...args) { calls.rename.push(args); }
         }
     };
     const listeners = new Map();
@@ -46,6 +44,7 @@ function createPage({secretName = "", identityId = null, identities = {async lis
 }
 
 test("secret editor creates Text and JSON secrets with optional metadata", async () => {
+    assert.match(SecretPage.template, /<x-datafield(?=[^>]*type="slug")(?=[^>]*label="Name")(?=[^>]* required)(?=[^>]*x-attr:readonly="state.editing")/u);
     for (const [type, input, value] of [
         ["text", "secret-value", "secret-value"],
         ["json", '{"project":"demo","active":true}', {project:"demo", active:true}],
@@ -97,18 +96,16 @@ test("secret editor loads and updates a JSON value and its metadata", async () =
     Object.assign(state, {editorValue:'{"scope":"write"}', label:"", description:"Rotated API credential"});
     await controller.save();
     assert.deepEqual(calls.set, [["token", {scope:"write"}, {...expected, label:"", description:"Rotated API credential"}]]);
-    assert.deepEqual(calls.rename, []);
     assert.deepEqual(calls.close, [undefined]);
 });
 
-test("secret editor renames by the original name without rewriting an unchanged value", async () => {
+test("secret editor ignores changes to the immutable name without rewriting the value", async () => {
     const {state, calls, controller} = createPage({secretName:"token"});
     await controller.load();
     state.name = "token-prod";
     assert.equal(state.secretId, metadata.id, "editing the name leaves the original Page query identity intact");
     await controller.save();
     assert.deepEqual(calls.set, []);
-    assert.deepEqual(calls.rename, [["token", "token-prod", expected]]);
     assert.deepEqual(calls.close, [undefined]);
 });
 
@@ -117,7 +114,6 @@ test("secret editor finishes an unchanged edit without writing", async () => {
     await controller.load();
     await controller.save();
     assert.deepEqual(calls.set, []);
-    assert.deepEqual(calls.rename, []);
     assert.deepEqual(calls.close, [undefined]);
 });
 
@@ -142,29 +138,6 @@ test("secret editor rejects blank names, empty Text, invalid JSON, and duplicate
     assert.deepEqual(calls.getInfo, []);
     assert.deepEqual(calls.set, [["token", 42, {identityId:null, createOnly:true, label:"", description:""}]]);
     assert.deepEqual(calls.close, []);
-});
-
-test("secret editor reports partial save failures and retries only the rename", async () => {
-    const {state, vault, calls, controller} = createPage({secretName:"token"});
-    await controller.load();
-    const rename = vault.secrets.rename;
-    vault.secrets.rename = async (...args) => {
-        await rename(...args);
-        throw new Error("duplicate name");
-    };
-    Object.assign(state, {name:"existing", description:"Updated before rename"});
-    await controller.save();
-    assert.deepEqual(calls.set, [["token", "decrypted value", {...expected, label:metadata.label, description:"Updated before rename"}]]);
-    assert.deepEqual(calls.rename, [["token", "existing", afterUpdate]]);
-    assert.match(state.error, /duplicate name/u);
-    assert.deepEqual(calls.close, []);
-
-    vault.secrets.rename = rename;
-    state.name = "available";
-    await controller.save();
-    assert.equal(calls.set.length, 1);
-    assert.deepEqual(calls.rename[1], ["token", "available", afterUpdate]);
-    assert.deepEqual(calls.close, [undefined]);
 });
 
 test.skip("secret editor requires an unlocked session and ignores a read finishing after a lock", async () => {
@@ -193,7 +166,7 @@ test.skip("secret editor requires an unlocked session and ignores a read finishi
     assert.deepEqual(calls.set, []);
 });
 
-test.skip("secret editor suppresses duplicate submissions and skips rename after a lock", async () => {
+test.skip("secret editor suppresses duplicate submissions while saving", async () => {
     const {state, vault, calls, controller, changeStatus} = createPage({secretName:"token"});
     await controller.load();
     const writing = Promise.withResolvers();
@@ -208,7 +181,6 @@ test.skip("secret editor suppresses duplicate submissions and skips rename after
     await save;
 
     assert.equal(calls.set.length, 1);
-    assert.deepEqual(calls.rename, []);
     assert.deepEqual(calls.close, []);
     assert.equal(state.editorValue, "");
     assert.equal(state.description, "");

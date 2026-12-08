@@ -1,8 +1,9 @@
+import {isSlug} from "../../utils/slugs.js";
+
 const editable = ["label", "description", "issuer", "subject", "claims"];
 const creation = ["name", ...editable];
 const fields = ["id", ...creation, "createdAt", "modifiedAt", "lastUsedAt", "revision"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\s\S])/u;
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
 export function hasOnlyIdentityFields(value, allowed) {
@@ -21,7 +22,7 @@ export function validRevision(value) { return Number.isSafeInteger(value) && val
 
 export function checkIdentityName(name) {
     // Validate the exact slug rather than rewriting the supplied identifier.
-    if (typeof name !== "string" || !slug.test(name)) {
+    if (!isSlug(name)) {
         throw new TypeError("Identity name is required and must use lowercase ASCII letters or digits separated by single hyphens.");
     }
     return name;

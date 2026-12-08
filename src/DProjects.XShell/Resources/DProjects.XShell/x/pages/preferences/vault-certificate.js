@@ -5,7 +5,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 export default {
     contract: {
-        description: "Import an original certificate file or edit its name and descriptive metadata.",
+        description: "Import an original certificate file or edit its descriptive metadata.",
         properties: {
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
             certificateId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."}
@@ -24,7 +24,7 @@ export default {
 
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
-                <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" columns="2" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly columns="2" x-prop:value="state.identityDisplay"></x-datafield>
@@ -124,7 +124,7 @@ export default {
                 // Validate the form and let the Service enforce record and ownership preconditions.
                 if (!state.ready || state.busy) return;
                 const {name, label, description, identitySelection} = state;
-                if (!name.trim()) return void (state.error = "Enter a certificate name.");
+                if (!original && !name.trim()) return void (state.error = "Enter a certificate name.");
                 const identityId = original ? original.identityId : identitySelection === "unassociated" ? null : identitySelection;
                 state.error = "";
                 state.busy = true;
@@ -135,12 +135,7 @@ export default {
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
-                        if (Object.keys(metadata).length) {
-                            await vault.certificates.update(original.name, metadata, vaultResourceOptions(original));
-                            original = {...original, ...metadata, revision:original.revision + 1};
-                            state.revision = original.revision;
-                        }
-                        if (name !== original.name) await vault.certificates.rename(original.name, name, vaultResourceOptions(original));
+                        if (Object.keys(metadata).length) await vault.certificates.update(original.name, metadata, vaultResourceOptions(original));
                     }
                     await this.cancel();
                 } catch (error) {

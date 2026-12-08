@@ -369,8 +369,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "pattern": "\\S",
-            "description": "Case-sensitive logical identifier unique within the Secret ownership scope."
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
+            "description": "Immutable lowercase slug, unique within the Secret collection and ownership scope."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -384,7 +384,7 @@
           "revision": {
             "type": "integer",
             "minimum": 1,
-            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set() or secrets.rename()."
+            "description": "Current revision number, starting at 1 and incrementing on every successful secrets.set()."
           }
         }
       }
@@ -422,8 +422,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "pattern": "\\S",
-            "description": "Case-sensitive name unique within the Key ownership scope."
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
+            "description": "Immutable lowercase slug, unique within the Key collection and ownership scope."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -501,8 +501,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "pattern": "\\S",
-            "description": "Case-sensitive name unique within the Certificate ownership scope."
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
+            "description": "Immutable lowercase slug, unique within the Certificate collection and ownership scope."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -634,7 +634,7 @@
         "set": {
           "description": "Create or replace a stored JSON value.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "value", "ref": "secret", "required": true},
             {"name": "options", "ref": "secretWrite", "required": false}
           ],
@@ -643,7 +643,7 @@
         "has": {
           "description": "Check whether a Secret exists.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"type": "boolean"}
@@ -651,7 +651,7 @@
         "get": {
           "description": "Read the stored JSON value, or undefined when absent.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false, "default": {}}
           ],
           "returns": {
@@ -662,7 +662,7 @@
         "getInfo": {
           "description": "Read Secret metadata, or undefined when absent.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"ref": "secretInfo", "description": "Secret metadata or undefined."}
@@ -672,19 +672,10 @@
           "parameters": [{"name": "options", "ref": "resourceAccess", "required": false}],
           "returns": {"type": "array", "description": "Detached snapshots. Each item has the secretInfo type."}
         },
-        "rename": {
-          "description": "Rename a Secret.",
-          "parameters": [
-            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "options", "ref": "resourcePreconditions", "required": false}
-          ],
-          "returns": {"type": "void"}
-        },
         "remove": {
           "description": "Remove a Secret.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
@@ -698,7 +689,7 @@
         "create": {
           "description": "Create a signing Key.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "keyCreation", "required": false}
           ],
           "returns": {"ref": "keyInfo"}
@@ -706,7 +697,7 @@
         "has": {
           "description": "Check whether a Key exists.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"type": "boolean"}
@@ -714,7 +705,7 @@
         "getInfo": {
           "description": "Read authenticated public Key metadata, or undefined when absent.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"ref": "keyInfo", "description": "Key metadata or undefined."}
@@ -727,17 +718,8 @@
         "update": {
           "description": "Update writable Key metadata.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
-            {"name": "options", "ref": "resourcePreconditions", "required": false}
-          ],
-          "returns": {"type": "void"}
-        },
-        "rename": {
-          "description": "Rename a Key.",
-          "parameters": [
-            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
@@ -745,7 +727,7 @@
         "remove": {
           "description": "Remove a Key.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
@@ -753,7 +735,7 @@
         "sign": {
           "description": "Sign an immutable snapshot of the supplied bytes with the selected Key.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {
               "name": "data",
               "type": "any",
@@ -767,7 +749,7 @@
         "verify": {
           "description": "Verify a signature with the selected Key; invalid signatures return false.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {
               "name": "data",
               "type": "any",
@@ -793,7 +775,7 @@
         "import": {
           "description": "Import a Certificate from the supplied file bytes.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {
               "name": "data",
               "type": "any",
@@ -807,7 +789,7 @@
         "has": {
           "description": "Check whether a Certificate exists.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"type": "boolean"}
@@ -815,7 +797,7 @@
         "getInfo": {
           "description": "Read Certificate metadata, or undefined when absent.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"ref": "certificateInfo", "description": "Certificate metadata or undefined if absent."}
@@ -828,17 +810,8 @@
         "update": {
           "description": "Update writable Certificate metadata.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
-            {"name": "options", "ref": "resourcePreconditions", "required": false}
-          ],
-          "returns": {"type": "void"}
-        },
-        "rename": {
-          "description": "Rename a Certificate.",
-          "parameters": [
-            {"name": "oldName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
-            {"name": "newName", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}
@@ -846,7 +819,7 @@
         "remove": {
           "description": "Remove a Certificate.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
           ],
           "returns": {"type": "void"}

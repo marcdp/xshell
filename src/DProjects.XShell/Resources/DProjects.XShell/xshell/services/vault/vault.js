@@ -50,9 +50,9 @@ function effectiveOptions(options = {}) {
 }
 
 const entityMethods = Object.freeze({
-    secrets:["set", "has", "get", "getInfo", "list", "rename", "remove"],
-    keys:["create", "has", "getInfo", "list", "update", "rename", "remove", "sign", "verify"],
-    certificates:["import", "has", "getInfo", "list", "update", "rename", "remove"],
+    secrets:["set", "has", "get", "getInfo", "list", "remove"],
+    keys:["create", "has", "getInfo", "list", "update", "remove", "sign", "verify"],
+    certificates:["import", "has", "getInfo", "list", "update", "remove"],
     passkeys:["add", "list", "update", "remove"],
     connections:["create", "has", "getInfo", "list", "update", "remove", "listProviders", "fetch", "test"],
     orphans:["list", "remove"]

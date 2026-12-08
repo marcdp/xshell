@@ -153,7 +153,7 @@ function createConnectionTestRuntime() {
         delete() { this.probe.calls.push(["delete"]); }
     }`);
     const preferences = createPreferences([["x-filesystem:filesystem:work", {name: "work", provider: "probe", options: {}}]]);
-    const vault = createVault([["x-filesystem:credentials:work", {token: "stored"}]]);
+    const vault = createVault([["x-filesystem-credentials-776f726b", {token: "stored"}]]);
     const filesystems = new Filesystems({config: testConfig, jsonValidator: new JsonValidator(), preferences, vault,
         services: createServices({probe}), bus: {emit(...args) { events.push(args); }},
         logger: {debug(...args) { diagnostics.push(args); }, error(...args) { diagnostics.push(args); }}
@@ -278,7 +278,7 @@ test("Filesystems.test uses supplied credentials and an uncached instance withou
         ["construct", {path: "/default/"}, {token: "form-secret"}], ["start"], ["getEntry", "/"], ["dispose"]
     ]);
     assert.deepEqual(preferences.calls, {set: 0, delete: 0});
-    assert.deepEqual(vault.calls, {get: ["x-filesystem:credentials:work"], has: [], set: [], delete: []});
+    assert.deepEqual(vault.calls, {get: ["x-filesystem-credentials-776f726b"], has: [], set: [], delete: []});
     assert.deepEqual(events, []);
     assert.doesNotMatch(JSON.stringify(diagnostics), /form-secret|stored/u);
 
@@ -685,7 +685,7 @@ test("Filesystems gets defensive definitions and persists credentials only when 
     assert.equal(await filesystems.getDefinition("missing"), null);
     await filesystems.saveDefinition(definition, {token: "first-private-token"});
     assert.deepEqual(vault.calls.set, [[
-        "x-filesystem:credentials:work", {token: "first-private-token"},
+        "x-filesystem-credentials-776f726b", {token: "first-private-token"},
         {label: "Work Files credentials", description: "Credentials for filesystem 'work'."}
     ]]);
 
@@ -717,7 +717,7 @@ test("Filesystems gets defensive definitions and persists credentials only when 
     assert.equal(vault.calls.set.length, secretWrites);
 
     await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(vault.calls.delete, ["x-filesystem:credentials:work"]);
+    assert.deepEqual(vault.calls.delete, ["x-filesystem-credentials-776f726b"]);
     assert.equal((await filesystems.getDefinition("work")).credentials, null);
 });
 
@@ -725,7 +725,7 @@ test("Filesystems authenticates before credential saves and preserves persistenc
     // Observe cross-Service ordering while simulating cancelled interactive vault access.
     const events = [];
     const definitionKey = "x-filesystem:filesystem:work";
-    const credentialKey = "x-filesystem:credentials:work";
+    const credentialKey = "x-filesystem-credentials-776f726b";
     const original = {name: "work", label: "Original", provider: "secure", options: {resource: "documents"}};
     const preferences = createPreferences([[definitionKey, original]], events);
     const vault = createVault([[credentialKey, {token: "original-token"}]], events);
@@ -770,7 +770,7 @@ test("Filesystems authenticates before credential removal and skips Vault when c
     // Distinguish explicit credential removal from an omitted credential operation.
     const events = [];
     const definitionKey = "x-filesystem:filesystem:work";
-    const credentialKey = "x-filesystem:credentials:work";
+    const credentialKey = "x-filesystem-credentials-776f726b";
     const preferences = createPreferences([], events);
     const vault = createVault([[credentialKey, {token: "private-token"}]], events);
     const jsonValidator = new JsonValidator();
@@ -818,7 +818,7 @@ test("Filesystems removes stale definitions and deterministic credentials withou
     const events = [];
     const removedKey = "x-filesystem:filesystem:legacy";
     const brokenKey = "x-filesystem:filesystem:broken";
-    const removedCredentialKey = "x-filesystem:credentials:legacy";
+    const removedCredentialKey = "x-filesystem-credentials-6c6567616379";
     const preferences = createPreferences([
         [removedKey, {name: "legacy", provider: "removed-provider", options: {}}],
         [brokenKey, {name: "broken", provider: "broken-provider", options: {}}]
@@ -849,7 +849,7 @@ test("Filesystems removes stale definitions and deterministic credentials withou
 
     events.length = 0;
     await filesystems.removeDefinition("broken");
-    assert.deepEqual(events, ["vault.secrets.has:x-filesystem:credentials:broken", `preferences.delete:${brokenKey}`]);
+    assert.deepEqual(events, ["vault.secrets.has:x-filesystem-credentials-62726f6b656e", `preferences.delete:${brokenKey}`]);
 
     events.length = 0;
     await filesystems.removeDefinition("missing");
@@ -860,7 +860,7 @@ test("Filesystems removes an ordinary non-secret definition without authenticati
     // Prove a normal provider definition does not trigger interactive access when no credential Secret exists.
     const events = [];
     const definitionKey = "x-filesystem:filesystem:memory";
-    const credentialKey = "x-filesystem:credentials:memory";
+    const credentialKey = "x-filesystem-credentials-6d656d6f7279";
     const preferences = createPreferences([[definitionKey, {name: "memory", provider: "mem", options: {instance: "workspace"}}]], events);
     const vault = createVault([], events);
     vault.failGet(new Error("must not authenticate"));
@@ -908,8 +908,13 @@ test("Filesystems opens named definitions with stored credentials and invalidate
     assert.deepEqual(second.credentials, {token: "second-private-token"});
     assert.equal(second.url.includes("private-token"), false);
 
+    // Names that differ only by case or punctuation address separate credentials.
+    for (const name of ["Work", "work.a", "work_a", "work-a"]) await filesystems.saveDefinition({...definition, name}, {token:name});
+    for (const name of ["Work", "work.a", "work_a", "work-a"]) assert.deepEqual((await filesystems.openNamed(name)).credentials, {token:name});
+    assert.deepEqual((await filesystems.openNamed("work")).credentials, {token:"second-private-token"});
+
     await filesystems.removeDefinition("work");
-    assert.deepEqual(vault.calls.delete, ["x-filesystem:credentials:work"]);
+    assert.deepEqual(vault.calls.delete, ["x-filesystem-credentials-776f726b"]);
     assert.equal(await filesystems.getDefinition("work"), null);
 
     const deletes = vault.calls.delete.length;

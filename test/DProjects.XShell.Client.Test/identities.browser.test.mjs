@@ -358,7 +358,9 @@ async function exerciseVaultOwnership() {
         await rejects(create("invalid", {identityId:""}), /UUID/);
         await rejects(api.list({all:true, identityId:null}), /single ownership selector/);
         await rejects(api.has("shared", {all:true}), /unknown property/);
+        const original = await api.getInfo("shared", scopes[1]);
         if (kind === "secrets") {
+            await rejects(create("shared", {...scopes[1], createOnly:true}), /already exists/);
             await api.set("shared", 42, scopes[1]);
             equal(await api.get("shared", scopes[1]), 42);
             equal(await api.get("shared"), "local");
@@ -369,10 +371,10 @@ async function exerciseVaultOwnership() {
             await api.update("shared", {label:"Edited"}, scopes[1]);
             equal((await api.getInfo("shared", scopes[1])).label, "Edited");
         }
-        await create("collision", scopes[1]);
-        await rejects(api.rename("shared", "collision", scopes[1]), /already exists/);
-        await api.rename("shared", "default", scopes[1]);
-        equal(await api.has("shared", scopes[1]), false);
+        equal(typeof api.rename, "undefined");
+        const edited = await api.getInfo("shared", scopes[1]);
+        equal([edited.id, edited.name, edited.identityId], [original.id, "shared", first.id]);
+        await create("default", scopes[1]);
         equal((await api.getInfo("default", scopes[1])).identityId, first.id);
         const soleOwner = await service.create({name:kind, label:kind});
         await create("only", {identityId:soleOwner.id});
@@ -465,7 +467,7 @@ async function exerciseVaultOwnership() {
         await gate.done;
         equal(await vault.ready(), "locked");
         await vault.unlock({password});
-        equal(await vault.secrets.get("default", scopes[1]), 42);
+        equal(await vault.secrets.get("shared", scopes[1]), 42);
     }
     runtime.dispose();
     peer.dispose();

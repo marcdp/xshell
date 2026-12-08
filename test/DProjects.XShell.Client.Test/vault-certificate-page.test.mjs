@@ -9,12 +9,11 @@ const original = {
 };
 
 const expected = {identityId:null, expectedId:original.id, expectedRevision:original.revision};
-const afterUpdate = {...expected, expectedRevision:original.revision + 1};
 
 function createEditor(certificateName = "") {
     // Record calls at the local file, Vault, and Page boundaries.
     const state = {...structuredClone(CertificatePage.state), certificateId:certificateName ? original.id : null};
-    const calls = {getInfo:[], import:[], update:[], rename:[], close:0};
+    const calls = {getInfo:[], import:[], update:[], close:0};
     const vault = {
         status:"unlocked",
         async ready() { return this.status; },
@@ -22,7 +21,6 @@ function createEditor(certificateName = "") {
             async list(scope) { calls.getInfo.push(scope); return certificateName === original.name ? [original] : []; },
             async import(name, data, options) { calls.import.push({name, data:data.slice(), options}); },
             async update(name, metadata, scope) { calls.update.push({name, metadata, scope}); },
-            async rename(oldName, newName, scope) { calls.rename.push({oldName, newName, scope}); },
             async export() { assert.fail("Editing must not export file data."); }
         }
     };
@@ -49,6 +47,7 @@ function pickFile(controller, file) {
 }
 
 test("certificate editor imports a local personal file on Save and clears the original buffer", async () => {
+    assert.match(CertificatePage.template, /<x-datafield(?=[^>]*type="slug")(?=[^>]*label="Name")(?=[^>]* required)(?=[^>]*x-attr:readonly="state.editing")/u);
     const {state, calls, controller} = createEditor();
     await controller.load();
     assert.equal(state.ready, true);
@@ -104,8 +103,8 @@ test("certificate editor validates size before reading and can retry a failed pu
     assert.equal(calls.close, 1);
 });
 
-test("certificate editor displays immutable metadata and retries only a failed rename after a partial save", async () => {
-    const {state, calls, controller, vault} = createEditor(original.name);
+test("certificate editor displays immutable metadata and updates descriptive fields by the original name", async () => {
+    const {state, calls, controller} = createEditor(original.name);
     await controller.load();
     assert.equal(state.editing, true);
     assert.deepEqual(calls.getInfo, [{identityId:null}]);
@@ -116,16 +115,8 @@ test("certificate editor displays immutable metadata and retries only a failed r
     assert.ok(state.modifiedDisplay);
 
     Object.assign(state, {name:"new-name", label:"Updated label"});
-    const rename = vault.certificates.rename;
-    vault.certificates.rename = async (...args) => { await rename(...args); throw new Error("Name already exists."); };
     await controller.save();
-    assert.match(state.error, /Name already exists/u);
     assert.deepEqual(calls.update, [{name:original.name, metadata:{label:"Updated label"}, scope:expected}]);
-    assert.equal(calls.close, 0);
-    vault.certificates.rename = rename;
-    await controller.save();
-    assert.equal(calls.update.length, 1);
-    assert.deepEqual(calls.rename, Array(2).fill({oldName:original.name, newName:"new-name", scope:afterUpdate}));
     assert.equal(calls.close, 1);
 });
 

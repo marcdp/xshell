@@ -918,7 +918,7 @@ test("Chromium resets historical Vault storage only after explicit authorization
             const results = [];
             for (const [label, schema, corruption] of [
                 ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["future", 5],
-                ["stores", 4, "store"], ["indexes", 4, "index"], ["format", 4, "format"], ["metadata", 4, "metadata"]
+                ["stores", 4, "store"], ["indexes", 4, "index"], ["format", 4, "format"], ["metadata", 4, "metadata"], ["legacy-name", 4, "name"]
             ]) {
                 const name = "/" + label + ":xshell-vault";
                 const db = await new Promise((resolve, reject) => {
@@ -934,6 +934,9 @@ test("Chromium resets historical Vault storage only after explicit authorization
                                 store.createIndex(index.name, index.keyPath, index);
                             }
                             if (layout.name === "metadata") store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
+                            if (layout.name === "secrets" && corruption === "name") {
+                                store.put({id:"legacy", ownerScope:"", name:"x-filesystem:credentials:legacy"});
+                            }
                         }
                     };
                 });
@@ -957,8 +960,8 @@ test("Chromium resets historical Vault storage only after explicit authorization
             return results;
         })()`);
         assert.deepEqual(results.map(item => item.code), [...Array(6).fill("vault-schema-incompatible"),
-            "vault-format-unsupported", "vault-metadata-damaged"]);
-        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 5, 4, 4, 4, 4]);
+            "vault-format-unsupported", "vault-metadata-damaged", "vault-resource-name-incompatible"]);
+        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 5, 4, 4, 4, 4, 4]);
         assert.ok(results.every(item => item.deleted && item.status === "uninitialized" && item.replacement === 4 && item.prompts === 0));
     })));
 
@@ -1483,13 +1486,12 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 const verified = await keys.verify("signing", Uint8Array.of(0, 255), signature);
                 await certificates.import("public", view, {type:"public", format:"der", fileName:"original.der"});
                 await certificates.update("public", {label:"Browser certificate"});
-                await certificates.rename("public", "renamed");
-                const info = await certificates.getInfo("renamed");
+                const info = await certificates.getInfo("public");
                 const names = (await certificates.list()).map(item => item.name);
-                await certificates.remove("renamed");
+                await certificates.remove("public");
                 return [verified, signature instanceof ArrayBuffer, data.byteLength, info.label, info.size, info.revision, names,
-                    "data" in info, "export" in certificates, await certificates.has("renamed")];
-            })()`), [true, true, 4, "Browser certificate", 2, 3, ["renamed"], false, false, false]);
+                    "data" in info, "export" in certificates, await certificates.has("public")];
+            })()`), [true, true, 4, "Browser certificate", 2, 2, ["public"], false, false, false]);
 
             // Install an unlimited session and advance beyond the longest finite duration.
             await b.evaluate(`(async () => {

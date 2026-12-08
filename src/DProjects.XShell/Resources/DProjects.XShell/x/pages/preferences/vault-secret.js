@@ -22,7 +22,7 @@ export default {
 
         <x-form x-if="state.ready" command="save">
             <x-datafields>
-                <x-datafield type="slug" label="Name" required x-model="state.name" autofocus x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="slug" label="Name" required x-model="state.name" autofocus x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly x-prop:value="state.identityDisplay"></x-datafield>
@@ -112,7 +112,7 @@ export default {
                 // Validate the form and let the Service enforce record and ownership preconditions.
                 if (!state.ready || state.busy) return;
                 const {name, label, description, identitySelection} = state;
-                if (!name.trim()) return void (state.error = "Enter a secret name.");
+                if (!original && !name.trim()) return void (state.error = "Enter a secret name.");
                 const identityId = original ? original.identityId : identitySelection === "unassociated" ? null : identitySelection;
                 state.error = "";
                 state.busy = true;
@@ -126,15 +126,8 @@ export default {
 
                     if (!original) {
                         await vault.secrets.set(name, value, {identityId, createOnly:true, label, description});
-                    } else {
-                        if (editorValue !== originalValue || valueType !== originalType || label !== original.label || description !== original.description) {
-                            await vault.secrets.set(original.name, value, {...vaultResourceOptions(original), label, description});
-                            original = {...original, label, description, revision:original.revision + 1};
-                            originalValue = editorValue;
-                            originalType = valueType;
-                            state.revision = original.revision;
-                        }
-                        if (name !== original.name) await vault.secrets.rename(original.name, name, vaultResourceOptions(original));
+                    } else if (editorValue !== originalValue || valueType !== originalType || label !== original.label || description !== original.description) {
+                        await vault.secrets.set(original.name, value, {...vaultResourceOptions(original), label, description});
                     }
                     await this.cancel();
                 } catch (error) {

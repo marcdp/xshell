@@ -6,7 +6,7 @@ import {indexedDBName} from "../../utils/storage-names.js";
 import {DEFAULT_PROFILE, validProfileId} from "../profiles/id.js";
 import IdentitiesRegistry, {identityChangeChannelName} from "../identities/registry.js";
 import ProfilesRegistry from "../profiles/registry.js";
-import VaultCore, {checkNamedArguments, checkName} from "./core.js";
+import VaultCore, {checkNamedArguments} from "./core.js";
 import VaultStorage from "./storage.js";
 import {resetLockName} from "./reset.js";
 import {checkConnectionArguments} from "./connections/options.js";
@@ -31,14 +31,12 @@ const operations = Object.freeze({
     "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r)],
     "secrets.getInfo": [1, 2, (c, a, r) => c.secrets.getInfo(a[0], r)],
     "secrets.list": [0, 1, (c, a, r) => c.secrets.list(r)],
-    "secrets.rename": [2, 3, (c, a, r) => c.secrets.rename(a[0], a[1], r)],
     "secrets.remove": [1, 2, (c, a, r) => c.secrets.remove(a[0], r)],
     "keys.create": [1, 2, (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r)],
     "keys.has": [1, 2, (c, a, r) => c.keys.has(a[0], r)],
     "keys.getInfo": [1, 2, (c, a, r) => c.keys.getInfo(a[0], r)],
     "keys.list": [0, 1, (c, a, r) => c.keys.list(r)],
     "keys.update": [2, 3, (c, a, r) => c.keys.update(a[0], a[1], r)],
-    "keys.rename": [2, 3, (c, a, r) => c.keys.rename(a[0], a[1], r)],
     "keys.remove": [1, 2, (c, a, r) => c.keys.remove(a[0], r)],
     "keys.sign": [2, 3, (c, a, r) => c.keys.sign(a[0], a[1], r)],
     "keys.verify": [3, 4, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
@@ -47,7 +45,6 @@ const operations = Object.freeze({
     "certificates.getInfo": [1, 2, (c, a, r) => c.certificates.getInfo(a[0], r)],
     "certificates.list": [0, 1, (c, a, r) => c.certificates.list(r)],
     "certificates.update": [2, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
-    "certificates.rename": [2, 3, (c, a, r) => c.certificates.rename(a[0], a[1], r)],
     "certificates.remove": [1, 2, (c, a, r) => c.certificates.remove(a[0], r)],
     [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], a[1], r)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
@@ -324,7 +321,6 @@ export class VaultWorkerHost {
             }
 
             // Validate the request envelope before offering any authentication interaction.
-            if (method === "secrets.get") checkName(args[0]);
             checkPasskeyArguments(method, args);
             if (fetch) {
                 checkFetchMetadata(args[0]);

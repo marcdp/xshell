@@ -131,10 +131,9 @@ export function createIndexedDB(seed = {}) {
             objectStore(storeName) {
                 const definition = definitions.get(storeName);
                 if (!definition) throw new DOMException("Store is outside the transaction.", "NotFoundError");
-                const operation = (callback, read) => {
+                const operation = (callback, read, request = {result:undefined, error:null, onsuccess:null, onerror:null}) => {
                     if (finished || aborted) throw new Error("Transaction is inactive.");
                     pending++;
-                    const request = { result: undefined, error: null, onsuccess: null, onerror: null };
                     const run = () => {
                         if (aborted) return;
                         try {
@@ -237,6 +236,14 @@ export function createIndexedDB(seed = {}) {
                         if (!index) throw new DOMException("Index not found.", "NotFoundError");
                         return {
                             keyPath:index.keyPath, unique:index.unique, multiEntry:index.multiEntry === true,
+                            openKeyCursor() {
+                                // Continue using the same request, without copying stored values.
+                                const keys = [...definition.records.values()].map(record => indexValue(record, index.keyPath))
+                                    .filter(key => key !== undefined && !(Array.isArray(key) && key.some(item => item == null)));
+                                const next = () => keys.length ? {key:keys.shift(), continue:() => operation(next, undefined, request)} : null;
+                                const request = operation(next);
+                                return request;
+                            },
                             get(value) {
                                 return operation(() => copy([...definition.records.values()].find(record => sameKey(indexValue(record, index.keyPath), value))),
                                     {method:"get", index:name, key:value});

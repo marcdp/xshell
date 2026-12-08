@@ -68,10 +68,13 @@ const response = await identity.connections.fetch(url, {interactive:false});
 
 | Facade | Methods |
 | --- | --- |
-| `secrets` | `set(name, value, options?)`, `has(name, access?)`, `get(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `rename(name, newName, access?)`, `remove(name, access?)` |
-| `keys` | `create(name, options?)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `rename(name, newName, access?)`, `remove(name, access?)`, `sign(name, data, access?)`, `verify(name, data, signature, access?)` |
-| `certificates` | `import(name, data, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `rename(name, newName, access?)`, `remove(name, access?)` |
+| `secrets` | `set(name, value, options?)`, `has(name, access?)`, `get(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `remove(name, access?)` |
+| `keys` | `create(name, options?)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `remove(name, access?)`, `sign(name, data, access?)`, `verify(name, data, signature, access?)` |
+| `certificates` | `import(name, data, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `remove(name, access?)` |
 | `connections` | `create(name, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, changes, preconditions?)`, `remove(name, preconditions?)`, `fetch(input, init?)`, `test(options, init?)` |
+
+Secrets, Keys, and Certificates require immutable lowercase slug names, unique per collection within this Identity.
+Edit the optional Label to change the display name.
 
 The final options envelope accepts `interactive:false` to prevent automatic authentication. Otherwise these protected methods can open the
 configured Vault initialization or unlock Page. They do not open it if Vault is already unlocked. With interaction allowed, a missing Page or

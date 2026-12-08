@@ -180,9 +180,8 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.equal(await vault.secrets.get("token"), "unassociated");
     assert.equal((await one.secrets.getInfo("token")).label, "First");
     assert.deepEqual(await one.secrets.list(), await vault.secrets.list({identityId:first.id}));
-    await one.secrets.rename("token", "renamed");
-    await one.secrets.remove("renamed");
-    assert.equal(await one.secrets.get("renamed"), undefined);
+    await one.secrets.remove("token");
+    assert.equal(await one.secrets.get("token"), undefined);
 
     const key = await one.keys.create("key", {algorithm:"ECDSA", namedCurve:"P-384"});
     assert.equal(key.identityId, first.id);
@@ -191,12 +190,11 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.deepEqual(await one.keys.getInfo("key"), key);
     assert.deepEqual(await one.keys.list(), await vault.keys.list({identityId:first.id}));
     await one.keys.update("key", {description:"Signing"});
-    await one.keys.rename("key", "renamed");
-    const data = Uint8Array.of(1, 2, 3), signature = await one.keys.sign("renamed", data);
-    assert.equal(await one.keys.verify("renamed", data, signature), true);
-    assert.equal(await one.keys.verify("renamed", Uint8Array.of(2), signature), false);
-    await one.keys.remove("renamed");
-    assert.equal(await one.keys.getInfo("renamed"), undefined);
+    const data = Uint8Array.of(1, 2, 3), signature = await one.keys.sign("key", data);
+    assert.equal(await one.keys.verify("key", data, signature), true);
+    assert.equal(await one.keys.verify("key", Uint8Array.of(2), signature), false);
+    await one.keys.remove("key");
+    assert.equal(await one.keys.getInfo("key"), undefined);
 
     const imported = await one.certificates.import("cert", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"sample.der"});
     assert.equal(imported.identityId, first.id);
@@ -204,10 +202,9 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.deepEqual(await one.certificates.getInfo("cert"), imported);
     assert.deepEqual(await one.certificates.list(), await vault.certificates.list({identityId:first.id}));
     await one.certificates.update("cert", {label:"Public"});
-    await one.certificates.rename("cert", "renamed");
-    assert.equal((await one.certificates.getInfo("renamed")).label, "Public");
-    await one.certificates.remove("renamed");
-    assert.equal(await one.certificates.getInfo("renamed"), undefined);
+    assert.equal((await one.certificates.getInfo("cert")).label, "Public");
+    await one.certificates.remove("cert");
+    assert.equal(await one.certificates.getInfo("cert"), undefined);
 
     const realm = "https://example.test/team/";
     setGlobal("fetch", async request => { outbound++; return new Response(request.headers.get("authorization")); });
@@ -300,7 +297,7 @@ test("scoped authentication shares the dialog, preserves mutation inputs and nev
     assert.equal(storage.records("secrets").some(item => item.name === "cancelled"), false);
 
     opening = wait();
-    const absent = assert.rejects(two.secrets.set("missing owner", 1), {code:"identity-not-found"});
+    const absent = assert.rejects(two.secrets.set("missing-owner", 1), {code:"identity-not-found"});
     const obsoleteRuntime = identityRuntime(() => vault);
     const stale = await obsoleteRuntime.service.get(first.id);
     const obsolete = assert.rejects(stale.secrets.set("disposed", 1), {code:"identity-context-invalid"});
@@ -685,7 +682,19 @@ test("the worker authenticates ownership independently of index entries and reje
     for (const [store, create] of collections) {
         assert.equal((await create("legacy", {identityId:oldIdentity})).error.code, "identity-not-found");
         assert.equal((await create("original", selected)).type, "result");
-        assert.equal((await create("same scope", selected)).type, "result");
+        assert.equal((await create("same-scope", selected)).type, "result");
+        const originalScope = {identityId:null, ...(store === "secrets" && {createOnly:true})};
+        const unassociated = await create("original", originalScope);
+        assert.equal(unassociated.type, "result");
+        const originalInfo = await call(store + ".getInfo", "original", {identityId:null});
+        assert.equal((await create("original", originalScope)).type, "failure");
+        assert.equal((await create("original", other)).type, "result");
+        assert.equal((await call(store + ".remove", "original", {identityId:null})).type, "result");
+        assert.equal((await create("original", originalScope)).type, "result");
+        const recreated = await call(store + ".getInfo", "original", {identityId:null});
+        assert.notEqual(recreated.value.id, originalInfo.value.id);
+        assert.equal((await call(store + ".remove", "original", {identityId:null})).type, "result");
+        assert.equal((await call(store + ".remove", "original", other)).type, "result");
         assert.equal((await create("unassociated", {identityId:null})).type, "result");
         const records = vault.records(store);
         const original = records.find(record => record.name === "original");
@@ -697,7 +706,7 @@ test("the worker authenticates ownership independently of index entries and reje
             [{...original, name:"tampered"}, selected, "tampered"],
             [{...original, id:crypto.randomUUID()}, selected, "original"],
             [{...original, version:3}, selected, "original"],
-            [{...original, authenticatedName:records.find(record => record.name === "same scope").authenticatedName}, selected, "original"]
+            [{...original, authenticatedName:records.find(record => record.name === "same-scope").authenticatedName}, selected, "original"]
         ];
         if (store === "keys") misplaced.push([{...original, namedCurve:"P-384"}, selected, "original"],
             [{...original, fingerprint:"1".repeat(64)}, selected, "original"], [{...original, publicKey:"AAAA"}, selected, "original"]);
@@ -711,6 +720,13 @@ test("the worker authenticates ownership independently of index entries and reje
             vault.deleteRecord(store, damaged.id);
             vault.putRecord(store, original);
         }
+        // An incompatible name is neither hidden nor treated as evidence that an owner has no resources.
+        vault.putRecord(store, {...original, name:"legacy:name"});
+        assert.equal((await call(store + ".list", selected)).error.code, "vault-resource-name-incompatible");
+        assert.equal((await call("orphans.list", {collection:store})).error.code, "vault-resource-name-incompatible");
+        assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.code, "vault-resource-name-incompatible");
+        vault.putRecord(store, original);
+
         const local = records.find(record => record.name === "unassociated");
         vault.putRecord(store, {...local, identityId:first.id, ownerScope:first.id});
         assert.equal((await call(store + ".has", local.name, selected)).type, "failure");
@@ -978,7 +994,44 @@ for (const committed of [false, true]) {
     });
 }
 
-test("the worker rejects the removed Connection rename request", async () => {
+test("document, Identity facade, and worker reject exact invalid resource names", async () => {
+    const {worker, first} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    const vault = new Vault();
+    await vault.initialize({password});
+    const {service} = identityRuntime(() => vault);
+    const identity = await service.get(first.id);
+    const port = rawPort(worker);
+    await port.open();
+
+    const file = Uint8Array.of(1);
+    const options = {type:"public", format:"der", fileName:"Original File.der"};
+    const operations = {
+        secrets:{set:["value"], get:[], getInfo:[], has:[], remove:[]},
+        keys:{create:[], getInfo:[], has:[], update:[{label:"Edited"}], remove:[], sign:[file], verify:[file, file]},
+        certificates:{import:[file, options], getInfo:[], has:[], update:[{label:"Edited"}], remove:[]}
+    };
+    for (const [collection, methods] of Object.entries(operations)) {
+        assert.equal(vault[collection].rename, undefined);
+        assert.equal(identity[collection].rename, undefined);
+        for (const [method, args] of Object.entries(methods)) {
+            for (const name of ["", "API-Token", "api token", " api-token", "api-token ", "api_token", "api.token",
+                "/api-token", "-api-token", "api-token-", "api--token", "api-token\n"]) {
+                await assert.rejects(vault[collection][method](name, ...args), TypeError);
+                await assert.rejects(identity[collection][method](name, ...args), TypeError);
+                const result = await port.invoke(collection + "." + method, [name, ...args]).result;
+                assert.equal(result.type, "failure");
+                assert.equal(result.error.name, "TypeError");
+                assert.match(result.error.message, /lowercase ASCII/u);
+            }
+        }
+        assert.equal(await vault[collection].has("api-token"), false);
+        assert.equal(await vault[collection].getInfo("api-token"), undefined);
+    }
+});
+
+test("the worker rejects removed rename requests", async () => {
     const port = rawPort(host());
     await port.open();
     await port.invoke("initialize", [{password}]).result;
@@ -987,9 +1040,11 @@ test("the worker rejects the removed Connection rename request", async () => {
     assert.equal(created.type, "result");
 
     // A client sending the obsolete RPC cannot change the name or revision.
-    const result = await port.invoke("connections.rename", ["original", "other"]).result;
-    assert.equal(result.type, "failure");
-    assert.equal(result.error.message, "Unsupported Vault request.");
+    for (const collection of ["connections", "secrets", "keys", "certificates"]) {
+        const result = await port.invoke(collection + ".rename", ["original", "other"]).result;
+        assert.equal(result.type, "failure");
+        assert.equal(result.error.message, "Unsupported Vault request.");
+    }
     assert.deepEqual((await port.invoke("connections.list", [{identityId:owner}]).result).value, [created.value]);
 });
 
@@ -1890,7 +1945,6 @@ test("conditional named operations reject stale revisions and replacement record
         const {id, revision} = (await call(a, collection + ".getInfo", name, scope)).value;
         const expected = {...scope, expectedId:id, expectedRevision:revision};
         assert.equal((await update(b, name, expected)).type, "result");
-        assert.equal((await call(a, collection + ".rename", name, "stale", expected)).error.code, "vault-resource-conflict");
         assert.equal((await call(a, collection + ".remove", name, expected)).error.code, "vault-resource-conflict");
         assert.equal((await update(a, name, expected)).error.code, "vault-resource-conflict");
         const current = {...expected, expectedRevision:revision + 1};

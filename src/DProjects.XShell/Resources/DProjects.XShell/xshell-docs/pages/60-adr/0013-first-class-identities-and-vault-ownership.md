@@ -152,7 +152,7 @@ that only understands Identity schema 1; Vault's database schema and encrypted f
 An associated resource has exactly one owner. A name is unique within its collection and ownership scope, where the scope is an Identity UUID
 or the intentionally unassociated scope. Two Identities and the unassociated scope can each have a Secret named `api-token` and a Key named
 `signing-key`. Each record retains an immutable internal UUID. Ownership is immutable after creation. Normal metadata edits and supported resource
-renames preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
+metadata changes preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
 
 Named resource indexes use the canonical `ownerScope` and the tuple `[ownerScope, name]`. The internal scope is an owner UUID or the empty string
 for an unassociated resource. IndexedDB does not index `null` as a valid key component. A unique compound index using

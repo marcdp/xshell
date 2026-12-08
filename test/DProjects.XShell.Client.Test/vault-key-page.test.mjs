@@ -10,12 +10,11 @@ const key = {
 };
 
 const recordExpected = {identityId:null, expectedId:key.id, expectedRevision:key.revision};
-const afterUpdate = {...recordExpected, expectedRevision:key.revision + 1};
 
 function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
     // Capture service and navigation calls and simulate vault status changes.
     const state = {...structuredClone(KeyPage.state), keyId:keyName ? key.id : null};
-    const calls = {get:[], create:[], update:[], rename:[], close:[]};
+    const calls = {get:[], create:[], update:[], close:[]};
     const vault = {
         status,
         async ready() { return this.status; },
@@ -23,7 +22,6 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
             async list(scope) { calls.get.push(scope); return keyName === keyInfo.name ? [keyInfo] : []; },
             async create(...args) { calls.create.push(args); },
             async update(...args) { calls.update.push(args); },
-            async rename(...args) { calls.rename.push(args); }
         }
     };
     let onStatusChanged;
@@ -46,6 +44,7 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
 }
 
 test("Key editor generates a Key only on valid submission and closes without a result", async () => {
+    assert.match(KeyPage.template, /<x-datafield(?=[^>]*type="slug")(?=[^>]*label="Name")(?=[^>]* required)(?=[^>]*x-attr:readonly="state.editing")/u);
     const {state, calls, controller} = createPage();
     await controller.load();
     assert.equal(state.ready, true);
@@ -164,12 +163,11 @@ test("Key editor shows public metadata and updates only the changed fields", asy
     state.label = "";
     await controller.save();
     assert.deepEqual(calls.create, []);
-    assert.deepEqual(calls.rename, []);
     assert.deepEqual(calls.update, [[key.name, {label:""}, recordExpected]]);
     assert.deepEqual(calls.close, [[]]);
 });
 
-test("Key editor renames without rewriting unchanged metadata", async () => {
+test("Key editor ignores changes to the immutable name without rewriting metadata", async () => {
     for (const name of [key.name, "new-name"]) {
         const {state, calls, controller} = createPage({keyName:key.name});
         await controller.load();
@@ -177,39 +175,8 @@ test("Key editor renames without rewriting unchanged metadata", async () => {
         assert.equal(state.keyId, key.id);
         await controller.save();
         assert.deepEqual(calls.update, []);
-        assert.deepEqual(calls.rename, name === key.name ? [] : [[key.name, name, recordExpected]]);
         assert.deepEqual(calls.close, [[]]);
     }
-});
-
-test("Key editor reports duplicate names and retries a partial save without rewriting metadata", async () => {
-    const {state, vault, calls, controller} = createPage({keyName:key.name});
-    await controller.load();
-    const renameKey = vault.keys.rename;
-    vault.keys.rename = async (...args) => { await renameKey(...args); throw new Error("A key with that name already exists."); };
-    Object.assign(state, {name:"duplicate", description:"Saved description"});
-    await controller.save();
-    assert.match(state.error, /already exists/u);
-    assert.deepEqual(calls.update, [[key.name, {description:"Saved description"}, recordExpected]]);
-    assert.deepEqual(calls.rename, [[key.name, "duplicate", afterUpdate]]);
-    assert.deepEqual(calls.close, []);
-    assert.equal(state.busy, false);
-
-    vault.keys.rename = renameKey;
-    state.name = "available";
-    await controller.save();
-    assert.equal(calls.update.length, 1);
-    assert.deepEqual(calls.rename[1], [key.name, "available", afterUpdate]);
-    assert.deepEqual(calls.close, [[]]);
-
-    const creation = createPage();
-    await creation.controller.load();
-    creation.state.name = key.name;
-    creation.vault.keys.create = async () => { throw new Error("A key with that name already exists."); };
-    await creation.controller.save();
-    assert.match(creation.state.error, /already exists/u);
-    assert.equal(creation.state.ready, true);
-    assert.deepEqual(creation.calls.close, []);
 });
 
 test("Key editor Cancel leaves Vault contents unchanged", async () => {
@@ -220,7 +187,6 @@ test("Key editor Cancel leaves Vault contents unchanged", async () => {
         await controller.cancel();
         assert.deepEqual(calls.create, []);
         assert.deepEqual(calls.update, []);
-        assert.deepEqual(calls.rename, []);
         assert.deepEqual(calls.close, [[]]);
     }
 });
@@ -266,7 +232,7 @@ test.skip("Key editor discards late loads after lock, close, or unload", async (
     }
 });
 
-test.skip("Key editor suppresses duplicate submissions and skips rename after locking mid-save", async () => {
+test.skip("Key editor suppresses duplicate submissions while saving", async () => {
     const {state, vault, calls, controller, changeStatus} = createPage({keyName:key.name});
     await controller.load();
     const pending = Promise.withResolvers();
@@ -281,7 +247,6 @@ test.skip("Key editor suppresses duplicate submissions and skips rename after lo
     pending.resolve();
     await save;
 
-    assert.deepEqual(calls.rename, []);
     assert.deepEqual(calls.close, []);
     assert.equal(state.busy, false);
     assert.equal(state.description, "");

@@ -140,6 +140,11 @@ Filesystems Service
 
 `getDefinition(name)` returns one defensive definition plus its optional credentials for editing. `saveDefinition(definition, credentials)` preserves existing
 credentials when the second argument is omitted, replaces them when it is an object, and removes them when it is `null`. Named opening through either
+Credential Secret names use the reserved `x-filesystem-credentials-` prefix followed by the lowercase hexadecimal encoding of the exact
+Filesystem name. Names that differ by case or punctuation use separate credentials. Older colon-delimited credential names trigger Vault's
+[compatibility error](100-vault.md#vault-storage). Recover those credentials with the previous version before resetting Vault, or
+configure them again in a fresh Profile.
+
 `openNamed(name)` or `open("named:" + name)` retrieves stored credentials with `vault.secrets.get()` and validates them before passing them separately to the
 provider constructor. Credential-bearing saves establish Vault access before changing either
 persistence boundary, so cancelled or failed vault access leaves the definition unchanged. Removal derives the credential key from the definition name and does
