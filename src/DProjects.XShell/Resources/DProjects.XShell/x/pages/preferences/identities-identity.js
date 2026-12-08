@@ -111,18 +111,17 @@ export default {
             async save() {
                 // Close only after the registry accepts the changes.
                 if (state.busy || !state.ready) return;
-                const {label, description, issuer, subject} = state;
+                const {name, description, issuer, subject} = state;
+                const label = (id === null ? name : state.label).trim();
                 const claims = state.claims.map(({type, value}) => ({type, value}));
-                if (!label.trim() || claims.some(claim => !claim.type.trim())) {
-                    state.error = "Enter an Identity label and a nonblank type for every claim.";
-                    return;
-                }
-                const fields = {label:label.trim(), description, issuer:issuer === "" ? null : issuer, subject:subject === "" ? null : subject, claims};
+                if (!label) return void (state.error = id === null ? "Enter an Identity name." : "Enter an Identity label.");
+                if (claims.some(claim => !claim.type.trim())) return void (state.error = "Enter a nonblank type for every claim.");
+                const fields = {label, description, issuer:issuer === "" ? null : issuer, subject:subject === "" ? null : subject, claims};
                 state.busy = true;
                 state.error = "";
                 try {
                     if (id === null) {
-                        const identity = await identities.create({name:state.name, ...fields});
+                        const identity = await identities.create({name, ...fields});
                         id = identity.id;
                     } else if (original) {
                         const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => key === "claims"

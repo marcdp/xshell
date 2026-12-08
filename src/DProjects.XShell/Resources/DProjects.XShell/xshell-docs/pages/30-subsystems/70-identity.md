@@ -184,8 +184,8 @@ are absent, see [verified orphan administration](100-vault.md#verified-orphan-ad
 
 ## Identities in Preferences
 
-Open **Preferences → Identities** to list, create, and edit local Identities. Enter a unique **Name** and a display **Label** at creation.
-The name becomes read-only after saving. Inventory rows show both; each opens the detail Page by its immutable UUID.
+Open **Preferences → Identities** to list, create, and edit local Identities. Enter a unique **Name** at creation. The initial **Label** uses the name.
+The name becomes read-only after saving. Edit the label under **Advanced**. Inventory rows show both fields and open the detail Page by its immutable UUID.
 Metadata and informational claims are available even when Vault is locked, uninitialized, or incompatible. Claims preserve order, repeated types,
 and empty string values. Issuer and subject are informational strings, not validated URLs. Keep credentials and other confidential material out of these
 unencrypted fields. Last used is approximate operational usage, not proof of successful external authentication.

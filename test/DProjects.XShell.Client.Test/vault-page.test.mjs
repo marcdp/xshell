@@ -80,6 +80,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
                 await dispatch("vault:changed", {kind:"certificate", action:"removed"});
             }
         },
+        orphans:{async list() { return []; }},
         connections:{async listProviders() { return []; }, async list() { return []; }},
         async lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
     };
@@ -134,20 +135,29 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
 
 
 test("Vault renders explicit details tables with header Add actions", () => {
-    const authentication = VaultPage.template.match(/<x-details[^>]*label="Authentication"[\s\S]*?<\/x-details>/u)?.[0];
-    assert.match(authentication, /Session duration/u);
-    assert.match(authentication, /Change master password/u);
-    assert.match(authentication, /view="details" aria-label="Passkeys"/u);
+    const advanced = VaultPage.template.match(/<x-details[^>]*label="Advanced"[\s\S]*?<\/x-details>/u)?.[0];
+    assert.match(advanced, /Session duration/u);
+    assert.match(advanced, /Change master password/u);
+    assert.match(advanced, /view="details" aria-label="Passkeys"/u);
     for (const [collection, kind] of [["Connections","connection"], ["Certificates","certificate"], ["Keys","key"], ["Secrets","secret"]]) {
         assert.match(VaultPage.template, new RegExp('view="details" aria-label="' + collection + '"'));
         assert.match(VaultPage.template, new RegExp('<x-listview-head>[^]*?tooltip="Add ' + kind + '"[^]*?<\/x-listview-head>'));
     }
     assert.match(VaultPage.template, /slot="header-actions"/u);
-    assert.match(VaultPage.template, /label="Advanced"[\s\S]*Verified orphans[\s\S]*Vault recovery/u);
+    assert.match(VaultPage.template, /label="Advanced"[\s\S]*Verified orphans[\s\S]*Vault reset/u);
+    const orphans = advanced.match(/<x-datafield[^>]*label="Verified orphans"[^]*?<\/x-datafield>/u)?.[0];
+    assert.match(orphans, /collapsible/u);
+    assert.match(orphans, /view="details"/u);
+    assert.deepEqual([...orphans.matchAll(/<x-listview-column label="([^"]+)"/gu)].map(match => match[1]),
+        ["Resource", "Collection", "Original Identity UUID", "Last used"]);
+    assert.match(orphans, /x-attr:icon="item.icon"/u);
+    assert.match(orphans, /icon="x-close" tooltip="Remove" x-on:click="removeOrphan"/u);
+    assert.match(orphans, /label="No verified orphans"/u);
+    assert.match(advanced, /<x-datafield label="Vault reset"[^>]*>\s*<x-button label="Reset vault"/u);
     assert.doesNotMatch(VaultPage.template, /x-preferences-vault-inventory/u);
 });
 
-test("Vault recovery requires confirmation and is available when discovery fails", async () => {
+test("Vault reset requires confirmation and is available when discovery fails", async () => {
     const {controller, calls, state, vault, dialog} = createPage({confirmResult:"no"});
     let resets = 0;
     vault.ready = async () => { throw new Error("Unsupported Vault format version."); };

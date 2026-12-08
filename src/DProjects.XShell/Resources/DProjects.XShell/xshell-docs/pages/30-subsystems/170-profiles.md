@@ -226,7 +226,7 @@ technical storage measurements, not authenticated ownership inventories. Refresh
 
 ## Resetting Vault within a profile
 
-**Reset vault** is available in [Vault recovery](100-vault.md#resetting-the-vault) for the active Profile, including Default. It deletes
+**Reset vault** is available in [Vault reset](100-vault.md#resetting-the-vault) for the active Profile, including Default. It deletes
 only the Vault database at the admitted application mount and Profile. Identities and claims, Preferences, logs, optional module
 selections, Filesystem definitions, OPFS, and the Profile itself stay available. Reset acquires shared Profile admission where applicable,
 then exclusive Vault reset intent and the Vault generation barrier. It rechecks that a non-default Profile is still usable.

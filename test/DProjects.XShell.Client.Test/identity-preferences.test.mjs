@@ -5,7 +5,6 @@ import test from "node:test";
 import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities.js";
 import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-identity.js";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
-import OrphansPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-orphans.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with {type:"json"};
@@ -24,13 +23,14 @@ function fixture(definition, settings = {}) {
     let generation = new AbortController(), session = new AbortController();
     const collections = ["secrets", "keys", "certificates", "connections"];
     const vault = {
-        status:"locked", resetProgress:null, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"},
+        status:"locked", sessionMinutes:60, resetProgress:null, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"},
         get generationSignal() { return generation.signal; }, get sessionSignal() { return session.signal; },
         async ready() { return this.status; },
         ...Object.fromEntries(collections.map(collection => [collection, {
             async list(scope) { calls.list.push({collection, scope}); return []; },
             async remove(name, scope) { calls.remove.push({collection, name, scope}); }
         }])),
+        passkeys:{async list() { return []; }},
         orphans:{async list() { return []; }, async remove(options) { calls.remove.push(options); }}
     };
     const identities = {
@@ -94,7 +94,7 @@ test("Core Preferences registers peer Identities and Vault entries and new Pages
     const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js"/u);
     assert.match(manifest, /"id": "vault", "label": "Vault"/u);
-    for (const definition of [IdentitiesPage, IdentityPage, OrphansPage]) {
+    for (const definition of [IdentitiesPage, IdentityPage, VaultPage]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
     }
@@ -103,14 +103,15 @@ test("Core Preferences registers peer Identities and Vault entries and new Pages
 test("duplicate Identity names preserve the creation draft so the user can retry", async () => {
     const f = fixture(IdentityPage);
     await f.controller.load();
-    Object.assign(f.state, {name:first.name, label:"Draft", description:"Keep this draft"});
+    Object.assign(f.state, {name:first.name, description:"Keep this draft"});
     await f.controller.save();
     assert.match(f.state.error, /Choose a different name/u);
     assert.equal(f.calls.close, 0);
-    assert.deepEqual([f.state.persistedId, f.state.name, f.state.label, f.state.description], [null, first.name, "Draft", "Keep this draft"]);
+    assert.deepEqual([f.state.persistedId, f.state.name, f.state.label, f.state.description], [null, first.name, "", "Keep this draft"]);
     f.state.name = "available";
     await f.controller.save();
     assert.equal(f.records.get(first.id).name, "available");
+    assert.equal(f.records.get(first.id).label, "available");
     assert.equal(f.calls.close, 1);
 });
 
@@ -153,7 +154,6 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
     await f.controller.load();
     assert.equal(f.state.persistedId, null);
     f.state.name = "new-principal";
-    f.state.label = "New principal";
     f.state.issuer = "  ExTernal issuer  ";
     f.state.subject = " CaseSensitive ";
     f.state.claims = [{type:"", value:"first"}];
@@ -163,7 +163,7 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
     assert.equal(f.calls.close, 0);
     f.state.claims = [{type:"department", value:""}, {type:"department", value:"first"}];
     await f.controller.save();
-    assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"New principal", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
+    assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"new-principal", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
         claims:[{type:"department", value:""}, {type:"department", value:"first"}]});
     assert.equal(f.calls.close, 1);
     assert.deepEqual(f.calls.resolved, []);
@@ -181,10 +181,11 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
     await edit.controller.load();
     edit.state.identityId = second.id;
     edit.state.name = "not-an-edit";
+    edit.state.label = "New principal";
     edit.state.issuer = edit.state.subject = "";
     edit.state.claims[0].value = "Updated after creation";
     await edit.controller.save();
-    assert.deepEqual(edit.calls.update, [{id:first.id, changes:{issuer:null, subject:null, claims:[
+    assert.deepEqual(edit.calls.update, [{id:first.id, changes:{label:"New principal", issuer:null, subject:null, claims:[
         {type:"department", value:"Updated after creation"}, {type:"department", value:"first"}
     ]}, options:{expectedRevision:1}}]);
     assert.equal(edit.calls.close, 1);
@@ -319,7 +320,6 @@ test("Identity filtering keeps same-name resource rows distinct and uses conditi
     const f = fixture(VaultPage);
     const items = [first, second].map(({id, revision, createdAt}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
         name:"same-token", label:index ? "Other token" : "First token", createdAt}));
-    f.vault.passkeys = {async list() { return []; }};
     f.vault.connections.listProviders = async () => [];
     for (const collection of ["secrets", "connections"]) {
         f.vault[collection].list = async scope => {
@@ -349,27 +349,48 @@ test("Identity filtering keeps same-name resource rows distinct and uses conditi
     f.vault.secrets.list = async () => { throw code("vault-orphaned-resource"); };
     await select("all");
     assert.match(f.state.inventoryErrors.secrets, /verified orphans/u);
-    await f.controller.openOrphans();
-    assert.match(f.calls.navigate.at(-1).href, /vault-orphans.js$/u);
 });
 
-test("Orphan administration uses authoritative results and refreshes after exact removal", async () => {
-    const f = fixture(OrphansPage);
-    const orphan = {collection:"keys", identityId:first.id, id:crypto.randomUUID(), revision:3, name:"selected orphan"};
+test("The Vault lists verified orphans independently and refreshes after confirmed removal", async () => {
+    const f = fixture(VaultPage);
+    const orphan = {collection:"keys", identityId:first.id, id:crypto.randomUUID(), revision:3, name:"selected orphan", label:"Previous signing key"};
     const row = fromRow("keys:" + orphan.id);
-    let records = [orphan];
-    f.vault.orphans.list = async () => records;
+    let records = [orphan], orphanReads = 0;
+    f.vault.orphans.list = async (...args) => {
+        assert.deepEqual(args, []);
+        orphanReads++;
+        return records;
+    };
     f.vault.orphans.remove = async options => {
         f.calls.remove.push(options);
         records = [];
     };
     await f.controller.load();
-    assert.equal(f.state.items[0].identityId, first.id);
-    assert.equal(f.state.items[0].kind, "Key");
-    await f.controller.remove(row);
+    assert.equal(orphanReads, 0);
+    await f.changeSession("unlocked");
+    assert.equal(orphanReads, 1);
+    assert.deepEqual(f.state.orphans[0], {...orphan, rowId:"keys:" + orphan.id, kind:"key", icon:"x-key", lastUsed:"Never"});
+
+    await f.controller.changeIdentity({event:{detail:{newValue:"unassociated"}}});
+    assert.equal(f.state.orphans[0].id, orphan.id);
+    assert.equal(orphanReads, 1);
+    f.dialog.confirm = async () => "no";
+    await f.controller.removeOrphan(row);
+    assert.deepEqual(f.calls.remove, []);
+    assert.equal(f.state.orphans.length, 1);
+
+    f.dialog.confirm = async () => "yes";
+    const listCalls = f.calls.list.length;
+    await f.controller.removeOrphan(row);
     assert.deepEqual(f.calls.remove, [{collection:"keys", id:orphan.id, identityId:first.id, expectedRevision:3}]);
-    assert.deepEqual(f.state.items, []);
+    assert.deepEqual(f.state.orphans, []);
+    assert.equal(orphanReads, 2);
+    assert.ok(f.calls.list.length > listCalls);
+
     f.vault.orphans.list = async () => { throw new Error("Identity registry unavailable."); };
     await f.controller.refresh();
-    assert.match(f.state.error, /Identity registry unavailable/u);
+    assert.equal(f.state.inventoryErrors.orphans, "Identity registry unavailable.");
+    await f.changeSession("locked");
+    assert.deepEqual(f.state.orphans, []);
+    assert.equal(f.state.inventoryErrors.orphans, undefined);
 });

@@ -1,4 +1,4 @@
-import {ownerLabel} from "../../utils/identity.js";
+import {displayDate, ownerLabel} from "../../utils/identity.js";
 import {passkeyEnrollmentSupported} from "../../utils/vault/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
@@ -25,6 +25,8 @@ export default {
         _x-listview[data-collection="secrets"] {--vault-table-width:36em;}
         _x-listview-head, x-listview-body {min-width:var(--vault-table-width);}
         _x-listview-item > span {overflow-wrap:anywhere;}
+        x-listview.orphans {overflow-x:auto; --vault-table-width:53em;}
+        .orphans > x-listview-head {min-width:var(--vault-table-width);}
     `,
 
     template: `
@@ -219,8 +221,31 @@ export default {
                     <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
                 </x-datafield>
 
-                <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding">
-                    <x-button label="Manage verified orphans" command="openOrphans" x-attr:disabled="state.busy"></x-button>
+                <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding" collapsible>
+                    <x-notice x-if="state.inventoryErrors.orphans" type="error" x-attr:message="state.inventoryErrors.orphans"></x-notice>
+                    <x-listview view="details" aria-label="Verified orphans" class="orphans">
+                        <x-listview-head>
+                            <x-listview-column label="Resource"></x-listview-column>
+                            <x-listview-column label="Collection" width="8em"></x-listview-column>
+                            <x-listview-column label="Original Identity UUID" width="20em"></x-listview-column>
+                            <x-listview-column label="Last used" width="10em"></x-listview-column>
+                            <x-listview-column width="5em"></x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.orphans" x-key="rowId" x-attr:path="item.rowId" x-attr:label="item.name"
+                                x-attr:description="item.label" x-attr:icon="item.icon">
+                                <span x-text="item.kind"></span>
+                                <span x-text="item.identityId"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" x-on:click="removeOrphan" x-attr:data-id="item.rowId"
+                                        x-attr:disabled="state.busy"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.orphansLoading && !state.inventoryErrors.orphans && !state.orphans.length"
+                        label="No verified orphans" icon="x-key"></x-empty>
                 </x-datafield>
 
                 <x-datafield label="Vault reset" class="no-padding no-border"
@@ -235,11 +260,12 @@ export default {
     state: {
         ready:false, busy:false, loading:false, error:"", status:"", sessionExpiresAt:null, sessionMinutes:"", sessionDurations:[],
         identity:"all", identityOptions:[], inventoryErrors:{}, passkeySupported:false,
-        passkeys:[], connections:[], certificates:[], keys:[], secrets:[]
+        passkeys:[], connections:[], certificates:[], keys:[], secrets:[], orphans:[], orphansLoading:false
     },
 
     controller({state, vault, identities, dialog, bus, events, navigation, page, profiles}) {
         const collections = {passkeys:"passkey", connections:"connection", certificates:"certificate", keys:"key", secrets:"secret"};
+        const orphanIcons = {connections:"x-link", certificates:"x-file", keys:"x-key", secrets:"x-password"};
         let owners = [];
         let providerNames = new Map();
 
@@ -271,10 +297,10 @@ export default {
                     state.status = vault.status;
                     this.syncSettings();
                     if (state.status !== "unlocked") {
-                        Object.assign(state, {passkeys:[], connections:[], certificates:[], keys:[], secrets:[], inventoryErrors:{}});
+                        Object.assign(state, {passkeys:[], connections:[], certificates:[], keys:[], secrets:[], orphans:[], inventoryErrors:{}});
                         return;
                     }
-                    await this.refreshInventories();
+                    await Promise.all([this.refreshInventories(), this.loadOrphans()]);
                 } catch (error) {
                     state.error = error?.message || "Unable to load Vault.";
                 }
@@ -316,6 +342,24 @@ export default {
                     state.inventoryErrors[collection] = error?.code === "vault-orphaned-resource"
                         ? "This collection contains verified orphans. Select an Identity or open Verified orphans in Advanced."
                         : error?.message || "Unable to load this collection.";
+                }
+            },
+
+            async loadOrphans() {
+                // Read verified orphans independently of the Identity filter.
+                state.orphansLoading = true;
+                try {
+                    const records = await vault.orphans.list();
+                    state.orphans = records.map(({collection, id, identityId, revision, name, label, lastUsedAt}) => ({
+                        rowId:collection + ":" + id, collection, id, identityId, revision, name, label:label === name ? "" : label,
+                        kind:collections[collection], icon:orphanIcons[collection], lastUsed:displayDate(lastUsedAt)
+                    }));
+                    state.inventoryErrors.orphans = "";
+                } catch (error) {
+                    state.orphans = [];
+                    state.inventoryErrors.orphans = error?.message || "Unable to load verified orphans.";
+                } finally {
+                    state.orphansLoading = false;
                 }
             },
 
@@ -384,7 +428,6 @@ export default {
             },
 
             changePassword() { return this.open("password"); },
-            openOrphans() { return this.open("orphans"); },
 
             addResource({event}) {
                 const collection = event.currentTarget.dataset.collection;
@@ -417,6 +460,20 @@ export default {
                     } else {
                         await vault[collection].remove(item.name, {identityId:item.identityId, expectedId:id, expectedRevision:item.revision});
                     }
+                    await this.refresh();
+                });
+            },
+
+            removeOrphan({event}) {
+                // Confirm individual removal and supply the Service's required revision.
+                const item = state.orphans.find(row => row.rowId === event.currentTarget.dataset.id);
+                if (!item) return;
+                const {collection, id, identityId, revision, name, kind} = item;
+                return this.runAction(async () => {
+                    const result = await dialog.confirm({title:"Remove verified orphan?", variant:"yesno",
+                        message:"Permanently remove " + kind + " '" + name + "' from local Vault storage?"});
+                    if (result !== "yes") return;
+                    await vault.orphans.remove({collection, id, identityId, expectedRevision:revision});
                     await this.refresh();
                 });
             },

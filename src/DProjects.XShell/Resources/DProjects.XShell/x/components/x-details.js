@@ -63,6 +63,7 @@ export default {
         .body {display: grid;grid-template-rows: 0fr;transition: grid-template-rows var(--x-transition-duration) ease;}
         .body[open] {grid-template-rows: 1fr;}
         .body > div {overflow: hidden;}
+        :host ::slotted(x-datafields:first-child) {padding-top:.5em;}
 
         /* .datafield */
         :host(.datafield) .body .content {margin-top:.5em;
@@ -84,7 +85,7 @@ export default {
     `,
     // template
     template: `
-        <div class="header" x-attr:open="state.open" x-on:mousedown="toggle">
+        <div class="header" x-attr:open="state.open" x-on:click="toggle">
             <div class="label">
                 <slot name="summary">
                     <span class="label" x-text="state.label"></span>                    
@@ -109,10 +110,10 @@ export default {
             host.dispatchEvent(new CustomEvent("toggle", {bubbles: true, composed: false, detail: { open: state.open }}));
         };
         return {
-            toggle(args) {
+            toggle({ event } = {}) {
                 if (state.disabled) return;
                 setOpen(!state.open);
-                if (args && args.event) args.event.preventDefault();
+                if (event) event.preventDefault();
             },
 
             expand() {

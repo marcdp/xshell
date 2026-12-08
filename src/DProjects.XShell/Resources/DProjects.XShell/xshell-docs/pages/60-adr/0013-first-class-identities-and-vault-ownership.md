@@ -333,7 +333,7 @@ Preferences
     ├── Session and Authentication
     ├── Secrets, Keys, Certificates, Connections
     ├── Verified Orphans
-    └── Recovery
+    └── Vault reset
 ```
 
 The independent Identities contribution supports browsing and editing metadata and ordered claims without Vault authentication. Descriptive

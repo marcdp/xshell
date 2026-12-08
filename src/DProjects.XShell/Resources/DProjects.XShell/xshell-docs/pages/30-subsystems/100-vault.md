@@ -167,7 +167,7 @@ including the initiator. Successful entity mutations emit `vault:changed` with `
 
 ### Resetting the Vault
 
-Open **Preferences → Vault → Advanced → Vault recovery**, choose **Reset vault**, and confirm the named Profile. Reset is available when Vault is
+Open **Preferences → Vault → Advanced → Vault reset**, choose **Reset vault**, and confirm the named Profile. Reset is available when Vault is
 uninitialized, locked, unlocked, or unable to complete storage discovery. It requires browser storage coordination and explicit confirmation.
 A master password, Passkey, and successful worker handshake are unnecessary.
 
@@ -787,22 +787,21 @@ side effects.
 
 ## Vault Pages
 
-**Preferences → Vault** manages Session, Authentication (master password, Passkeys, and session duration), Secrets, Keys, Certificates,
-Connections, verified Orphans, and Recovery. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
+**Preferences → Vault** shows the Session and resource tables for Secrets, Keys, Certificates, and Connections.
+**Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
 The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Each resource table displays the resource name, optional
-friendly label, and Identity name. The Connections table is hidden in the Unassociated view. Passkeys remain in Authentication and have no Identity.
-If the worker reports an authenticated orphan, the affected collection shows an error. Select a different scope or open **Manage verified orphans**
-under **Advanced**.
+friendly label, and Identity name. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.
+If the worker reports an authenticated orphan, the affected collection shows an error. Select a different scope or expand **Verified orphans**
+under **Advanced**. The verified orphan table shows all collections independently of the Identity filter while Vault is unlocked.
 
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | Shows session status and countdown, provides explicit unlock and lock, and hosts authentication, resource inventory, and recovery controls. |
+| `x/pages/preferences/vault.js` | Shows session status and countdown, provides explicit unlock and lock, and hosts authentication, resource tables, verified orphan removal, and Vault reset. |
 | `x/pages/preferences/vault-password.js` | Changes the master password without passing credentials in navigation or close results. On success it returns to the locked manager. |
 | `x/pages/preferences/vault-secret.js` | Edits a Secret by `secret-id` or creates a Text or JSON Secret. An existing value is read non-interactively in its captured scope, and counts as operational usage. |
 | `x/pages/preferences/vault-key.js` | Edits a Key by `key-id`, showing immutable public metadata, or creates one with the selected algorithm and applicable parameters. |
 | `x/pages/preferences/vault-certificate.js` | Edits a Certificate by `certificate-id` or imports an original local file. Vault stores the file encrypted without validating its certificate contents. |
 | `x/pages/preferences/vault-connection.js` | Edits by `connection-id` and `identity-id` or creates a Connection for an existing Identity. Identity, name, realm, and provider are read-only on saved Connections. |
-| `x/pages/preferences/vault-orphans.js` | Shows only worker-verified orphan metadata, including original Identity UUID, and confirms removal one exact UUID and revision at a time. |
 | `x/pages/preferences/vault-passkey.js` | Edits by `passkey-id` or enrolls a Passkey with master-password reauthentication. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks Vault and may offer initial Passkey enrollment. It returns `{unlocked:true}`; callers still check session admission. |
 
@@ -810,7 +809,7 @@ The Vault inventory opens stacked resource editors. The current filter preselect
 also be Unassociated. Editing resolves the immutable resource UUID in its associated scope and displays Identity read-only. Query values contain
 only identifiers. The Advanced section in each editor holds secondary metadata.
 
-Locking hides the manager's resource tables. Recovery under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
+Locking hides the manager's resource tables. **Vault reset** under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
 Independent Identities remain available.
 
 Management mutations check the observed resource UUID and revision in the worker's write transaction. Secret creation uses `createOnly:true` to

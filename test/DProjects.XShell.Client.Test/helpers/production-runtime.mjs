@@ -502,8 +502,8 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                 for (let attempt = 0; attempt < 160 && !matches('x-button[label="Create vault"]'); attempt++) {
                     await new Promise(resolve => setTimeout(resolve, 100));
                 }
-                if (!matches('x-button[label="Create vault"]') || matches('x-details[label="Authentication"]')) {
-                    throw new Error("Vault Preferences did not render the uninitialized state without Authentication.");
+                if (!matches('x-button[label="Create vault"]') || matches('x-datafield[label="Session duration"]')) {
+                    throw new Error("Vault Preferences did not render the uninitialized state without session settings.");
                 }
             }
             await vault.initialize({password});
@@ -696,14 +696,13 @@ async function verifyPackedIdentityPreferences(packages) {
         await openMenu("Manage preferences");
         await openMenu("Identities");
         await click("Add Identity", list, 'x-listview-head x-button[tooltip="Add Identity"]');
-        await timeout(field("Label", detail) + " || " + match("x-error", detail), "Identity detail did not open");
+        await timeout(field("Name", detail) + " || " + match("x-error", detail), "Identity detail did not open");
         if (await page.evaluate("Boolean(" + match("x-error", detail) + ")")) {
             throw new Error(await page.evaluate(match("x-error", detail) + ".shadowRoot.textContent"));
         }
         const nameInput = field("Name", detail) + '?.shadowRoot?.querySelector("input")';
         await timeout(nameInput + "?.required && !" + nameInput + "?.readOnly", "New Identity name must be required and editable");
         await set("Name", "primary-principal", detail);
-        await set("Label", "Duplicate principal", detail);
         await set("Issuer", "External issuer text", detail);
         await set("Subject", " Case:Sensitive ", detail);
         await fillIdentityClaims(detail);
@@ -714,7 +713,8 @@ async function verifyPackedIdentityPreferences(packages) {
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
         assert.equal(identity.name, "primary-principal");
-        await timeout(match('x-listview-item[label="primary-principal"][description="Duplicate principal"]', list), "Identity inventory did not show the name and label");
+        assert.equal(identity.label, identity.name);
+        await timeout(match('x-listview-item[label="primary-principal"][description="primary-principal"]', list), "Identity inventory did not show the name and label");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Saved Identity name was editable");
         assert.equal(await page.evaluate("phase6.vault.status"), "locked");
@@ -822,7 +822,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const creationOwner = field("Identity", editor("secret"));
         await timeout(`${creationOwner}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Vault creation did not preselect the filtered owner");
         assert.equal(await page.evaluate(`${creationOwner}.shadowRoot.querySelector("select").selectedOptions[0].textContent.trim()`),
-            "primary-principal — Duplicate principal");
+            "primary-principal — primary-principal");
         await set("Identity", "unassociated", editor("secret"));
         await set("Name", "unassociated-synthetic", editor("secret"));
         await set("Secret", "disposable value", editor("secret"));
@@ -846,15 +846,20 @@ async function verifyPackedIdentityPreferences(packages) {
                 await new Promise((resolve, reject) => { transaction.oncomplete = resolve; transaction.onabort = () => reject(transaction.error); });
             } finally { db.close(); }
         })()`);
-        await set("Identity", "all", vaultPage);
-        await timeout(match('x-datafield[label="Secrets"] x-notice[type="error"][message*="verified orphans"]', vaultPage), "All-owner orphan diagnostic was missing");
+        await openMenu("Identities");
+        await openMenu("Vault");
         await expand("Advanced", vaultPage);
-        await click("Manage verified orphans", vaultPage);
-        await timeout(match('x-listview[view="details"] x-listview-item', editor("orphans")) + `?.textContent.includes("${other}")`, "Verified orphan did not display its original UUID");
-        await click("Remove", editor("orphans"), 'x-button[tooltip="Remove"]');
+        const orphanTable = 'x-listview[aria-label="Verified orphans"]';
+        const diagnostic = match('x-datafield[label="Secrets"] x-notice[type="error"][message*="verified orphans"]', vaultPage);
+        await timeout(diagnostic, "All-owner orphan diagnostic was missing");
+        await set("Identity", "unassociated", vaultPage);
+        const orphanRow = match(orphanTable + ' x-listview-item', vaultPage);
+        await timeout(`${orphanRow}?.textContent.includes("${other}")`, "Verified orphan did not appear under the Unassociated filter");
+        await click("Remove", vaultPage, orphanTable + ' x-button[tooltip="Remove"]');
         await click("Yes");
-        await timeout(match('x-empty[label="No verified orphans"]', editor("orphans")), "Exact orphan removal did not refresh the inventory");
-        await close("vault-orphans");
+        await timeout(match('x-empty[label="No verified orphans"]', vaultPage), "Exact orphan removal did not refresh the inventory");
+        await set("Identity", "all", vaultPage);
+        await timeout(`!${diagnostic}`, "The all-owner inventory still reported an orphan");
 
         // Reset from Advanced while locked and confirm that the independent registry survives.
         await page.evaluate("phase6.vault.lock()");
@@ -928,22 +933,23 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await openMenu("Identities");
         await click("Add Identity", list, 'x-listview-head x-button[tooltip="Add Identity"]');
         await set("Name", "firefox-identity", detail);
-        await set("Label", "Firefox Identity", detail);
         await fillIdentityClaims(detail);
         await click("Save", detail);
         const identity = await timeout("phase8.identities.list().then(items => items[0])", "Firefox did not save the Identity while locked");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         const id = JSON.stringify(identity.id);
         assert.equal(identity.name, "firefox-identity");
+        assert.equal(identity.label, identity.name);
         await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after creation");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await expand("Advanced", detail);
         await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
         const nameInput = field("Name", detail) + '?.shadowRoot?.querySelector("input")';
         await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Firefox allowed editing an existing name");
+        await set("Label", "Firefox Identity", detail);
         await set("Description", "Metadata edited while locked", detail);
         await click("Save", detail);
-        await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2)`, "Firefox did not save the metadata edit");
+        await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2 && info.label === "Firefox Identity")`, "Firefox did not save the metadata edit");
         await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after editing");
         assert.equal(await page.evaluate("phase8.vault.status"), "locked");
 
@@ -985,14 +991,15 @@ async function verifyFirefoxIdentityPreferences(packages) {
                 await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
             } finally { db.close(); }
         })()`);
-        await set("Identity", "all", vaultPage);
+        await openMenu("Identities");
+        await openMenu("Vault");
         await expand("Advanced", vaultPage);
-        await click("Manage verified orphans", vaultPage);
-        await timeout(match('x-listview[view="details"] x-listview-item', editor("orphans")) + `?.textContent.includes("${identity.id}")`, "Firefox did not show the verified orphan");
-        await click("Remove", editor("orphans"), 'x-button[tooltip="Remove"]');
+        const orphanTable = 'x-listview[aria-label="Verified orphans"]';
+        const orphanRow = match(orphanTable + ' x-listview-item', vaultPage);
+        await timeout(`${orphanRow}?.textContent.includes(${id})`, "Firefox did not show the verified orphan");
+        await click("Remove", vaultPage, orphanTable + ' x-button[tooltip="Remove"]');
         await click("Yes");
-        await timeout(match('x-empty[label="No verified orphans"]', editor("orphans")), "Firefox did not remove the exact orphan");
-        await close("vault-orphans");
+        await timeout(match('x-empty[label="No verified orphans"]', vaultPage), "Firefox did not remove the exact orphan");
 
         // A same-UUID replacement invalidates the open form and its list even while the draft is still visible.
         const before = await page.evaluate('phase8.identities.create({name:"before-replacement", label:"Before replacement"}).then(owner => owner.getInfo())');
@@ -1110,19 +1117,20 @@ async function verifyProfilesPreferences(page, firstZip) {
 
 async function verifyVaultPreferences(page) {
     // Verify the unlocked disclosure and header actions on the rendered Page.
-    const authentication = `(${vaultControl})("x-details", "Authentication", true)`;
+    const advanced = `(${vaultControl})("x-details", "Advanced", true)`;
     const unlock = `(${vaultControl})("x-button", "Unlock vault")`;
     const password = `(${vaultControl})("x-button", "Change master password")`;
     const select = `(${vaultControl})("x-datafield", "Session duration")`;
+    const reset = `(${vaultControl})("x-button", "Reset vault")`;
     const save = `(${vaultControl})("x-button", "Save duration")`;
     await page.evaluate("vaultTest.open()");
-    await waitFor(page, `${unlock} && !${authentication} && !${select}`, "The locked Vault displayed Authentication");
+    await waitFor(page, `${unlock} && ${advanced} && ${reset} && !${select}`, "The locked Vault did not show reset without session settings");
     await page.evaluate("vaultTest.unlock()");
     await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
-    await waitFor(page, `(${domMatches})('x-listview-item[label="package-test"] [slot="bottom"]', "Last used:")`,
+    await waitFor(page, `(${vaultControl})("x-listview-item", "package-test", true)?.querySelectorAll(":scope > span")[2]?.textContent?.trim()`,
         "The unlocked Vault did not display stored resource usage");
     const disclosure = await page.evaluate(`(() => {
-        const section = ${authentication};
+        const section = ${advanced};
         const header = section.shadowRoot.querySelector(".header");
         return {
             open: section.open,
@@ -1134,10 +1142,10 @@ async function verifyVaultPreferences(page) {
         };
     })()`);
     assert.deepEqual(disclosure, {open:false, variant:true, chevron:"matrix(0, -1, 1, 0, 0, 0)",
-        fields:["Session duration", "Master password", "Passkeys"], password:true, headerActions:["lock"]});
-    await page.evaluate(`${authentication}.shadowRoot.querySelector(".header").dispatchEvent(new MouseEvent("mousedown", {bubbles:true}))`);
-    await waitFor(page, `getComputedStyle(${authentication}.shadowRoot.querySelector(".chevron")).transform === "none"`,
-        "Authentication did not expand and turn its chevron down");
+        fields:["Session duration", "Master password", "Passkeys", "Verified orphans", "Vault reset"], password:true, headerActions:["lock"]});
+    await page.evaluate(`${advanced}.expand()`);
+    await waitFor(page, `getComputedStyle(${advanced}.shadowRoot.querySelector(".chevron")).transform === "none"`,
+        "Advanced did not expand and turn its chevron down");
 
     // Exercise automatic duration saving through the native Preferences selector.
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
@@ -1167,7 +1175,7 @@ async function verifyVaultPreferences(page) {
     assert.equal(await page.evaluate(`!${save}`), true);
     assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
     await page.evaluate("vaultTest.vault.lock()");
-    await waitFor(page, `!${authentication} && !${select}`, "The locked Vault still displayed Authentication");
+    await waitFor(page, `${advanced} && ${reset} && !${select}`, "Locking did not hide the session settings and keep Vault reset");
 
     // Display a custom persisted value, then save an unlimited duration from the real selector.
     await page.evaluate("vaultTest.unlock()");
