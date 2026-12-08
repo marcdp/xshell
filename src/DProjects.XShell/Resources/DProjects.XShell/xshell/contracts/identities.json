@@ -123,6 +123,18 @@
         "properties": {"expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}}
       }
     },
+    "removalOptions": {
+      "type": "object",
+      "description": "Explicit authorization for cascade deletion and an optional Identity revision precondition.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cascade": {"type": "boolean", "default": false, "description": "Remove associated Vault resources before deleting the Identity."},
+          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      }
+    },
     "resourceAccess": {
       "type": "object",
       "description": "Interaction policy for an Identity-scoped resource.",
@@ -1036,10 +1048,10 @@
       "returns": {"ref": "identityInfo"}
     },
     "remove": {
-      "description": "Remove an independent Identity only after the Vault worker verifies it owns no Secret, Key, Certificate, or Connection. An initialized Vault must be unlocked. An identity-removal-locked rejection occurs before execution and does not prompt automatically. A missing Identity or stale revision rejects the operation.",
+      "description": "Remove an independent Identity. Restricted deletion is the default and rejects if it owns Vault resources. Cascade true explicitly authorizes one Vault transaction to delete all associated Secrets, Keys, Certificates, and Connections before the separate Identity registry deletion. If the registry deletion fails after the Vault commit, identity-removal-partial is reported and the Identity remains. An initialized Vault must be unlocked. Removal does not prompt automatically. An optional expectedRevision must match the Identity record.",
       "parameters": [
         {"name": "id", "ref": "identityId", "required": true},
-        {"name": "preconditions", "ref": "revisionPreconditions", "required": false}
+        {"name": "options", "ref": "removalOptions", "required": false}
       ],
       "returns": {"type": "void"}
     }

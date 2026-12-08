@@ -2,10 +2,10 @@
 
 import {isSlug} from "../../utils/slugs.js";
 import {UUID_PATTERN} from "./storage-schema.js";
-import {validIdentityId, validRevision} from "../identities/metadata.js";
+import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Named resources use immutable slugs and no longer support rename requests.
-export const VERSION = 25;
+// Independent Identity removal accepts explicit cascade authorization.
+export const VERSION = 26;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -30,6 +30,7 @@ const routingMessages = Object.freeze({
     "identity-removal-locked":"Vault is locked.",
     "identity-not-found":"Identity not found.",
     "identity-conflict":"The Identity changed. Refresh its metadata and retry.",
+    "identity-removal-partial":"The associated Vault resources were removed, but the Identity could not be deleted. Refresh Identities and retry its removal.",
     "identity-owned-resources":"Remove this Identity's Vault resources before deleting it.",
     "identity-record-invalid":"The Identity registry contains an invalid record.",
     "identity-schema-unsupported":"Unsupported Identity database schema.",
@@ -63,6 +64,12 @@ const storageMessages = Object.freeze({
 
 export function storageError(code, message = storageMessages[code]) {
     return Object.assign(new Error(message), {code});
+}
+
+export function checkIdentityRemoval(args) {
+    // Both ends of the worker connection enforce the same UUID and options contract.
+    if (args.length < 1 || args.length > 2 || !validIdentityId(args[0])) throw new TypeError("Invalid Identity removal arguments.");
+    return identityRemovalOptions(args[1]);
 }
 
 export function checkIdentityId(id) {

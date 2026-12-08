@@ -1,4 +1,4 @@
-import {checkIdentityName, hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./metadata.js";
+import {identityRemovalOptions, checkIdentityName, hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./metadata.js";
 import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from "./registry.js";
 import {activeProfileId} from "../profiles/startup.js";
 import {indexedDBName} from "../../utils/storage-names.js";
@@ -142,14 +142,14 @@ export default class Identities {
         return this.#write(id, "updated", () => this.#registry.update(id, fields, revision));
     }
 
-    async remove(id, preconditions) {
+    async remove(id, options) {
         identityId(id);
-        const revision = expectedRevision(preconditions);
+        const removal = identityRemovalOptions(options);
         const {signal} = this.#generation;
         await this.#generation.admit();
         signal.throwIfAborted();
         // The worker owns admission, both database checks, and the post-commit notification.
-        await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, revision, signal);
+        await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, removal, signal);
     }
 
     // methods private

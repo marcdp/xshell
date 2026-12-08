@@ -85,7 +85,7 @@ test("scoped contract options prohibit owner overrides and orphan removal requir
 
 test("invalid metadata and preconditions reject before any persistence admission", async () => {
     const validator = new JsonValidator();
-    const {createOptions, updateOptions, revisionPreconditions, identityId, identityName, identityInfo} = contract.types;
+    const {createOptions, updateOptions, revisionPreconditions, removalOptions, identityId, identityName, identityInfo} = contract.types;
     const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }}});
     try {
         for (const options of [{}, {label:"X"}, ...[{label:null}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
@@ -130,12 +130,18 @@ test("invalid metadata and preconditions reject before any persistence admission
             assert.equal(validator.validate(options, updateOptions.schema).valid, false);
             await assert.rejects(identities.update(id, options), TypeError);
         }
-        for (const options of [null, {}, {expectedRevision:0}, {expectedRevision:1.5}, {expectedRevision:Number.MAX_SAFE_INTEGER + 1},
+        for (const options of [null, {expectedRevision:0}, {expectedRevision:1.5}, {expectedRevision:Number.MAX_SAFE_INTEGER + 1},
             {expectedRevision:1, extra:1}, {expectedId:id}]) {
             assert.equal(validator.validate(options, revisionPreconditions.schema).valid, false);
             await assert.rejects(identities.update(id, {}, options), TypeError);
+            assert.equal(validator.validate(options, removalOptions.schema).valid, false);
             await assert.rejects(identities.remove(id, options), TypeError);
         }
+        assert.ok(validator.validate({cascade:true, expectedRevision:1}, removalOptions.schema).valid);
+        assert.ok(validator.validate({cascade:false}, removalOptions.schema).valid);
+        await assert.rejects(identities.update(id, {}, {}), TypeError);
+        for (const cascade of [1, "true", null, undefined, {}, []]) await assert.rejects(identities.remove(id, {cascade}), TypeError);
+        await assert.rejects(identities.update(id, {}, {cascade:true}), TypeError);
         for (const descriptor of [{value:1}, {enumerable:true, get:getter}]) {
             const options = Object.defineProperty({}, "expectedRevision", descriptor);
             await assert.rejects(identities.update(id, {}, options), TypeError);

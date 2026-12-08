@@ -514,7 +514,8 @@ Certificate processing and cryptographic operations may be added separately in t
 ### Identities
 
 The [Identities Service](70-identity.md) stores public metadata independently of Vault. Use its UUIDs to select Vault resource owners.
-[Restricted removal](70-identity.md#restricted-removal) checks all four Vault resource collections before permitting Identity deletion.
+[Identity removal](70-identity.md#restricted-removal) authenticates ownership across all four Vault resource collections. Explicit cascade deletes
+associated resources in one Vault transaction before the separate Identity registry deletion.
 
 ### Connections
 
@@ -973,7 +974,7 @@ At startup, Vault checks the indexed Secret, Key, and Certificate names and reje
 Existing records with valid names continue to work. Vault leaves incompatible records intact. Use a fresh Profile, or explicitly
 [reset Vault](#resetting-the-vault) if its contents can be discarded. To keep legacy data, recover it with the previous version before resetting.
 
-Worker protocol 25 enforces the slug contract and rejects removed operations. Close old tabs and reload if an older worker is running.
+Worker protocol 26 accepts the explicit Identity removal options and enforces the slug contract. Close old tabs and reload if an older worker is running.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

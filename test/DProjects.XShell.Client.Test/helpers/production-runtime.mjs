@@ -690,6 +690,15 @@ async function verifyPackedIdentityPreferences(packages) {
         const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu} = identityPreferencesControls(page);
         const list = "preferences/identities.js", detail = "preferences/identities-identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
+        const selectVaultIdentity = async value => {
+            const select = field("Identity", vaultPage) + '?.shadowRoot?.querySelector("select")';
+            await timeout(select + "?.disabled === false", "Vault Identity filter was busy");
+            await set("Identity", value, vaultPage);
+            await timeout(select + "?.value === " + JSON.stringify(value) + " && " + select + "?.disabled === false",
+                "Vault Identity filter did not settle on " + value);
+        };
+        const removalDialog = "preferences/identities-remove.js";
+        const cascade = field("Remove all associated Vault resources", removalDialog) + '?.shadowRoot?.querySelector("input[type=checkbox]")';
         const password = "synthetic phase six master password";
         await page.evaluate(`phase6.vault.initialize({password:${JSON.stringify(password)}}).then(() => phase6.vault.lock())`);
         await openMenu("Default");
@@ -745,7 +754,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
         await timeout('phase6.vault.status === "unlocked"', "The real Vault unlock Page did not authenticate");
-        await set("Identity", identity.id, vaultPage);
+        await selectVaultIdentity(identity.id);
 
         for (const [kind, name] of [["secret","token"], ["key","signature"], ["certificate","original"], ["connection","endpoint"]]) {
             await click("Add " + kind, vaultPage, 'x-button[tooltip="Add ' + kind + '"]');
@@ -782,8 +791,9 @@ async function verifyPackedIdentityPreferences(packages) {
         await page.evaluate("phase6.vault.lock()");
         await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
-        await click("Yes");
-        await timeout(match('x-notice[label="Identity management"][message="Vault is locked."]', list), "Locked deletion did not report the Vault error");
+        await timeout(cascade + "?.checked === false", "Cascade should start unchecked");
+        await click("Remove", removalDialog);
+        await timeout(match('x-notice[label="Identity management"][message="Unlock Vault before removing this Identity."]', list), "Locked deletion did not report the Vault error");
         assert.equal(await page.evaluate(`!${field("Master password", editor("unlock"))}`), true);
         await openMenu("Vault");
         await click("Unlock vault", vaultPage);
@@ -792,8 +802,8 @@ async function verifyPackedIdentityPreferences(packages) {
         await timeout('phase6.vault.status === "unlocked"', "Vault did not unlock from its own page");
         await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
-        await click("Yes");
-        await timeout(match('x-notice[label="Identity management"][message*="Remove this Identity"]', list),
+        await click("Remove", removalDialog);
+        await timeout(match('x-notice[label="Identity management"][message*="This Identity owns Vault resources"]', list),
             "Restricted removal did not report the owned resources after explicit authentication");
         assert.ok(await page.evaluate(`phase6.identities.getInfo(${id}).then(info => info?.id)`));
 
@@ -803,7 +813,31 @@ async function verifyPackedIdentityPreferences(packages) {
         await timeout(`${row} && document.body`, "The all-owner inventory did not render");
         const tokenCount = `${row}.closest("x-listview").querySelectorAll('x-listview-item[label="token"]').length`;
         await timeout(`${tokenCount} === 2`, "Same-name resources did not render as separate UUID rows");
-        await set("Identity", identity.id, vaultPage);
+
+        // Cancel one explicit cascade, then reopen with the default scope and confirm the cascade.
+        const cascading = await peer.evaluate('phase6.identities.create({name:"cascade-fixture"}).then(owner => owner.id)');
+        const cascadingId = JSON.stringify(cascading);
+        await peer.evaluate(`phase6.vault.secrets.set("token","cascade fixture",{identityId:${cascadingId}})`);
+        await openMenu("Identities");
+        const removeCascade = () => click("Remove cascade fixture", list, `x-button[icon="x-close"][data-id="${cascading}"]`);
+        await removeCascade();
+        await timeout(cascade + "?.checked === false", "Cascade confirmation did not default to restricted");
+        await page.evaluate(cascade + ".click()");
+        await click("Cancel", removalDialog);
+        assert.ok(await peer.evaluate(`phase6.vault.secrets.has("token",{identityId:${cascadingId}})`));
+        await removeCascade();
+        await timeout(cascade + "?.checked === false", "The previous cascade choice persisted");
+        await page.evaluate(cascade + ".click()");
+        await timeout(cascade + "?.checked === true", "Cascade checkbox did not toggle");
+        await click("Remove", removalDialog);
+        await timeout(`phase6.identities.getInfo(${cascadingId}).then(info => !info)`, "Cascade did not remove the Identity");
+        const rows = `x-button[icon="x-close"][data-id="${cascading}"]`;
+        await timeout("!" + match(rows, list), "Identity inventory did not refresh after cascade");
+        await openMenu("Vault");
+        await selectVaultIdentity("all");
+        await timeout(`${tokenCount} === 2`, "Vault inventory did not reflect the committed cascade");
+
+        await selectVaultIdentity(identity.id);
         await timeout(`${tokenCount} === 1`, "Specific owner filter did not reduce same-name resources");
         const exactSecret = await page.evaluate(`phase6.vault.secrets.getInfo("token",{identityId:${id}}).then(info => info.id)`);
         await click("Edit selected Secret", vaultPage, `x-button[icon="x-edit"][data-id="${exactSecret}"]`);
@@ -829,8 +863,9 @@ async function verifyPackedIdentityPreferences(packages) {
         await click("Save", editor("secret"));
         await timeout('phase6.vault.secrets.getInfo("unassociated-synthetic",{identityId:null}).then(info => info?.id)',
             "The selectable editor did not write in the explicit unassociated scope");
-        await set("Identity", "unassociated", vaultPage);
-        await timeout("!" + match('x-listview[aria-label="Connections"]', vaultPage), "Unassociated Connections were not explicitly excluded");
+        await timeout(`!${match('x-page[src*="/preferences/vault-secret.js"]')}`, "The unassociated Secret editor did not close");
+        await selectVaultIdentity("unassociated");
+        await timeout(match('x-listview[aria-label="Connections"]', vaultPage) + '?.querySelectorAll("x-listview-item").length === 0', "Unassociated inventory contained Connections");
 
         // Controlled orphan fixture: remove only the public registry record, outside the UI's restricted deletion path.
         await page.evaluate(`(async () => {
@@ -852,13 +887,13 @@ async function verifyPackedIdentityPreferences(packages) {
         const orphanTable = 'x-listview[aria-label="Verified orphans"]';
         const diagnostic = match('x-datafield[label="Secrets"] x-notice[type="error"][message*="verified orphans"]', vaultPage);
         await timeout(diagnostic, "All-owner orphan diagnostic was missing");
-        await set("Identity", "unassociated", vaultPage);
+        await selectVaultIdentity("unassociated");
         const orphanRow = match(orphanTable + ' x-listview-item', vaultPage);
         await timeout(`${orphanRow}?.textContent.includes("${other}")`, "Verified orphan did not appear under the Unassociated filter");
         await click("Remove", vaultPage, orphanTable + ' x-button[tooltip="Remove"]');
         await click("Yes");
         await timeout(match('x-empty[label="No verified orphans"]', vaultPage), "Exact orphan removal did not refresh the inventory");
-        await set("Identity", "all", vaultPage);
+        await selectVaultIdentity("all");
         await timeout(`!${diagnostic}`, "The all-owner inventory still reported an orphan");
 
         // Reset from Advanced while locked and confirm that the independent registry survives.
@@ -872,7 +907,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await page.evaluate(`phase6.vault.initialize({password:${JSON.stringify(password)}})`);
         await openMenu("Identities");
         await click("Remove now-empty Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
-        await click("Yes");
+        await click("Remove", removalDialog);
         await timeout(`phase6.identities.getInfo(${id}).then(info => !info)`, "Now-empty Identity was not removed");
 
         // Drive replacement only from the test fixture, through the actual packed internal module.
@@ -893,7 +928,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const oldTime = await page.evaluate("performance.timeOrigin");
         await close("identities-identity");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${obsolete.id}"]`);
-        await click("Yes");
+        await click("Remove", "preferences/identities-remove.js");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
             "The stale Identity removal did not report an error");
         await page.send("Page.reload");
@@ -968,8 +1003,8 @@ async function verifyFirefoxIdentityPreferences(packages) {
         const saved = await timeout(`phase8.vault.secrets.getInfo("firefox-secret", {identityId:${id}})`, "Firefox saved the Secret outside the selected owner");
         await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
-        await click("Yes");
-        await timeout(match('x-notice[label="Identity management"][message*="Remove this Identity"]', list), "Firefox did not report the restricted deletion");
+        await click("Remove", "preferences/identities-remove.js");
+        await timeout(match('x-notice[label="Identity management"][message*="This Identity owns Vault resources"]', list), "Firefox did not report the restricted deletion");
         await openMenu("Vault");
         await set("Identity", identity.id, vaultPage);
         const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="firefox-secret"]', vaultPage);
@@ -1015,7 +1050,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await timeout(match('x-notice[label="Identity editor"][message*="storage context is no longer active"]', detail), "Firefox did not report the rejected save");
         await close("identities-identity");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${before.id}"]`);
-        await click("Yes");
+        await click("Remove", "preferences/identities-remove.js");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
             "Firefox did not report the rejected removal");
     });

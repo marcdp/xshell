@@ -28,6 +28,20 @@ export function checkIdentityName(name) {
     return name;
 }
 
+export function identityRemovalOptions(options = {}) {
+    // Authorize cascade only with an explicit Boolean and validate the optional revision independently.
+    if (!hasOnlyIdentityFields(options, ["cascade", "expectedRevision"]) ||
+        (Object.hasOwn(options, "cascade") && typeof options.cascade !== "boolean")) {
+        throw new TypeError("Invalid Identity removal options. Cascade must be a Boolean.");
+    }
+    const cascade = Object.hasOwn(options, "cascade") && options.cascade;
+    const expectedRevision = Object.hasOwn(options, "expectedRevision") ? options.expectedRevision : undefined;
+    if (Object.hasOwn(options, "expectedRevision") && !validRevision(expectedRevision)) {
+        throw new TypeError("Identity expectedRevision must be a positive safe integer.");
+    }
+    return {cascade, ...(expectedRevision !== undefined && {expectedRevision})};
+}
+
 export function identityMetadata(value, creating) {
     // Admit the immutable name only at creation; validate descriptors before reading any field.
     if (!hasOnlyIdentityFields(value, creating ? creation : editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");

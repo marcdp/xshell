@@ -1,4 +1,4 @@
-import {displayDate, identityError, identityHref, ownerLabel} from "../../utils/identity.js";
+import {displayDate, identityError, identityHref} from "../../utils/identity.js";
 
 export default {
     contract:{description:"Manage independent Identity metadata and informational claims."},
@@ -35,7 +35,10 @@ export default {
                     </x-listview-item>
                 </x-listview-body>
             </x-listview>
-            <x-empty x-if="!state.items.length" icon="x-profile" label="No Identities" message="Add an Identity to represent a person, account, or other principal."></x-empty>
+            <x-empty x-if="!state.items.length" icon="x-profile" label="No Identities" message="Add an Identity to represent a person, account, or other principal.">
+
+                <x-button label="Add identity" command="add" x-attr:disabled="state.busy"></x-button>
+            </x-empty>
         </x-datafield>
     `,
     state:{
@@ -93,18 +96,16 @@ export default {
                 const item = state.items.find(row => row.id === event.currentTarget.dataset.id);
                 if (!item || state.busy) return;
                 const {id, revision} = item;
-                const preconditions = {expectedRevision:revision};
                 state.busy = true;
                 state.error = "";
                 try {
-                    const confirmed = await dialog.confirm({title:"Remove Identity?", variant:"yesno",
-                        message:`Remove '${ownerLabel(item)}'? An Identity that owns Vault resources cannot be removed. Its resources are never deleted automatically.`});
-                    if (confirmed !== "yes") return;
-                    await identities.remove(id, preconditions);
+                    const selection = await dialog.open({href:"page:x:/pages/preferences/identities-remove.js", context:{name:item.name}});
+                    if (!selection?.confirmed) return;
+                    await identities.remove(id, {cascade:selection.cascade === true, expectedRevision:revision});
                     await this.refresh();
                 } catch (error) {
                     state.error = identityError(error, "Identity removal could not be confirmed. Refresh before trying again.");
-                    if (["identity-conflict", "identity-not-found"].includes(error?.code)) await this.refresh();
+                    if (["identity-conflict", "identity-not-found", "identity-removal-partial"].includes(error?.code)) await this.refresh();
                 } finally {
                     state.busy = false;
                 }

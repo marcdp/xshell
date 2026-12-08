@@ -11,7 +11,7 @@ import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT, GENERATION_EVENT, RESET_EVENT, storageError, isRecord,
     record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, checkPasskeyArguments, binaryView, validSnapshot, validConnectionTestResult,
-    wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
+    wireError, readError, timeout, checkIdentityRemoval, REMOVE_INDEPENDENT_IDENTITY
 } from "./protocol.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
@@ -27,11 +27,11 @@ export async function accessIdentityResource(vault, database, method, args, acce
     return invoke(database, method, args, access);
 }
 
-export async function removeIndependentIdentity(vault, database, id, revision, signal) {
+export async function removeIndependentIdentity(vault, database, id, options, signal) {
     // The public Service surface exposes removal through the Identities Service.
     const remove = identityRemovers.get(vault);
     if (!remove) throw new Error("Identity removal requires the Vault Service.");
-    await remove(database, id, revision, signal);
+    await remove(database, id, options, signal);
 }
 
 function effectiveOptions(options = {}) {
@@ -147,9 +147,9 @@ export default class Vault {
                 throw Object.assign(new Error("Vault and Identities do not share the same storage context."), {code:"identity-context-invalid"});
             }
         };
-        identityRemovers.set(this, (database, id, revision, signal) => {
+        identityRemovers.set(this, (database, id, options, signal) => {
             requireIdentityDatabase(database);
-            return this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal);
+            return this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, options], signal);
         });
         identityAccessors.set(this, (database, method, args, access) => {
             requireIdentityDatabase(database);
@@ -360,6 +360,7 @@ export default class Vault {
         const revision = this.#state?.revision;
         if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
         checkPasskeyArguments(method, args);
+        if (method === REMOVE_INDEPENDENT_IDENTITY) checkIdentityRemoval(args);
         if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
         const scope = checkResourceOptions(method, args);
         const interactive = access?.interactive ?? (method === "secrets.get" && scope.interactive);

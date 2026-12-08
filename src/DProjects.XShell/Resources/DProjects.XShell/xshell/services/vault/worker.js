@@ -14,7 +14,7 @@ import {checkFetchMetadata, readBody, transferResponse} from "./connections/tran
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
-    REMOVE_INDEPENDENT_IDENTITY, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner
+    REMOVE_INDEPENDENT_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -46,7 +46,7 @@ const operations = Object.freeze({
     "certificates.list": [0, 1, (c, a, r) => c.certificates.list(r)],
     "certificates.update": [2, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
     "certificates.remove": [1, 2, (c, a, r) => c.certificates.remove(a[0], r)],
-    [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], a[1], r)],
+    [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], checkIdentityRemoval(a), r)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 3, (c, a, r) => c.passkeys.update(a[0], a[1], a[2], r)],

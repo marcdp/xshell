@@ -9,7 +9,7 @@ Accepted — Implemented.
 - The independent Identities Service owns the single registry, public metadata, ordered informational claims, and best-effort operational usage.
   The Service exposes metadata and revision-based edits independently of Vault. Frozen handles scope confidential operations to one owner and generation.
 - The Vault Service owns Secrets, Keys, Certificates, Connections, and verified orphan administration. Ownership is optional for the first three
-  collections and required for Connections. The worker authenticates ownership and names, coordinates restricted deletion, and verifies the
+  collections and required for Connections. The worker authenticates ownership and names, coordinates Identity removal, and verifies the
   authoritative route before each outbound Fetch dispatch. Authenticated Fetch delegates to Vault Connections.
 - A master password or Passkey opens the same Profile-local Vault session and DEK. Protected operations resume only after the worker issues a
   definitive, single-use pre-execution challenge. Passkey updates and removal can require the exact enrollment and revision.
@@ -277,14 +277,18 @@ admitted application and Profile's authoritative Identity store. A document asse
 
 ### Restricted Identity removal
 
-Reject removal if any associated Secret, Key, Certificate, or Connection exists. Users remove those resources explicitly first. Hold lifecycle
-coordination across the absence check and Identity deletion commit, including the Identity revision precondition. A concurrent resource create
-must either commit before the check and block deletion or observe the missing owner and fail. Vault must establish absence safely across all four
-collections. An unreadable, incomplete, or unauthenticated inventory cannot prove absence.
+Restricted deletion remains the default. It rejects if an associated Secret, Key, Certificate, or Connection exists. Exclusive lifecycle
+admission covers the owner and revision check, authentication of the complete primary-store inventories, and the final Identity registry commit.
+An initialized Vault must be unlocked. A reliably empty uninitialized Vault can authorize removal without initialization.
 
-An initialized, locked Vault may require authentication for that check. If Vault has never been initialized and the worker can establish there
-are no associated records, removal can proceed without initializing Vault. Revalidate after any authentication interaction before committing.
-Restricted deletion avoids accidental destruction of valuable credentials or private keys and requires no cross-database cascading transaction.
+Explicit `cascade:true` extends the original restricted policy. The worker deletes associated Secrets, Keys, Certificates, and Connections
+in one Vault transaction, using authenticated ownership and resource UUIDs. It then deletes the Identity in a separate registry transaction.
+A concurrent resource creation must commit before verification or await the outcome of removal. Other Identities, their resources,
+unassociated resources, and Passkeys are preserved.
+
+The databases commit independently. When Vault deletion commits and Identity deletion fails, the worker reports `identity-removal-partial`,
+keeps the Identity, and publishes resource notifications for the committed deletions. The caller can explicitly retry Identity removal.
+On successful registry deletion the worker publishes the Identity removal notification.
 
 ### Missing owners and administrative removal
 
@@ -338,8 +342,8 @@ Preferences
 
 The independent Identities contribution supports browsing and editing metadata and ordered claims without Vault authentication. Descriptive
 updates require the observed revision; external changes preserve the local draft and require explicit reload before a conflicting save.
-Restricted deletion verifies resource absence, never cascades, and can request the configured unlock workflow only after a definite
-pre-execution lock rejection.
+The confirmation defaults to restricted deletion and offers an unchecked cascade option. If Vault is locked, users unlock it in Vault Preferences
+before retrying removal.
 
 Associated resource sections require explicit Vault authentication. Both views reuse the same resource editors and do not show confidential
 metadata or counts while locked. The global manager filters across all owners, the unassociated scope, or one Identity. Creation selects an owner

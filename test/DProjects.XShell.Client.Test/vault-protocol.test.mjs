@@ -822,12 +822,175 @@ test("owner operations fail closed when coordination or the independent registry
     assert.ok(identities.records("identities").some(({id}) => id === first.id));
 });
 
-test("restricted removal rechecks the Identity revision after its authenticated Vault scan", {timeout:10_000}, async () => {
-    const {identities, worker, first} = ownershipDatabases();
+test("explicit Identity cascade deletes resources by UUID and invalidates their Connections", {timeout:10_000}, async () => {
+    const {vault:storage, identities, first, second, spare} = ownershipDatabases();
+    const environment = createWorkerEnvironment(setGlobal);
+    dispose.push(() => environment.close());
+    setGlobal("isSecureContext", true);
+    setGlobal("navigator", {locks:navigator.locks, credentials:{get() {}, async create() {
+        return {rawId:Uint8Array.of(1).buffer, getClientExtensionResults:() =>
+            ({prf:{enabled:true, results:{first:new Uint8Array(32).fill(42).buffer}}})};
+    }}});
+    const events = [];
+    const vault = new Vault({bus:{emit:(event, detail) => { if (event === "vault:changed") events.push(detail); }}});
+    const runtime = identityRuntime(() => vault), service = runtime.service;
+    assert.equal(await vault.ready(), "uninitialized");
+    await service.remove(spare.id, {cascade:true});
+    assert.equal(await vault.ready(), "uninitialized");
+    await vault.initialize({password});
+    await vault.passkeys.add({id:"device", password});
+
+    const scope = identityId => ({identityId});
+    const file = Uint8Array.of(1);
+    const creates = {
+        secrets:(name, owner) => vault.secrets.set(name, {value:"fixture"}, scope(owner)),
+        keys:(name, owner) => vault.keys.create(name, scope(owner)),
+        certificates:(name, owner) => vault.certificates.import(name, file, {type:"public", format:"der", fileName:"file.der", ...scope(owner)}),
+        connections:(name, owner) => vault.connections.create(name, {realm:origin + "/" + name + "/", authType:"httpBearer",
+            authInfo:{token:owner === first.id ? "first-fixture" : "second-fixture"}, ...scope(owner)})
+    };
+    for (const [collection, create] of Object.entries(creates)) {
+        await create("same", first.id);
+        await create("second-resource", first.id);
+        await create("same", second.id);
+        if (collection !== "connections") await create("same", null);
+    }
+    const names = Object.keys(creates);
+    const before = Object.fromEntries([...names, "passkeys", "metadata"].map(name => [name, storage.records(name)]));
+    await assert.rejects(service.remove(first.id), {code:"identity-owned-resources"});
+    await assert.rejects(service.remove(first.id, {cascade:false, expectedRevision:first.revision}), {code:"identity-owned-resources"});
+    await assert.rejects(service.remove(first.id, {cascade:true, expectedRevision:first.revision + 1}), {code:"identity-conflict"});
+    for (const name of names) assert.deepEqual(storage.records(name), before[name]);
+
+    await vault.lock();
+    await assert.rejects(service.remove(first.id, {cascade:true}), {code:"identity-removal-locked"});
+    await vault.unlock({password});
+    const started = Promise.withResolvers(), endpoint = origin + "/same/file";
+    let requests = 0;
+    setGlobal("fetch", request => {
+        requests++;
+        if (request.headers.get("authorization") === "Bearer second-fixture") return Promise.resolve(new Response(null, {status:204}));
+        return new Promise((_, reject) => {
+            request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+            started.resolve(request.signal);
+        });
+    });
+    const firstIdentity = await service.get(first.id), secondIdentity = await service.get(second.id);
+    const pending = assert.rejects(firstIdentity.connections.fetch(endpoint, {interactive:false}), {name:"AbortError"});
+    const signal = await started.promise;
+    events.length = 0;
+    await service.remove(first.id, {cascade:true, expectedRevision:first.revision});
+    await pending;
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(identities.records("identities").map(({id}) => id), [second.id]);
+    for (const name of names) assert.deepEqual(storage.records(name), before[name].filter(item => item.identityId !== first.id));
+    assert.deepEqual(storage.records("passkeys"), before.passkeys);
+    assert.deepEqual(storage.records("metadata"), before.metadata);
+    assert.deepEqual(events, ["secret", "key", "certificate", "connection"].map(kind => ({kind, action:"removed"})));
+    assert.deepEqual(await vault.orphans.list(), []);
+    await assert.rejects(firstIdentity.connections.fetch(endpoint, {interactive:false}), {code:"identity-not-found"});
+    assert.equal((await secondIdentity.connections.fetch(endpoint, {interactive:false})).status, 204);
+    assert.equal(requests, 2);
+});
+
+test("cascade aborts atomically and reports registry failure after committed Vault deletion", {timeout:10_000}, async () => {
+    const {vault, identities, worker, first, second} = ownershipDatabases();
+    const port = rawPort(worker), peer = rawPort(worker);
+    await Promise.all([port.open(), peer.open()]);
+    const call = (method, ...args) => port.invoke(method, args).result;
+    await call("initialize", {password});
+    const selection = {identityId:first.id}, cascade = {cascade:true, expectedRevision:first.revision};
+    for (const args of [[first.id, {cascade:"true"}], [first.id, {cascade:true, expectedRevision:0}],
+        [first.id, {cascade:false, unknown:true}], [first.id, null], [first.id, 1], ["invalid", cascade]]) {
+        assert.equal((await port.invoke(REMOVE_INDEPENDENT_IDENTITY, args).result).error.name, "TypeError");
+    }
+    await call("secrets.set", "one", "fixture", selection);
+    await call("keys.create", "two", selection);
+    await call("certificates.import", "three", Uint8Array.of(1), {...selection, type:"public", format:"der", fileName:"file.der"});
+    await call("connections.create", "four", {...selection, realm:origin, authType:"httpBearer", authInfo:{token:"fixture"}});
+    const stores = ["secrets", "keys", "certificates", "connections"];
+    const original = stores.map(store => vault.records(store));
+    const baseline = () => assert.deepEqual(stores.map(store => vault.records(store)), original);
+    const remove = () => call(REMOVE_INDEPENDENT_IDENTITY, first.id, cascade);
+    const removedEvents = () => peer.queued.filter(({event, detail}) => event === "vault:changed" && detail.action === "removed");
+
+    vault.putRecord("secrets", {...original[0][0], identityId:second.id, ownerScope:second.id});
+    assert.match((await remove()).error.message, /authenticated name/i);
+    assert.ok(identities.records("identities").some(({id}) => id === first.id));
+    vault.putRecord("secrets", original[0][0]);
+    baseline();
+
+    // Detect a changed selected record during the deleting transaction.
+    vault.observeReads(({mode, store, method}) => {
+        if (mode === "readwrite" && store === "certificates" && method === "get") {
+            vault.putRecord(store, {...original[2][0], name:"changed"});
+        }
+    });
+    assert.match((await remove()).error.message, /changed during the operation/u);
+    baseline();
+
+    const reads = [];
+    vault.observeReads(({mode, scope, store, method}) => {
+        if (mode === "readwrite" && method === "get") reads.push({scope, store});
+    });
+    vault.failNextDelete("connections");
+    assert.equal((await remove()).type, "failure");
+    assert.deepEqual(reads, stores.map(store => ({scope:stores, store})));
+    baseline();
+    assert.equal(removedEvents().length, 0);
+    assert.ok(identities.records("identities").some(({id}) => id === first.id));
+
+    let settled = false;
+    vault.onNextCommit("connections", () => { settled = true; });
+    identities.observeReads(({mode}) => { if (mode === "readwrite") assert.ok(settled); });
+    identities.failNextDelete("identities");
+    assert.equal((await remove()).error.code, "identity-removal-partial");
+    assert.ok(identities.records("identities").some(({id}) => id === first.id));
+    assert.deepEqual(stores.map(store => vault.records(store)), [[], [], [], []]);
+    assert.deepEqual(removedEvents().map(({detail}) => detail.kind), ["secret", "key", "certificate", "connection"]);
+    assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, first.id, {expectedRevision:first.revision})).type, "result");
+
+    // Competing resource creation remains queued until the Identity removal settles.
+    await call("secrets.set", "five", "fixture", {identityId:second.id});
+    const deletingRegistry = Promise.withResolvers(), finish = Promise.withResolvers();
+    identities.beforeNextCommit("identities", commit => { deletingRegistry.resolve(); void finish.promise.then(commit); });
+    const deleting = call(REMOVE_INDEPENDENT_IDENTITY, second.id, {cascade:true});
+    await deletingRegistry.promise;
+    const creating = peer.invoke("secrets.set", ["late", "fixture", {identityId:second.id}]).result;
+    try {
+        await flush();
+        assert.ok((await navigator.locks.query()).pending.some(lock => lock.name === identityLifecycleName("xshell-identities") &&
+            lock.mode === "shared"));
+    } finally { finish.resolve(); }
+    assert.equal((await deleting).type, "result");
+    assert.equal((await creating).error.code, "identity-not-found");
+});
+
+test("cascade publishes committed resource removals when a later session loss aborts the Identity transaction", {timeout:10_000}, async () => {
+    const {vault, identities, worker, first} = ownershipDatabases();
+    const port = rawPort(worker), peer = rawPort(worker);
+    await Promise.all([port.open(), peer.open()]);
+    await port.invoke("initialize", [{password}]).result;
+    await port.invoke("secrets.set", ["one", "fixture", {identityId:first.id}]).result;
+    const pendingRegistry = Promise.withResolvers();
+    identities.beforeNextCommit("identities", pendingRegistry.resolve);
+    const deleting = port.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id, {cascade:true}]).result;
+    await pendingRegistry.promise;
+    assert.deepEqual(vault.records("secrets"), []);
+    const notification = await peer.next(message => message.event === "vault:changed" && message.detail.action === "removed");
+    assert.deepEqual(notification.detail, {kind:"secret", action:"removed"});
+    await peer.invoke("lock").result;
+    assert.equal((await deleting).error.code, "identity-removal-partial");
+    assert.ok(identities.records("identities").some(({id}) => id === first.id));
+});
+
+for (const cascade of [false, true]) test("Identity removal rechecks the revision after its Vault scan (cascade: " + cascade + ")", {timeout:10_000}, async () => {
+    const {vault, identities, worker, first} = ownershipDatabases();
     const port = rawPort(worker);
     await port.open();
     await port.invoke("initialize", [{password}]).result;
-    await port.invoke("secrets.set", ["unassociated", "value"]).result;
+    await port.invoke("secrets.set", ["token", "value", {identityId:cascade ? first.id : null}]).result;
+    const original = vault.records("secrets");
     const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
     const native = crypto;
     setGlobal("crypto", {subtle:new Proxy(native.subtle, {get(target, property) {
@@ -842,12 +1005,13 @@ test("restricted removal rechecks the Identity revision after its authenticated 
             return execute(options, ...args);
         };
     }})});
-    const deleting = port.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id, 1]).result;
+    const deleting = port.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id, {cascade, expectedRevision:1}]).result;
     await entered.promise;
     const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
     try { assert.equal((await registry.update(first.id, {label:"Edited"}, 1)).info.revision, 2); }
     finally { proceed.resolve(); }
     assert.equal((await deleting).error.code, "identity-conflict");
+    assert.deepEqual(vault.records("secrets"), original);
     assert.equal(identities.records("identities").find(({id}) => id === first.id).label, "Edited");
 });
 
@@ -1958,7 +2122,7 @@ test("conditional named operations reject stale revisions and replacement record
     }
     await call(b, "lock");
     await a.next(message => message.type === "event" && message.state?.status === "locked");
-    assert.equal((await call(a, REMOVE_INDEPENDENT_IDENTITY, first.id, first.revision)).error.code, "identity-removal-locked");
+    assert.equal((await call(a, REMOVE_INDEPENDENT_IDENTITY, first.id, {expectedRevision:first.revision})).error.code, "identity-removal-locked");
 });
 
 test("Vault invalidates captured session and generation signals before related Bus notifications", async () => {

@@ -394,6 +394,17 @@ async function exerciseVaultOwnership() {
     await vault.unlock({password});
     await rejects(service.remove(first.id, {expectedRevision:2}), /identity-conflict/);
 
+    const cascaded = await service.create({name:"cascade-fixture"});
+    for (const [, create] of collections) await create("shared", {identityId:cascaded.id});
+    await service.remove(cascaded.id, {cascade:true, expectedRevision:1});
+    equal(await peer.service.has(cascaded.id), false);
+    for (const [collection] of collections) {
+        const remaining = await peerVault[collection].list(frame.contentWindow.JSON.parse('{"all":true}'));
+        equal(remaining.some(record => record.identityId === cascaded.id), false);
+        equal(remaining.some(record => record.identityId === second.id && record.name === "shared"), true);
+    }
+    equal(await vault.secrets.get("shared"), "local");
+
     // Force both orderings with actual registry and lifecycle locks across two documents.
     const createFirst = await service.create({name:"creation-first", label:"Creation first"});
     let gate = holdDatabase(name);

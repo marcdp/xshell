@@ -135,7 +135,7 @@ An independent Identity can own Secrets, Keys, Certificates, and Connections by 
 | `xshell:vault-reset:<vault database name>` | Vault reset and Identity-only replacement share an exclusive, non-queueing maintenance intent. |
 | Vault database name | The Vault SharedWorker holds this exclusive lock for its generation. Maintenance takes it to stop and exclude workers. |
 | `xshell:identity-generation:<identity database name>` | The document Identities Service holds a shared generation lock. Replacement takes it exclusively. |
-| `xshell:identity-lifecycle:<identity database name>` | The worker takes shared admission for owner-scoped operations and inventories across all owners. Restricted Identity deletion, verified orphan removal, and coordinated maintenance take exclusive admission. |
+| `xshell:identity-lifecycle:<identity database name>` | The worker takes shared admission for owner-scoped operations and inventories across all owners. Identity deletion, verified orphan removal, and coordinated maintenance take exclusive admission. |
 | Identity database name | Registry transactions take shared admission. Maintenance takes exclusive admission. |
 
 The worker derives the Identity database name from its admitted application mount and Profile. It validates stored metadata under shared
@@ -163,14 +163,21 @@ can advance usage independently of descriptive revisions.
 
 ### Restricted removal
 
-The Vault worker holds exclusive lifecycle admission across the authoritative owner lookup, its Vault ownership inventory, and the independent
-Identity deletion transaction. The inventory reads the primary stores for Secrets, Keys, Certificates, and Connections and authenticates each record's
-name and ownership. It does this without decrypting Secret values, private keys, certificate files, or Connection credentials. Remove owned resources explicitly before
-deleting the Identity. A damaged inventory prevents removal.
+Restricted deletion is the default for `identities.remove(id, options?)`. Pass `{cascade:true}` explicitly to remove associated resources.
+Both modes accept an optional positive safe integer `expectedRevision`. An initialized Vault must be unlocked. Removing an Identity from
+an uninitialized Vault requires proving its stores are empty and does not initialize it. Unavailable, incompatible, or damaged storage prevents removal.
 
-An initialized Vault must be unlocked before removal. An uninitialized Vault can authorize removal when its stores are reliably empty.
-Storage or coordination failures prevent removal. The deletion transaction rechecks the Identity revision, then the worker sends the committed
-notification to documents listening in the same Profile and cancels that owner's active draft Connection tests. Ordinary Identity reads, creation, and metadata edits use only the Identity registry.
+The Vault worker holds exclusive lifecycle admission from the authoritative Identity lookup through registry deletion. It reads the primary
+Secret, Key, Certificate, and Connection stores and authenticates resource names and ownership before classifying them by Identity UUID.
+Restricted removal rejects when the Identity owns resources. Cascade deletes the associated resources together in one Vault transaction.
+The Identity registry deletion follows that commit and rechecks the Identity revision. Other Identities, their resources, unassociated
+resources, and Passkeys are preserved.
+
+If the Vault transaction aborts, both the resources and the Identity remain. If it commits and the registry deletion fails,
+`identity-removal-partial` reports that the associated resources were removed. Refresh Identities and explicitly retry removal.
+The worker publishes notifications for each committed resource collection and publishes the Identity removal after the registry commit.
+
+Ordinary Identity reads, creation, and metadata edits use only the Identity registry.
 
 Profile removal takes locks in the order documented in [Removing a Profile](170-profiles.md#removing-a-profile). Both removal and
 replacement drain Vault before acquiring any Identity barriers, and hold the Vault barrier until maintenance settles. IndexedDB commits
@@ -196,9 +203,8 @@ unencrypted fields. Last used is approximate operational usage, not proof of suc
 To manage an Identity's Secrets, Keys, Certificates, and Connections, use [Preferences → Vault](100-vault.md#vault-pages)
 and select the entry in the **Identity** filter.
 
-Removal requires confirmation and is restricted while any Vault resource is associated with the selected UUID. If Vault is locked, the Identity
-inventory reports the deletion error. Unlock it in **Preferences → Vault** before trying again. An empty uninitialized Vault does not have to be created.
-Remove owned resources explicitly before removing their owner.
+Removal requires confirmation. Select **Remove all associated Vault resources** to authorize cascade deletion. The checkbox starts unchecked.
+If Vault is locked, unlock it in Vault Preferences before retrying removal.
 
 The inventory refreshes after committed changes from another tab. The detail Page loads metadata on open and closes after a successful save.
 Saving a draft based on an older revision or a missing record reports an error and keeps the draft. Reopen the detail Page to load the current version.

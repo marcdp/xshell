@@ -9,9 +9,8 @@ import {createPasswordKdf, validatePasswordKdf, derivePasswordKey, samePasswordK
 import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX, OWNER_INDEX} from "./storage.js";
 import {isSlug} from "../../utils/slugs.js";
 import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION, UUID_PATTERN, MAX_CERTIFICATE_SIZE,
-    NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
+    STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
 import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
-import {validIdentityId, validRevision} from "../identities/metadata.js";
 import {checkResourceName, binaryView, checkCredentials, checkPasskeyArguments, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
@@ -24,7 +23,6 @@ const VAULT_ID = "vault";
 const MIN_PASSWORD_LENGTH = 12;
 const MAX_DIGEST_NONCE_ENTRIES = 1024;
 const MAX_DIGEST_NONCE_COUNT = 0xffffffff;
-const OWNERSHIP_STORES = [...NAMED_STORES, CONNECTION_STORE];
 const ORPHAN_COLLECTIONS = Object.freeze({
     secrets:[SECRET_STORE, "Secret", secretPurpose, secretNamePurpose],
     keys:[KEY_STORE, "Key", keyPurpose, keyNamePurpose],
@@ -540,9 +538,8 @@ export default class VaultCore {
         });
     }
 
-    async removeIndependentIdentity(id, revision, request) {
+    async removeIndependentIdentity(id, {cascade, expectedRevision}, request) {
         // Require authentication for an initialized Vault before taking exclusive lifecycle admission.
-        if (!validIdentityId(id) || (revision !== undefined && !validRevision(revision))) throw new TypeError("Invalid Identity removal arguments.");
         await this.ready();
         const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
         const context = {...request, signal};
@@ -564,31 +561,47 @@ export default class VaultCore {
             const identity = await this.#ownerRegistry.get(id, signal);
             check();
             if (!identity) throw routingError("identity-not-found");
-            if (revision !== undefined && identity.revision !== revision) throw routingError("identity-conflict");
+            if (expectedRevision !== undefined && identity.revision !== expectedRevision) throw routingError("identity-conflict");
 
             // Prove absence using the primary stores, including records omitted by damaged ownership indexes.
+            let removedResources = false;
             if (uninitialized) {
                 const keys = await this.#storage.read(STORES, (_, transaction) =>
                     STORES.map(name => transaction.objectStore(name).getAllKeys()), check, signal);
                 if (keys.some(store => store.length)) throw new Error("Uninitialized Vault storage is not empty.");
             } else {
                 const session = await this.#session(context);
-                const records = await this.#readRecord(OWNERSHIP_STORES, (_, transaction) =>
-                    OWNERSHIP_STORES.map(name => transaction.objectStore(name).getAll()), session);
-                let owned = false;
-                for (const [index, store] of OWNERSHIP_STORES.entries()) {
+                const owned = Object.values(ORPHAN_COLLECTIONS).map(([store, kind, , namePurpose]) => ({store, kind, namePurpose, records:[]}));
+                const records = await this.#readRecord(owned.map(group => group.store), (_, transaction) =>
+                    owned.map(group => transaction.objectStore(group.store).getAll()), session);
+                for (const [index, group] of owned.entries()) {
                     for (const record of records[index]) {
-                        if (store === CONNECTION_STORE) await this.#authenticateConnection(record, session);
-                        else await this.#authenticateResourceOwner(store, record, session);
-                        if (record.identityId === id) owned = true;
+                        if (group.store === CONNECTION_STORE) await this.#authenticateConnection(record, session);
+                        else await this.#authenticateResourceOwner(group.store, record, session);
+                        if (record.identityId === id) group.records.push(record);
                     }
                 }
-                if (owned) throw routingError("identity-owned-resources");
+                const affected = owned.filter(group => group.records.length);
+                if (affected.length && !cascade) throw routingError("identity-owned-resources");
+                if (affected.length) {
+                    // A metadata edit during the ownership scan must fail before committing Vault deletions.
+                    const current = await this.#ownerRegistry.get(id, signal);
+                    check();
+                    if (!current) throw routingError("identity-not-found");
+                    if (current.revision !== identity.revision) throw routingError("identity-conflict");
+                    await this.#deleteIdentityResources(affected, session);
+                    removedResources = true;
+                }
             }
 
-            // Recheck the revision and session in the deleting transaction. Notify only after commit.
-            check();
-            await this.#ownerRegistry.remove(id, identity.revision, signal, check);
+            // The Identity transaction follows the Vault commit while exclusive admission is still held.
+            try {
+                check();
+                await this.#ownerRegistry.remove(id, identity.revision, signal, check);
+            } catch (error) {
+                if (removedResources) throw routingError("identity-removal-partial");
+                throw error;
+            }
             for (const abort of this.#connectionOperations.get(`identity:${id}`) ?? []) abort();
             this.#notifyIdentityRemoved(id);
         });
@@ -652,6 +665,32 @@ export default class VaultCore {
     }
 
     // methods private
+    async #deleteIdentityResources(groups, session) {
+        // Recheck authenticated snapshots by primary key and delete all selected resources in one transaction.
+        const stores = groups.map(group => group.store);
+        const selected = groups.flatMap(({store, kind, namePurpose, records}) => records.map(record => ({store, kind, namePurpose, record})));
+        await this.#writeRecord(stores, session, (_, transaction) =>
+            selected.map(({store, record}) => transaction.objectStore(store).get(record.id)),
+        (_, current, transaction) => {
+            for (const [index, {store, kind, namePurpose, record}] of selected.entries()) {
+                if (store === CONNECTION_STORE) this.#assertConnectionSnapshot(current[index], record);
+                else this.#assertNamedSnapshot(current[index], record, namePurpose, kind);
+            }
+            return selected.map(({store, record}) => transaction.objectStore(store).delete(record.id));
+        });
+
+        // A confirmed commit owns the notifications and Connection invalidation, even after cancellation.
+        for (const {store, kind, records} of groups) {
+            if (store === CONNECTION_STORE) {
+                for (const {id} of records) {
+                    this.#connectionIdentities.delete(id);
+                    this.#invalidateConnection(id);
+                }
+            }
+            this.#notifyChanged(kind.toLowerCase(), "removed");
+        }
+    }
+
     async #readOrphanOwners(session) {
         // An unavailable or incompatible registry cannot establish absence.
         const owners = await this.#ownerRegistry.listExisting(session.signal);

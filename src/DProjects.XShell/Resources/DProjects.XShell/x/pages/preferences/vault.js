@@ -57,9 +57,9 @@ export default {
 
 
         <x-datafields x-if="state.status == 'unlocked'">
-            <x-datafield type="select" label="Identity" x-prop:domain="state.identityOptions" x-prop:value="state.identity" x-on:change="changeIdentity" x-attr:disabled="state.busy || state.loading"></x-datafield>
+            <x-datafield type="select" label="Identity" x-prop:domain="state.identityOptions" x-prop:value="state.identity" x-on:change="changeIdentity" x-attr:disabled="state.busy || state.loading" description="Select the identity to manage its associated resources"></x-datafield>
 
-            <x-datafield label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible x-attr:collapsed="state.connections.length == 0">
+            <x-datafield label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible x-attr:collapsed="state.connections.length == 0" description="List of all connections associated with the selected identity">
                 <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
                 <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
                     <x-listview-head>
@@ -91,7 +91,7 @@ export default {
                 <x-empty class="plain" x-if="!state.connections.length && !state.inventoryErrors.connections && !state.loading" icon="x-link" label="No connections"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Certificates" class="no-padding" collapsible x-attr:label-suffix="(state.certificates.length > 0 ? state.certificates.length : '')" x-attr:collapsed="state.certificates.length == 0">
+            <x-datafield label="Certificates" class="no-padding" collapsible x-attr:label-suffix="(state.certificates.length > 0 ? state.certificates.length : '')" x-attr:collapsed="state.certificates.length == 0" description="List of all certificates associated with the selected identity">
                 <x-notice x-if="state.inventoryErrors.certificates" type="error" x-attr:message="state.inventoryErrors.certificates"></x-notice>
                 <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
                     <x-listview-head>
@@ -125,7 +125,7 @@ export default {
                 <x-empty class="plain" x-if="!state.certificates.length && !state.inventoryErrors.certificates && !state.loading" icon="x-file" label="No certificates"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Keys" class="no-padding" collapsible x-attr:label-suffix="(state.keys.length > 0 ? state.keys.length : '')" x-attr:collapsed="state.keys.length == 0">
+            <x-datafield label="Keys" class="no-padding" collapsible x-attr:label-suffix="(state.keys.length > 0 ? state.keys.length : '')" x-attr:collapsed="state.keys.length == 0" description="List of all keys associated with the selected identity">
                 <x-notice x-if="state.inventoryErrors.keys" type="error" x-attr:message="state.inventoryErrors.keys"></x-notice>
                 <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
                     <x-listview-head>
@@ -155,7 +155,7 @@ export default {
                 <x-empty class="plain" x-if="!state.keys.length && !state.inventoryErrors.keys && !state.loading" icon="x-key" label="No keys"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Secrets" class="no-padding" collapsible x-attr:label-suffix="(state.secrets.length > 0 ? state.secrets.length : '')" x-attr:collapsed="state.secrets.length == 0">
+            <x-datafield label="Secrets" class="no-padding" collapsible x-attr:label-suffix="(state.secrets.length > 0 ? state.secrets.length : '')" x-attr:collapsed="state.secrets.length == 0" description="List of all secrets associated with the selected identity">
                 <x-notice x-if="state.inventoryErrors.secrets" type="error" x-attr:message="state.inventoryErrors.secrets"></x-notice>
                 <x-listview view="details" aria-label="Secrets" data-collection="secrets" x-on:activate="editResource">
                     <x-listview-head>
@@ -184,7 +184,7 @@ export default {
             </x-datafield>
         </x-datafields> 
 
-        <x-details label="Advanced" class="datafield">
+        <x-details label="Advanced" class="datafield" x-if="state.status != 'uninitialized'" description="Advanced settings for the vault.">
             <x-datafields>
 
                 <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" x-if="state.status == 'unlocked'"></x-datafield>
@@ -246,7 +246,7 @@ export default {
                         label="No verified orphans" icon="x-key"></x-empty>
                 </x-datafield>
 
-                <x-datafield label="Vault reset" class="no-padding no-border"
+                <x-datafield label="Vault reset" class="no-padding no-border"                    
                     description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
                     <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
                 </x-datafield>

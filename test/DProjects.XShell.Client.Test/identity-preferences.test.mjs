@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 
 import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities.js";
+import IdentityRemovalPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-remove.js";
 import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-identity.js";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -94,7 +95,7 @@ test("Core Preferences registers peer Identities and Vault entries and new Pages
     const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js"/u);
     assert.match(manifest, /"id": "vault", "label": "Vault"/u);
-    for (const definition of [IdentitiesPage, IdentityPage, VaultPage]) {
+    for (const definition of [IdentitiesPage, IdentityPage, IdentityRemovalPage, VaultPage]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
     }
@@ -219,11 +220,11 @@ test("Obsolete Identity operations report the usual errors in the inventory and 
     await Promise.all([list.controller.load(), editor.controller.load()]);
     editor.state.label = "Unsaved obsolete draft";
     const confirmation = Promise.withResolvers();
-    list.dialog.confirm = () => confirmation.promise;
+    list.dialog.open = () => confirmation.promise;
     const remove = list.controller.remove(fromRow(first.id));
     active.abort(code("identity-context-invalid", "The Identity storage context is no longer active. Reload XShell to continue."));
     for (const f of [list, editor]) f.records.set(first.id, {...first, description:"Replaced at the same revision"});
-    confirmation.resolve("yes");
+    confirmation.resolve({confirmed:true, cascade:false});
     await remove;
     await editor.controller.save();
     assert.deepEqual(list.calls.remove, []);
@@ -278,39 +279,52 @@ test("The Identity editor reads metadata on open and reports stale or missing re
     assert.equal(reads, 1);
 });
 
-test("Identity removal uses the observed revision and reports errors without unlocking or retrying", async () => {
-    for (const behavior of ["decline", "removed", "locked", "stale", "owned", "uncertain", "reset"]) {
+test("Identity confirmation defaults to restricted removal and returns explicit choices", async () => {
+    const state = {...IdentityRemovalPage.state}, closed = [];
+    const dialog = IdentityRemovalPage.controller({state, page:{close(result) { closed.push(result); }}});
+    assert.equal(state.cascade, false);
+    assert.match(IdentityRemovalPage.template, /type="checkbox" label="Remove all associated Vault resources" x-model="state.cascade"/u);
+    dialog.cancel();
+    dialog.remove();
+    state.cascade = true;
+    dialog.remove();
+    assert.deepEqual(closed, [undefined, {confirmed:true, cascade:false}, {confirmed:true, cascade:true}]);
+});
+
+test("Identity removal uses the observed revision and selected scope without unlocking or retrying", async () => {
+    for (const behavior of ["decline", "removed", "cascade", "locked", "stale", "owned", "partial", "uncertain", "reset"]) {
         const f = fixture(IdentitiesPage);
         await f.controller.load();
         let attempts = 0;
         f.identities.remove = async (id, expected) => {
             assert.equal(id, second.id);
-            assert.deepEqual(expected, {expectedRevision:second.revision});
+            assert.deepEqual(expected, {cascade:["cascade", "partial"].includes(behavior), expectedRevision:second.revision});
             attempts++;
-            if (behavior === "removed") { f.records.delete(id); return; }
+            if (["removed", "cascade"].includes(behavior)) { f.records.delete(id); return; }
+            if (behavior === "partial") throw code("identity-removal-partial");
             if (behavior === "owned") throw code("identity-owned-resources");
             if (behavior === "stale") throw code("identity-conflict");
             if (behavior === "uncertain") throw new Error("Vault worker connection was lost.");
             if (behavior === "reset") throw new Error("Vault reset is in progress.");
             throw code("identity-removal-locked", "Vault is locked.");
         };
-        f.dialog.confirm = async options => {
-            assert.match(options.message, /second — Shared label/u);
-            assert.match(options.message, /never deleted automatically/u);
-            return behavior === "decline" ? "no" : "yes";
+        f.dialog.open = async options => {
+            f.calls.open.push(options);
+            return behavior === "decline" ? undefined : {confirmed:true, cascade:["cascade", "partial"].includes(behavior)};
         };
         await f.controller.remove(fromRow(second.id));
         assert.equal(attempts, behavior === "decline" ? 0 : 1);
-        assert.equal(f.records.has(second.id), behavior !== "removed");
-        assert.deepEqual(f.calls.open, []);
+        assert.equal(f.state.items.some(item => item.id === second.id), !["removed", "cascade"].includes(behavior));
+        assert.deepEqual(f.calls.open, [{href:"page:x:/pages/preferences/identities-remove.js", context:{name:second.name}}]);
         assert.deepEqual(f.calls.resolved, []);
         if (behavior === "owned") {
-            assert.match(f.state.error, /Remove this Identity’s Secrets/u);
+            assert.match(f.state.error, /Remove all associated Vault resources/u);
             assert.deepEqual(f.calls.navigate, []);
         }
         if (behavior === "stale") assert.match(f.state.error, /Identity changed/u);
         if (behavior === "uncertain") assert.match(f.state.error, /connection was lost/u);
-        if (behavior === "locked") assert.equal(f.state.error, "Vault is locked.");
+        if (behavior === "locked") assert.equal(f.state.error, "Unlock Vault before removing this Identity.");
+        if (behavior === "partial") assert.match(f.state.error, /resources were removed.*Refresh and retry/u);
         if (behavior === "reset") assert.equal(f.state.error, "Vault reset is in progress.");
     }
 });
