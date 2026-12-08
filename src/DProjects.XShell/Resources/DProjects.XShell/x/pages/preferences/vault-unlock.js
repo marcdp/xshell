@@ -1,5 +1,5 @@
 import {MIN_PASSWORD_LENGTH, currentVaultSession, meetsPasswordMinimum, observeVaultGeneration, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault/vault.js";
-import {formatVaultSessionDuration} from "../../utils/format.js";
+import {formatSessionDuration} from "../../utils/format.js";
 
 export default {
     meta: {
@@ -200,7 +200,7 @@ export default {
                 if (!alive || closing || state.obsolete) return;
                 const minutes = vault.sessionMinutes;
                 state.sessionDescription = minutes === 0 ? "Vault will remain unlocked until explicitly locked or its SharedWorker terminates."
-                    : `Vault will automatically lock after ${formatVaultSessionDuration(minutes)}.`;
+                    : `Vault will automatically lock after ${formatSessionDuration(minutes)}.`;
             },
 
             unload() {

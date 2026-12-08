@@ -1,10 +1,10 @@
 import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault/vault.js";
 import {vaultInventory, vaultInventoryState} from "../../utils/vault/vault-preferences.js";
-import {formatVaultSessionDuration} from "../../utils/format.js";
+import {formatSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
     value:String(minutes),
-    label:minutes === 0 ? "Never automatically lock" : minutes === 1440 ? "24 hours" : formatVaultSessionDuration(minutes)
+    label:minutes === 0 ? "Never automatically lock" : minutes === 1440 ? "24 hours" : formatSessionDuration(minutes)
 }));
 
 export default {
@@ -221,7 +221,7 @@ export default {
                 const current = String(vault.sessionMinutes);
                 const preset = sessionDurations.find(option => option.value === current);
                 state.sessionDurations = preset ? sessionDurations
-                    : [...sessionDurations, {value:current, label:formatVaultSessionDuration(vault.sessionMinutes)}];
+                    : [...sessionDurations, {value:current, label:formatSessionDuration(vault.sessionMinutes)}];
                 state.sessionMinutes = current;
                 state.sessionMinutesDraft = current;
             },

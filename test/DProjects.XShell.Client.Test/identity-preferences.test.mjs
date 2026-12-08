@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 
 import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities.js";
-import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identity.js";
+import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-identity.js";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 import OrphansPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-orphans.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";

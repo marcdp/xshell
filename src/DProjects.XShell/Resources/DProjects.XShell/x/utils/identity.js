@@ -1,4 +1,4 @@
-export const identityHref = "page:x:/pages/preferences/identity.js";
+export const identityHref = "page:x:/pages/preferences/identities-identity.js";
 export const identitiesHref = "page:x:/pages/preferences/identities.js";
 export const invalidIdentityContext = "The Identity storage context is no longer active. Reload XShell to continue.";
 

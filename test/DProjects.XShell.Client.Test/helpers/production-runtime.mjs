@@ -687,7 +687,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const framework = base + config.xshell.assets.path + "/xshell.js";
         await installPhase6Services(page, framework);
         const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu} = identityPreferencesControls(page);
-        const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
+        const list = "preferences/identities.js", detail = "preferences/identities-identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
         const password = "synthetic phase six master password";
         await page.evaluate(`phase6.vault.initialize({password:${JSON.stringify(password)}}).then(() => phase6.vault.lock())`);
@@ -708,7 +708,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await fillIdentityClaims(detail);
         await click("Save", detail);
         await timeout('phase6.identities.list().then(items => items.length === 1)', "Identity was not saved while Vault was locked");
-        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "The Identity editor did not close after creation");
+        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "The Identity editor did not close after creation");
         const identity = await page.evaluate("phase6.identities.list().then(items => items[0])");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
@@ -738,7 +738,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await timeout('phase6.vault.status === "locked"', "Peer lock did not propagate");
 
         assert.equal(await page.evaluate(`!${match('x-details[label="Vault resources"]', detail)}`), true);
-        await close("identity");
+        await close("identities-identity");
         await openMenu("Vault");
         await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
@@ -885,7 +885,7 @@ async function verifyPackedIdentityPreferences(packages) {
         assert.equal(await page.evaluate(`phase6.identities.update(${sameId}, {description:"Stale write"}, {expectedRevision:${obsolete.revision}})
             .then(() => "written", error => error.code)`), "identity-context-invalid");
         const oldTime = await page.evaluate("performance.timeOrigin");
-        await close("identity");
+        await close("identities-identity");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${obsolete.id}"]`);
         await click("Yes");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
@@ -907,7 +907,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
     await withFirefoxPage(join(workspace, "firefox-identity-preferences"), base + "/", async page => {
         await waitForPage(page, home);
         const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, openMenu} = identityPreferencesControls(page);
-        const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
+        const list = "preferences/identities.js", detail = "preferences/identities-identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
 
         // A separate client of the packed worker supplies fixture state and observes committed service results.
@@ -934,7 +934,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         const id = JSON.stringify(identity.id);
         assert.equal(identity.name, "firefox-identity");
-        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "Firefox did not close the editor after creation");
+        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after creation");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await expand("Advanced", detail);
         await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
@@ -943,7 +943,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await set("Description", "Metadata edited while locked", detail);
         await click("Save", detail);
         await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2)`, "Firefox did not save the metadata edit");
-        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "Firefox did not close the editor after editing");
+        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after editing");
         assert.equal(await page.evaluate("phase8.vault.status"), "locked");
 
         // Use the real authentication dialog and create a Secret from the selected owner filter.
@@ -1008,7 +1008,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         })()`);
         await click("Save", detail);
         await timeout(match('x-notice[label="Identity editor"][message*="storage context is no longer active"]', detail), "Firefox did not report the rejected save");
-        await close("identity");
+        await close("identities-identity");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${before.id}"]`);
         await click("Yes");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
