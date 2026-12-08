@@ -1,4 +1,4 @@
-import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault/vault.js";
+import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault.js";
 
 export default {
     contract: {

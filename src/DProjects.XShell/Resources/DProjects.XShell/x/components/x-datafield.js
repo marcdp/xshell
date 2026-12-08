@@ -64,8 +64,9 @@ export default {
         properties: {
             label:          {type:"string", default:"", attribute:true, state:true, description:""},
             labelMode:      {type:"string", default:"auto", attribute:true, state:true, description:""},
-            description:    {type:"string", default:"", attribute:true, state:true, description:""},
             labelSecondary: {type:"string", default:"", attribute:true, state:true, description:""},
+            labelSuffix:    {type:"string", default:"", attribute:true, state:true, description:""},
+            description:    {type:"string", default:"", attribute:true, state:true, description:""},
             message:        {type:"string", default:"", attribute:true, state:true, description:""},
             type:           {type:"string", default:"", attribute:true, state:true, description:""},
             placeholder:    {type:"string", default:"", attribute:true, state:true, description:""},
@@ -203,6 +204,10 @@ export default {
         :host label span.label {font-weight:600; }
         :host label span.required {}
         :host label .icon-collapsible {display:none; }
+
+        :host .label-suffix {font-weight:normal; color:var(--x-datafield-color-placeholder);}
+        :host .label-suffix::before { content: '('; }
+        :host .label-suffix::after { content: ')'; }
 
         :host label span.langs {float:right; display:inline-flex; gap:.15em; position:absolute; right:0; top:-.7em;}
         :host label span.langs div {display:flex; gap:.15em}
@@ -518,6 +523,7 @@ export default {
                     <span class="caption" x-on:click="toggleCollapse">
                         <span class="label" x-if="state.label" x-text="state.label"></span>
                         <span class="required" x-if="state.required">*</span>
+                        <span class="label-suffix" x-if="state.labelSuffix" x-text="state.labelSuffix"></span>
                         <x-icon class="icon-collapsible" icon="x-keyboard-arrow-down"></x-icon>
                     </span>
                     

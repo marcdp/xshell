@@ -24,7 +24,7 @@
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true},
           "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Immutable lowercase slug, unique within the admitted application mount and Profile."},
-          "label": {"type": "string", "pattern": "\\S", "description": "Nonblank display label. Surrounding whitespace is trimmed."},
+          "label": {"type": "string", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
           "description": {"type": "string"},
           "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier."},
           "subject": {"type": ["string", "null"], "minLength": 1, "description": "Informational principal identifier."},
@@ -68,10 +68,10 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "label"],
+        "required": ["name"],
         "properties": {
           "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the admitted application mount and Profile."},
-          "label": {"type": "string", "pattern": "\\S", "description": "Nonblank display label. Surrounding whitespace is trimmed."},
+          "label": {"type": "string", "default": "", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
           "description": {"type": "string", "default": ""},
           "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier.", "default": null},
           "subject": {"type": ["string", "null"], "minLength": 1, "description": "Informational principal identifier.", "default": null},
@@ -96,7 +96,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "label": {"type": "string", "pattern": "\\S", "description": "Nonblank display label. Surrounding whitespace is trimmed."},
+          "label": {"type": "string", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
           "description": {"type": "string"},
           "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier."},
           "subject": {"type": ["string", "null"], "minLength": 1, "description": "Informational principal identifier."},
@@ -991,7 +991,7 @@
       "returns": {"ref": "identityInfo", "description": "Resolves to undefined when the UUID is absent."}
     },
     "list": {
-      "description": "List detached metadata snapshots by label, with ties ordered by UUID.",
+      "description": "List detached metadata snapshots ordered by name.",
       "returns": {
         "type": "array",
         "schema": {
@@ -1007,7 +1007,7 @@
                 "readOnly": true
               },
               "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Immutable lowercase slug, unique within the admitted application mount and Profile."},
-              "label": {"type": "string", "pattern": "\\S", "description": "Nonblank display label. Surrounding whitespace is trimmed."},
+              "label": {"type": "string", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
               "description": {"type": "string"},
               "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier."},
               "subject": {"type": ["string", "null"], "minLength": 1, "description": "Informational principal identifier."},

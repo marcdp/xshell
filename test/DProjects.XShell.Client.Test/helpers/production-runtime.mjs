@@ -713,8 +713,8 @@ async function verifyPackedIdentityPreferences(packages) {
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
         assert.equal(identity.name, "primary-principal");
-        assert.equal(identity.label, identity.name);
-        await timeout(match('x-listview-item[label="primary-principal"][description="primary-principal"]', list), "Identity inventory did not show the name and label");
+        assert.equal(identity.label, "");
+        await timeout(match('x-listview-item[label="primary-principal"][description=""]', list), "Identity inventory did not show the name without an empty label");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Saved Identity name was editable");
         assert.equal(await page.evaluate("phase6.vault.status"), "locked");
@@ -822,7 +822,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const creationOwner = field("Identity", editor("secret"));
         await timeout(`${creationOwner}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Vault creation did not preselect the filtered owner");
         assert.equal(await page.evaluate(`${creationOwner}.shadowRoot.querySelector("select").selectedOptions[0].textContent.trim()`),
-            "primary-principal — primary-principal");
+            "primary-principal");
         await set("Identity", "unassociated", editor("secret"));
         await set("Name", "unassociated-synthetic", editor("secret"));
         await set("Secret", "disposable value", editor("secret"));
@@ -939,7 +939,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         const id = JSON.stringify(identity.id);
         assert.equal(identity.name, "firefox-identity");
-        assert.equal(identity.label, identity.name);
+        assert.equal(identity.label, "");
         await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after creation");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await expand("Advanced", detail);

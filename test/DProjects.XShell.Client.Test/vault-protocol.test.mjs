@@ -552,7 +552,7 @@ test("verified orphan administration inspects primary stores and deletes only an
 
     identities.putRecord("identities", first);
     await assert.rejects(vault.orphans.remove(exact(inventory[0])), {code:"vault-orphan-ineligible"});
-    identities.putRecord("identities", {...first, label:""});
+    identities.putRecord("identities", {...first, label:null});
     await assert.rejects(vault.orphans.list(), {code:"identity-record-invalid"});
     await assert.rejects(vault.orphans.remove(exact(inventory[0])), {code:"identity-record-invalid"});
     const open = globalThis.indexedDB;
@@ -716,7 +716,7 @@ test("the worker authenticates ownership independently of index entries and reje
         assert.equal((await call(store + ".has", local.name, selected)).type, "failure");
         vault.putRecord(store, local);
 
-        identities.putRecord("identities", {...second, label:""});
+        identities.putRecord("identities", {...second, label:null});
         assert.equal((await create("bad-owner", other)).error.code, "identity-record-invalid");
         identities.putRecord("identities", second);
         assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.code, "identity-owned-resources");

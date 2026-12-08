@@ -124,10 +124,10 @@ export default class Identities {
     }
 
     async list() {
-        // Use the framework's label ordering convention and resolve ties by UUID.
+        // Order the inventory by its unique programmatic names.
         const records = await this.#generation.run(() => this.#registry.list());
         this.#generation.signal.throwIfAborted();
-        return records.sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
+        return records.sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async has(id) {

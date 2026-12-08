@@ -1,4 +1,4 @@
-import {ownerLabel} from "../identity.js";
+import {ownerLabel} from "./identity.js";
 
 // Mirror the worker policy without importing across independently versioned modules.
 export const MIN_PASSWORD_LENGTH = 12;

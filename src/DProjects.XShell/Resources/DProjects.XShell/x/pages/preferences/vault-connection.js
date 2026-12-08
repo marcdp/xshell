@@ -1,5 +1,5 @@
 import {displayDate} from "../../utils/identity.js";
-import {readVaultResource, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault/vault.js";
+import {readVaultResource, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
 
 export default {
     contract: {

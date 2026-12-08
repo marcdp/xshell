@@ -112,9 +112,9 @@ export default {
                 // Close only after the registry accepts the changes.
                 if (state.busy || !state.ready) return;
                 const {name, description, issuer, subject} = state;
-                const label = (id === null ? name : state.label).trim();
+                const label = state.label.trim();
                 const claims = state.claims.map(({type, value}) => ({type, value}));
-                if (!label) return void (state.error = id === null ? "Enter an Identity name." : "Enter an Identity label.");
+                if (id === null && !name.trim()) return void (state.error = "Enter an Identity name.");
                 if (claims.some(claim => !claim.type.trim())) return void (state.error = "Enter a nonblank type for every claim.");
                 const fields = {label, description, issuer:issuer === "" ? null : issuer, subject:subject === "" ? null : subject, claims};
                 state.busy = true;

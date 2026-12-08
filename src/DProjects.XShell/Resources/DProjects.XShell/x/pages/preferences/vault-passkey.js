@@ -1,5 +1,5 @@
 import {displayDate} from "../../utils/identity.js";
-import {passkeyEnrollmentSupported} from "../../utils/vault/vault.js";
+import {passkeyEnrollmentSupported} from "../../utils/vault.js";
 
 export default {
     contract: {
@@ -87,7 +87,7 @@ export default {
                 // Reauthenticate enrollment with the master password.
                 if (!state.ready || state.busy) return;
                 const {id, description, password} = state;
-                const label = state.label.trim() || id;
+                const label = state.label.trim();
                 state.error = "";
                 state.busy = true;
                 try {

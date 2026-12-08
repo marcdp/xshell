@@ -64,10 +64,8 @@ export function checkName(name, kind = "Secret") {
 }
 
 function checkLabel(label) {
-    // Validate a passkey label.
-    if (typeof label !== "string" || !label.trim()) {
-        throw new TypeError("A non-empty passkey label is required.");
-    }
+    // Normalize optional passkey display text.
+    if (typeof label !== "string") throw new TypeError("Passkey label must be a string.");
     return label.trim();
 }
 
@@ -270,7 +268,7 @@ function validatePasskey(record) {
     // Validate a persisted passkey registration.
     if (!record || record.version !== AUTH_RECORD_VERSION || typeof record.id !== "string" || !PASSKEY_ID_PATTERN.test(record.id) ||
         typeof record.credentialId !== "string" || !/^[A-Za-z0-9_-]+$/u.test(record.credentialId) ||
-        typeof record.label !== "string" || !record.label || typeof record.createdAt !== "string" || !Number.isFinite(Date.parse(record.createdAt)) ||
+        typeof record.label !== "string" || typeof record.createdAt !== "string" || !Number.isFinite(Date.parse(record.createdAt)) ||
         typeof record.description !== "string" || !validLastUsedAt(record.lastUsedAt) ||
         !bytes(record.prfSalt, 32) || !bytes(record.wrappedDek?.iv, 12) || !bytes(record.wrappedDek?.ciphertext, 48)) {
         throw new Error("A passkey registration is damaged.");
@@ -1739,7 +1737,7 @@ export default class VaultCore {
         // Register a WebAuthn passkey that wraps the vault key.
         checkCredentials("passkeys.add", options);
         const id = checkPasskeyId(options?.id);
-        const label = checkLabel(options?.label);
+        const label = Object.hasOwn(options, "label") ? checkLabel(options.label) : "";
         const description = options?.description === undefined ? "" : checkDescription(options.description);
         const password = checkPassword(options.password);
         const session = await this.#session(request);
@@ -1762,7 +1760,7 @@ export default class VaultCore {
         const credential = await authentication.create({publicKey:{
             challenge: randomBytes(32),
             rp: {name:"XShell"},
-            user: {id:bytes(metadata.user.id, 32), name:metadata.user.name, displayName:metadata.user.displayName},
+            user: {id:bytes(metadata.user.id, 32), name:metadata.user.name, displayName:label || id},
             pubKeyCredParams: [{type:"public-key", alg:-7}, {type:"public-key", alg:-257}],
             timeout: 60_000,
             attestation: "none",

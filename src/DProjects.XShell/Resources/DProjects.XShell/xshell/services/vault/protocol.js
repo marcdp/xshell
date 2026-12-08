@@ -3,8 +3,8 @@
 import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Older workers cannot read the version 2 Identity registry used for owner admission.
-export const VERSION = 23;
+// Older workers reject persisted Identity and Passkey records with empty labels.
+export const VERSION = 24;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

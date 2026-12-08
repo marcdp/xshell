@@ -88,7 +88,7 @@ test("invalid metadata and preconditions reject before any persistence admission
     const {createOptions, updateOptions, revisionPreconditions, identityId, identityName, identityInfo} = contract.types;
     const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }}});
     try {
-        for (const options of [{}, {label:"X"}, {name:"work"}, ...[{label:"  "}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
+        for (const options of [{}, {label:"X"}, ...[{label:null}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
             ...["id", "realm", "createdAt", "modifiedAt", "lastUsedAt", "revision", "credentials", "unknown"].map(key => ({label:"X", [key]:1})),
             ...[null, {}, [{type:" ", value:""}], [{type:"t"}], [{type:"t", value:{}}], [{type:"t", value:"", extra:1}]]
                 .map(claims => ({label:"X", claims}))].map(options => ({name:"work", ...options}))]) {
@@ -103,11 +103,13 @@ test("invalid metadata and preconditions reject before any persistence admission
             await assert.rejects(identities.getByName(name), TypeError);
         }
         for (const name of ["work", "personal", "company-admin", "account-2"]) {
+            assert.ok(validator.validate({name}, createOptions.schema).valid);
+            assert.ok(validator.validate({name, label:""}, createOptions.schema).valid);
             assert.ok(validator.validate({name, label:"Work"}, createOptions.schema).valid);
             assert.ok(validator.validate(name, identityName.schema).valid);
         }
         const time = "2026-01-01T00:00:00.000Z";
-        const record = {id, label:"Work", description:"", issuer:null, subject:null, claims:[], createdAt:time, modifiedAt:time,
+        const record = {id, label:"", description:"", issuer:null, subject:null, claims:[], createdAt:time, modifiedAt:time,
             lastUsedAt:null, revision:1};
         for (const schema of [identityInfo.schema, contract.methods.list.returns.schema.items]) {
             assert.equal(validator.validate(record, schema).valid, false);
@@ -123,7 +125,8 @@ test("invalid metadata and preconditions reject before any persistence admission
             {name:"work", label:"X", claims:[claimAccessor]}, {name:"work", label:"X", claims:arrayAccessor}]) {
             await assert.rejects(identities.create(options), TypeError);
         }
-        for (const options of [{id}, {name:"work"}, {label:null}, {description:null}, {claims:[{type:null,value:""}]}]) {
+        assert.ok(validator.validate({label:""}, updateOptions.schema).valid);
+        for (const options of [{id}, {name:"work"}, {label:null}, {label:1}, {description:null}, {claims:[{type:null,value:""}]}]) {
             assert.equal(validator.validate(options, updateOptions.schema).valid, false);
             await assert.rejects(identities.update(id, options), TypeError);
         }

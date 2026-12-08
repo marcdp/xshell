@@ -8,8 +8,8 @@ export function displayDate(value) {
 }
 
 export function ownerLabel(identity) {
-    // The unique name distinguishes owners even when their display labels repeat.
-    return `${identity.name} — ${identity.label}`;
+    // Show a distinct friendly label alongside the programmatic name.
+    return identity.label && identity.label !== identity.name ? `${identity.name} — ${identity.label}` : identity.name;
 }
 
 export function identityError(error, fallback) {

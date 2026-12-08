@@ -143,10 +143,11 @@ async function exerciseIdentities() {
     equal(await mount.service.has(id), false);
     equal([work.name, mount.name], ["xshell-identities@work", "/different:xshell-identities"]);
     equal([work.events, mount.events], [[], []]);
-    for (const runtime of [work, mount]) {
-        const scoped = await runtime.service.create(peerInput({name:"beta", label:"Beta"}));
+    for (const [runtime, options] of [[work, {name:"beta"}], [mount, {name:"beta", label:""}]]) {
+        const scoped = await runtime.service.create(peerInput(options));
         equal(scoped.id === id, false);
         equal((await runtime.service.getByName("beta")).id, scoped.id);
+        equal((await scoped.getInfo()).label, "");
         equal(runtime.events.length, 1);
     }
     equal((await service.getByName("beta")).id, id);
@@ -188,12 +189,14 @@ async function exerciseIdentities() {
     equal(await (await service.getByName("beta")).getInfo(), updated);
     const second = await service.create({name:"alpha-1", label:"Alpha", issuer:"same", subject:"same"});
     const third = await service.create({name:"alpha-2", label:"Alpha", issuer:"same", subject:"same"});
-    const last = await service.create({name:"zulu", label:"Zulu"});
-    equal((await service.list()).map(record => record.id), [[id, second.id, third.id].sort(), last.id].flat());
+    const last = await service.create({name:"zulu"});
+    equal((await service.list()).map(record => [record.id, record.label]), [[second.id, "Alpha"], [third.id, "Alpha"], [id, "Alpha"], [last.id, ""]]);
+    const cleared = await service.update(third.id, {label:""});
+    equal([(await third.getInfo()).label, cleared.label], ["", ""]);
     equal((await service.getInfo(id)).revision, 5);
     equal((await service.getInfo(id)).modifiedAt, updated.modifiedAt);
     const expected = [event(id, "created"), ...Array.from({length:4}, () => event(id, "updated")),
-        ...[second, third, last].map(item => event(item.id, "created"))];
+        ...[second, third, last].map(item => event(item.id, "created")), event(third.id, "updated")];
     await seen(peer, ...expected);
     await seen(owner, ...expected);
 
@@ -758,7 +761,7 @@ async function exerciseIdentityReplacement() {
             {type:"team", value:"first"}, {type:"team", value:""}, {type:"team", value:"second"}
         ]});
         const snapshot = await original.getInfo();
-        const replacement = {...snapshot, label:"Replacement"};
+        const replacement = {...snapshot, label:""};
         const nativeChannel = child.BroadcastChannel;
         child.BroadcastChannel = class extends nativeChannel {
             constructor(channel) {

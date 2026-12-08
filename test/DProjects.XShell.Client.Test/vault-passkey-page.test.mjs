@@ -57,7 +57,6 @@ test("passkey editor keeps the master password populated during enrollment and c
     assert.match(PasskeyPage.template, /descriptions are stored as plaintext local metadata/u);
     assert.match(PasskeyPage.template, /type="slug" label="ID"[^>]*required/u);
 
-    state.label = "  Tablet  ";
     state.description = "Travel device";
     await controller.save();
     assert.match(state.error, /Passkey ID is required/u);
@@ -73,7 +72,7 @@ test("passkey editor keeps the master password populated during enrollment and c
     assert.equal(state.busy, true);
     assert.equal(state.password, "master password");
     await controller.save();
-    assert.deepEqual(calls.addPasskey, [{id:"travel-tablet", label:"Tablet", description:"Travel device", password:"master password"}]);
+    assert.deepEqual(calls.addPasskey, [{id:"travel-tablet", label:"", description:"Travel device", password:"master password"}]);
     pending.resolve();
     await save;
 
@@ -96,13 +95,13 @@ test("passkey editor loads the immutable ID and updates the label and descriptio
     }
     assert.match(PasskeyPage.template, /label="ID"[^>]*x-attr:readonly="state.editing"/u);
     state.id = "different-id";
-    state.label = "Workstation";
+    state.label = "";
     state.description = "Primary workstation";
 
     await controller.save();
 
     assert.deepEqual(calls.addPasskey, []);
-    assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"Workstation", description:"Primary workstation"},
+    assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"", description:"Primary workstation"},
         {expectedRegistration:registration.registration, expectedRevision:registration.revision}]]);
     assert.deepEqual(calls.close, [undefined]);
 });

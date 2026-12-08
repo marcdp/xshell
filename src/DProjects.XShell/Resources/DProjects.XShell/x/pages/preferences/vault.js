@@ -1,5 +1,5 @@
 import {displayDate, ownerLabel} from "../../utils/identity.js";
-import {passkeyEnrollmentSupported} from "../../utils/vault/vault.js";
+import {passkeyEnrollmentSupported} from "../../utils/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
@@ -61,7 +61,7 @@ export default {
                 x-attr:disabled="state.busy || state.loading"></x-datafield>
             <x-notice x-if="state.loading" type="working" label="Loading Vault resources"></x-notice>
 
-            <x-datafield x-if="state.identity != 'unassociated'" label="Connections" class="no-padding" collapsible>
+            <x-datafield x-if="state.identity != 'unassociated'" label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible x-attr:collapsed="state.connections.length == 0">
                 <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
                 <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
                     <x-listview-head>
@@ -93,7 +93,7 @@ export default {
                 <x-empty class="plain" x-if="!state.connections.length && !state.inventoryErrors.connections && !state.loading" icon="x-link" label="No connections"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Certificates" class="no-padding" collapsible>
+            <x-datafield label="Certificates" class="no-padding" collapsible x-attr:label-suffix="(state.certificates.length > 0 ? state.certificates.length : '')" x-attr:collapsed="state.certificates.length == 0">
                 <x-notice x-if="state.inventoryErrors.certificates" type="error" x-attr:message="state.inventoryErrors.certificates"></x-notice>
                 <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
                     <x-listview-head>
@@ -127,7 +127,7 @@ export default {
                 <x-empty class="plain" x-if="!state.certificates.length && !state.inventoryErrors.certificates && !state.loading" icon="x-file" label="No certificates"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Keys" class="no-padding" collapsible>
+            <x-datafield label="Keys" class="no-padding" collapsible x-attr:label-suffix="(state.keys.length > 0 ? state.keys.length : '')" x-attr:collapsed="state.keys.length == 0">
                 <x-notice x-if="state.inventoryErrors.keys" type="error" x-attr:message="state.inventoryErrors.keys"></x-notice>
                 <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
                     <x-listview-head>
@@ -157,7 +157,7 @@ export default {
                 <x-empty class="plain" x-if="!state.keys.length && !state.inventoryErrors.keys && !state.loading" icon="x-key" label="No keys"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Secrets" class="no-padding" collapsible>
+            <x-datafield label="Secrets" class="no-padding" collapsible x-attr:label-suffix="(state.secrets.length > 0 ? state.secrets.length : '')" x-attr:collapsed="state.secrets.length == 0">
                 <x-notice x-if="state.inventoryErrors.secrets" type="error" x-attr:message="state.inventoryErrors.secrets"></x-notice>
                 <x-listview view="details" aria-label="Secrets" data-collection="secrets" x-on:activate="editResource">
                     <x-listview-head>
@@ -191,11 +191,11 @@ export default {
 
                 <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" x-if="state.status == 'unlocked'"></x-datafield>
                 
-                <x-datafield label="Master password" class="no-padding no-border" x-if="state.status == 'unlocked'">
+                <x-datafield label="Master password" class="no-padding no-border" x-if="state.status == 'unlocked'" description="Change your master password to secure your vault.">
                     <x-button label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
                 </x-datafield>
 
-                <x-datafield label="Passkeys" class="no-padding" collapsible x-if="state.status == 'unlocked'">
+                <x-datafield label="Passkeys" class="no-padding" collapsible x-if="state.status == 'unlocked'" description="Manage your passkeys to unlock the vault.">
                     <x-notice x-if="state.inventoryErrors.passkeys" type="error" x-attr:message="state.inventoryErrors.passkeys"></x-notice>
                     <x-listview view="details" aria-label="Passkeys" data-collection="passkeys" x-on:activate="editResource">
                         <x-listview-head>
@@ -221,7 +221,7 @@ export default {
                     <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
                 </x-datafield>
 
-                <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding" collapsible>
+                <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding" collapsible description="Resources that are verified but orphaned, and can be safely removed.">
                     <x-notice x-if="state.inventoryErrors.orphans" type="error" x-attr:message="state.inventoryErrors.orphans"></x-notice>
                     <x-listview view="details" aria-label="Verified orphans" class="orphans">
                         <x-listview-head>

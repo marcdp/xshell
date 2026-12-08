@@ -1,4 +1,4 @@
-import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum, passkeyEnrollmentSupported} from "../../utils/vault/vault.js";
+import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum, passkeyEnrollmentSupported} from "../../utils/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
 export default {
@@ -80,7 +80,8 @@ export default {
                     if (state.status === "uninitialized") page.label = "Create vault";
                     else {
                         const passkeys = passkeySupported ? await vault.passkeys.list() : [];
-                        state.credentials = [...passkeys.map(item => ({value:"passkey:" + item.id, label:item.label,
+                        state.credentials = [...passkeys.map(item => ({value:"passkey:" + item.id,
+                            label:item.label && item.label !== item.id ? item.id + " — " + item.label : item.id,
                             description:item.description, icon:"x-passkey"})), {value:"password", label:"Master password", icon:"x-password"}];
                         state.credential = state.credentials[0].value;
                     }
@@ -132,7 +133,7 @@ export default {
                 state.busy = true;
                 try {
                     page.context?.vaultGeneration?.throwIfAborted();
-                    await vault.passkeys.add({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
+                    await vault.passkeys.add({id:"this-device", description:"Use this device to unlock vault", password:enrollmentPassword});
                     await this.closeUnlocked();
                 } catch (error) {
                     state.error = error?.message || "Passkey registration failed.";

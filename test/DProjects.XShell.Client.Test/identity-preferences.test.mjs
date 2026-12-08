@@ -111,7 +111,7 @@ test("duplicate Identity names preserve the creation draft so the user can retry
     f.state.name = "available";
     await f.controller.save();
     assert.equal(f.records.get(first.id).name, "available");
-    assert.equal(f.records.get(first.id).label, "available");
+    assert.equal(f.records.get(first.id).label, "");
     assert.equal(f.calls.close, 1);
 });
 
@@ -163,7 +163,7 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
     assert.equal(f.calls.close, 0);
     f.state.claims = [{type:"department", value:""}, {type:"department", value:"first"}];
     await f.controller.save();
-    assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"new-principal", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
+    assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
         claims:[{type:"department", value:""}, {type:"department", value:"first"}]});
     assert.equal(f.calls.close, 1);
     assert.deepEqual(f.calls.resolved, []);
@@ -177,15 +177,15 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
 
     // Even a changed query cannot change the originally admitted identity.
     const edit = fixture(IdentityPage, {state:{identityId:first.id}});
-    edit.records.set(first.id, f.records.get(first.id));
+    edit.records.set(first.id, {...f.records.get(first.id), label:"Friendly name"});
     await edit.controller.load();
     edit.state.identityId = second.id;
     edit.state.name = "not-an-edit";
-    edit.state.label = "New principal";
+    edit.state.label = "";
     edit.state.issuer = edit.state.subject = "";
     edit.state.claims[0].value = "Updated after creation";
     await edit.controller.save();
-    assert.deepEqual(edit.calls.update, [{id:first.id, changes:{label:"New principal", issuer:null, subject:null, claims:[
+    assert.deepEqual(edit.calls.update, [{id:first.id, changes:{label:"", issuer:null, subject:null, claims:[
         {type:"department", value:"Updated after creation"}, {type:"department", value:"first"}
     ]}, options:{expectedRevision:1}}]);
     assert.equal(edit.calls.close, 1);
@@ -328,7 +328,10 @@ test("Identity filtering keeps same-name resource rows distinct and uses conditi
         };
     }
     await f.changeSession("unlocked");
+    f.records.set(first.id, {...first, label:first.name});
+    f.records.set(second.id, {...second, label:""});
     await f.controller.load();
+    assert.deepEqual(f.state.identityOptions.map(option => option.label), ["All", "Unassociated", "first", "second"]);
     assert.deepEqual(f.state.secrets.map(item => item.id), items.map(item => item.id));
     assert.deepEqual(f.state.secrets.map(({identity, label}) => [identity, label]), [["first", "First token"], ["second", "Other token"]]);
     await f.controller.editResource(fromRow(items[1].id, "secrets"));

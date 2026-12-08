@@ -24,7 +24,7 @@ export default {
                 </x-listview-head>
                 <x-listview-body>
                     <x-listview-item x-for="item in state.items" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                        x-attr:description="item.label" icon="x-profile">
+                        x-attr:description="item.label != item.name ? item.label : ''" icon="x-profile">
                         <span slot="bottom" x-if="item.summary" x-text="item.summary"></span>
                         <span x-text="item.createdDisplay"></span>
                         <span x-text="item.lastUsedDisplay"></span>

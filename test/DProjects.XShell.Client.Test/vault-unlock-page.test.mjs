@@ -224,7 +224,6 @@ test("Vault authentication Page automatically enrolls the selected default passk
 
         assert.deepEqual(page.calls.addPasskey, [{
             id:"this-device",
-            label:"This device",
             description:"Use this device to unlock vault",
             password:"synthetic master passphrase"
         }]);
@@ -275,7 +274,7 @@ test("Vault authentication Page preserves initialization after enrollment failur
 
         await page.controller.enrollPasskey();
         assert.deepEqual(page.calls.addPasskey[1], {
-            id:"this-device", label:"This device", description:"Use this device to unlock vault", password:"synthetic master passphrase"
+            id:"this-device", description:"Use this device to unlock vault", password:"synthetic master passphrase"
         });
         assert.deepEqual(page.calls.close, [{unlocked:true}]);
     });
@@ -390,7 +389,13 @@ test("Vault authentication Page preserves password and passkey unlock flows", as
 
     await withWebAuthn(async () => {
         const passkey = createPage({sessionMinutes:15});
+        passkey.vault.passkeys.list = async () => [
+            {id:"passkey", label:"", description:""},
+            {id:"matching", label:"matching", description:""},
+            {id:"laptop", label:"My laptop", description:"Work computer"}
+        ];
         await passkey.controller.load();
+        assert.deepEqual(passkey.state.credentials.map(item => item.label), ["passkey", "matching", "laptop — My laptop", "Master password"]);
         assert.deepEqual(passkey.calls.postRender, []);
         passkey.state.credential = "passkey:passkey";
         await passkey.controller.authenticate();

@@ -31,16 +31,13 @@ export function identityMetadata(value, creating) {
     // Admit the immutable name only at creation; validate descriptors before reading any field.
     if (!hasOnlyIdentityFields(value, creating ? creation : editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
     const result = creating ? {name:checkIdentityName(Object.hasOwn(value, "name") ? value.name : undefined),
-        description:"", issuer:null, subject:null, claims:[]} : {};
+        description:"", issuer:null, subject:null, claims:[], label:""} : {};
     for (const key of editable) {
-        if (!Object.hasOwn(value, key)) {
-            if (creating && key === "label") throw new TypeError("Identity label is required.");
-            continue;
-        }
+        if (!Object.hasOwn(value, key)) continue;
         const field = value[key];
         switch (key) {
             case "label":
-                if (typeof field !== "string" || !field.trim()) throw new TypeError("Identity label must be nonblank text.");
+                if (typeof field !== "string") throw new TypeError("Identity label must be a string.");
                 result.label = field.trim();
                 break;
             case "description":

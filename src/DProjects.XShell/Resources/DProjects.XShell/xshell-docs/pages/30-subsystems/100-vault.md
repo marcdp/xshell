@@ -46,7 +46,7 @@ share a worker with different KDF rules. Argon2id is a possible future native al
 
 During first-time vault creation, the authentication Page offers **Set up a default passkey** when the secure browser context exposes both WebAuthn
 credential creation and retrieval. The checkbox is selected by default. After the master-password vault is initialized, the Page automatically
-attempts enrollment with ID `this-device`, label **This device**, and description
+attempts enrollment with ID `this-device` and description
 **Use this device to unlock vault**.
 The Page retains the initialization password in private controller closure state only for this optional step because
 `vault.passkeys.add()` reauthenticates against the master password; it does not expose the password through reactive Page state or the dialog result.
@@ -453,7 +453,7 @@ emit mutation events, or move the session deadline.
 ### Passkeys
 
 ```js
-const registration = await vault.passkeys.add({ id: "work-laptop", label: "Laptop", password, description: "Work computer" });
+const registration = await vault.passkeys.add({ id: "work-laptop", password, description: "Work computer" });
 const expected = item => ({expectedRegistration:item.registration, expectedRevision:item.revision});
 await vault.passkeys.update(registration.id, {label:"Workstation", description:"Primary workstation"}, expected(registration));
 const current = (await vault.passkeys.list()).find(item => item.id === registration.id);
@@ -463,11 +463,12 @@ await vault.passkeys.remove(current.id, expected(current));
 Each passkey has a caller-chosen XShell `id` that can be reused after removal. Use lowercase ASCII letters and digits, with optional single
 hyphens between groups. `vault.passkeys.add()` and `vault.passkeys.list()` return `id`, `registration`, `label`, `description`, `createdAt`,
 `modifiedAt`, `lastUsedAt`, and `revision`. Listing is available while locked. The opaque `registration` token identifies one enrollment.
+An omitted label is stored as an empty string. The passkey ID is the fallback display name in the UI and in WebAuthn enrollment.
 Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
 
 `vault.passkeys.add()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
 the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `vault.passkeys.update()` accepts a label,
-a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
+a description, or both. An empty label clears it. The ID, creation time, PRF salt, and wrapped DEK are immutable.
 
 Both management mutations require an unlocked Vault. Supply both `expectedRegistration` and `expectedRevision` to match the observed
 enrollment in the write transaction. A missing, replaced, or revised registration rejects with `vault-passkey-conflict`.
@@ -789,8 +790,9 @@ side effects.
 
 **Preferences → Vault** shows the Session and resource tables for Secrets, Keys, Certificates, and Connections.
 **Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
-The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Each resource table displays the resource name, optional
-friendly label, and Identity name. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.
+The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Names and passkey IDs are programmatic identifiers.
+Resource tables show the identifier as the primary text and a distinct, nonempty label as secondary text. Labels do not affect lookup, ownership,
+authentication, or routing. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.
 If the worker reports an authenticated orphan, the affected collection shows an error. Select a different scope or expand **Verified orphans**
 under **Advanced**. The verified orphan table shows all collections independently of the Identity filter while Vault is unlocked.
 
@@ -882,7 +884,8 @@ the database, and the generation Web Lock.
 The handshake checks the mount and profile ID against the worker name. An exclusive, non-persistent Web Lock of that same name prevents
 distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
-Incompatible script or protocol generations fail closed. Close other application tabs and reload to reconnect.
+Incompatible script or protocol generations fail closed. Protocol 24 accepts empty Identity and Passkey labels. Upgrade open tabs before
+using unlabeled records because older code rejects them. Existing records and storage formats are preserved.
 
 [Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client
 interactions, drains outstanding work, and discards the session before relinquishing the database. Reloading a tab alone is not a

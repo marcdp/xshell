@@ -768,7 +768,7 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     const encryptedSecret = database.records("secrets")[0];
 
     const laptop = await vault.passkeys.add({ id: "work-laptop", label: "Laptop", password: "synthetic master passphrase", description: "Work computer" });
-    const phone = await vault.passkeys.add({ id: "phone-2", label: "Phone", password: "synthetic master passphrase" });
+    const phone = await vault.passkeys.add({ id: "phone-2", password: "synthetic master passphrase" });
     assert.equal(laptop.id, "work-laptop");
     assert.equal(phone.id, "phone-2");
     assert.equal(webauthn.calls.create.length, 2);
@@ -776,7 +776,7 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual(await vault.passkeys.list(), [
         { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, lastUsedAt:null,
             revision:1, registration:laptop.registration },
-        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, lastUsedAt:null,
+        { id: phone.id, label: "", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, lastUsedAt:null,
             revision:1, registration:phone.registration }
     ]);
     assert.deepEqual([laptop.modifiedAt, laptop.revision, phone.modifiedAt, phone.revision], [laptop.createdAt, 1, phone.createdAt, 1]);
@@ -792,7 +792,10 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual(webauthn.calls.get.map(({publicKey}) => publicKey.allowCredentials.map(item => base64url(item.id))),
         credentialIds.map(id => [id]));
     assert.equal(webauthn.calls.create[0].publicKey.authenticatorSelection.userVerification, "required");
-    assert.deepEqual(webauthn.calls.create[0].publicKey.user, webauthn.calls.create[1].publicKey.user);
+    const [laptopUser, phoneUser] = webauthn.calls.create.map(({publicKey}) => publicKey.user);
+    assert.deepEqual(phoneUser, {...laptopUser, displayName:phone.id});
+    assert.equal(laptopUser.displayName, laptop.label);
+    assert.equal(phoneRegistration.label, "");
     assert.notDeepEqual(laptopRegistration.prfSalt, phoneRegistration.prfSalt);
     assert.notDeepEqual(laptopRegistration.wrappedDek.ciphertext, phoneRegistration.wrappedDek.ciphertext);
 
@@ -824,6 +827,10 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.deepEqual((await vault.passkeys.list()).find(item => item.id === laptop.id),
         {...updatedLabel, description:"Primary workstation", modifiedAt:updatedLaptop.modifiedAt, revision:3});
 
+    await vault.passkeys.update(laptop.id, {label:""});
+    const cleared = (await vault.passkeys.list()).find(item => item.id === laptop.id);
+    assert.deepEqual(cleared, {...updatedLabel, label:"", description:"Primary workstation", modifiedAt:cleared.modifiedAt, revision:4});
+
     const clock = installClock(Date.parse("2027-01-01T10:15:05.321Z"));
     await vault.lock();
     await vault.unlockWithPasskey({ id: laptop.id });
@@ -849,6 +856,7 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
 
     await vault.passkeys.remove(laptop.id);
     assert.deepEqual(events.filter(event => event.name === "vault:changed" && event.detail.kind === "passkey"), [
+        {name:"vault:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"vault:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"vault:changed", detail:{kind:"passkey", action:"saved"}},
         {name:"vault:changed", detail:{kind:"passkey", action:"saved"}},
@@ -896,6 +904,9 @@ test("passkey enrollment validates application IDs and passwords before promptin
 
     for (const id of [undefined, "", " ", "Upper-case", "under_score", "two words", "café", "-leading", "trailing-", "two--hyphens", "line\n", 23]) {
         await assert.rejects(vault.passkeys.add({ ...options, id }), /non-empty slug/u);
+    }
+    for (const label of [null, 1, undefined]) {
+        await assert.rejects(vault.passkeys.add({...options, label}), /Passkey label must be a string/u);
     }
     await assert.rejects(vault.passkeys.add({ ...options, password:"wrong password" }), /Invalid master password/u);
     assert.equal(webauthn.calls.create.length, 0);
@@ -2522,7 +2533,10 @@ test("initialization enforces the Unicode password policy before deriving a key"
     await vault.unlock({password});
     assert.equal(vault.status, "unlocked");
     assert.equal(validator.validate({password:"x"}, contract.types.unlockCredentials.schema).valid, true);
-    assert.equal(validator.validate({password:"x", id:"test", label:"Test"}, contract.types.passkeyEnrollment.schema).valid, true);
+    assert.equal(validator.validate({password:"x", id:"test"}, contract.types.passkeyEnrollment.schema).valid, true);
+    assert.equal(validator.validate({password:"x", id:"test", label:""}, contract.types.passkeyEnrollment.schema).valid, true);
+    assert.equal(validator.validate({label:""}, contract.types.passkeyMetadata.schema).valid, true);
+    assert.equal(validator.validate({label:null}, contract.types.passkeyMetadata.schema).valid, false);
 
     // Check an exact 12-code-point password through the Service too.
     installEnvironment(createIndexedDB());
