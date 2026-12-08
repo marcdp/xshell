@@ -1,4 +1,4 @@
-import {MIN_PASSWORD_LENGTH, currentVaultSession, meetsPasswordMinimum, observeVaultGeneration, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault.js";
+import {MIN_PASSWORD_LENGTH, currentVaultSession, meetsPasswordMinimum, observeVaultGeneration, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault/vault.js";
 
 export default {
     contract: {

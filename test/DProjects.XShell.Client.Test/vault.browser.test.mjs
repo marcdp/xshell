@@ -78,7 +78,7 @@ async function setup(page, origin, {reload = false, generation = version, probeE
                 return forOwner(info.id).connections[method](...args);
             }
         ]));
-        const createOwner = async subject => forOwner((await identities.create({label:subject, subject})).id);
+        const createOwner = async (name, subject = name) => forOwner((await identities.create({name, label:subject, subject})).id);
         window.fixture = {Vault, vault, identities, createOwner, forOwner, connections, signals, inputs:[], lifetime};
         document.addEventListener("pointerdown", event => fixture.inputs.push(event.isTrusted));
         return vault.ready();
@@ -1033,7 +1033,7 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
             mount + ":xshell-preferences@work", mount + ":xshell-logs@work", mount + ":xshell-x-identity@work"];
         const original = await a.evaluate(`(async () => {
             await vault.initialize({password:${literal(password)}});
-            const identity = await identities.create({label:"Work principal", claims:[{type:"team", value:"Example"}]});
+            const identity = await identities.create({name:"work-principal", label:"Work principal", claims:[{type:"team", value:"Example"}]});
             await identity.secrets.set("token", "original");
             await identity.secrets.get("token");
             await vault.secrets.set("standalone", true);
@@ -1041,7 +1041,7 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
             await identity.certificates.import("certificate", Uint8Array.of(1,2), {type:"public", format:"der", fileName:"fixture.der"});
             await identity.connections.create("connection", {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}});
             await vault.setSessionMinutes(15);
-            const orphanOwner = await identities.create({label:"Missing fixture owner"});
+            const orphanOwner = await identities.create({name:"missing-fixture-owner", label:"Missing fixture owner"});
             await orphanOwner.secrets.set("orphan", "local");
             const registry = await open(${literal(mount + ":xshell-identities@work")});
             await new Promise((resolve, reject) => {
@@ -1194,7 +1194,7 @@ test("Chromium reset closes pending authenticated requests, active streams, and 
         await a.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
-            await fixture.createOwner("native reset");
+            await fixture.createOwner("native-reset", "native reset");
             const realm = location.origin + "/reset-active";
             const authInfo = {username:"fixture", password:"sample"};
             const connection = await fixture.connections.create("endpoint", {authType:"httpBasic", realm, authInfo});

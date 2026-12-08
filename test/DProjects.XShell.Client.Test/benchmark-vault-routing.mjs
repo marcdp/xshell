@@ -76,7 +76,7 @@ for (const {connections, owners, orphans} of workloads) {
         await vault.initialize({password});
         identities = new Identities({bus:{emit() {}}, config:{app:{}}});
         const ids = [];
-        for (let index = 0; index < owners; index++) ids.push((await identities.create({label:"Benchmark owner " + index})).id);
+        for (let index = 0; index < owners; index++) ids.push((await identities.create({name:"benchmark-owner-" + index, label:"Benchmark owner " + index})).id);
         for (let index = 0; index < connections; index++) {
             await vault.connections.create("realm-" + index, {identityId:ids[index % owners], authType:"httpBearer",
                 realm:realm(index), authInfo:{token:"synthetic-token"}});
@@ -120,7 +120,7 @@ if (expanded) {
         const environment = createWorkerEnvironment(setGlobal);
         const vault = new Vault();
         const identities = new Identities({bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
-        const owner = await identities.create({label:"Inventory owner"});
+        const owner = await identities.create({name:"inventory-owner", label:"Inventory owner"});
         const payload = new Uint8Array(bytes).fill(42), value = "s".repeat(bytes);
         try {
             await vault.initialize({password});
@@ -129,10 +129,11 @@ if (expanded) {
                 await vault.certificates.import("cert-" + index, payload, {identityId:owner.id, type:"public", format:"der", fileName:"fixture.der"});
             }
             const samples = 5, payloadMiB = parseFloat(((2 * count * bytes) / 2 ** 20).toFixed(3));
+            let nextTarget = 0;
             const measure = async (operation, run) => {
                 let milliseconds = 0, sampledArrayBuffers = 0;
                 for (let sample = 0; sample < samples; sample++) {
-                    const target = await identities.create({label:"Empty owner"});
+                    const target = await identities.create({name:"empty-owner-" + ++nextTarget, label:"Empty owner"});
                     const before = process.memoryUsage().arrayBuffers;
                     let peak = before;
                     vaultDatabase.observeReads(() => { peak = Math.max(peak, process.memoryUsage().arrayBuffers); });

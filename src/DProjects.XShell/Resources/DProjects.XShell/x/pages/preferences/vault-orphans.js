@@ -1,5 +1,5 @@
 import {displayDate, identitiesHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity.js";
-import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault.js";
+import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault/vault.js";
 
 const kinds = {secrets:"Secret", keys:"Key", certificates:"Certificate", connections:"Connection"};
 

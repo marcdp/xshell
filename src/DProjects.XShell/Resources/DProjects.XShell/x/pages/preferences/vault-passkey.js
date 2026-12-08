@@ -1,4 +1,4 @@
-import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault.js";
+import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault/vault.js";
 
 export default {
     contract: {

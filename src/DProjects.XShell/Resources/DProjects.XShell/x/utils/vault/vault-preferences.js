@@ -1,4 +1,4 @@
-import {displayDate, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "./identity.js";
+import {displayDate, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "../identity.js";
 import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "./vault.js";
 
 const preferences = "page:x:/pages/preferences/";

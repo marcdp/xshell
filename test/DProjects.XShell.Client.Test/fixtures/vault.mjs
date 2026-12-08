@@ -40,7 +40,7 @@ export function createIndexedDB(seed = {}) {
         stores.set(name, {
             keyPath: definition.keyPath || "id",
             records: new Map((definition.records || []).map(record => [record[definition.keyPath || "id"], copy(record)])),
-            indexes: new Map((definition.indexes || []).map(index => [index.name, { keyPath:index.keyPath, unique:index.unique === true }])),
+            indexes: new Map((definition.indexes || []).map(index => [index.name, { keyPath:index.keyPath, unique:index.unique === true, ...(index.multiEntry && {multiEntry:true}) }])),
             failNextPut: false,
             failNextDelete: false,
             nextAdd: null, beforeCommit: null, nextCommit: null
@@ -63,7 +63,7 @@ export function createIndexedDB(seed = {}) {
                         values.add(key);
                     }
                 }
-                definition.indexes.set(name, {keyPath, unique:options.unique === true});
+                definition.indexes.set(name, {keyPath, unique:options.unique === true, ...(options.multiEntry && {multiEntry:true})});
             }
         };
     }
@@ -236,7 +236,7 @@ export function createIndexedDB(seed = {}) {
                         const index = definition.indexes.get(name);
                         if (!index) throw new DOMException("Index not found.", "NotFoundError");
                         return {
-                            keyPath:index.keyPath, unique:index.unique, multiEntry:false,
+                            keyPath:index.keyPath, unique:index.unique, multiEntry:index.multiEntry === true,
                             get(value) {
                                 return operation(() => copy([...definition.records.values()].find(record => sameKey(indexValue(record, index.keyPath), value))),
                                     {method:"get", index:name, key:value});

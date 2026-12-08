@@ -38,6 +38,24 @@ const fixture = `<!doctype html><script type="module">
     };
 </script>`;
 
+async function raceIdentityName(page, peer) {
+    // Use two native top-level browsing contexts and keep both writes pending at once.
+    for (const tab of [page, peer]) {
+        for (let attempt = 0; attempt < 80 && !await tab.evaluate("typeof fixture === 'function'"); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        await tab.evaluate('void (globalThis.racing = fixture("/name-race").service)');
+    }
+    try {
+        const results = await Promise.all([page, peer].map(tab => tab.evaluate(
+            'racing.create({name:"contended", label:"Same name"}).then(handle => ({id:handle.id}), error => ({code:error.code}))')));
+        assert.deepEqual(results.filter(result => !result.id), [{code:"identity-name-conflict"}]);
+        const [{id}] = results.filter(result => result.id);
+        assert.deepEqual(await page.evaluate("racing.list().then(items => items.map(item => item.id))"), [id]);
+        assert.equal(await peer.evaluate('racing.getByName("contended").then(handle => handle.id)'), id);
+    } finally { await Promise.all([page, peer].map(tab => tab.evaluate("racing.dispose()"))); }
+}
+
 async function exerciseIdentities() {
     const {identityLifecycleName, withIdentityLifecycle} = await import("/utils/identity-lifecycle.js");
     function equal(actual, expected) {
@@ -98,7 +116,7 @@ async function exerciseIdentities() {
     const noCrypto = Object.getOwnPropertyDescriptor(crypto, "subtle");
     Object.defineProperty(crypto, "subtle", {configurable:true, get() { throw new Error("Crypto operations unavailable"); }});
     const claims = [{type:"team",value:"A"}, {type:" team ",value:""}, {type:"team",value:"B"}];
-    const handle = await service.create({label:" Beta ", claims});
+    const handle = await service.create({name:"beta", label:" Beta ", claims});
     const id = handle.id, first = await handle.getInfo();
     claims[0].value = "changed";
     if (noCrypto) Object.defineProperty(crypto, "subtle", noCrypto);
@@ -106,12 +124,14 @@ async function exerciseIdentities() {
     equal(Object.isFrozen(handle), true);
     equal(Object.keys(handle), ["id", "getInfo", "secrets", "keys", "certificates", "connections"]);
     equal(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(id)?.[0]);
-    equal(first, {id, description:"", issuer:null, subject:null,
+    equal(first, {id, name:"beta", description:"", issuer:null, subject:null,
         claims:[{type:"team",value:"A"}, {type:" team ",value:""}, {type:"team",value:"B"}], label:"Beta",
         createdAt:first.createdAt, modifiedAt:first.createdAt, lastUsedAt:null, revision:1});
     equal((await raw(name, "readonly", (store, db) => {
-        equal([db.version, [...db.objectStoreNames], store.keyPath, store.autoIncrement, store.indexNames.length], [1, ["identities"], "id", false, 0]);
-        return store.get(id);
+        equal([db.version, [...db.objectStoreNames], store.keyPath, store.autoIncrement, store.indexNames.length], [2, ["identities"], "id", false, 1]);
+        const index = store.index("name");
+        equal([index.name, index.keyPath, index.unique, index.multiEntry], ["name", "name", true, false]);
+        return index.get("beta");
     })), first);
     first.claims[0].value = "changed snapshot";
     equal((await handle.getInfo()).claims[0].value, "A");
@@ -123,6 +143,18 @@ async function exerciseIdentities() {
     equal(await mount.service.has(id), false);
     equal([work.name, mount.name], ["xshell-identities@work", "/different:xshell-identities"]);
     equal([work.events, mount.events], [[], []]);
+    for (const runtime of [work, mount]) {
+        const scoped = await runtime.service.create(peerInput({name:"beta", label:"Beta"}));
+        equal(scoped.id === id, false);
+        equal((await runtime.service.getByName("beta")).id, scoped.id);
+        equal(runtime.events.length, 1);
+    }
+    equal((await service.getByName("beta")).id, id);
+    equal(await service.getByName("unknown"), undefined);
+    equal(owner.resolutions(), 0);
+    await rejects(service.create({name:"beta", label:"Already used"}), /identity-name-conflict/);
+    for (const name of ["beta", "another-name"]) await rejects(service.update(id, {name}), /unknown fields/);
+
     owner.select("work");
     equal((await handle.getInfo()).id, id);
     const reloaded = await newDocument();
@@ -153,9 +185,10 @@ async function exerciseIdentities() {
     await rejects(service.remove(id, {expectedRevision:3}), /identity-conflict/);
     updated = await service.update(id, {issuer:null, subject:null, claims:[...updated.claims].reverse()});
     equal([updated.issuer, updated.subject, updated.claims[0].value, updated.revision], [null, null, "B", 5]);
-    const second = await service.create({label:"Alpha", issuer:"same", subject:"same"});
-    const third = await service.create({label:"Alpha", issuer:"same", subject:"same"});
-    const last = await service.create({label:"Zulu"});
+    equal(await (await service.getByName("beta")).getInfo(), updated);
+    const second = await service.create({name:"alpha-1", label:"Alpha", issuer:"same", subject:"same"});
+    const third = await service.create({name:"alpha-2", label:"Alpha", issuer:"same", subject:"same"});
+    const last = await service.create({name:"zulu", label:"Zulu"});
     equal((await service.list()).map(record => record.id), [[id, second.id, third.id].sort(), last.id].flat());
     equal((await service.getInfo(id)).revision, 5);
     equal((await service.getInfo(id)).modifiedAt, updated.modifiedAt);
@@ -168,7 +201,7 @@ async function exerciseIdentities() {
     const put = IDBObjectStore.prototype.put, randomUUID = crypto.randomUUID;
     try {
         crypto.randomUUID = () => id;
-        await rejects(service.create({label:"Collision"}), /transaction failed/);
+        await rejects(service.create({name:"collision", label:"Collision"}), /identity-id-conflict/);
         IDBObjectStore.prototype.put = function(value) {
             const pending = put.call(this, value);
             pending.onsuccess = () => this.transaction.abort();
@@ -204,10 +237,16 @@ async function exerciseIdentities() {
     equal(await peer.service.has(id), false);
     await rejects(peer.service.update(id, peerInput({})), /identity-not-found/);
     await rejects(peer.service.remove(id), /identity-not-found/);
-    const old = await peer.service.get(last.id);
+    const old = await peer.service.getByName("zulu");
     await peer.service.remove(last.id, peerInput({expectedRevision:1}));
+    equal(await peer.service.getByName("zulu"), undefined);
+    const replacement = await peer.service.create(peerInput({name:"zulu", label:"Replacement"}));
+    equal(replacement.id === old.id, false);
+    equal((await peer.service.getByName("zulu")).id, replacement.id);
     equal(await old.getInfo(), undefined);
-    equal([work.events, mount.events], [[], []]);
+    await peer.getVault().initialize(peerInput({password:"Synthetic name reuse fixture"}));
+    await rejects(old.secrets.list(peerInput({interactive:false})), /identity-not-found/);
+    equal([work.events.length, mount.events.length], [1, 1]);
 
     // Missing coordination fails before opening a database.
     const unavailable = fixture("/unavailable");
@@ -225,16 +264,28 @@ async function exerciseIdentities() {
     equal((await raw(name, "readonly", store => store.get(second.id))).modifiedAt, "2026-02-31T00:00:00.000Z");
     await raw(name, "readwrite", store => store.put({...secondInfo, revision:Number.MAX_SAFE_INTEGER}));
     await rejects(peer.service.update(second.id, peerInput({label:"Overflow"})), /revision limit/);
-    for (const [path, version, storeName, keyPath] of [["/wrong-store", 1, "unexpected", null],
-        ["/wrong-key", 1, "identities", "unexpected"], ["/newer", 2, "unexpected", null]]) {
+    for (const [path, version, storeName, keyPath, indexes = []] of [
+        ["/version-one", 1, "identities", "id"], ["/wrong-store", 2, "unexpected", null], ["/wrong-key", 2, "identities", "unexpected"],
+        ["/newer", 3, "identities", "id"], ["/missing-index", 2, "identities", "id"],
+        ["/wrong-index-name", 2, "identities", "id", [["other", "name", {unique:true}]]],
+        ["/wrong-index-key", 2, "identities", "id", [["name", ["name"], {unique:true}]]],
+        ["/nonunique-index", 2, "identities", "id", [["name", "name", {}]]],
+        ["/multientry-index", 2, "identities", "id", [["name", "name", {unique:true, multiEntry:true}]]],
+        ["/extra-index", 2, "identities", "id", [["name", "name", {unique:true}], ["extra", "label", {}]]]
+    ]) {
         const incompatible = fixture(path);
         const pending = indexedDB.open(incompatible.name, version);
-        pending.onupgradeneeded = () => pending.result.createObjectStore(storeName, {keyPath});
+        pending.onupgradeneeded = () => {
+            const store = pending.result.createObjectStore(storeName, {keyPath});
+            for (const index of indexes) store.createIndex(...index);
+            if (version === 1) store.add({id, label:"Legacy record"});
+        };
         (await request(pending)).close();
         await rejects(incompatible.service.list(), /identity-schema-unsupported/);
         const db = await request(indexedDB.open(incompatible.name));
         equal([db.version, [...db.objectStoreNames], db.transaction(storeName).objectStore(storeName).keyPath], [version, [storeName], keyPath]);
         db.close();
+        if (version === 1) equal(await raw(incompatible.name, "readonly", store => store.get(id)), {id, label:"Legacy record"});
         incompatible.dispose();
     }
     for (const runtime of [peer, work, mount]) runtime.dispose();
@@ -282,7 +333,7 @@ async function exerciseVaultOwnership() {
     await ready.promise;
     const peer = frame.contentWindow.fixture(mount);
     const peerVault = peer.getVault(), peerOptions = id => frame.contentWindow.JSON.parse(JSON.stringify({identityId:id}));
-    const first = await service.create({label:"First"}), second = await service.create({label:"Second"});
+    const first = await service.create({name:"first", label:"First"}), second = await service.create({name:"second", label:"Second"});
     const missing = crypto.randomUUID(), file = new Uint8Array([0x30, 0x00]);
     const scopes = [null, first.id, second.id].map(identityId => ({identityId}));
     const collections = [
@@ -320,7 +371,7 @@ async function exerciseVaultOwnership() {
         await api.rename("shared", "default", scopes[1]);
         equal(await api.has("shared", scopes[1]), false);
         equal((await api.getInfo("default", scopes[1])).identityId, first.id);
-        const soleOwner = await service.create({label:kind});
+        const soleOwner = await service.create({name:kind, label:kind});
         await create("only", {identityId:soleOwner.id});
         await rejects(service.remove(soleOwner.id), /identity-owned-resources/);
         await api.remove("only", {identityId:soleOwner.id});
@@ -339,7 +390,7 @@ async function exerciseVaultOwnership() {
     await rejects(service.remove(first.id, {expectedRevision:2}), /identity-conflict/);
 
     // Force both orderings with actual registry and lifecycle locks across two documents.
-    const createFirst = await service.create({label:"Creation first"});
+    const createFirst = await service.create({name:"creation-first", label:"Creation first"});
     let gate = holdDatabase(name);
     await gate.entered;
     const creating = vault.secrets.set("race", "saved", {identityId:createFirst.id});
@@ -350,7 +401,7 @@ async function exerciseVaultOwnership() {
         gate.release();
         await Promise.all([creating, removing, gate.done]);
     } finally { gate.release(); }
-    const removeFirst = await service.create({label:"Removal first"});
+    const removeFirst = await service.create({name:"removal-first", label:"Removal first"});
     gate = holdDatabase(name);
     await gate.entered;
     const removing = peer.service.remove(removeFirst.id);
@@ -451,7 +502,7 @@ async function exerciseConnectionOwnership() {
     globalThis.connectionTestStage = "second document";
     await ready.promise;
     const peer = frame.contentWindow.fixture(mount), peerVault = peer.getVault();
-    const [first, second, draft] = await Promise.all(["First", "Second", "Draft"].map(label => service.create({label})));
+    const [first, second, draft] = await Promise.all([["first", "First"], ["second", "Second"], ["draft", "Draft"]].map(([name, label]) => service.create({name, label})));
     const realm = location.origin + "/connection-test/";
     const options = identityId => ({identityId, realm, authType:"httpBasic", authInfo:{username:"test", password:"fixture"}});
     const peerValue = value => frame.contentWindow.JSON.parse(JSON.stringify(value));
@@ -574,7 +625,7 @@ async function exercisePhaseFour() {
     const peer = frame.contentWindow.fixture(mount);
     const peerOptions = fields => Object.assign(new frame.contentWindow.Object(), fields);
     try {
-        const owner = await runtime.service.create({label:"Phase 4"});
+        const owner = await runtime.service.create({name:"phase-4", label:"Phase 4"});
         const other = await peer.service.get(owner.id);
         await owner.getInfo();
         assert(Object.isFrozen(owner.keys) && Object.isFrozen(owner) && runtime.resolutions() === 0, "Facades are not lazy and immutable.");
@@ -605,8 +656,9 @@ async function exercisePhaseFour() {
         ]);
         assert(value.token === "before" && verified, "A scoped confidential operation failed.");
         const metadata = await owner.getInfo();
-        assert(metadata.lastUsedAt !== null && metadata.label === "Edited in peer" && metadata.revision === 2, "Usage lost the peer's metadata.");
-        const fresh = await runtime.service.create({label:"Concurrent usage"});
+        assert(metadata.lastUsedAt !== null && metadata.name === "phase-4" && metadata.label === "Edited in peer" && metadata.revision === 2,
+            "Usage lost the peer's metadata.");
+        const fresh = await runtime.service.create({name:"concurrent-usage", label:"Concurrent usage"});
         const secondHandle = await peer.service.get(fresh.id);
         await fresh.secrets.set("token", null);
         assert((await fresh.getInfo()).lastUsedAt === null, "A management operation counted as usage.");
@@ -641,7 +693,7 @@ async function exercisePhaseFour() {
         await vault.orphans.remove({collection:key.collection, id:key.id, identityId:key.identityId, expectedRevision:key.revision});
         assert((await vault.orphans.list()).length === 2, "Exact orphan removal did not commit.");
 
-        const current = await runtime.service.create({label:"Disposable"});
+        const current = await runtime.service.create({name:"disposable", label:"Disposable"});
         await vault.lock();
         prompt = Promise.withResolvers(); dialog = Promise.withResolvers();
         const obsolete = rejects(current.secrets.set("late", 1), /identity-context-invalid/);
@@ -702,7 +754,7 @@ async function exerciseIdentityReplacement() {
         await service.ready();
         await waitForLock("held", generation, "shared");
         equal((await indexedDB.databases()).some(db => db.name === name || db.name === vaultName), false);
-        const original = await service.create({label:"Original", issuer:" exact issuer ", subject:"Subject", claims:[
+        const original = await service.create({name:"original", label:"Original", issuer:" exact issuer ", subject:"Subject", claims:[
             {type:"team", value:"first"}, {type:"team", value:""}, {type:"team", value:"second"}
         ]});
         const snapshot = await original.getInfo();
@@ -717,10 +769,12 @@ async function exerciseIdentityReplacement() {
         };
         const silent = child.fixture(mount);
         runtimes.push(silent);
-        const suspended = await silent.service.get(snapshot.id);
+        const suspended = await silent.service.getByName(snapshot.name);
         child.BroadcastChannel = nativeChannel;
         const noAccessor = () => { throw new Error("Accessor was executed"); };
-        for (const invalid of [[replacement, replacement], [{...replacement, claims:[{type:null,value:"x"}]}],
+        const {name:originalName, ...missingName} = replacement;
+        for (const invalid of [[replacement, replacement], [replacement, {...replacement, id:crypto.randomUUID()}],
+            [missingName], [{...replacement, name:originalName.toUpperCase()}], [{...replacement, claims:[{type:null,value:"x"}]}],
             [{...replacement, extra:true}], [Object.defineProperty({...replacement}, "label", {get:noAccessor})],
             [Object.defineProperty({...replacement}, "private", {value:1})], [{...replacement, [Symbol()]:true}],
             Object.defineProperty([replacement], 0, {get:noAccessor}), new Array(1), {}]) {
@@ -740,17 +794,17 @@ async function exerciseIdentityReplacement() {
 
         const initiator = make(), peer = child.fixture(mount), otherProfile = make("work");
         runtimes.push(peer);
-        const idle = await peer.service.get(snapshot.id), neverUsed = idle.secrets;
-        const unaffected = await otherProfile.service.create({label:"Other Profile"});
+        const idle = await peer.service.getByName(snapshot.name), neverUsed = idle.secrets;
+        const unaffected = await otherProfile.service.create({name:"other-profile", label:"Other Profile"});
         const otherMount = fixture("/outside-phase-7");
         runtimes.push(otherMount);
-        const outside = await otherMount.service.create({label:"Outside mount"});
+        const outside = await otherMount.service.create({name:"outside-mount", label:"Outside mount"});
         const physical = await hold(name);
         try {
             const fields = child.JSON.parse('{"description":"Obsolete"}');
             const observed = child.JSON.parse(JSON.stringify({expectedRevision:snapshot.revision}));
             const edit = rejects(peer.service.update(snapshot.id, fields, observed), /identity-context-invalid/);
-            const create = rejects(peer.service.create(child.JSON.parse('{"label":"Obsolete"}')), /identity-context-invalid/);
+            const create = rejects(peer.service.create(child.JSON.parse('{"name":"obsolete","label":"Obsolete"}')), /identity-context-invalid/);
             await waitForLock("pending", name, "shared");
             let committed = false;
             const callerInventory = [{...replacement, claims:replacement.claims.map(item => ({...item}))}];
@@ -775,6 +829,7 @@ async function exerciseIdentityReplacement() {
             }
         } finally { physical.release(); await physical.done; }
         await rejects(idle.getInfo(), /identity-context-invalid/);
+        await rejects(peer.service.getByName(snapshot.name), /identity-context-invalid/);
         await rejects(neverUsed.list(), /identity-context-invalid/);
         await rejects(peer.service.remove(snapshot.id), /identity-context-invalid/);
         equal(peer.resolutions(), 0);
@@ -782,7 +837,7 @@ async function exerciseIdentityReplacement() {
         equal(await unaffected.getInfo().then(record => record.label), "Other Profile");
         equal(await outside.getInfo().then(record => record.label), "Outside mount");
         const fresh = make();
-        equal(await fresh.service.getInfo(snapshot.id), replacement);
+        equal(await (await fresh.service.getByName(snapshot.name)).getInfo(), replacement);
         equal(await fresh.service.list(), [replacement]);
 
         // Fail a native add after clear. Neither the clear nor any insert may commit independently.
@@ -886,7 +941,7 @@ async function exerciseReplacementOwnership() {
     try {
         const vault = old.getVault();
         await vault.initialize({password});
-        const owner = await old.service.create({label:"Original owner"});
+        const owner = await old.service.create({name:"original-owner", label:"Original owner"});
         const metadata = await owner.getInfo();
         const realm = location.origin + "/connection-test/";
         await owner.secrets.set(name, {value:"synthetic"});
@@ -1005,7 +1060,7 @@ async function exerciseIdentityUsageReplacement() {
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     try {
         await old.getVault().initialize({password});
-        const owner = await old.service.create({label:"Original"});
+        const owner = await old.service.create({name:"original", label:"Original"});
         const metadata = await owner.getInfo();
         const snapshot = {...metadata, label:"Replacement"};
         await owner.secrets.set("token", "synthetic");
@@ -1061,7 +1116,7 @@ async function exerciseHistoryRestore(page) {
     }
     await page.evaluate(`(async () => {
         const runtime = fixture("/phase-7-history");
-        window.historyOwner = await runtime.service.create({label:"Before navigation"});
+        window.historyOwner = await runtime.service.create({name:"before-navigation", label:"Before navigation"});
         addEventListener("pageshow", event => { if (event.persisted) window.restoredFromCache = true; });
         sessionStorage.setItem("history-identity", JSON.stringify(await historyOwner.getInfo()));
         setTimeout(() => { location.href = "/?replace-during-navigation"; }, 100);
@@ -1126,6 +1181,14 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 }
                 if (!await page.evaluate("!!(navigator.locks && indexedDB && crypto.randomUUID && globalThis.BroadcastChannel && globalThis.SharedWorker)")) {
                     return t.skip("Browser lacks native Identity storage coordination capabilities.");
+                }
+                const peer = name === "Firefox" ? await page.createPage(url) : await page.createPage();
+                try {
+                    if (name === "Chromium") await peer.send("Page.navigate", {url});
+                    await raceIdentityName(page, peer);
+                } finally {
+                    if (name === "Firefox") await peer.close();
+                    else await page.browserCommand("Target.closeTarget", {targetId:peer.targetId});
                 }
                 assert.equal(await page.evaluate(`(${exerciseIdentities})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");

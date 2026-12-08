@@ -85,27 +85,45 @@ test("scoped contract options prohibit owner overrides and orphan removal requir
 
 test("invalid metadata and preconditions reject before any persistence admission", async () => {
     const validator = new JsonValidator();
-    const {createOptions, updateOptions, revisionPreconditions, identityId} = contract.types;
+    const {createOptions, updateOptions, revisionPreconditions, identityId, identityName, identityInfo} = contract.types;
     const identities = new Identities({config:{app:{}}, bus:{emit() { assert.fail("Unexpected Identity event."); }}});
     try {
-        for (const options of [{}, {label:"  "}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
+        for (const options of [{}, {label:"X"}, {name:"work"}, ...[{label:"  "}, {label:1}, {label:"X", issuer:""}, {label:"X", subject:1},
             ...["id", "realm", "createdAt", "modifiedAt", "lastUsedAt", "revision", "credentials", "unknown"].map(key => ({label:"X", [key]:1})),
             ...[null, {}, [{type:" ", value:""}], [{type:"t"}], [{type:"t", value:{}}], [{type:"t", value:"", extra:1}]]
-                .map(claims => ({label:"X", claims}))]) {
+                .map(claims => ({label:"X", claims}))].map(options => ({name:"work", ...options}))]) {
             assert.equal(validator.validate(options, createOptions.schema).valid, false);
             await assert.rejects(identities.create(options), TypeError);
         }
-        await assert.rejects(identities.create({label:"X", claims:new Array(1)}), TypeError);
+        for (const name of ["", "Work", " work", "work\n", "-work", "work-", "company--admin", "company_admin", "café", null, 2]) {
+            const options = {name, label:"Work"};
+            assert.equal(validator.validate(options, createOptions.schema).valid, false);
+            assert.equal(validator.validate(name, identityName.schema).valid, false);
+            await assert.rejects(identities.create(options), TypeError);
+            await assert.rejects(identities.getByName(name), TypeError);
+        }
+        for (const name of ["work", "personal", "company-admin", "account-2"]) {
+            assert.ok(validator.validate({name, label:"Work"}, createOptions.schema).valid);
+            assert.ok(validator.validate(name, identityName.schema).valid);
+        }
+        const time = "2026-01-01T00:00:00.000Z";
+        const record = {id, label:"Work", description:"", issuer:null, subject:null, claims:[], createdAt:time, modifiedAt:time,
+            lastUsedAt:null, revision:1};
+        for (const schema of [identityInfo.schema, contract.methods.list.returns.schema.items]) {
+            assert.equal(validator.validate(record, schema).valid, false);
+            assert.ok(validator.validate({...record, name:"work"}, schema).valid);
+        }
+        await assert.rejects(identities.create({name:"work", label:"X", claims:new Array(1)}), TypeError);
         const getter = () => assert.fail("Validation executed an accessor.");
-        const hidden = Object.defineProperty({label:"X"}, "description", {value:"hidden"});
-        const accessor = Object.defineProperty({}, "label", {enumerable:true, get:getter});
+        const hidden = Object.defineProperty({name:"work", label:"X"}, "description", {value:"hidden"});
+        const accessor = Object.defineProperty({label:"X"}, "name", {enumerable:true, get:getter});
         const claimAccessor = Object.defineProperty({type:"team"}, "value", {enumerable:true, get:getter});
         const arrayAccessor = Object.defineProperty([], 0, {enumerable:true, get:getter});
-        for (const options of [hidden, accessor, {label:"X", [Symbol()]:true},
-            {label:"X", claims:[claimAccessor]}, {label:"X", claims:arrayAccessor}]) {
+        for (const options of [hidden, accessor, {name:"work", label:"X", [Symbol()]:true},
+            {name:"work", label:"X", claims:[claimAccessor]}, {name:"work", label:"X", claims:arrayAccessor}]) {
             await assert.rejects(identities.create(options), TypeError);
         }
-        for (const options of [{id}, {label:null}, {description:null}, {claims:[{type:null,value:""}]}]) {
+        for (const options of [{id}, {name:"work"}, {label:null}, {description:null}, {claims:[{type:null,value:""}]}]) {
             assert.equal(validator.validate(options, updateOptions.schema).valid, false);
             await assert.rejects(identities.update(id, options), TypeError);
         }

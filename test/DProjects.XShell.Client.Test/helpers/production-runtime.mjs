@@ -507,7 +507,7 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                 }
             }
             await vault.initialize({password});
-            const identity = await services.resolve("identities").create({subject:"package-test", label:"Package Identity"});
+            const identity = await services.resolve("identities").create({name:"package-test", subject:"package-test", label:"Package Identity"});
             const scope = {identityId:identity.id};
             await vault.secrets.set("package-test", {loaded:true});
             const value = await vault.secrets.get("package-test", {interactive:false});
@@ -626,14 +626,14 @@ function identityPreferencesControls(page) {
                 JSON.stringify((page.events ?? []).filter(({method}) => method === "Runtime.exceptionThrown").map(({params}) => params.exceptionDetails.exception?.description)));
         }
     };
-    const click = async (label, scope, selector) => {
-        const host = selector ? match(selector, scope) : button(label, scope);
+    const clickHost = async (label, host) => {
         const native = `${host}?.shadowRoot?.querySelector("button")`;
         await timeout(`${native}?.disabled === false`, "Missing or disabled " + label);
         await page.evaluate(`(${native}.click(), true)`);
     };
-    const set = async (label, value, scope) => {
-        const target = field(label, scope);
+    const click = (label, scope, selector) => clickHost(label, selector ? match(selector, scope) : button(label, scope));
+    const set = async (label, value, scope, selector) => {
+        const target = selector ? match(selector, scope) : field(label, scope);
         await timeout(`${target}?.shadowRoot?.querySelector("input,textarea,select")`, "Missing field " + label);
         await page.evaluate(`(() => {
             const input = ${target}.shadowRoot.querySelector("input,textarea,select");
@@ -641,6 +641,23 @@ function identityPreferencesControls(page) {
             input.dispatchEvent(new Event("input", {bubbles:true}));
             input.dispatchEvent(new Event("change", {bubbles:true}));
         })()`);
+    };
+    const fillIdentityClaims = async scope => {
+        // Exercise the list's own controls and keep two ordered claims with the same type.
+        const list = field("Claims", scope);
+        const row = index => `x-datafield[label="Claims"] > x-datafields:nth-of-type(${index})`;
+        const add = () => clickHost("Add claim", `${list}?.shadowRoot?.querySelector(".list-buttons x-button")`);
+        await add();
+        await set("Claim type", "department", scope, row(1) + ' x-datafield[label="Type"]');
+        await set("Claim value", "Engineering", scope, row(1) + ' x-datafield[label="Value"]');
+        await add();
+        await set("Claim type", "department", scope, row(2) + ' x-datafield[label="Type"]');
+        await add();
+        const rowButton = (index, selector) => `${match(row(index), scope)}?.shadowRoot?.querySelector(${JSON.stringify(selector)})`;
+        await clickHost("Remove claim", rowButton(3, 'x-button[icon="x-close"]'));
+        await timeout(`!${match(row(3), scope)}`, "The third claim was not removed");
+        await clickHost("Move claim up", rowButton(2, 'x-button[data-direction="up"]'));
+        await timeout(`${match(row(2) + ' x-datafield[label="Value"]', scope)}?.value === "Engineering"`, "Claims did not move into the expected order");
     };
     const expand = async (label, scope) => {
         const target = match(`x-details[label="${label}"]`, scope);
@@ -657,7 +674,7 @@ function identityPreferencesControls(page) {
         await timeout(menu(label), "Missing Preferences menu item " + label);
         await page.evaluate(`(${menu(label)}.click(), true)`);
     };
-    return {match, field, button, timeout, click, set, expand, close, menu, openMenu};
+    return {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu};
 }
 
 async function verifyPackedIdentityPreferences(packages) {
@@ -669,7 +686,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const config = await effectiveConfig(page);
         const framework = base + config.xshell.assets.path + "/xshell.js";
         await installPhase6Services(page, framework);
-        const {match, field, button, timeout, click, set, expand, close, menu, openMenu} = identityPreferencesControls(page);
+        const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu} = identityPreferencesControls(page);
         const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
         const password = "synthetic phase six master password";
@@ -677,26 +694,28 @@ async function verifyPackedIdentityPreferences(packages) {
         await openMenu("Default");
         await openMenu("Manage preferences");
         await openMenu("Identities");
-        await click("Add Identity", list);
+        await click("Add Identity", list, 'x-listview-head x-button[tooltip="Add Identity"]');
         await timeout(field("Label", detail) + " || " + match("x-error", detail), "Identity detail did not open");
         if (await page.evaluate("Boolean(" + match("x-error", detail) + ")")) {
             throw new Error(await page.evaluate(match("x-error", detail) + ".shadowRoot.textContent"));
         }
+        const nameInput = field("Name", detail) + '?.shadowRoot?.querySelector("input")';
+        await timeout(nameInput + "?.required && !" + nameInput + "?.readOnly", "New Identity name must be required and editable");
+        await set("Name", "primary-principal", detail);
         await set("Label", "Duplicate principal", detail);
         await set("Issuer", "External issuer text", detail);
         await set("Subject", " Case:Sensitive ", detail);
-        await expand("Claims", detail);
-        await click("Add claim", detail);
-        await set("Claim 1 type", "department", detail);
-        await set("Claim 1 value", "Engineering", detail);
-        await click("Add claim", detail);
-        await set("Claim 2 type", "department", detail);
-        await click("Move up", detail, 'x-button[data-offset="-1"]:not([disabled])');
-        await click("Save Identity", detail);
+        await fillIdentityClaims(detail);
+        await click("Save", detail);
         await timeout('phase6.identities.list().then(items => items.length === 1)', "Identity was not saved while Vault was locked");
+        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "The Identity editor did not close after creation");
         const identity = await page.evaluate("phase6.identities.list().then(items => items[0])");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
+        assert.equal(identity.name, "primary-principal");
+        await timeout(match('x-listview-item[label="primary-principal"][description="Duplicate principal"]', list), "Identity inventory did not show the name and label");
+        await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
+        await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Saved Identity name was editable");
         assert.equal(await page.evaluate("phase6.vault.status"), "locked");
 
         // A real second tab changes public metadata without replacing the open draft.
@@ -705,31 +724,32 @@ async function verifyPackedIdentityPreferences(packages) {
         await waitForPage(peer, home);
         await installPhase6Services(peer, framework);
         await page.send("Page.bringToFront");
+        await expand("Advanced", detail);
         await set("Description", "Local draft", detail);
         const id = JSON.stringify(identity.id);
         await peer.evaluate(`phase6.identities.update(${id}, {description:"Cross-tab edit"}, {expectedRevision:1})`);
-        await timeout(button("Reload Identity", detail), "Cross-tab revision conflict was not shown");
+        await click("Save", detail);
+        await timeout(match('x-notice[label="Identity editor"][message*="This Identity changed"]', detail), "The stale save did not report an error");
         assert.equal(await page.evaluate(`${field("Description", detail)}.value`), "Local draft");
-        await click("Reload Identity", detail);
-        await timeout(`${field("Description", detail)}?.value === "Cross-tab edit"`, "Reload did not apply the authoritative metadata");
-        const other = await peer.evaluate('phase6.identities.create({label:"Duplicate principal", subject:"Other"}).then(owner => owner.id)');
+        assert.equal(await peer.evaluate(`phase6.identities.getInfo(${id}).then(info => info.description)`), "Cross-tab edit");
+        const other = await peer.evaluate('phase6.identities.create({name:"duplicate-principal", label:"Duplicate principal", subject:"Other"}).then(owner => owner.id)');
         await peer.evaluate(`phase6.vault.unlock({password:${JSON.stringify(password)}}).then(() =>
             phase6.vault.secrets.set("token","other scoped secret",{identityId:${JSON.stringify(other)}})).then(() => phase6.vault.lock())`);
         await timeout('phase6.vault.status === "locked"', "Peer lock did not propagate");
 
-        await expand("Vault resources", detail);
-        await click("Show Vault resources", detail);
-        await timeout(button("Unlock Vault", detail), "Locked Identity resources did not offer explicit authentication");
-        assert.equal(await page.evaluate(`!${match('x-listview[aria-label="Secrets"]', detail)}`), true);
-        await click("Unlock Vault", detail);
+        assert.equal(await page.evaluate(`!${match('x-details[label="Vault resources"]', detail)}`), true);
+        await close("identity");
+        await openMenu("Vault");
+        await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
         await timeout('phase6.vault.status === "unlocked"', "The real Vault unlock Page did not authenticate");
+        await set("Owner", identity.id, vaultPage);
 
         for (const [kind, name] of [["secret","token"], ["key","signature"], ["certificate","original"], ["connection","endpoint"]]) {
-            await click("Add " + kind, detail);
+            await click("Add " + kind, vaultPage);
             const scope = editor(kind);
-            await timeout(`${field("Owner", scope)}?.shadowRoot?.querySelector("input")?.readOnly`, "Identity scope was not fixed in " + kind);
+            await timeout(`${field("Owner", scope)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "The Vault did not preselect the owner in " + kind);
             await set("ID", name, scope);
             if (kind === "secret") await set("Secret", "synthetic secret", scope);
             if (kind === "certificate") {
@@ -758,13 +778,22 @@ async function verifyPackedIdentityPreferences(packages) {
             await timeout(`phase6.vault.${collection}.list({identityId:${id}}).then(items => items.some(item => item.name === "${name}"))`,
                 "Wrong scope for saved " + kind);
         }
-        await close("identity");
         await page.evaluate("phase6.vault.lock()");
+        await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
         await click("Yes");
+        await timeout(match('x-notice[label="Identity management"][message="Vault is locked."]', list), "Locked deletion did not report the Vault error");
+        assert.equal(await page.evaluate(`!${field("Master password", editor("unlock"))}`), true);
+        await openMenu("Vault");
+        await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
-        await timeout(button("Open Identity resources", list), "Restricted removal did not report the owned resources after explicit authentication");
+        await timeout('phase6.vault.status === "unlocked"', "Vault did not unlock from its own page");
+        await openMenu("Identities");
+        await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
+        await click("Yes");
+        await timeout(match('x-notice[label="Identity management"][message*="Remove this Identity"]', list),
+            "Restricted removal did not report the owned resources after explicit authentication");
         assert.ok(await page.evaluate(`phase6.identities.getInfo(${id}).then(info => info?.id)`));
 
         // The global manager distinguishes same-named resources, filters by UUID, and shares the same editors.
@@ -792,6 +821,8 @@ async function verifyPackedIdentityPreferences(packages) {
         await click("Add secret", vaultPage);
         const creationOwner = field("Owner", editor("secret"));
         await timeout(`${creationOwner}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Vault creation did not preselect the filtered owner");
+        assert.equal(await page.evaluate(`${creationOwner}.shadowRoot.querySelector("select").selectedOptions[0].textContent.trim()`),
+            "primary-principal — Duplicate principal");
         await set("Owner", "unassociated", editor("secret"));
         await set("ID", "unassociated-synthetic", editor("secret"));
         await set("Secret", "disposable value", editor("secret"));
@@ -839,23 +870,29 @@ async function verifyPackedIdentityPreferences(packages) {
         await timeout(`phase6.identities.getInfo(${id}).then(info => !info)`, "Now-empty Identity was not removed");
 
         // Drive replacement only from the test fixture, through the actual packed internal module.
-        const obsolete = await peer.evaluate('phase6.identities.create({label:"Before replacement"}).then(owner => owner.getInfo())');
+        const obsolete = await peer.evaluate('phase6.identities.create({name:"before-replacement", label:"Before replacement"}).then(owner => owner.getInfo())');
         const sameId = JSON.stringify(obsolete.id);
         await click("Edit Identity before replacement", list, `x-button[icon="x-edit"][data-id="${obsolete.id}"]`);
+        await expand("Advanced", detail);
         await set("Description", "Draft from the obsolete generation", detail);
         await peer.evaluate(`(async () => {
             const {replaceIdentityStorage} = await import(${JSON.stringify(base + config.xshell.assets.path + "/services/identities/replacement.js")});
             await replaceIdentityStorage(phase6.identities, [{...await phase6.identities.getInfo(${sameId}), label:"After replacement"}]);
         })()`);
-        await timeout(button("Reload XShell", detail), "The stale Identity editor did not announce generation invalidation");
-        await timeout(button("Reload XShell", list), "The stale Identity list did not announce generation invalidation");
-        assert.equal(await page.evaluate(`!${button("Save Identity", detail)} && !${match('x-listview[aria-label="Identities"]', list)}`), true);
+        await click("Save", detail);
+        await timeout(match('x-notice[label="Identity editor"][message*="storage context is no longer active"]', detail), "The stale Identity save did not report an error");
+        assert.equal(await page.evaluate(`${field("Description", detail)}.value`), "Draft from the obsolete generation");
         assert.equal(await page.evaluate(`phase6.identities.update(${sameId}, {description:"Stale write"}, {expectedRevision:${obsolete.revision}})
             .then(() => "written", error => error.code)`), "identity-context-invalid");
         const oldTime = await page.evaluate("performance.timeOrigin");
-        await click("Reload XShell", detail);
+        await close("identity");
+        await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${obsolete.id}"]`);
+        await click("Yes");
+        await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
+            "The stale Identity removal did not report an error");
+        await page.send("Page.reload");
         await timeout(`performance.timeOrigin !== ${oldTime} && !!document.querySelector("x-shell") || performance.timeOrigin !== ${oldTime} &&
-            !!${menu("Default")}`, "The recovery action did not reload XShell");
+            !!${menu("Default")}`, "The browser reload did not restart XShell");
         await installPhase6Services(page, framework);
         assert.deepEqual(await page.evaluate(`phase6.identities.getInfo(${sameId})`), {...obsolete, label:"After replacement"});
     });
@@ -869,7 +906,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
     const password = "synthetic Firefox Preferences password";
     await withFirefoxPage(join(workspace, "firefox-identity-preferences"), base + "/", async page => {
         await waitForPage(page, home);
-        const {match, field, button, timeout, click, set, expand, close, openMenu} = identityPreferencesControls(page);
+        const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, openMenu} = identityPreferencesControls(page);
         const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
 
@@ -888,44 +925,44 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await openMenu("Default");
         await openMenu("Manage preferences");
         await openMenu("Identities");
-        await click("Add Identity", list);
+        await click("Add Identity", list, 'x-listview-head x-button[tooltip="Add Identity"]');
+        await set("Name", "firefox-identity", detail);
         await set("Label", "Firefox Identity", detail);
-        await expand("Claims", detail);
-        await click("Add claim", detail);
-        await set("Claim 1 type", "department", detail);
-        await set("Claim 1 value", "Engineering", detail);
-        await click("Add claim", detail);
-        await set("Claim 2 type", "department", detail);
-        await click("Move up", detail, 'x-button[data-offset="-1"]:not([disabled])');
-        await click("Save Identity", detail);
+        await fillIdentityClaims(detail);
+        await click("Save", detail);
         const identity = await timeout("phase8.identities.list().then(items => items[0])", "Firefox did not save the Identity while locked");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         const id = JSON.stringify(identity.id);
-        await close("identity");
+        assert.equal(identity.name, "firefox-identity");
+        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "Firefox did not close the editor after creation");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
+        await expand("Advanced", detail);
         await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
+        const nameInput = field("Name", detail) + '?.shadowRoot?.querySelector("input")';
+        await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Firefox allowed editing an existing name");
         await set("Description", "Metadata edited while locked", detail);
-        await click("Save Identity", detail);
+        await click("Save", detail);
         await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2)`, "Firefox did not save the metadata edit");
+        await timeout(`!${match('x-page[src*="/preferences/identity.js"]')}`, "Firefox did not close the editor after editing");
         assert.equal(await page.evaluate("phase8.vault.status"), "locked");
 
-        // Use the real authentication dialog and the shared Secret editor with a fixed owner.
-        await expand("Vault resources", detail);
-        await click("Show Vault resources", detail);
-        await click("Unlock Vault", detail);
+        // Use the real authentication dialog and create a Secret from the selected owner filter.
+        await openMenu("Vault");
+        await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
-        await click("Add secret", detail);
+        await set("Owner", identity.id, vaultPage);
+        await click("Add secret", vaultPage);
         const secret = editor("secret");
-        await timeout(`${field("Owner", secret)}?.shadowRoot?.querySelector("input")?.readOnly`, "Firefox did not lock the editor to the Identity");
+        await timeout(`${field("Owner", secret)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Firefox did not preselect the Identity");
         await set("ID", "firefox-secret", secret);
         await set("Secret", "synthetic Firefox value", secret);
         await click("Save", secret);
         const saved = await timeout(`phase8.vault.secrets.getInfo("firefox-secret", {identityId:${id}})`, "Firefox saved the Secret outside the selected owner");
-        await close("identity");
+        await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
         await click("Yes");
-        await timeout(button("Open Identity resources", list), "Firefox did not report the restricted deletion");
+        await timeout(match('x-notice[label="Identity management"][message*="Remove this Identity"]', list), "Firefox did not report the restricted deletion");
         await openMenu("Vault");
         await set("Owner", identity.id, vaultPage);
         const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="firefox-secret"]', vaultPage);
@@ -960,17 +997,22 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await close("vault-orphans");
 
         // A same-UUID replacement invalidates the open form and its list even while the draft is still visible.
-        const before = await page.evaluate('phase8.identities.create({label:"Before replacement"}).then(owner => owner.getInfo())');
+        const before = await page.evaluate('phase8.identities.create({name:"before-replacement", label:"Before replacement"}).then(owner => owner.getInfo())');
         await openMenu("Identities");
         await click("Edit before replacement", list, `x-button[icon="x-edit"][data-id="${before.id}"]`);
+        await expand("Advanced", detail);
         await set("Description", "Draft from the obsolete Firefox generation", detail);
         await page.evaluate(`(async () => {
             const {replaceIdentityStorage} = await import(${JSON.stringify(assets + "/services/identities/replacement.js")});
             await replaceIdentityStorage(phase8.identities, [${JSON.stringify({...before, label:"After replacement"})}]);
         })()`);
-        await timeout(button("Reload XShell", detail), "Firefox did not invalidate the obsolete Identity editor");
-        await timeout(button("Reload XShell", list), "Firefox did not invalidate the obsolete Identity inventory");
-        assert.equal(await page.evaluate(`!${button("Save Identity", detail)}`), true);
+        await click("Save", detail);
+        await timeout(match('x-notice[label="Identity editor"][message*="storage context is no longer active"]', detail), "Firefox did not report the rejected save");
+        await close("identity");
+        await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${before.id}"]`);
+        await click("Yes");
+        await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
+            "Firefox did not report the rejected removal");
     });
     console.log("Verified packed Firefox Identity and Vault Preferences");
 }
@@ -2281,7 +2323,7 @@ async function verifyConcurrentProfiles(packages) {
                 const resolver = ${resolve("resolver")};
                 const canResolve = resource => { try { return Boolean(resolver.resolve(resource)); } catch { return false; } };
                 const identities = ${resolve("identities")};
-                if (${seed}) await identities.create({label:"${id}"});
+                if (${seed}) await identities.create({name:"${id}", label:"${id}"});
                 const identityRecords = await identities.list();
                 const identityLabels = identityRecords.map(identity => identity.label);
                 const scope = {identityId:identityRecords[0].id};
@@ -2296,7 +2338,7 @@ async function verifyConcurrentProfiles(packages) {
                         authType:"httpBearer", authInfo:{token:"fixture"}});
                     const restriction = await identities.remove(scope.identityId).then(() => null, error => error.code);
                     if (restriction !== "identity-owned-resources") throw new Error("Packed Vault did not restrict Identity removal.");
-                    const temporary = await identities.create({label:"Temporary"});
+                    const temporary = await identities.create({name:"temporary", label:"Temporary"});
                     await identities.remove(temporary.id, {expectedRevision:1});
                 }
                 if (await vault.ready() === "locked") await vault.unlock({password});

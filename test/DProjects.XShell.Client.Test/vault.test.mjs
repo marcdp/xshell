@@ -3051,7 +3051,7 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
     const identities = new Identities({bus:{emit() {}}, config:{app:{}}});
     t.after(() => identities.dispose());
-    const {id:identityId} = await identities.create({label:"Service", subject:"account"});
+    const {id:identityId} = await identities.create({name:"service", label:"Service", subject:"account"});
     await vault.connections.create("service", {identityId, authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
     const [original] = database.records("metadata");
     database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));

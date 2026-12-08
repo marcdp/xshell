@@ -78,6 +78,7 @@ The Vault database has no Identity collection. Vault remains directly usable wit
 | Property | Semantics |
 | --- | --- |
 | `id` | Immutable UUID and authoritative local identifier within the Profile. |
+| `name` | Required immutable programmatic slug, unique within the admitted application mount and Profile. |
 | `label` | Human-readable display label. Labels may repeat. |
 | `description` | Optional descriptive information. |
 | `issuer` | Optional identifier of an external issuer or authority. |
@@ -93,7 +94,8 @@ or a locally defined principal without any external issuer. A principal need not
 for their own configuration or operation. The Service has no active, primary, default, or preferred Identity. Destination realms belong to Connections.
 
 Issuer and subject are descriptive and carry no local verification. Labels, issuers, subjects, and claims confer no local identity equivalence.
-Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID. Internal snapshot replacement preserves UUIDs.
+Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID, even when reusing a deleted name.
+Internal snapshot replacement preserves UUIDs and names. Name reuse never changes the owner of existing references or resources.
 
 ### Claims and privacy
 
@@ -118,8 +120,9 @@ automatic confidentiality classification. A concrete future requirement may just
 
 ## Identities Service and persistence
 
-The metadata API is `identities.create(options)`, `get(id)`, `getInfo(id)`, `list()`, `has(id)`, `update(id, options, preconditions)`,
-and `remove(id, preconditions)`. `get()` yields an Identity handle and metadata reads yield defensive snapshots. Use explicit input validation,
+The metadata API is `identities.create(options)`, `get(id)`, `getByName(name)`, `getInfo(id)`, `list()`, `has(id)`,
+`update(id, options, preconditions)`, and `remove(id, preconditions)`. Both lookups yield UUID-bound handles, and metadata reads yield defensive
+snapshots. Creation requires a name and a label; updates cannot supply a name. Use explicit input validation,
 immutable UUIDs, revision-based write preconditions checked at commit, regular Service contracts and dependency injection, and Profile admission.
 Publish cross-tab mutation notifications after commit so consumers can refresh. Notifications do not replace fresh reads or concurrency checks.
 
@@ -131,6 +134,10 @@ Store Identity metadata in a dedicated IndexedDB database with its own schema ve
 Use the existing `indexedDBName("identities", basePath, profileId)` convention. Examples are `xshell-identities` for root Default,
 `xshell-identities@work` for root Work, and `/apps/demo:xshell-identities@work` for Work at `/apps/demo/`. Browser origins, application mounts,
 and Profiles have distinct storage scopes. Vault retains its own database. See [ADR-0011](0011-profiles.md).
+
+Schema version 2 keeps the UUID primary key and enforces name uniqueness with an IndexedDB index. Version 1 is rejected without migration
+or deletion. Use a fresh Profile or mount for development initialization. The Vault worker protocol advances to 23 to reject a running worker
+that only understands Identity schema 1; Vault's database schema and encrypted formats do not change.
 
 ## Vault resource ownership
 
@@ -351,7 +358,7 @@ Identity removal applies the separate restriction described above. Preserve exis
 See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0011](0011-profiles.md).
 
 Internal Identity snapshot replacement takes a real Identities Service as the destination scope. It validates and defensively copies a
-complete, dense inventory before maintenance, rejecting duplicate UUIDs and malformed records. It preserves UUIDs, revisions, timestamps,
+complete, dense inventory before maintenance, rejecting duplicate UUIDs, duplicate names, and malformed records. It preserves UUIDs, names, revisions, timestamps,
 and ordered claims exactly. Replacement either clears and inserts in one readwrite transaction or initializes an absent database and
 populates it in one upgrade transaction. An incompatible schema is never reset implicitly. Success follows commit, not a notification.
 

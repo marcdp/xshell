@@ -2,14 +2,14 @@ import {requireIdentityMaintenance, useStorage} from "../../utils/storage-mainte
 import {identitySnapshot} from "./metadata.js";
 
 const STORE = "identities";
-const VERSION = 1;
+const VERSION = 2;
 const OPEN_TIMEOUT = 8000;
 
 export const IDENTITIES_CHANGED = "identities:changed";
 export const identityChangeChannelName = name => "xshell:" + IDENTITIES_CHANGED + ":" + name;
 
 function schemaError() {
-    return Object.assign(new Error("Unsupported Identity database schema."), {code:"identity-schema-unsupported"});
+    return Object.assign(new Error("Unsupported Identity database schema. Existing data was preserved. Use a fresh Profile or application mount to initialize Identity storage."), {code:"identity-schema-unsupported"});
 }
 
 function requireCurrent(record, expectedRevision) {
@@ -41,12 +41,18 @@ export default class IdentitiesRegistry {
 
     // methods
     insert(value) {
-        // Keep insertion separate from UUID generation so a future authorized restore can preserve its own IDs.
+        // Distinguish a UUID collision from a unique-index failure in the same write transaction.
         const record = identitySnapshot(value);
-        return this.#run("readwrite", store => store.add(record));
+        return this.#run("readwrite", store => store.get(record.id), (current, store, guard) => {
+            if (current !== undefined) throw Object.assign(new Error("Identity UUID collision. Retry creation."), {code:"identity-id-conflict"});
+            guard(store.add(record), error => error.name === "ConstraintError"
+                ? Object.assign(new Error(`Identity name "${record.name}" is already in use. Choose a different name.`), {code:"identity-name-conflict"})
+                : undefined);
+        });
     }
 
     get(id, signal) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value), signal); }
+    getByName(name) { return this.#run("readonly", store => store.index("name").get(name), value => value === undefined ? undefined : identitySnapshot(value)); }
     list(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal); }
     listExisting(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal, undefined, false); }
 
@@ -100,7 +106,7 @@ export default class IdentitiesRegistry {
     #open(signal, create, initialize) {
         // Only a new database may be initialized. A timed-out open can never perform a late upgrade.
         return new Promise((resolve, reject) => {
-            let stale = false, upgrading = false, missing = false, request, upgradeError;
+            let stale = false, upgrading = false, missing = false, incompatible = false, request, upgradeError;
             const cancel = () => {
                 // Once the upgrade has begun, its abort or completion must settle before releasing admission.
                 if (upgrading) {
@@ -122,17 +128,19 @@ export default class IdentitiesRegistry {
             signal.addEventListener("abort", cancel, {once:true});
             request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
             request.onerror = () => fail(missing ? Object.assign(new Error("The authoritative Identity registry is unavailable."),
-                {code:"identity-registry-unavailable"}) : request.error?.name === "VersionError" ? schemaError() :
+                {code:"identity-registry-unavailable"}) : incompatible || request.error?.name === "VersionError" ? schemaError() :
                 new Error("Unable to open the Identity database.", {cause:upgradeError ?? request.error}));
             request.onupgradeneeded = ({oldVersion}) => {
                 clearTimeout(timer);
                 missing = !create && oldVersion === 0;
-                if (stale || signal.aborted || oldVersion !== 0 || missing) request.transaction.abort();
+                incompatible = oldVersion !== 0;
+                if (stale || signal.aborted || incompatible || missing) request.transaction.abort();
                 else {
                     upgrading = true;
                     // A fresh replacement initializes the schema and inventory in the same versionchange transaction.
                     try {
                         const store = request.result.createObjectStore(STORE, {keyPath:"id"});
+                        store.createIndex("name", "name", {unique:true});
                         initialize?.(store);
                     }
                     catch (error) { upgradeError = error; request.transaction.abort(); }
@@ -186,15 +194,19 @@ export default class IdentitiesRegistry {
                         reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
                     };
                     signal.addEventListener("abort", cancel, {once:true});
-                    const guard = write => {
+                    const guard = (write, mapError) => {
                         // Check again while a successful write can still be aborted.
                         write.onsuccess = () => {
                             try { check(); } catch (error) { abort(error); }
                         };
+                        if (mapError) write.onerror = () => { failure ??= mapError(write.error); };
                     };
                     try {
                         const store = transaction.objectStore(STORE);
-                        if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length) throw schemaError();
+                        if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length !== 1 ||
+                            store.indexNames[0] !== "name") throw schemaError();
+                        const index = store.index("name");
+                        if (index.keyPath !== "name" || index.unique !== true || index.multiEntry !== false) throw schemaError();
                         const pending = request(store);
                         pending.onsuccess = () => {
                             try { check(); result = project(pending.result, store, guard); }

@@ -1,6 +1,8 @@
 const editable = ["label", "description", "issuer", "subject", "claims"];
-const fields = ["id", ...editable, "createdAt", "modifiedAt", "lastUsedAt", "revision"];
+const creation = ["name", ...editable];
+const fields = ["id", ...creation, "createdAt", "modifiedAt", "lastUsedAt", "revision"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\s\S])/u;
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
 export function hasOnlyIdentityFields(value, allowed) {
@@ -17,10 +19,19 @@ function dataField(value, key) {
 export function validIdentityId(id) { return typeof id === "string" && id.length === 36 && uuid.test(id); }
 export function validRevision(value) { return Number.isSafeInteger(value) && value > 0; }
 
+export function checkIdentityName(name) {
+    // Validate the exact slug rather than rewriting the supplied identifier.
+    if (typeof name !== "string" || !slug.test(name)) {
+        throw new TypeError("Identity name is required and must use lowercase ASCII letters or digits separated by single hyphens.");
+    }
+    return name;
+}
+
 export function identityMetadata(value, creating) {
-    // Pick only public editable fields and distinguish omission from explicitly clearing an external identifier.
-    if (!hasOnlyIdentityFields(value, editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
-    const result = creating ? {description:"", issuer:null, subject:null, claims:[]} : {};
+    // Admit the immutable name only at creation; validate descriptors before reading any field.
+    if (!hasOnlyIdentityFields(value, creating ? creation : editable)) throw new TypeError("Invalid Identity metadata or unknown fields.");
+    const result = creating ? {name:checkIdentityName(Object.hasOwn(value, "name") ? value.name : undefined),
+        description:"", issuer:null, subject:null, claims:[]} : {};
     for (const key of editable) {
         if (!Object.hasOwn(value, key)) {
             if (creating && key === "label") throw new TypeError("Identity label is required.");
@@ -75,8 +86,8 @@ export function identitySnapshot(record) {
     // Project the whole record, rejecting corruption rather than defaulting or repairing persisted data.
     try {
         if (!hasOnlyIdentityFields(record, fields) || !fields.every(key => Object.hasOwn(record, key))) throw new Error();
-        const {id, label, description, issuer, subject, claims, createdAt, modifiedAt, lastUsedAt, revision} = record;
-        const metadata = identityMetadata({label, description, issuer, subject, claims}, true);
+        const {id, name, label, description, issuer, subject, claims, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        const metadata = identityMetadata({name, label, description, issuer, subject, claims}, true);
         if (!validIdentityId(id) || label !== metadata.label || !validRevision(revision) ||
             !validTimestamp(createdAt) || !validTimestamp(modifiedAt) || modifiedAt < createdAt ||
             (lastUsedAt !== null && (!validTimestamp(lastUsedAt) || lastUsedAt < createdAt))) throw new Error();
@@ -91,13 +102,15 @@ export function identityInventorySnapshot(records) {
     if (!Array.isArray(records) || Reflect.ownKeys(records).length !== records.length + 1) {
         throw new TypeError("Invalid Identity inventory. Supply a dense array of complete records.");
     }
-    const ids = new Set();
+    const ids = new Set(), names = new Set();
     return Array.from({length:records.length}, (_, index) => {
         const field = Object.getOwnPropertyDescriptor(records, index);
         if (!field?.enumerable || !Object.hasOwn(field, "value")) throw new TypeError("Invalid Identity inventory entry.");
         const record = identitySnapshot(field.value);
         if (ids.has(record.id)) throw new TypeError("Duplicate UUID in the Identity inventory.");
+        if (names.has(record.name)) throw new TypeError("Duplicate name in the Identity inventory.");
         ids.add(record.id);
+        names.add(record.name);
         return record;
     });
 }

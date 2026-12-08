@@ -1,5 +1,4 @@
-import {uuidQuery} from "../../utils/identity.js";
-import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
+import {editorOwnerState, vaultEditorScope} from "../../utils/vault/vault-editor-scope.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const INITIAL_FIELDS = {
@@ -11,7 +10,10 @@ export default {
     contract: {
         description: "Import an original certificate file or edit its name and descriptive metadata.",
         properties: {
-            ...editorOwnerProperties, certificateId:uuidQuery
+            identityId:{type:"string", default:null, state:true, query:true, description:"Immutable UUID of the selected record or owner."},
+            ownerMode:{type:"string", default:"select", state:true, query:true, enum:["select", "fixed", "unassociated"],
+                description:"Creation scope: selectable, fixed to an Identity, or fixed to Unassociated."},
+            certificateId:{type:"string", default:null, state:true, query:true, description:"Immutable UUID of the selected record or owner."}
         }
     },
 

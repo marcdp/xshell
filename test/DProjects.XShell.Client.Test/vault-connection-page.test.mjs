@@ -32,8 +32,8 @@ function fixture(editing = false, ownerMode = "select") {
         }
     };
     const vault = {status:"unlocked", async ready() {}, connections};
-    const identities = {async has(id) { return id === owner; }, async getInfo(id) { return await this.has(id) ? {id, label:"Owner"} : undefined; },
-        async list() { return await this.has(owner) ? [{id:owner, label:"Owner"}] : []; }};
+    const identities = {async has(id) { return id === owner; }, async getInfo(id) { return await this.has(id) ? {id, name:"owner", label:"Owner"} : undefined; },
+        async list() { return await this.has(owner) ? [{id:owner, name:"owner", label:"Owner"}] : []; }};
     const page = {host:{querySelector(selector) { return mounted.get(Number(selector.match(/data-revision="(\d+)"/)?.[1])); }},
         async close() { calls.push(["close"]); }};
     const config = {xshell:{assets:{path:"/_assets/xshell/generation"}}};
@@ -376,9 +376,10 @@ test("x-schema renders the new providers and keeps replacement confidential fiel
 test("changing a selectable Connection owner aborts testing and revalidates the new scope", async () => {
     const f = fixture();
     const another = "5757da96-8260-489c-8a11-064471e05de3";
-    f.identities.list = async () => [{id:owner, label:"Shared label"}, {id:another, label:"Shared label"}];
+    f.identities.list = async () => [{id:owner, name:"work", label:"Shared label"}, {id:another, name:"personal", label:"Shared label"}];
     f.identities.has = async id => [owner, another].includes(id);
     await f.controller.load();
+    assert.deepEqual(f.state.ownerDomain.slice(1), [{value:owner, label:"work — Shared label"}, {value:another, label:"personal — Shared label"}]);
     Object.assign(f.state, {name:"connection", realm:"https://example.test/", type:"testProvider"});
     f.controller.providerChanged();
     f.render({newSecret:"synthetic"});

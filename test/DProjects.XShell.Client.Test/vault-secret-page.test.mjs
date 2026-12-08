@@ -240,7 +240,7 @@ test("secret editor does not write when cancelled during owner revalidation", as
     const identityId = "88dba6ef-00bd-4b54-86a2-bcbb29d437bf";
     const lookup = Promise.withResolvers();
     const {state, calls, controller} = createPage({identityId, identities:{
-        async list() { return [{id:identityId, label:"Owner"}]; }, has:() => lookup.promise
+        async list() { return [{id:identityId, name:"owner", label:"Owner"}]; }, has:() => lookup.promise
     }});
     await controller.load();
     Object.assign(state, {name:"new-secret", editorValue:"secret value"});

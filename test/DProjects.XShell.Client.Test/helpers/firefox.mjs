@@ -45,13 +45,18 @@ export async function withFirefoxPage(profile, url, run) {
         await send("session.new", {capabilities:{}});
         const {contexts:[{context}]} = await send("browsingContext.getTree");
         await send("browsingContext.navigate", {context, url, wait:"complete"});
-        const evaluate = async expression => {
+        const evaluateIn = context => async expression => {
             const result = await send("script.evaluate", {target:{context}, awaitPromise:true,
                 expression:"(async () => JSON.stringify(await (" + expression + ")))()"});
             if (result.type !== "success") throw new Error(result.exceptionDetails?.text ?? "Firefox evaluation failed");
             return result.result.type === "undefined" ? undefined : JSON.parse(result.result.value);
         };
-        await run({evaluate});
+        const createPage = async url => {
+            const {context} = await send("browsingContext.create", {type:"tab"});
+            await send("browsingContext.navigate", {context, url, wait:"complete"});
+            return {evaluate:evaluateIn(context), close:() => send("browsingContext.close", {context})};
+        };
+        await run({evaluate:evaluateIn(context), createPage});
     } finally {
         socket?.close();
         child.kill();

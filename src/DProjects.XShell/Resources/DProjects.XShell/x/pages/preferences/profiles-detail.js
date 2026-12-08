@@ -67,7 +67,9 @@ export default {
                 // A blank value clears a saved customization when the form is submitted.
                 if (!state.busy) state.color = "";
             },
-            unload() { alive = false; },
+            unload() { 
+                alive = false; 
+            },
             async save() {
                 if (!alive || !state.ready || state.busy) return;
                 const {id, label, description, icon, color} = state;
@@ -83,7 +85,9 @@ export default {
                 } catch (error) { if (alive) state.error = error.message; }
                 finally { if (alive) state.busy = false; }
             },
-            cancel() { return page.close(); }
+            cancel() { 
+                return page.close(); 
+            }
         };
     }
 };

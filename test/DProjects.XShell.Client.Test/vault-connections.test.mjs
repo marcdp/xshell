@@ -55,8 +55,8 @@ function fixture(onMessage) {
     return {database, identities, make, events};
 }
 
-async function createOwner(vault, subject) {
-    const {id} = await identityServices.get(vault).create({label:subject, subject});
+async function createOwner(vault, name, subject = name) {
+    const {id} = await identityServices.get(vault).create({name, label:subject, subject});
     return {id, connections:scopedConnections(vault, id)};
 }
 
@@ -80,7 +80,7 @@ function observeRouting(t, beforeDecrypt) {
 test("first-level Connections require explicit ownership and expose only authenticated metadata", async () => {
     const {database, make} = fixture();
     const vault = make();
-    const first = await createOwner(vault, "First"), second = await createOwner(vault, "Second");
+    const first = await createOwner(vault, "first", "First"), second = await createOwner(vault, "second", "Second");
     const scope = {identityId:first.id};
     assert.equal("identities" in vault, false);
     await assert.rejects(vault.connections.has("api", scope), /locked/);
@@ -118,7 +118,7 @@ test("routing excludes authenticated orphans and resumes eligibility when the ex
     const {database, identities, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const first = await createOwner(vault, "First"), second = await createOwner(vault, "Second");
+    const first = await createOwner(vault, "first", "First"), second = await createOwner(vault, "second", "Second");
     await first.connections.create("api", bearer(root, "first"));
     await second.connections.create("api", bearer(root, "second"));
     const records = database.records("connections");
@@ -221,7 +221,7 @@ test("Identity deletion restricts saved Connections and cancels only the removed
     const {make, database} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await createOwner(vault, "First"), sibling = await createOwner(vault, "Second");
+    const owner = await createOwner(vault, "first", "First"), sibling = await createOwner(vault, "second", "Second");
     const registry = identityServices.get(vault);
     await owner.connections.create("api", bearer());
     const [persisted] = database.records("connections");
@@ -257,7 +257,7 @@ test("Connection creation holds lifecycle admission through commit against queue
     const {make, database} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await createOwner(vault, "First");
+    const owner = await createOwner(vault, "first", "First");
     const commit = Promise.withResolvers();
     database.beforeNextCommit("connections", commit.resolve);
     const creating = owner.connections.create("api", bearer());
@@ -276,7 +276,7 @@ test("a Connection create queued behind owner deletion observes the committed ab
     const {make, database} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const owner = await createOwner(vault, "First");
+    const owner = await createOwner(vault, "first", "First");
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const holdRegistry = navigator.locks.request("xshell-identities", async () => {
         entered.resolve();
@@ -499,7 +499,7 @@ test("lifecycle admission covers selection and native dispatch, and releases at 
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const {id:identityId, connections} = await createOwner(vault, "First");
+    const {id:identityId, connections} = await createOwner(vault, "first", "First");
     await connections.create("api", bearer());
     const lifecycle = identityLifecycleName("xshell-identities");
     const selecting = Promise.withResolvers(), proceed = Promise.withResolvers();
@@ -545,7 +545,7 @@ test("credential replacement invalidates the admitted request during credential 
     const {make} = fixture();
     const vault = make(), peer = make();
     await vault.initialize({password});
-    const {id, connections} = await createOwner(vault, "First");
+    const {id, connections} = await createOwner(vault, "first", "First");
     await connections.create("api", bearer());
     const decrypting = Promise.withResolvers(), release = Promise.withResolvers();
     const original = crypto.subtle.decrypt;
@@ -596,7 +596,7 @@ test("a credential replacement committed before client loss still cancels old re
     const {database, make} = fixture();
     const editor = make(), caller = make();
     await editor.initialize({password});
-    const editorIdentity = await createOwner(editor, "fixture");
+    const editorIdentity = await createOwner(editor, "editor-fixture", "fixture");
     await caller.ready();
     await editorIdentity.connections.create("root", bearer());
     const names = observeRouting(t);

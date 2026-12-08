@@ -1,4 +1,4 @@
-import {hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./metadata.js";
+import {checkIdentityName, hasOnlyIdentityFields, identityMetadata, validIdentityId, validRevision} from "./metadata.js";
 import IdentitiesRegistry, {IDENTITIES_CHANGED, identityChangeChannelName} from "./registry.js";
 import {activeProfileId} from "../profiles/startup.js";
 import {indexedDBName} from "../../utils/storage-names.js";
@@ -106,6 +106,14 @@ export default class Identities {
         const info = await this.getInfo(id);
         this.#generation.signal.throwIfAborted();
         return info ? this.#handle(id) : undefined;
+    }
+
+    async getByName(name) {
+        // Resolve via the registry, then bind the handle to the UUID in this generation.
+        checkIdentityName(name);
+        const info = await this.#generation.run(() => this.#registry.getByName(name));
+        this.#generation.signal.throwIfAborted();
+        return info ? this.#handle(info.id) : undefined;
     }
 
     async getInfo(id) {

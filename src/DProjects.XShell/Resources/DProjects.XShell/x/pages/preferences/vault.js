@@ -1,5 +1,5 @@
-import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault.js";
-import {vaultInventory, vaultInventoryState} from "../../utils/vault-preferences.js";
+import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault/vault.js";
+import {vaultInventory, vaultInventoryState} from "../../utils/vault/vault-preferences.js";
 import {formatVaultSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
@@ -27,8 +27,7 @@ export default {
 
         <x-toolbar slot="header-actions" x-if="state.ready && state.available && !state.resetPhase">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-            
-            <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
+                        <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
         <x-datafields x-if="state.ready && state.available && !state.resetPhase">

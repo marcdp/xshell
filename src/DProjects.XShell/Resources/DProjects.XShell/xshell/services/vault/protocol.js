@@ -3,8 +3,8 @@
 import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Older worker generations do not enforce exact Passkey registration preconditions.
-export const VERSION = 22;
+// Older workers cannot read the version 2 Identity registry used for owner admission.
+export const VERSION = 23;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

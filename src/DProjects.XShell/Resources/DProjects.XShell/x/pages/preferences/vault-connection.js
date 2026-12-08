@@ -1,10 +1,14 @@
-import {uuidQuery} from "../../utils/identity.js";
-import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
+import {editorOwnerState, vaultEditorScope} from "../../utils/vault/vault-editor-scope.js";
 
 export default {
     contract: {
         description:"Create or edit a Vault Connection without retrieving its saved provider configuration.",
-        properties:{...editorOwnerProperties, connectionId:uuidQuery}
+        properties:{
+            identityId:{type:"string", default:null, state:true, query:true, description:"Immutable UUID of the selected record or owner."},
+            ownerMode:{type:"string", default:"select", state:true, query:true, enum:["select", "fixed", "unassociated"],
+                description:"Creation scope: selectable, fixed to an Identity, or fixed to Unassociated."},
+            connectionId:{type:"string", default:null, state:true, query:true, description:"Immutable UUID of the selected record or owner."}
+        }
     },
 
     meta:{title:"Connection", icon:"x-link", classes:["size-narrow"]},

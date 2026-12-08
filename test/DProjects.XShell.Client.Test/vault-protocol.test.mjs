@@ -72,7 +72,7 @@ function host(database = createIndexedDB()) {
 async function insertOwner() {
     const id = crypto.randomUUID(), now = new Date().toISOString();
     const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
-    await registry.insert({id, label:"Fixture", description:"", issuer:null, subject:"fixture", claims:[],
+    await registry.insert({id, name:"fixture", label:"Fixture", description:"", issuer:null, subject:"fixture", claims:[],
         createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
     return id;
 }
@@ -80,11 +80,11 @@ async function insertOwner() {
 function ownershipDatabases() {
     // Keep the worker's two databases distinct and seed only the independent registry via the fixture.
     const now = new Date().toISOString();
-    const owner = label => ({id:crypto.randomUUID(), label, description:"", issuer:null, subject:null, claims:[],
+    const owner = (name, label) => ({id:crypto.randomUUID(), name, label, description:"", issuer:null, subject:null, claims:[],
         createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
-    const first = owner("First"), second = owner("Second"), spare = owner("Spare");
+    const first = owner("first", "First"), second = owner("second", "Second"), spare = owner("spare", "Spare");
     const vault = createIndexedDB();
-    const identities = createIndexedDB({version:1, stores:{identities:{records:[first, second, spare]}}});
+    const identities = createIndexedDB({version:2, stores:{identities:{indexes:[{name:"name", keyPath:"name", unique:true}], records:[first, second, spare]}}});
     const worker = host(vault);
     setGlobal("indexedDB", {open(name, ...args) {
         if (name === "xshell-vault") return vault.indexedDB.open(name, ...args);
@@ -148,7 +148,7 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     let vault, outbound = 0;
     const runtime = identityRuntime(() => vault ??= new Vault({}));
     const one = await runtime.service.get(first.id), two = await runtime.service.get(second.id);
-    const created = await runtime.service.create({label:"Public only"});
+    const created = await runtime.service.create({name:"public-only", label:"Public only"});
     assert.equal((await created.getInfo()).label, "Public only");
     assert.ok(Object.isFrozen(one));
     for (const name of ["secrets", "keys", "certificates", "connections"]) assert.ok(Object.isFrozen(one[name]));

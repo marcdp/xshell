@@ -1,12 +1,7 @@
-import {identitiesHref, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel, uuidQuery} from "./identity.js";
+import {identitiesHref, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "../identity.js";
 import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "./vault.js";
 
 const unassociated = "unassociated";
-export const editorOwnerProperties = {
-    identityId:uuidQuery,
-    ownerMode:{type:"string", default:"select", state:true, query:true, enum:["select", "fixed", "unassociated"],
-        description:"Creation scope: selectable, fixed to an Identity, or fixed to Unassociated."}
-};
 export const editorOwnerState = {ownerSelection:"", ownerDomain:[], ownerDisplay:"", selectableOwner:false, ownerProblem:"", ownerReady:false};
 export function vaultEditorScope({state, page, vault, identities, bus, events, navigation, collection, resourceId, ownerRequired = false}) {
     // Capture route fields once. Only a pending creation can change the selected owner.
@@ -71,7 +66,7 @@ export function vaultEditorScope({state, page, vault, identities, bus, events, n
         syncOwner() {
             const item = selected === null ? null : state.ownerDomain.find(item => item.value === selected);
             state.ownerReady = selected === null ? !ownerRequired : !!item;
-            state.ownerDisplay = selected === null ? "Unassociated" : item ? `${item.label} (${selected})` : selected;
+            state.ownerDisplay = selected === null ? "Unassociated" : item?.label ?? selected;
             state.ownerProblem = selected !== null && !item ? "The selected Identity is missing or unavailable. Choose an existing Identity or reopen this editor."
                 : ownerRequired && selected === null ? "Select an existing Identity. If none are available, open Identities to create one." : "";
         },

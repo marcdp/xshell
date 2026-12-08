@@ -94,6 +94,7 @@ Unassociated `has()` checks the exact index entry even while locked. Identity-sc
 owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
 work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Vault Preferences manages all scopes.
 Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
+Looking up an Identity by name returns a UUID-bound handle; the Identity name never enters Vault ownership, routing, or authenticated data.
 
 ### Verified orphan administration
 
@@ -579,8 +580,8 @@ The worker uses three short shared lifecycle admissions:
    awaiting response headers. Upload reads, provider signing, remote challenges, and response streaming run outside lifecycle admission.
 
 ```js
-const personal = await identities.create({label:"Personal", subject:"personal"});
-const work = await identities.create({label:"Work", subject:"work", issuer:"https://login.example/"});
+const personal = await identities.create({name:"personal", label:"Personal", subject:"personal"});
+const work = await identities.create({name:"work", label:"Work", subject:"work", issuer:"https://login.example/"});
 const realm = "https://api.example/";
 
 await vault.connections.create("api", {identityId:personal.id, realm, authType:"httpBearer", authInfo:{token:personalToken}});
@@ -789,7 +790,7 @@ side effects.
 **Preferences → Vault** manages Session, Authentication (master password, Passkeys, and session duration), Secrets, Keys, Certificates,
 Connections, verified Orphans, and Recovery. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
 The Vault inventory offers **All owners**, **Unassociated**, and particular Identities. Connections require an existing Identity and do not have an
-unassociated inventory. All-owner rows identify the owner, including a distinguishing UUID fragment. If the worker reports an authenticated orphan,
+unassociated inventory. All-owner rows identify the owner by Identity name and label. If the worker reports an authenticated orphan,
 the affected normal all-owner inventory fails explicitly; select an ordinary scope or open **Manage verified orphans**.
 
 | Page | Responsibilities and context |
@@ -804,8 +805,8 @@ the affected normal all-owner inventory fails explicitly; select an ordinary sco
 | `x/pages/preferences/vault-passkey.js` | Edits by `passkey-id` or enrolls a Passkey with master-password reauthentication. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks Vault and may offer initial Passkey enrollment. It returns `{unlocked:true}`; callers still check session admission. |
 
-Both management views open the same stacked editors. A new editor from Vault can select an owner; an Identity filter preselects that Identity,
-and an explicitly unassociated creation stays in that scope. Creation from an Identity has a fixed owner. Editing always uses the captured owner
+The Vault inventory opens stacked resource editors. A new editor can select an owner; an Identity filter preselects that Identity,
+and an explicitly unassociated creation stays in that scope. Editing always uses the captured owner
 (`identity-id` or the explicit unassociated scope) and the immutable resource UUID. The originally displayed name and revision are verified when an
 inventory opens the editor. Query values contain no credentials. Changes from another tab refresh inventories without overwriting an editor draft.
 Lock, reset, or session replacement clears protected UI and makes previous editors obsolete. Recovery stays available without authentication, clears
