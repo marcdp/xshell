@@ -831,6 +831,27 @@ async function verifyPackedIdentityPreferences(packages) {
         await click("Remove now-empty Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
         await click("Yes");
         await timeout(`phase6.identities.getInfo(${id}).then(info => !info)`, "Now-empty Identity was not removed");
+
+        // Drive replacement only from the test fixture, through the actual packed internal module.
+        const obsolete = await peer.evaluate('phase6.identities.create({label:"Before replacement"}).then(owner => owner.getInfo())');
+        const sameId = JSON.stringify(obsolete.id);
+        await click("Edit Identity before replacement", list, `x-button[icon="x-edit"][data-id="${obsolete.id}"]`);
+        await set("Description", "Draft from the obsolete generation", detail);
+        await peer.evaluate(`(async () => {
+            const {replaceIdentityStorage} = await import(${JSON.stringify(base + config.xshell.assets.path + "/services/identities/replacement.js")});
+            await replaceIdentityStorage(phase6.identities, [{...await phase6.identities.getInfo(${sameId}), label:"After replacement"}]);
+        })()`);
+        await timeout(button("Reload XShell", detail), "The stale Identity editor did not announce generation invalidation");
+        await timeout(button("Reload XShell", list), "The stale Identity list did not announce generation invalidation");
+        assert.equal(await page.evaluate(`!${button("Save Identity", detail)} && !${match('x-listview[aria-label="Identities"]', list)}`), true);
+        assert.equal(await page.evaluate(`phase6.identities.update(${sameId}, {description:"Stale write"}, {expectedRevision:${obsolete.revision}})
+            .then(() => "written", error => error.code)`), "identity-context-invalid");
+        const oldTime = await page.evaluate("performance.timeOrigin");
+        await click("Reload XShell", detail);
+        await timeout(`performance.timeOrigin !== ${oldTime} && !!document.querySelector("x-shell") || performance.timeOrigin !== ${oldTime} &&
+            !!${menu("Default")}`, "The recovery action did not reload XShell");
+        await installPhase6Services(page, framework);
+        assert.deepEqual(await page.evaluate(`phase6.identities.getInfo(${sameId})`), {...obsolete, label:"After replacement"});
     });
     console.log("Verified packed Identity and Vault Preferences");
 }

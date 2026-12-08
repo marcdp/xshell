@@ -137,7 +137,21 @@ function scanBatch(database, storeName, after, signal, onRecord) {
     });
 }
 
-export async function inspectIndexedDB(name, {signal, onRecord} = {}) {
+export async function inspectIndexedDB(name, {signal, onRecord, coordinated = false} = {}) {
+    // A known Identity database can share its transaction barrier with diagnostics, without joining a runtime generation.
+    if (!coordinated) return scanIndexedDB(name, signal, onRecord);
+    const unavailable = {bytes:null, complete:false, records:0, stores:0};
+    signal?.throwIfAborted();
+    try {
+        return await navigator.locks.request(name, {mode:"shared", ifAvailable:true}, lock =>
+            lock ? scanIndexedDB(name, signal, onRecord, true) : unavailable);
+    } catch {
+        signal?.throwIfAborted();
+        return unavailable;
+    }
+}
+
+async function scanIndexedDB(name, signal, onRecord, boundedOpen = false) {
     // Vault holds its database lock for the worker generation. Readers yield through maintenance hints and native version changes.
     const stop = new AbortController();
     const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
@@ -148,7 +162,9 @@ export async function inspectIndexedDB(name, {signal, onRecord} = {}) {
         signal?.throwIfAborted();
         scanSignal.addEventListener("abort", close, {once:true});
         unwatch = watchStorageMaintenance(name, () => stop.abort());
-        database = await openExistingDatabase(name, scanSignal);
+        // A native open queued behind uncoordinated work must not hold diagnostics admission indefinitely.
+        const opening = boundedOpen ? AbortSignal.any([scanSignal, AbortSignal.timeout(1500)]) : scanSignal;
+        database = await openExistingDatabase(name, opening);
         scanSignal.throwIfAborted();
         if (!database) return {bytes:0, complete:true, records:0, stores:0};
         database.onversionchange = () => stop.abort();
@@ -178,7 +194,7 @@ export async function inspectIndexedDB(name, {signal, onRecord} = {}) {
     return {bytes:complete || bytes > 0 ? bytes : null, complete, records, stores};
 }
 
-export async function estimateIndexedDBSize(databaseNames, {signal} = {}) {
+export async function estimateIndexedDBSize(databaseNames, {signal, identityDatabase} = {}) {
     // Intersect exact owned names with the catalog and summarize one database at a time.
     signal?.throwIfAborted();
     let databases;
@@ -192,7 +208,7 @@ export async function estimateIndexedDBSize(databaseNames, {signal} = {}) {
     let bytes = 0, complete = true;
     for (const name of new Set(databaseNames)) {
         if (!existing.has(name)) continue;
-        const estimate = await inspectIndexedDB(name, {signal});
+        const estimate = await inspectIndexedDB(name, {signal, coordinated:name === identityDatabase});
         complete &&= estimate.complete;
         bytes += estimate.bytes ?? 0;
     }

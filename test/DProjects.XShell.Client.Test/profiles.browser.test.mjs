@@ -197,6 +197,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.ok(Date.parse(lastUsedAt) >= Date.parse(createdAt));
         const created = await Promise.all([root, sibling].map(tab => tab.evaluate('fixture.capture(fixture.profiles.create({id:"work", label:"Work"}))')));
         assert.deepEqual(created.sort(), ["This profile ID already exists.", "unexpected success"]);
+        assert.deepEqual(await root.evaluate(`indexedDB.databases().then(dbs => dbs.map(db => db.name).filter(name =>
+            ["/apps/demo:xshell-preferences@work","/apps/demo:xshell-identities@work","/apps/demo:xshell-vault@work","/apps/demo:xshell-logs@work"].includes(name)))`), []);
         await root.evaluate('fixture.profiles.update("default", {label:"Personal"})');
         await eventually(sibling, 'fixture.profiles.current.label === "Personal" && fixture.signals.includes("profiles:changed")');
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.update("work", {id:"new"}))'), /Invalid profile fields/);
@@ -381,6 +383,13 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.match(await root.evaluate("removal"), /still pending/);
         assert.equal(await root.evaluate('workHandshake("/apps/demo", "work")'), "hello-error");
         assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
+        assert.match(await root.evaluate(`(async () => {
+            const {default:Identities} = await import("/resources/xshell/services/identities/identities.js");
+            const {replaceIdentityStorage} = await import("/resources/xshell/services/identities/replacement.js");
+            const retired = new Identities({config:fixture.config, services:{has:() => true, resolve:() => ({current:{id:"work"}})}});
+            try { return await fixture.capture(replaceIdentityStorage(retired, [])); }
+            finally { retired.dispose(); }
+        })()`), /removal is in progress/);
         assert.equal(await root.evaluate('fixture.profiles.get("work")'), null);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.select("work"))'), /removal/);
@@ -400,6 +409,43 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate('caches.match("/app.zip").then(response => response.text())'), "package");
         assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
+    });
+});
+
+test("Chromium replaces Identity storage only in the admitted Profile and excludes concurrent removal", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        const mount = "?mount=/identity-profile";
+        await open(root, mount);
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Work"})');
+        const target = await tab(mount + "&session-selection=work"), name = "/identity-profile:xshell-identities@work";
+        assert.equal(await target.evaluate("fixture.activeAtBootstrap"), "work");
+        const first = await target.evaluate('fixture.identities.create({label:"Original"}).then(owner => owner.getInfo())');
+        assert.equal(await root.evaluate(`fixture.identities.has("${first.id}")`), false);
+        await root.evaluate(`(async () => {
+            const entered = Promise.withResolvers(), held = Promise.withResolvers();
+            window.releaseReplacement = held.resolve;
+            void navigator.locks.request(${JSON.stringify(name)}, async () => { entered.resolve(); await held.promise; });
+            await entered.promise;
+        })()`);
+        try {
+            await target.evaluate(`(async () => {
+                const {replaceIdentityStorage} = await import("/resources/xshell/services/identities/replacement.js");
+                window.replacement = replaceIdentityStorage(fixture.identities, [${JSON.stringify({...first, label:"Replacement"})}]);
+            })()`);
+            await eventually(root, `navigator.locks.query().then(({pending}) => pending.some(lock =>
+                lock.name === ${JSON.stringify(name)} && lock.mode === "exclusive"))`);
+            assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /Profile is in use/u);
+            assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), []);
+        } finally { await root.evaluate("releaseReplacement()"); }
+        await target.evaluate("replacement");
+        assert.equal(await target.evaluate('fixture.identities.list().then(() => "active", error => error.code)'), "identity-context-invalid");
+        await close(target);
+        const current = await tab(mount + "&session-selection=work");
+        assert.deepEqual(await current.evaluate("fixture.identities.list()"), [{...first, label:"Replacement"}]);
+        await close(current);
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
+        await root.evaluate('fixture.profiles.remove("work")');
+        assert.equal(await root.evaluate(`indexedDB.databases().then(dbs => dbs.some(db => db.name === ${JSON.stringify(name)}))`), false);
     });
 });
 

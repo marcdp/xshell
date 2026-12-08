@@ -1,4 +1,4 @@
-import {displayDate, isPreferenceUuid, ownerLabel} from "./identity-preferences.js";
+import {displayDate, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "./identity-preferences.js";
 import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "./vault-generation.js";
 
 const preferences = "page:x:/pages/preferences/";
@@ -32,9 +32,16 @@ export function vaultInventory({state, getVault, identities, bus, events, naviga
             // Identity Pages opt in to Service resolution only when the user requests protected resources.
             if (state.resourcesVisited) return;
             state.resourcesVisited = true;
+            if (!observeIdentityGeneration(identities, events, () => {
+                this.unloadResources();
+                state.resourceError = invalidIdentityContext;
+            })) return;
             events.on(bus, "vault:status-changed", "syncResources");
-            events.on(bus, "vault:generation-invalidated", () => { this.clearResources("unavailable"); void this.syncResources(); });
+            events.on(bus, "vault:generation-invalidated", () => {
+                if (!lifetime.signal.aborted) { this.clearResources("unavailable"); void this.syncResources(); }
+            });
             events.on(bus, "vault:reset-changed", ({detail}) => {
+                if (lifetime.signal.aborted) return;
                 if (["preparing", "deleting", "blocked"].includes(detail.phase)) this.clearResources("reset");
                 else void this.syncResources();
             });
@@ -183,7 +190,7 @@ export function vaultInventory({state, getVault, identities, bus, events, naviga
 
         async unlockResources() {
             // Never trigger authentication as part of a status or inventory refresh.
-            if (!vault || currentVaultSession(vault) || vault.resetProgress || state.resourceBusy || !fixedOwner?.()) return;
+            if (lifetime.signal.aborted || !vault || currentVaultSession(vault) || vault.resetProgress || state.resourceBusy || !fixedOwner?.()) return;
             const signal = vaultGenerationSignal(vault, lifetime.signal);
             state.resourceBusy = true;
             state.resourceError = "";
@@ -207,7 +214,8 @@ export function vaultInventory({state, getVault, identities, bus, events, naviga
             // Pass only identifiers, scope and an admission signal to a stacked editor.
             if (!currentVaultSession(vault, session) || !session || state.resourceBusy || state.busy) return;
             const signal = session;
-            try { await navigation.navigate({href, page, open:"stack", params, context:{vaultGeneration:signal, resource:snapshot}}); }
+            try { await navigation.navigate({href, page, open:"stack", params,
+                context:{vaultGeneration:signal, identityGeneration:identities.generationSignal, resource:snapshot}}); }
             catch (error) { if (currentVaultSession(vault, signal)) state.resourceError = error?.message || "Unable to open the Vault Page."; }
         },
 

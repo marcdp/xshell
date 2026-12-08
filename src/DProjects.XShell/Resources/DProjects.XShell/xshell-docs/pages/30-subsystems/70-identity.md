@@ -78,13 +78,15 @@ request options and can only route to this Identity. Provider discovery remains 
 Owner selectors such as `identityId`, `identity`, `ownerScope`, and `all` are rejected, even when they match the handle. Hidden fields, symbols,
 accessors, and unsupported options are not accepted. The facade uses the same [Vault resource semantics](100-vault.md#resource-ownership), such
 as Secret upsert, write-only Connection configuration, and authenticated metadata. An absent owner rejects with `identity-not-found`.
-Disposing the Identity runtime invalidates the handle. A changed Vault worker generation invalidates the handle's previously admitted
+Disposing or replacing the Identity runtime's storage generation invalidates the handle, even if its UUID, revision, and timestamps are
+unchanged in the incoming inventory. This includes facades that have never resolved Vault. A changed Vault worker generation alone invalidates the handle's previously admitted
 protected access, but does not prevent independent metadata reads from a still-active Identity runtime. Obtain a fresh handle rather than
 retrying an obsolete operation. Disposal cannot undo a confirmed commit.
 
 [Resetting Vault](100-vault.md#resetting-the-vault) removes its resources and authentication registrations while preserving the independent
 Identity registry. UUIDs, metadata, claims, revisions, and all timestamps, including historical `lastUsedAt`, remain intact. A handle that
-has never been admitted for protected access can bind lazily to the current Vault generation. An abandoned authentication challenge is
+has never been admitted for protected access can bind lazily to the current Vault generation while its Identity generation is still active.
+An abandoned authentication challenge is
 revoked for its original request while other waiters can still use the same dialog.
 
 ## Operational usage
@@ -116,8 +118,10 @@ An independent Identity can own Secrets, Keys, Certificates, and Connections by 
 
 | Lock | Owner and mode |
 | --- | --- |
-| Profile lifecycle lock | A non-default document holds shared admission for its lifetime. Explicit Profile removal requires exclusive admission. |
+| `xshell:profile-lifecycle:<encoded normalized mount>:<profile id>` | A non-default document holds shared admission for its lifetime. Explicit Profile removal requires exclusive admission. |
+| `xshell:vault-reset:<vault database name>` | Vault reset and Identity-only replacement share an exclusive, non-queueing maintenance intent. |
 | Vault database name | The Vault SharedWorker holds this exclusive lock for its generation. Maintenance takes it to stop and exclude workers. |
+| `xshell:identity-generation:<identity database name>` | The document Identities Service holds a shared generation lock. Replacement takes it exclusively. |
 | `xshell:identity-lifecycle:<identity database name>` | The worker takes shared admission for owner-scoped operations and inventories across all owners. Restricted Identity deletion, verified orphan removal, and coordinated maintenance take exclusive admission. |
 | Identity database name | Registry transactions take shared admission. Maintenance takes exclusive admission. |
 
@@ -125,6 +129,19 @@ The worker derives the Identity database name from its admitted application moun
 database admission and closes the connection after each transaction. It retains lifecycle admission until the protected Vault work commits,
 aborts, or returns its result. Authentication prompts run before lifecycle admission. A missing owner returns `identity-not-found`.
 Unreadable or malformed owner records cause the operation to fail.
+
+### Identity storage generations
+
+The Service admits lazily before exposing a metadata observation or handle. `await identities.ready()` can acquire admission without opening
+IndexedDB, resolving Vault, or authenticating. Observe the read-only `identities.generationSignal` when retaining a draft, selection, or
+confirmation. The signal never binds to a second generation. It aborts on disposal, `pagehide` (including back-forward cache entry),
+an observed database version change, or a verified preparation request for its generation lock. A restored document must reload XShell
+to use Identities again; its old handles stay invalid. A document that cannot cooperate keeps its lock and can prevent maintenance.
+
+Identity-only replacement is internal maintenance, not a public reset or restore API. It validates and snapshots the complete incoming
+inventory, then drains Vault and the document generation before taking Identity lifecycle and physical database admission. It commits
+the replacement atomically using the supported schema. It does not emit per-record `identities:changed` events, or report a failed attempt
+as a commit. See [ADR-0009](../60-adr/0009-cooperative-indexeddb-maintenance.md) for admission, ordering, and compatibility.
 
 ### Restricted removal
 
@@ -137,10 +154,9 @@ An initialized Vault must be unlocked before removal. An uninitialized Vault can
 Storage or coordination failures prevent removal. The deletion transaction rechecks the Identity revision, then the worker sends the committed
 notification to documents listening in the same Profile and cancels that owner's active draft Connection tests. Ordinary Identity reads, creation, and metadata edits use only the Identity registry.
 
-Profile removal takes locks in the order documented in [Removing a Profile](170-profiles.md#removing-a-profile). A maintenance request drains
-the Vault generation before acquiring Identity lifecycle and database admission and keeps the Vault barrier until maintenance settles.
-IndexedDB commits remain per database. Runtime disposal and observed version changes invalidate pending work. A future Identity-only restore
-must explicitly invalidate dependent Vault generations and stale document handles, including for same-version replacements.
+Profile removal takes locks in the order documented in [Removing a Profile](170-profiles.md#removing-a-profile). Both removal and
+replacement drain Vault before acquiring any Identity barriers, and hold the Vault barrier until maintenance settles. IndexedDB commits
+remain per database. A committed result does not imply a reference from that generation is still active.
 
 ## Connections and missing owners
 
@@ -168,7 +184,8 @@ their owner. The UI never cascades Identity removal or retries a deletion whose 
 
 A committed change from another tab refreshes the relevant registry reads. A changed descriptive revision does not overwrite an open draft;
 reload the detail Page to edit the current version. A verified removal disables editing and invalidates associated resource management. Locking
-or resetting Vault does not discard public drafts or delete independent Identities.
+or resetting Vault does not discard public drafts or delete independent Identities. Identity generation invalidation clears the authoritative
+list, disables its open editors and confirmations, and clears owner choices and protected resources. Use **Reload XShell** to get a new context.
 
 ## Legacy registrations
 

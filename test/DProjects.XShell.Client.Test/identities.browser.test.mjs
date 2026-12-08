@@ -420,8 +420,8 @@ async function exerciseVaultOwnership() {
 }
 
 async function exerciseConnectionOwnership() {
-    const [{identityLifecycleName}, {maintainStorage}, {indexedDBName}, {VERSION}] = await Promise.all([
-        import("/utils/identity-lifecycle.js"), import("/utils/storage-maintenance.js"), import("/utils/storage-names.js"),
+    const [{replaceIdentityStorage}, {indexedDBName}, {VERSION}] = await Promise.all([
+        import("/services/identities/replacement.js"), import("/utils/storage-names.js"),
         import("/services/vault/protocol.js")
     ]);
     function equal(actual, expected) {
@@ -436,7 +436,9 @@ async function exerciseConnectionOwnership() {
     }
     const mount = "/phase-3", runtime = fixture(mount);
     const {service, name} = runtime, vault = runtime.getVault();
-    const vaultName = indexedDBName("vault", mount), lifecycle = identityLifecycleName(name);
+    const vaultName = indexedDBName("vault", mount);
+    const {identityLifecycleName} = await import("/utils/identity-lifecycle.js");
+    const lifecycle = identityLifecycleName(name);
     const password = "phase three synthetic password";
     globalThis.connectionTestStage = "initialize";
     await vault.initialize({password});
@@ -516,11 +518,8 @@ async function exerciseConnectionOwnership() {
         await ticket.promise;
         const remote = vault.connections.fetch(realm + "slow", {identity:second.id}).catch(error => error.message);
         await waitForRequest("/connection-test/slow");
-        await maintainStorage([name, vaultName], undefined, async () => {
-            const {held} = await navigator.locks.query();
-            equal(held.some(lock => lock.name === vaultName && lock.mode === "exclusive"), true);
-            equal(held.some(lock => lock.name === lifecycle && lock.mode === "exclusive"), true);
-        }, () => new Error("Connection maintenance failed."), {vault:vaultName, identities:name});
+        const replacement = (await service.list()).map(record => ({...record, lastUsedAt:null}));
+        await replaceIdentityStorage(service, replacement);
         equal(await streaming, "AbortError");
         const stopped = await aborted.promise;
         equal(stopped.type === "closed" ? /connection was lost/i.test(stopped.error.message) : stopped.error?.name === "AbortError", true);
@@ -544,6 +543,9 @@ async function exerciseConnectionOwnership() {
         globalThis.connectionTestStage = "unlock after restart";
         await vault.unlock({password});
         equal((await vault.connections.list({identityId:second.id})).length, 1);
+        const fresh = fixture(mount);
+        try { equal((await fresh.service.getInfo(second.id)).lastUsedAt, null); }
+        finally { fresh.dispose(); }
     } finally {
         runtime.dispose();
         peer.dispose();
@@ -657,11 +659,347 @@ async function exercisePhaseFour() {
     return "passed";
 }
 
+async function exerciseIdentityReplacement() {
+    const [{replaceIdentityStorage}, {identityGenerationName, identityLifecycleName}, {inspectIndexedDB}] = await Promise.all([
+        import("/services/identities/replacement.js"), import("/utils/identity-lifecycle.js"), import("/utils/storage-estimation.js")
+    ]);
+    function equal(actual, expected) {
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(JSON.stringify({actual, expected}));
+    }
+    async function rejects(work, reason) {
+        try { await work; } catch (error) {
+            if (reason.test(error.code ?? error.message)) return;
+            throw error;
+        }
+        throw new Error("Missing failure: " + reason);
+    }
+    async function waitForLock(state, name, mode) {
+        for (let attempt = 0; attempt < 160; attempt++) {
+            if ((await navigator.locks.query())[state].some(lock => lock.name === name && lock.mode === mode)) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error(`Missing ${state} ${mode} lock ${name}`);
+    }
+    async function hold(name) {
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        const done = navigator.locks.request(name, async () => { entered.resolve(); await release.promise; });
+        await entered.promise;
+        return {release:release.resolve, done};
+    }
+
+    const mount = "/phase-7", runtimes = [];
+    const make = (...args) => { const runtime = fixture(mount, ...args); runtimes.push(runtime); return runtime; };
+    const initial = make(), {service, name} = initial;
+    const vaultName = mount + ":xshell-vault";
+    const generation = identityGenerationName(name);
+    const frame = document.createElement("iframe"), loaded = Promise.withResolvers();
+    frame.onload = loaded.resolve;
+    frame.src = "/";
+    document.body.append(frame);
+    await loaded.promise;
+    const child = frame.contentWindow;
+    try {
+        await service.ready();
+        await waitForLock("held", generation, "shared");
+        equal((await indexedDB.databases()).some(db => db.name === name || db.name === vaultName), false);
+        const original = await service.create({label:"Original", issuer:" exact issuer ", subject:"Subject", claims:[
+            {type:"team", value:"first"}, {type:"team", value:""}, {type:"team", value:"second"}
+        ]});
+        const snapshot = await original.getInfo();
+        const replacement = {...snapshot, label:"Replacement"};
+        const nativeChannel = child.BroadcastChannel;
+        child.BroadcastChannel = class extends nativeChannel {
+            constructor(channel) {
+                super(channel);
+                // Keep native locks and IDB, but suppress the waking hint to one idle document.
+                if (channel === "xshell:storage-maintenance:" + generation) Object.defineProperty(this, "onmessage", {set() {}});
+            }
+        };
+        const silent = child.fixture(mount);
+        runtimes.push(silent);
+        const suspended = await silent.service.get(snapshot.id);
+        child.BroadcastChannel = nativeChannel;
+        const noAccessor = () => { throw new Error("Accessor was executed"); };
+        for (const invalid of [[replacement, replacement], [{...replacement, claims:[{type:null,value:"x"}]}],
+            [{...replacement, extra:true}], [Object.defineProperty({...replacement}, "label", {get:noAccessor})],
+            [Object.defineProperty({...replacement}, "private", {value:1})], [{...replacement, [Symbol()]:true}],
+            Object.defineProperty([replacement], 0, {get:noAccessor}), new Array(1), {}]) {
+            await rejects(replaceIdentityStorage(service, invalid), /inventory|record-invalid/);
+        }
+        equal(await suspended.getInfo(), snapshot);
+        equal(service.generationSignal.aborted, false);
+        await rejects(replaceIdentityStorage(service, [replacement]), /identity-replacement-preparation-failed/);
+        equal(await suspended.getInfo(), snapshot);
+        equal(service.generationSignal.aborted, true);
+
+        // BFCache entry synchronously retires observations; a persisted pageshow never revives them.
+        child.dispatchEvent(new child.PageTransitionEvent("pagehide", {persisted:true}));
+        child.dispatchEvent(new child.PageTransitionEvent("pageshow", {persisted:true}));
+        await rejects(suspended.getInfo(), /identity-context-invalid/);
+        equal(silent.resolutions(), 0);
+
+        const initiator = make(), peer = child.fixture(mount), otherProfile = make("work");
+        runtimes.push(peer);
+        const idle = await peer.service.get(snapshot.id), neverUsed = idle.secrets;
+        const unaffected = await otherProfile.service.create({label:"Other Profile"});
+        const otherMount = fixture("/outside-phase-7");
+        runtimes.push(otherMount);
+        const outside = await otherMount.service.create({label:"Outside mount"});
+        const physical = await hold(name);
+        try {
+            const fields = child.JSON.parse('{"description":"Obsolete"}');
+            const observed = child.JSON.parse(JSON.stringify({expectedRevision:snapshot.revision}));
+            const edit = rejects(peer.service.update(snapshot.id, fields, observed), /identity-context-invalid/);
+            const create = rejects(peer.service.create(child.JSON.parse('{"label":"Obsolete"}')), /identity-context-invalid/);
+            await waitForLock("pending", name, "shared");
+            let committed = false;
+            const callerInventory = [{...replacement, claims:replacement.claims.map(item => ({...item}))}];
+            const attempt = replaceIdentityStorage(initiator.service, callerInventory).then(() => { committed = true; });
+            try {
+                callerInventory[0].claims[0].value = "Changed after invocation";
+                await waitForLock("held", vaultName, "exclusive");
+                await waitForLock("held", generation, "exclusive");
+                await waitForLock("held", identityLifecycleName(name), "exclusive");
+                await waitForLock("pending", name, "exclusive");
+                await Promise.all([edit, create]);
+                equal(await inspectIndexedDB(name, {coordinated:true}), {bytes:null, complete:false, records:0, stores:0});
+                equal(committed, false);
+                const competing = make();
+                await rejects(competing.service.ready(), /identity-maintenance-busy/);
+                await rejects(replaceIdentityStorage(competing.service, []), /identity-maintenance-busy/);
+                await rejects(competing.getVault().reset({confirm:true}), /vault-reset-busy/);
+                await rejects(competing.getVault().ready(), /vault-reset-busy|vault-worker-incompatible/);
+            } finally {
+                physical.release();
+                await attempt;
+            }
+        } finally { physical.release(); await physical.done; }
+        await rejects(idle.getInfo(), /identity-context-invalid/);
+        await rejects(neverUsed.list(), /identity-context-invalid/);
+        await rejects(peer.service.remove(snapshot.id), /identity-context-invalid/);
+        equal(peer.resolutions(), 0);
+        equal(peer.events, []);
+        equal(await unaffected.getInfo().then(record => record.label), "Other Profile");
+        equal(await outside.getInfo().then(record => record.label), "Outside mount");
+        const fresh = make();
+        equal(await fresh.service.getInfo(snapshot.id), replacement);
+        equal(await fresh.service.list(), [replacement]);
+
+        // Fail a native add after clear. Neither the clear nor any insert may commit independently.
+        const add = IDBObjectStore.prototype.add;
+        IDBObjectStore.prototype.add = function(...args) {
+            const request = add.apply(this, args);
+            request.addEventListener("success", () => this.transaction.abort());
+            return request;
+        };
+        try { await rejects(replaceIdentityStorage(fresh.service, [snapshot]), /transaction failed/); }
+        finally { IDBObjectStore.prototype.add = add; }
+        const cancel = make(), gate = await hold(name);
+        try {
+            const cancelled = rejects(replaceIdentityStorage(cancel.service, []), /identity-context-invalid/);
+            await waitForLock("pending", name, "exclusive");
+            cancel.dispose();
+            await cancelled;
+        } finally { gate.release(); await gate.done; }
+        const final = make();
+        equal(await final.service.list(), [replacement]);
+        await replaceIdentityStorage(final.service, []);
+        equal(await make().service.list(), []);
+        equal((await indexedDB.databases()).some(db => db.name === vaultName), false);
+        const absent = fixture("/phase-7-fresh-destination");
+        runtimes.push(absent);
+        await replaceIdentityStorage(absent.service, [snapshot]);
+        const opened = fixture("/phase-7-fresh-destination");
+        runtimes.push(opened);
+        equal(await opened.service.list(), [snapshot]);
+
+        // Cancellation after a confirmed native commit must not turn a successful write into a failed one.
+        const transaction = IDBDatabase.prototype.transaction;
+        const abortAfterCommit = new AbortController();
+        IDBDatabase.prototype.transaction = function(...args) {
+            const tx = transaction.apply(this, args);
+            if (this.name === opened.name && tx.mode === "readwrite") {
+                tx.addEventListener("complete", () => abortAfterCommit.abort(new Error("Late cancellation")), {once:true});
+            }
+            return tx;
+        };
+        try { await replaceIdentityStorage(opened.service, [replacement], abortAfterCommit.signal); }
+        finally { IDBDatabase.prototype.transaction = transaction; }
+        equal(abortAfterCommit.signal.aborted, true);
+        const committed = fixture("/phase-7-fresh-destination");
+        runtimes.push(committed);
+        equal(await committed.service.list(), [replacement]);
+    } finally {
+        for (const runtime of runtimes) runtime.dispose();
+        frame.remove();
+    }
+    return "passed";
+}
+
+async function exerciseReplacementOwnership() {
+    const [{replaceIdentityStorage}, {identityLifecycleName}] = await Promise.all([
+        import("/services/identities/replacement.js"), import("/utils/identity-lifecycle.js")
+    ]);
+    const password = "phase seven synthetic password";
+    const mount = "/phase-7-ownership", vaultName = mount + ":xshell-vault";
+    const prompt = Promise.withResolvers(), interaction = Promise.withResolvers();
+    const old = fixture(mount, "default", () => { prompt.resolve(); return interaction.promise; });
+    const name = "fixture";
+    const collections = ["certificates", "connections", "keys", "secrets"];
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    async function rejects(work, reason) {
+        try { await work; } catch (error) {
+            if (reason.test(error.code ?? error.message)) return;
+            throw error;
+        }
+        throw new Error("Missing failure: " + reason);
+    }
+    async function vaultBytes() {
+        // Compare persisted structured-clone fields and all binary payloads, not browser file layout.
+        const request = pending => new Promise((resolve, reject) => {
+            pending.onsuccess = () => resolve(pending.result);
+            pending.onerror = () => reject(pending.error);
+        });
+        const db = await request(indexedDB.open(vaultName));
+        try {
+            const stores = [...db.objectStoreNames], tx = db.transaction(stores);
+            const contents = await Promise.all(stores.map(async store => {
+                const table = tx.objectStore(store);
+                return [store, await Promise.all([request(table.getAllKeys()), request(table.getAll())])];
+            }));
+            return JSON.stringify(contents, (_, value) => value instanceof ArrayBuffer ? [...new Uint8Array(value)] :
+                ArrayBuffer.isView(value) ? [...new Uint8Array(value.buffer, value.byteOffset, value.byteLength)] : value);
+        } finally { db.close(); }
+    }
+    const restart = async vault => {
+        // A browser can still return the terminating SharedWorker to the first constructor.
+        for (let attempt = 0; attempt < 30; attempt++) {
+            try { return await vault.ready(); }
+            catch (error) {
+                if (!/incompatible|lost|started|maintenance/.test(error.message)) throw error;
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        }
+        throw new Error("Worker did not restart");
+    };
+    const fresh = fixture(mount);
+    try {
+        const vault = old.getVault();
+        await vault.initialize({password});
+        const owner = await old.service.create({label:"Original owner"});
+        const metadata = await owner.getInfo();
+        const realm = location.origin + "/connection-test/";
+        await owner.secrets.set(name, {value:"synthetic"});
+        await owner.keys.create(name);
+        await owner.certificates.import(name, Uint8Array.of(48, 0), {type:"public", format:"der", fileName:"fixture.der"});
+        await owner.connections.create(name, {realm, authType:"httpBasic", authInfo:{username:"test", password:"fixture"}});
+        await vault.lock();
+        const before = await vaultBytes();
+        const pending = rejects(owner.secrets.set("must-not-resume", 1), /identity-context-invalid|connection was lost/);
+        await prompt.promise;
+        await replaceIdentityStorage(old.service, []);
+        await pending;
+        assert(await vaultBytes() === before, "Identity-only replacement changed Vault persistence");
+
+        const newVault = fresh.getVault();
+        assert(await restart(newVault) === "locked", "An unlocked Vault session survived replacement");
+        await newVault.unlock({password});
+        interaction.resolve({unlocked:true});
+        const orphans = await newVault.orphans.list();
+        assert(JSON.stringify(orphans.map(item => item.collection).sort()) === JSON.stringify(collections) &&
+            orphans.every(item => item.identityId === owner.id && item.name === name), "Ownership was lost or resources were removed");
+        for (const collection of collections) {
+            await rejects(newVault[collection].list({identityId:owner.id}), /identity-not-found/);
+        }
+        await rejects(newVault.connections.fetch(realm), /connection-not-found/);
+        await rejects(newVault.connections.fetch(realm, {identity:owner.id}), /identity-not-found/);
+
+        await replaceIdentityStorage(fresh.service, [metadata]);
+        const restored = fixture(mount);
+        try {
+            const restoredVault = restored.getVault();
+            assert(await restart(restoredVault) === "locked", "A session survived restoration");
+            await restoredVault.unlock({password});
+            assert(await vaultBytes() === before, "Owner restoration rewrote encrypted Vault records");
+            const handle = await restored.service.get(owner.id);
+            for (const collection of collections) assert((await handle[collection].list()).length === 1, "Restored owner was not eligible: " + collection);
+            assert((await restoredVault.orphans.list()).length === 0, "Restored owner was still an orphan");
+            assert((await handle.connections.fetch(realm)).status === 204, "Restored Connection did not route");
+            await rejects(owner.getInfo(), /identity-context-invalid/);
+            await rejects(owner.keys.list(), /identity-context-invalid/);
+
+            // Hold the worker's next owner admission. Maintenance must drain it before taking the lifecycle barrier.
+            const lifecycle = identityLifecycleName(restored.name);
+            const entered = Promise.withResolvers(), release = Promise.withResolvers();
+            const holding = navigator.locks.request(lifecycle, async () => { entered.resolve(); await release.promise; });
+            await entered.promise;
+            const set = rejects(handle.secrets.set("must-not-commit", true), /identity-context-invalid|connection was lost/);
+            const remove = rejects(restored.service.remove(handle.id, {expectedRevision:metadata.revision}),
+                /identity-context-invalid|connection was lost/);
+            let replacing;
+            try {
+                for (let attempt = 0; ; attempt++) {
+                    if ((await navigator.locks.query()).pending.filter(lock => lock.name === lifecycle).length >= 2) break;
+                    if (attempt === 120) throw new Error("Protected owner operations were not queued");
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                }
+                replacing = replaceIdentityStorage(restored.service, [metadata]);
+                await Promise.all([set, remove]);
+            } finally { release.resolve(); await holding; await replacing; }
+            assert(await restart(restoredVault) === "locked", "Drained worker's session survived replacement");
+            await restoredVault.unlock({password});
+            assert((await restoredVault.secrets.list({identityId:owner.id})).length === 1,
+                "A pending resource mutation committed or the Identity was removed");
+        } finally { restored.dispose(); }
+    } finally { interaction.resolve(); old.dispose(); fresh.dispose(); }
+    return "passed";
+}
+
+async function exerciseHistoryRestore(page) {
+    // Navigate away from an actual document with an idle handle, replace in the next document, then go back.
+    async function waitFor(expression) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+            try { if (await page.evaluate(expression)) return; } catch { /* Navigation can destroy the current script context. */ }
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw new Error("Navigation did not settle: " + expression);
+    }
+    await page.evaluate(`(async () => {
+        const runtime = fixture("/phase-7-history");
+        window.historyOwner = await runtime.service.create({label:"Before navigation"});
+        addEventListener("pageshow", event => { if (event.persisted) window.restoredFromCache = true; });
+        sessionStorage.setItem("history-identity", JSON.stringify(await historyOwner.getInfo()));
+        setTimeout(() => { location.href = "/?replace-during-navigation"; }, 100);
+    })()`);
+    await waitFor('location.search === "?replace-during-navigation" && typeof fixture === "function"');
+    await page.evaluate(`(async () => {
+        const runtime = fixture("/phase-7-history");
+        const {replaceIdentityStorage} = await import("/services/identities/replacement.js");
+        const metadata = JSON.parse(sessionStorage.getItem("history-identity"));
+        await replaceIdentityStorage(runtime.service, [{...metadata, label:"During navigation"}]);
+        runtime.dispose();
+        setTimeout(() => history.back(), 100);
+    })()`);
+    await waitFor('location.search === "" && typeof fixture === "function" && (!window.historyOwner || window.restoredFromCache)');
+    const result = await page.evaluate(`(async () => {
+        const current = fixture("/phase-7-history"), {id} = JSON.parse(sessionStorage.getItem("history-identity"));
+        try {
+            const label = (await current.service.getInfo(id)).label;
+            const obsolete = window.historyOwner && await historyOwner.getInfo().then(() => "retargeted", error => error.code);
+            return {label, obsolete, restored:!!window.restoredFromCache};
+        } finally { current.dispose(); }
+    })()`);
+    assert.equal(result.label, "During navigation");
+    if (result.restored) assert.equal(result.obsolete, "identity-context-invalid");
+    else assert.equal(result.obsolete, undefined);
+    return result.restored;
+}
+
 for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOnly]]) {
-    test(`${name} runs Identity transactions, notifications and lifecycle coordination in native storage`, {...options, timeout:60_000}, async t => {
+    test(`${name} runs Identity transactions, notifications and lifecycle coordination in native storage`, {...options, timeout:85_000}, async t => {
         const waiting = new Set();
         const server = createServer(async (req, res) => {
-            if (req.url === "/") return res.writeHead(200, {"Content-Type":"text/html"}).end(fixture);
+            if (req.url === "/" || req.url === "/?replace-during-navigation") return res.writeHead(200, {"Content-Type":"text/html"}).end(fixture);
             if (req.url.startsWith("/connection-state?")) {
                 const path = new URL(req.url, "http://localhost").searchParams.get("path");
                 return res.writeHead(waiting.has(path) ? 204 : 404, {"Cache-Control":"no-store"}).end();
@@ -693,6 +1031,8 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 assert.equal(await page.evaluate(`(${exerciseIdentities})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exercisePhaseFour})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                assert.equal(await page.evaluate(`(${exerciseIdentityReplacement})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                assert.equal(await page.evaluate(`(${exerciseReplacementOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 await page.evaluate(`(globalThis.connectionOutcome = null, void (${exerciseConnectionOwnership})().then(
                     result => connectionOutcome = result, error => connectionOutcome = String(error) + "\\n" + error.stack), true)`);
                 let result;
@@ -701,6 +1041,9 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                     if (!result) await new Promise(resolve => setTimeout(resolve, 250));
                 }
                 assert.equal(result ?? await page.evaluate('"Connection test timed out during " + connectionTestStage'), "passed");
+                const restored = await exerciseHistoryRestore(page);
+                t.diagnostic(restored ? "Native back-forward cache restored an invalidated Identity handle."
+                    : "Browser reloaded on history traversal; persisted pagehide/pageshow was exercised separately.");
             };
             const profile = join(temp, "profile");
             if (name === "Firefox") await withFirefoxPage(profile, url, run);

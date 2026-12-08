@@ -1,4 +1,4 @@
-import {identitiesHref, isPreferenceUuid, ownerLabel, uuidQuery} from "./identity-preferences.js";
+import {identitiesHref, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel, uuidQuery} from "./identity-preferences.js";
 import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "./vault-generation.js";
 
 const unassociated = "unassociated";
@@ -25,10 +25,12 @@ export function vaultEditorScope({state, page, vault, identities, bus, events, n
 
         start(invalidate) {
             signal = vaultSessionSignal(vault, page.context?.vaultGeneration);
-            return observeVaultGeneration(page, vault, bus, events, invalidate, signal);
+            const invalidateOwner = () => { invalidate(); state.error = invalidIdentityContext; };
+            return observeIdentityGeneration(identities, events, invalidateOwner, page.context?.identityGeneration) &&
+                observeVaultGeneration(page, vault, bus, events, invalidate, signal);
         },
 
-        valid() { return active && currentVaultSession(vault, signal); },
+        valid() { return active && !identities?.generationSignal?.aborted && !page.context?.identityGeneration?.aborted && currentVaultSession(vault, signal); },
 
         clear() {
             active = false;

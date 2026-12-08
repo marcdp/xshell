@@ -52,7 +52,7 @@ const storageMessages = Object.freeze({
     "vault-worker-unavailable":UNAVAILABLE,
     "vault-coordination-unavailable":"Vault storage coordination requires a supported browser and secure context.",
     "vault-context-invalid":"This application's Vault context is no longer active.",
-    "vault-reset-busy":"A Vault reset is already in progress. Wait for it to finish.",
+    "vault-reset-busy":"Vault storage maintenance is already in progress. Wait for it to finish.",
     "vault-reset-blocked":"Vault reset is still pending. Close tabs or tools holding its database open.",
     "vault-reset-preparation-failed":"Could not prepare Vault storage for reset. Close other application tabs or restart the browser before trying again.",
     "vault-reset-failed":"Vault database deletion failed. The reset could not be confirmed."

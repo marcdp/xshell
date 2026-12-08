@@ -219,8 +219,10 @@ and resources from other mounts or retired profiles remain visible under **Other
 
 Browser-reported usage, quota, and persistence describe the entire origin. Logical subtotals measure approximate IndexedDB payloads,
 OPFS file sizes, and UTF-16 Web Storage payloads. Browser overhead and different storage representations account for differences from
-the browser's usage figure. The Page uses read-only scans, leaves Vault locked, and displays no record contents or stored values.
-Refreshing or leaving the Page cancels the previous scan.
+the browser's usage figure. The Page uses read-only scans and does not create missing stores. Known Identity databases use a non-queueing
+shared database lock; inspection yields to verified maintenance and reports unavailable or partial data if it cannot complete. The Page
+leaves Vault locked and does not display record contents, names of confidential resources, claims, or owner associations. Counts are
+technical storage measurements, not authenticated ownership inventories. Refreshing or leaving the Page cancels the previous scan.
 
 ## Resetting Vault within a profile
 
@@ -228,6 +230,9 @@ Refreshing or leaving the Page cancels the previous scan.
 only the Vault database at the admitted application mount and Profile. Identities and claims, Preferences, logs, optional module
 selections, Filesystem definitions, OPFS, and the Profile itself stay available. Reset acquires shared Profile admission where applicable,
 then exclusive Vault reset intent and the Vault generation barrier. It rechecks that a non-default Profile is still usable.
+Internal [Identity-only replacement](70-identity.md#identity-storage-generations) shares that intent to exclude concurrent reset.
+It preserves encrypted Vault storage but stops its worker, and also invalidates the independent Identity generation. Neither operation
+retargets another mount or Profile. Creating a Profile does not open its Identity or Vault database.
 
 **Remove Profile** retires a selected non-default Profile and cleans up all its explicitly owned storage using the procedure below.
 
@@ -241,11 +246,12 @@ a history entry that still holds a lock. Removal also requires the capabilities 
 
 After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
 maintenance. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
-work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity lifecycle admission
-(`xshell:identity-lifecycle:<identity database name>`), takes the exclusive Identity database lock, and finally acquires the remaining
+work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity generation admission
+(`xshell:identity-generation:<identity database name>`), exclusive Identity lifecycle admission
+(`xshell:identity-lifecycle:<identity database name>`), the exclusive Identity database lock, and finally the remaining
 database locks in stable name order. Pending Connection work is cancelled, including upload handoffs, remote requests, and response streams.
 The worker needs the Identity locks to finish protected work, so maintenance waits for the worker
-before taking either of them. Preparation failure preserves the Profile's stores for retry.
+before taking any Identity lock. Preparation failure preserves the Profile's stores for retry.
 Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.

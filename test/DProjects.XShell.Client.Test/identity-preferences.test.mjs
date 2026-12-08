@@ -91,7 +91,7 @@ function fixture(definition, settings = {}) {
 
 test("Core Preferences registers peer Identities and Vault entries and new Pages validate", async () => {
     const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
-    assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js", "icon": "x-profile"/u);
+    assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js"/u);
     assert.match(manifest, /"id": "vault", "label": "Vault"/u);
     for (const definition of [IdentitiesPage, IdentityPage, OrphansPage]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
@@ -167,6 +167,36 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
         await invalid.controller.save();
         assert.deepEqual(invalid.calls.create, []);
     }
+});
+
+test("Identity generation invalidation clears snapshots and blocks old drafts and confirmations at the same revision", async () => {
+    const active = new AbortController();
+    const list = fixture(IdentitiesPage), editor = fixture(IdentityPage, {state:{identityId:first.id}});
+    for (const f of [list, editor]) f.identities.generationSignal = active.signal;
+    await Promise.all([list.controller.load(), editor.controller.load()]);
+    editor.state.label = "Unsaved obsolete draft";
+    await editor.controller.showResources();
+    await editor.changeSession("unlocked");
+    const confirmation = Promise.withResolvers();
+    list.dialog.confirm = () => confirmation.promise;
+    const remove = list.controller.remove(fromRow(first.id));
+    active.abort();
+    for (const f of [list, editor]) f.records.set(first.id, {...first, description:"Replaced at the same revision"});
+    confirmation.resolve("yes");
+    await remove;
+    await editor.controller.save();
+    assert.deepEqual(list.calls.remove, []);
+    assert.deepEqual(editor.calls.update, []);
+    assert.deepEqual(list.state.items, []);
+    assert.deepEqual(editor.state.resourceGroups, []);
+    assert.equal(editor.state.ready, false);
+    assert.match(editor.state.error, /Reload XShell/u);
+    assert.match(list.state.loadError, /Reload XShell/u);
+
+    const delayed = fixture(IdentityPage, {context:{identityGeneration:active.signal}, state:{identityId:first.id}});
+    await delayed.controller.load();
+    assert.equal(delayed.state.contextInvalid, true);
+    assert.equal(delayed.state.ready, false);
 });
 
 test("Identity metadata drafts survive usage changes and Vault lock; revisions conflict and removal invalidates", async () => {

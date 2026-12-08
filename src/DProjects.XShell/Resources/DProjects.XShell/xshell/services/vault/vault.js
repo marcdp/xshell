@@ -27,11 +27,11 @@ export async function accessIdentityResource(vault, database, method, args, acce
     return invoke(database, method, args, access);
 }
 
-export async function removeIndependentIdentity(vault, id, revision, signal) {
+export async function removeIndependentIdentity(vault, database, id, revision, signal) {
     // The public Service surface exposes removal through the Identities Service.
     const remove = identityRemovers.get(vault);
     if (!remove) throw new Error("Identity removal requires the Vault Service.");
-    await remove(id, revision, signal);
+    await remove(database, id, revision, signal);
 }
 
 function effectiveOptions(options = {}) {
@@ -141,11 +141,18 @@ export default class Vault {
             this.#resetChannel = new BroadcastChannel(resetLockName(this.#databaseName));
             this.#resetChannel.onmessage = ({data}) => this.#observeReset(data);
         } catch { /* Local reset and worker coordination remain available independently of refresh hints. */ }
-        identityRemovers.set(this, (id, revision, signal) => this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal));
-        identityAccessors.set(this, (database, method, args, access) => {
-            if (database !== indexedDBName("identities", this.#basePath, this.#profileId)) {
+        const identityDatabase = indexedDBName("identities", this.#basePath, this.#profileId);
+        const requireIdentityDatabase = database => {
+            if (database !== identityDatabase) {
                 throw Object.assign(new Error("Vault and Identities do not share the same storage context."), {code:"identity-context-invalid"});
             }
+        };
+        identityRemovers.set(this, (database, id, revision, signal) => {
+            requireIdentityDatabase(database);
+            return this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, revision], signal);
+        });
+        identityAccessors.set(this, (database, method, args, access) => {
+            requireIdentityDatabase(database);
             if (method === "connections.fetch") return this.#fetchConnection(args[0], args[1], access);
             if (method === "connections.test") return this.#testConnection(args[0], {}, access);
             return this.#invoke(method, args, access.signal, access);

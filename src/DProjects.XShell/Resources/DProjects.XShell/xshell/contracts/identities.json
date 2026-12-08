@@ -943,6 +943,12 @@
       }
     }
   },
+  "properties": {
+    "generationSignal": {
+      "type": "any", "readonly": true,
+      "description": "AbortSignal for this Service's single Identity storage generation. Once aborted, reload to obtain a new context."
+    }
+  },
   "events": {
     "identities:changed": {
       "description": "Refresh hint emitted locally and in listening documents at the same mount and Profile after a committed mutation.",
@@ -953,6 +959,10 @@
     }
   },
   "methods": {
+    "ready": {
+      "description": "Admit this runtime to Identity storage without opening IndexedDB or resolving Vault.",
+      "returns": {"type": "void"}
+    },
     "create": {
       "description": "Create an Identity with a new UUID and return its handle.",
       "parameters": [{"name": "options", "ref": "createOptions", "required": true}],

@@ -1,3 +1,8 @@
+export function identityGenerationName(databaseName) {
+    // Keep handle lifetime admission separate from short ownership-changing operations.
+    return `xshell:identity-generation:${databaseName}`;
+}
+
 export function identityLifecycleName(databaseName) {
     // The exact Identity database name already identifies the mount and admitted Profile.
     return `xshell:identity-lifecycle:${databaseName}`;

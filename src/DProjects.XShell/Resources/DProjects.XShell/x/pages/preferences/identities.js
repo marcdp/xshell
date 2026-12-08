@@ -1,4 +1,4 @@
-import {displayDate, identityError, identityHref} from "../../utils/identity-preferences.js";
+import {displayDate, identityError, identityHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity-preferences.js";
 import {currentVaultSession, vaultGenerationSignal} from "../../utils/vault-generation.js";
 
 export default {
@@ -6,29 +6,34 @@ export default {
     meta:{title:"Identities", description:"Manage local principals independently of Vault authentication.", icon:"x-profile"},
     template:`
         <x-toolbar slot="header-actions">
-            <x-button label="Add Identity" icon="x-add" command="add" x-attr:disabled="state.busy"></x-button>
-            <x-button label="Refresh" command="refresh" x-attr:disabled="state.busy"></x-button>
+            <x-button x-if="state.items.length" label="Add Identity" icon="x-add" command="add" x-attr:disabled="state.busy"></x-button>
+            <x-button x-if="!state.contextInvalid" label="Refresh" command="refresh" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
         <x-notice x-if="state.error" type="error" label="Identity management" x-attr:message="state.error"></x-notice>
         <x-button x-if="state.resourceOwner" label="Open Identity resources" command="openResources"></x-button>
         <x-notice x-if="state.loading" type="working" label="Loading Identities"></x-notice>
         <x-notice x-elseif="state.loadError" type="error" label="Unable to load Identities" x-attr:message="state.loadError"></x-notice>
-        <x-empty x-elseif="!state.items.length" icon="x-profile" label="No Identities" message="Add an Identity to represent a person, account, or other principal."></x-empty>
-        <x-listview x-else view="list" aria-label="Identities" x-on:activate="edit">
-            <x-listview-body>
-                <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.id" x-attr:path="item.id" x-attr:label="item.label"
-                    x-attr:description="item.summary" icon="x-profile">
-                    <span slot="bottom" x-text="item.summary"></span>
-                    <x-toolbar slot="right">
-                        <x-button icon="x-edit" label="Edit" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                        <x-button icon="x-close" label="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
-                    </x-toolbar>
-                </x-listview-item>
-            </x-listview-body>
-        </x-listview>
+        <x-button x-if="state.contextInvalid" label="Reload XShell" command="reloadRuntime"></x-button>
+        <x-datafield x-if="!state.loading && !state.loadError" label="Identities" description="Manage local principals independently of Vault authentication.">
+            <x-empty x-if="!state.items.length" icon="x-profile" label="No Identities" message="Add an Identity to represent a person, account, or other principal.">
+                <x-button slot="actions" label="Add Identity" icon="x-add" command="add" x-attr:disabled="state.busy"></x-button>
+            </x-empty>
+            <x-listview x-else view="details" aria-label="Identities" x-on:activate="edit">
+                <x-listview-body>
+                    <x-listview-item x-for="item in state.items" x-key="id" x-prop:value="item.id" x-attr:path="item.id" x-attr:label="item.label"
+                        x-attr:description="item.summary" icon="x-profile">
+                        <span slot="bottom" x-text="item.summary"></span>
+                        <x-toolbar slot="right">
+                            <x-button icon="x-edit" label="Edit" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                            <x-button icon="x-close" label="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                        </x-toolbar>
+                    </x-listview-item>
+                </x-listview-body>
+            </x-listview>
+        </x-datafield>
     `,
-    state:{items:[], loading:true, loadError:"", busy:false, error:"", resourceOwner:null},
+    state:{items:[], loading:true, loadError:"", busy:false, error:"", resourceOwner:null, contextInvalid:false},
 
     controller({state, identities, bus, events, dialog, services, navigation, page}) {
         const lifetime = new AbortController();
@@ -37,14 +42,23 @@ export default {
         return {
             async load() {
                 // Registry access must never resolve or authenticate Vault.
+                if (!observeIdentityGeneration(identities, events, () => this.invalidateContext())) return;
                 events.on(bus, "identities:changed", "refresh");
                 await this.refresh();
             },
 
             unload() { lifetime.abort(); },
 
+            invalidateContext() {
+                lifetime.abort();
+                Object.assign(state, {contextInvalid:true, items:[], resourceOwner:null, error:"", loading:false, busy:false, loadError:invalidIdentityContext});
+            },
+
+            reloadRuntime() { if (state.contextInvalid) location.reload(); },
+
             async refresh() {
                 // Notifications are hints; publish only the newest authoritative snapshot.
+                if (lifetime.signal.aborted) return;
                 const request = ++refreshId;
                 const current = () => !lifetime.signal.aborted && request === refreshId;
                 state.loading = true;
@@ -69,7 +83,7 @@ export default {
 
             async open(params = {}) {
                 if (lifetime.signal.aborted) return;
-                try { await navigation.navigate({href:identityHref, page, open:"stack", params}); }
+                try { await navigation.navigate({href:identityHref, page, open:"stack", params, context:{identityGeneration:identities.generationSignal}}); }
                 catch (error) { if (!lifetime.signal.aborted) state.error = identityError(error, "Unable to open the Identity editor."); }
             },
 

@@ -113,7 +113,9 @@ export default class Profiles {
         checkProfileId(id);
         signal?.throwIfAborted();
         const record = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
-        const databases = await estimateIndexedDBSize(profileDatabaseNames(this.#basePath, record), {signal});
+        const databases = await estimateIndexedDBSize(profileDatabaseNames(this.#basePath, record), {
+            signal, identityDatabase:indexedDBName("identities", this.#basePath, id)
+        });
         const opfs = await estimateOpfsSize(this.#basePath, id, {signal});
         requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         signal?.throwIfAborted();

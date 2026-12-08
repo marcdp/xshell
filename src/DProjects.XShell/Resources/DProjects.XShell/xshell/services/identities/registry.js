@@ -81,6 +81,12 @@ export default class IdentitiesRegistry {
         return this.#edit(id, expectedRevision, (_, store, guard) => guard(store.delete(id)), signal, checkCurrent);
     }
 
+    replaceUnderMaintenance(records) {
+        // The replacement coordinator already holds exclusive database admission. Never acquire it again.
+        const populate = store => { for (const record of records) store.add(record); };
+        return this.#run("readwrite", store => store.clear(), (_, store) => populate(store), undefined, undefined, true, populate);
+    }
+
     // methods private
     #edit(id, expectedRevision, operation, signal, checkCurrent) {
         return this.#run("readwrite", store => store.get(id), (value, store, guard) => {
@@ -90,10 +96,10 @@ export default class IdentitiesRegistry {
         }, signal, checkCurrent);
     }
 
-    #open(signal, create) {
+    #open(signal, create, initialize) {
         // Only a new database may be initialized. A timed-out open can never perform a late upgrade.
         return new Promise((resolve, reject) => {
-            let stale = false, upgrading = false, missing = false, request;
+            let stale = false, upgrading = false, missing = false, request, upgradeError;
             const cancel = () => {
                 // Once the upgrade has begun, its abort or completion must settle before releasing admission.
                 if (upgrading) {
@@ -116,14 +122,19 @@ export default class IdentitiesRegistry {
             request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
             request.onerror = () => fail(missing ? Object.assign(new Error("The authoritative Identity registry is unavailable."),
                 {code:"identity-registry-unavailable"}) : request.error?.name === "VersionError" ? schemaError() :
-                new Error("Unable to open the Identity database.", {cause:request.error}));
+                new Error("Unable to open the Identity database.", {cause:upgradeError ?? request.error}));
             request.onupgradeneeded = ({oldVersion}) => {
                 clearTimeout(timer);
                 missing = !create && oldVersion === 0;
                 if (stale || signal.aborted || oldVersion !== 0 || missing) request.transaction.abort();
                 else {
                     upgrading = true;
-                    request.result.createObjectStore(STORE, {keyPath:"id"});
+                    // A fresh replacement initializes the schema and inventory in the same versionchange transaction.
+                    try {
+                        const store = request.result.createObjectStore(STORE, {keyPath:"id"});
+                        initialize?.(store);
+                    }
+                    catch (error) { upgradeError = error; request.transaction.abort(); }
                 }
             };
             request.onsuccess = () => {
@@ -139,54 +150,63 @@ export default class IdentitiesRegistry {
         });
     }
 
-    async #run(mode, request, project = () => undefined, requestSignal, checkCurrent, create = true) {
+    async #run(mode, request, project = () => undefined, requestSignal, checkCurrent, create = true, initializeReplacement) {
         // A queued request can time out or be canceled. Once granted, hold admission through complete or abort and connection closure.
         const signal = requestSignal ? AbortSignal.any([this.#signal, requestSignal]) : this.#signal;
         const check = () => { signal.throwIfAborted(); checkCurrent?.(); };
         signal.throwIfAborted();
         if (typeof globalThis.indexedDB?.open !== "function") throw new Error("IndexedDB is unavailable for Identities.");
+        const execute = async () => {
+            let initialized = false;
+            check();
+            const database = await this.#open(signal, create, store => {
+                if (initializeReplacement) {
+                    initializeReplacement(store);
+                    initialized = true;
+                }
+            });
+            try {
+                if (initialized) return;
+                check();
+                if (database.version !== VERSION || database.objectStoreNames.length !== 1 ||
+                    !database.objectStoreNames.contains(STORE)) throw schemaError();
+                return await new Promise((resolve, reject) => {
+                    const transaction = database.transaction(STORE, mode);
+                    let result, failure;
+                    const cleanup = () => signal.removeEventListener("abort", cancel);
+                    const abort = error => {
+                        failure ??= error;
+                        try { transaction.abort(); } catch { /* The transaction may have committed. */ }
+                    };
+                    const cancel = () => abort(signal.reason);
+                    transaction.oncomplete = () => { cleanup(); resolve(result); };
+                    transaction.onabort = () => {
+                        cleanup();
+                        reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
+                    };
+                    signal.addEventListener("abort", cancel, {once:true});
+                    const guard = write => {
+                        // Check again while a successful write can still be aborted.
+                        write.onsuccess = () => {
+                            try { check(); } catch (error) { abort(error); }
+                        };
+                    };
+                    try {
+                        const store = transaction.objectStore(STORE);
+                        if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length) throw schemaError();
+                        const pending = request(store);
+                        pending.onsuccess = () => {
+                            try { check(); result = project(pending.result, store, guard); }
+                            catch (error) { abort(error); }
+                        };
+                    } catch (error) { abort(error); }
+                });
+            } finally { database.close(); }
+        };
+        if (initializeReplacement) return execute();
         const deadline = AbortSignal.timeout(5000);
         try {
-            return await useStorage(this.#name, async () => {
-                check();
-                const database = await this.#open(signal, create);
-                try {
-                    check();
-                    if (database.version !== VERSION || database.objectStoreNames.length !== 1 ||
-                        !database.objectStoreNames.contains(STORE)) throw schemaError();
-                    return await new Promise((resolve, reject) => {
-                        const transaction = database.transaction(STORE, mode);
-                        let result, failure;
-                        const cleanup = () => signal.removeEventListener("abort", cancel);
-                        const abort = error => {
-                            failure ??= error;
-                            try { transaction.abort(); } catch { /* The transaction may have committed. */ }
-                        };
-                        const cancel = () => abort(signal.reason);
-                        transaction.oncomplete = () => { cleanup(); resolve(result); };
-                        transaction.onabort = () => {
-                            cleanup();
-                            reject(failure ?? new Error("The Identity database transaction failed.", {cause:transaction.error}));
-                        };
-                        signal.addEventListener("abort", cancel, {once:true});
-                        const guard = write => {
-                            // Check again while a successful write can still be aborted.
-                            write.onsuccess = () => {
-                                try { check(); } catch (error) { abort(error); }
-                            };
-                        };
-                        try {
-                            const store = transaction.objectStore(STORE);
-                            if (store.keyPath !== "id" || store.autoIncrement || store.indexNames.length) throw schemaError();
-                            const pending = request(store);
-                            pending.onsuccess = () => {
-                                try { check(); result = project(pending.result, store, guard); }
-                                catch (error) { abort(error); }
-                            };
-                        } catch (error) { abort(error); }
-                    });
-                } finally { database.close(); }
-            }, {signal:AbortSignal.any([signal, deadline]), required:true});
+            return await useStorage(this.#name, execute, {signal:AbortSignal.any([signal, deadline]), required:true});
         } catch (error) {
             if (error === deadline.reason) throw new Error("Timed out waiting for Identity database admission.");
             throw error;

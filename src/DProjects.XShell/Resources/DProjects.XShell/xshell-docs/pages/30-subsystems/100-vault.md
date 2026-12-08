@@ -184,7 +184,8 @@ for other Profiles and mounts are preserved.
 The document takes shared Profile admission where applicable, a non-queueing exclusive reset-intent lock for this Vault, then the
 exclusive Vault generation lock. [Cooperative maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md) requests worker shutdown.
 The worker cancels interactions and requests, invalidates the session, drains admitted work, and closes storage before releasing its lock.
-The reset requires no exclusive Identity lock. An older worker that cannot release the same generation lock can prevent preparation.
+The reset requires no exclusive Identity lock and does not invalidate independent Identity metadata handles.
+An older worker that cannot release the same generation lock can prevent preparation.
 Close other application tabs or restart the browser before trying again.
 
 After submission, IndexedDB deletion must settle before the live initiator releases the restart barrier. `vault:reset-changed` reports
@@ -205,6 +206,18 @@ for protected work after reset. Independent Identity metadata remains accessible
 Reset removes local credential representations. Authenticators and credential managers can retain the WebAuthn credential and may
 need separate cleanup. Remote tokens, passwords, certificates, and other credentials remain subject to revocation by their issuers.
 Deletion supplies no secure physical erasure guarantee. The maintenance protocol assumes cooperation within the browser origin.
+
+### Identity-only storage replacement
+
+The internal [Identity replacement](70-identity.md#identity-storage-generations) explicitly stops the dependent worker even though it does
+not modify the Vault database. The Vault generation lock retains its physical database name and stays exclusive through Identity commit
+or abort. Before it releases the lock, the old worker stops admitting work, revokes grants, cancels requests and response streams, drains
+transactions (including Identity usage), and disposes its unlocked session, owner registry context, and routing state.
+
+The next worker must authenticate normally and validate owners against the replacement registry. It does not replay work from the old
+worker. The encrypted records and authentication wrappers are unchanged. Valid resources with absent owners remain persisted as verified
+orphans; missing owners exclude Connections from automatic routing. Restoring an original UUID can restore eligibility, but cannot revive
+an obsolete handle. Authenticated ownership failures are still integrity failures, never verified orphans.
 
 ### Changing the master password
 

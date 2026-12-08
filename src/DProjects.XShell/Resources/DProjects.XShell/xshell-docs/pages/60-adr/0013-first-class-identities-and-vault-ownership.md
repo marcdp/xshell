@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — Phases 1 through 6 implemented.
+Accepted — Phases 1 through 7 implemented. Phase 8 remains open.
 
 Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
 restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
@@ -24,7 +24,11 @@ Phase 6 exposes [independent Identity management](../30-subsystems/70-identity.m
 [ownership-aware Vault administration](../30-subsystems/100-vault.md#vault-pages) as peer Preferences contributions. Shared stacked editors
 address exact resource UUIDs and immutable owner scopes. The worker now uses protocol 21 to enforce optional exact-record preconditions and
 create-only Secrets; Vault schema 4, authentication format 2, resource format 4, Connection format 5, and Identity schema 1 do not change.
-Independent Identity replacement, backup resources, restoration, and synchronization remain deferred.
+Public restoration, archives and synchronization remain deferred.
+
+Phase 7 establishes independent Identity generation admission, user-interface invalidation, and internal atomic snapshot replacement.
+Vault-only reset preserves Identity generations; Identity-only replacement drains the dependent Vault worker without modifying its
+database. Identity schema 1, Vault schema 4, encrypted formats, and worker protocol 21 are unchanged.
 
 [ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
 UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
@@ -338,7 +342,7 @@ verified orphan inventory supports individual orphan removal, and normal all-own
 Status, generation, and reset invalidation clear protected lists, close out stale editor operations, and leave independent metadata intact.
 Committed changes refresh the relevant authoritative state; notifications are not themselves record or ownership proof.
 
-## Profiles and backup
+## Profiles, storage lifecycle and synchronization readiness
 
 The Identity database joins Preferences, Vault, and logs as a standard Profile-owned store. Integrate its storage lifecycle with Profile creation,
 admission, switching, removal, maintenance, recovery from partial removal, and storage diagnostics. Use exact database names for the authorized
@@ -346,16 +350,23 @@ mount and Profile. Profile removal retires the whole Profile and eventually remo
 Identity removal applies the separate restriction described above. Preserve existing Profile admission, retirement, and isolation conventions.
 See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0011](0011-profiles.md).
 
-The target includes Identities as an independent configuration backup resource. Identities contains complete non-confidential metadata with original
-UUIDs. Vault contains encrypted confidential records with their authenticated associations.
-Support exporting and restoring either resource independently or both together. Independent replacement and partial completion across databases
-can leave unresolved owners. Validate the resource format and integrity as applicable and apply the orphan policy to valid unresolved references.
-Keep the existing encrypted backup protections for sensitive personal metadata and preserve existing backup encryption format conventions.
+Internal Identity snapshot replacement takes a real Identities Service as the destination scope. It validates and defensively copies a
+complete, dense inventory before maintenance, rejecting duplicate UUIDs and malformed records. It preserves UUIDs, revisions, timestamps,
+and ordered claims exactly. Replacement either clears and inserts in one readwrite transaction or initializes an absent database and
+populates it in one upgrade transaction. An incompatible schema is never reset implicitly. Success follows commit, not a notification.
 
-Map restored data to the exact authorized destination mount and Profile. Use cooperative maintenance and invalidate the affected runtime state before
-replacement, including Vault ownership and routing state when only Identities is replaced. Follow existing preflight and destination revalidation
-conventions and report partial completion across databases. Alternative layouts, resource compatibility versions, and integration with current
-Profile restrictions belong to implementation.
+The lifetime generation mechanism and lock order are specified by [ADR-0009](0009-cooperative-indexeddb-maintenance.md#identity-generation-and-maintenance-order).
+The Vault worker drains before Identity barriers are acquired. The exclusive Identity generation grant rules out access by obsolete
+participating documents even with no open IndexedDB connection, or when incoming UUIDs and revisions are unchanged. Metadata operations
+and lifetime admission remain independent of Vault. Identity-only replacement does not rewrite encrypted data or revive the old session.
+The verified orphan policy applies to unresolved ownership; later restoration of the original UUID can restore eligibility.
+
+This phase supersedes the former “Profiles and Backup” roadmap entry. `x-backup` is retired and `x-sync` remains separate planned work.
+A future workflow must authorize the exact mount and Profile, exclude historical nonparticipating documents, validate each independent
+resource, and provide appropriate confidentiality and integrity for Identity metadata as well as Vault's encrypted records. Preserve
+Vault's encrypted bytes, authenticated owner UUIDs and associated data, immutable resource IDs, and required authentication wrappers.
+Do not decrypt for transport. A combined workflow must apply dependency-aware maintenance and report partial completion; there is no
+cross-database atomicity. Remote storage, schedules, conflict resolution, archives, and public import, export, and restore are out of scope.
 
 ## Alpha compatibility and reset
 
@@ -434,7 +445,8 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
 5. **Storage format transition.** Finalize storage and encrypted record versions, worker protocol and compatibility rules, and the explicitly
    authorized alpha reset workflow. No data-preserving migration is required.
 6. **Preferences.** Add independent Identity management and ownership-aware Vault management using the existing UI infrastructure.
-7. **Profiles and Backup.** Complete Profile storage lifecycle and diagnostics, independent backup resources, and ownership-aware restoration.
+7. **Profiles, storage lifecycle and synchronization readiness.** Complete Profile lifecycle and diagnostics, invalidate obsolete Identity and
+   Vault generations, and support internal, atomic Identity snapshot replacement. Public synchronization is separate work.
 8. **Final consolidation and validation.** Remove obsolete APIs and transitional structures. Review repository-wide architectural boundaries,
    security invariants, and regressions.
 

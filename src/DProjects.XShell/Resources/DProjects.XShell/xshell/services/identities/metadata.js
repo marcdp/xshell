@@ -85,3 +85,19 @@ export function identitySnapshot(record) {
         throw Object.assign(new Error("The Identity registry contains an invalid record."), {code:"identity-record-invalid"});
     }
 }
+
+export function identityInventorySnapshot(records) {
+    // Copy dense input before maintenance can yield; do not invoke array accessors or inherited indexes.
+    if (!Array.isArray(records) || Reflect.ownKeys(records).length !== records.length + 1) {
+        throw new TypeError("Invalid Identity inventory. Supply a dense array of complete records.");
+    }
+    const ids = new Set();
+    return Array.from({length:records.length}, (_, index) => {
+        const field = Object.getOwnPropertyDescriptor(records, index);
+        if (!field?.enumerable || !Object.hasOwn(field, "value")) throw new TypeError("Invalid Identity inventory entry.");
+        const record = identitySnapshot(field.value);
+        if (ids.has(record.id)) throw new TypeError("Duplicate UUID in the Identity inventory.");
+        ids.add(record.id);
+        return record;
+    });
+}

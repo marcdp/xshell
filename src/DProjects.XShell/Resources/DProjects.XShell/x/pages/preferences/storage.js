@@ -142,16 +142,17 @@ export default {
                 if (!known.has(active.id)) known.set(active.id, {...active, databases:ownership.profileDatabaseNames(basePath, active)});
                 const ordered = [...known.values()].sort((a, b) => Number(b.id === active.id) - Number(a.id === active.id) ||
                     Number(!!a.deleting) - Number(!!b.deleting) || (a.id < b.id ? -1 : 1));
-                const databaseOwners = new Map(), directoryOwners = new Map();
+                const databaseOwners = new Map(), directoryOwners = new Map(), identityDatabases = new Set();
                 for (const profile of ordered) {
                     for (const name of profile.databases) databaseOwners.set(name, profile.id);
+                    identityDatabases.add(names.indexedDBName("identities", basePath, profile.id));
                     directoryOwners.set(names.opfsDirectoryName(basePath, profile.id), profile.id);
                 }
 
                 // Bound native work to one IndexedDB and one OPFS traversal at a time.
                 const lastActiveKey = names.lastActiveProfileKey(basePath), tabKey = names.tabProfileKey(basePath);
                 const tasks = await Promise.allSettled([
-                    this.indexedDBs(databases, storage.inspectIndexedDB, databaseOwners, registryName, registry?.measurement, signal),
+                    this.indexedDBs(databases, storage.inspectIndexedDB, databaseOwners, registryName, registry?.measurement, signal, identityDatabases),
                     this.opfs(storage.inspectOpfsEntry, directoryOwners, signal),
                     this.webStorage("Local Storage", () => window.localStorage, key => {
                         if (key === lastActiveKey) return [application, "Last active profile", "Application mount"];
@@ -196,7 +197,7 @@ export default {
                 state.groups = [...profileGroups, ...sharedGroups];
             },
 
-            async indexedDBs(databases, inspect, owners, registryName, registryMeasurement, signal) {
+            async indexedDBs(databases, inspect, owners, registryName, registryMeasurement, signal, identityDatabases) {
                 // Inspect each enumerated database once, reusing the measured registry.
                 if (!databases) throw new Error("IndexedDB enumeration unavailable");
                 const items = [];
@@ -206,7 +207,7 @@ export default {
                         items.push(row(other, "IndexedDB", "Unnamed database", {note:"Inspection unavailable"}));
                         continue;
                     }
-                    const result = name === registryName ? registryMeasurement : await inspect(name, {signal});
+                    const result = name === registryName ? registryMeasurement : await inspect(name, {signal, coordinated:identityDatabases.has(name)});
                     const group = name === registryName ? application : owners.get(name) ?? other;
                     const {bytes, records, stores, complete} = result;
                     const status = complete ? (records === 0 ? ". Empty" : "") : (bytes === null && !records ? ". Inspection unavailable" : ". Partial");

@@ -13,13 +13,13 @@ This section records significant XShell design decisions, their context, and imp
   host-owned startup, and the root-module/application distinction.
 - [ADR-0007: Client-side Realm Identity](0007-client-realm-identity.md) — Superseded by ADR-0010; historical browser-local Principal architecture.
 - [ADR-0008: User-installed Modules](0008-user-installed-modules.md) — Browser-local selections, bootstrap composition, and recovery.
-- [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md) — Admitting core storage consumers around backup restore.
+- [ADR-0009: Cooperative IndexedDB Maintenance](0009-cooperative-indexeddb-maintenance.md) — Coordinating storage generations, reset, and removal.
 - [ADR-0010: Vault Identities and owned Connections](0010-vault-identities.md) — Historical Vault Identity architecture. ADR-0013 supersedes its Identity storage,
   Connection ownership and public Identity API.
 - [ADR-0011: Application Profiles](0011-profiles.md) — Immutable startup identity, legacy-compatible storage namespaces, and cooperative removal.
 - [ADR-0012: Declarative charts with native SVG](0012-native-svg-charts.md) — Plot composition, shared scales, and distributed SVG drawing.
-- [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted. Phases 1 through 6 implemented.
-  Independent Identities own Vault resources, with scoped access, verified orphan administration, and operational usage.
+- [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted. Phases 1 through 7 implemented.
+  Independent Identities own Vault resources. Profile-scoped generations protect internal replacement; Phase 8 and public synchronization remain open.
 
 ## Conventions
 

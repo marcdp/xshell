@@ -1,4 +1,4 @@
-import {displayDate, identitiesHref} from "../../utils/identity-preferences.js";
+import {displayDate, identitiesHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity-preferences.js";
 import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault-generation.js";
 
 const kinds = {secrets:"Secret", keys:"Key", certificates:"Certificate", connections:"Connection"};
@@ -25,7 +25,7 @@ export default {
     `,
     state:{phase:"loading", items:[], available:false, busy:false, error:"", registryError:false},
 
-    controller({state, page, vault, dialog, bus, events, navigation}) {
+    controller({state, page, vault, identities, dialog, bus, events, navigation}) {
         const lifetime = new AbortController();
         const signal = vaultSessionSignal(vault, lifetime.signal, page.context?.vaultGeneration);
         let invalid = false;
@@ -34,6 +34,7 @@ export default {
         return {
             async load() {
                 // Orphan administration uses only the worker's verified inventory and requires this unlocked session.
+                if (!observeIdentityGeneration(identities, events, () => this.invalidate(), page.context?.identityGeneration)) return;
                 if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidate(), signal)) return;
                 events.on(bus, "vault:status-changed", () => { if (!this.active()) this.invalidate(); });
                 events.on(bus, "vault:changed", "refresh");
@@ -48,12 +49,13 @@ export default {
                 }
             },
 
-            active() { return !invalid && currentVaultSession(vault, signal); },
+            active() { return !invalid && !identities?.generationSignal?.aborted && !page.context?.identityGeneration?.aborted && currentVaultSession(vault, signal); },
 
             invalidate() {
                 invalid = true;
                 Object.assign(state, {available:false, items:[], phase:"unavailable", registryError:false,
-                    error:"This Vault session is unavailable or has ended. Unlock Vault and reopen orphan administration."});
+                    error:(identities?.generationSignal?.aborted || page.context?.identityGeneration?.aborted) ? invalidIdentityContext :
+                        "This Vault session is unavailable or has ended. Unlock Vault and reopen orphan administration."});
             },
 
             unload() {

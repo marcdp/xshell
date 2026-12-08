@@ -1,4 +1,4 @@
-import {displayDate, identityError, isPreferenceUuid, uuidQuery} from "../../utils/identity-preferences.js";
+import {displayDate, identityError, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, uuidQuery} from "../../utils/identity-preferences.js";
 import {vaultInventory, vaultInventoryState} from "../../utils/vault-preferences.js";
 
 export default {
@@ -6,10 +6,14 @@ export default {
         description:"Create or edit an independent Identity and access its associated Vault resources.",
         properties:{identityId:{...uuidQuery, reflect:true}, resources:{type:"boolean", default:false, state:true, query:true}}
     },
-    meta:{title:"Identity", icon:"x-profile"},
+    meta:{
+        title:"Identity",
+        classes: ["stack-size-narrow"]
+    },
     template:`
         <x-notice x-if="state.loading" type="working" label="Loading Identity"></x-notice>
         <x-notice x-if="state.error" type="error" label="Identity editor" x-attr:message="state.error"></x-notice>
+        <x-button x-if="state.contextInvalid" label="Reload XShell" command="reloadRuntime"></x-button>
         <x-notice x-if="state.conflict" type="warning" label="This Identity changed"
             message="Your draft has been kept. Reload to discard it and edit the latest version."></x-notice>
         <x-button x-if="state.conflict || (state.reloadable && !state.ready && state.error && !state.removed)" label="Reload Identity" command="reload" x-attr:disabled="state.busy"></x-button>
@@ -65,7 +69,7 @@ export default {
             </x-preferences-vault-inventory>
         </x-details>
     `,
-    state:{...vaultInventoryState, ready:false, loading:true, busy:false, error:"", conflict:false, removed:false, reloadable:false,
+    state:{...vaultInventoryState, ready:false, loading:true, busy:false, error:"", conflict:false, removed:false, reloadable:false, contextInvalid:false,
         persistedId:null, label:"", description:"", issuer:"", subject:"", claims:[],
         createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null},
 
@@ -84,11 +88,20 @@ export default {
 
             async load() {
                 // Capture the route once; an explicitly empty or invalid UUID must not become a create operation.
+                if (!observeIdentityGeneration(identities, events, () => this.invalidateContext(), page?.context?.identityGeneration)) return;
                 id = state.identityId ?? null;
                 state.reloadable = isPreferenceUuid(id);
                 events.on(bus, "identities:changed", event => this.onIdentityChanged(event));
                 if (id !== null) await this.reload();
-                else Object.assign(state, {loading:false, ready:true});
+                else {
+                    // A standalone create draft also belongs to the generation active when its editor opens.
+                    try {
+                        await identities.ready?.();
+                        if (alive) Object.assign(state, {loading:false, ready:true});
+                    } catch (error) {
+                        if (alive) Object.assign(state, {loading:false, error:identityError(error, "Unable to admit the Identity editor.")});
+                    }
+                }
                 if (state.resources && original && !state.removed) await this.showResources();
             },
 
@@ -96,6 +109,15 @@ export default {
                 alive = false;
                 this.unloadResources();
             },
+
+            invalidateContext() {
+                this.unload();
+                original = undefined;
+                Object.assign(state, {contextInvalid:true, ready:false, loading:false, busy:false, removed:true, conflict:false, reloadable:false,
+                    persistedId:null, error:invalidIdentityContext});
+            },
+
+            reloadRuntime() { if (state.contextInvalid) location.reload(); },
 
             apply(info) {
                 // Only an explicit reload or a successful local write may replace an existing draft.

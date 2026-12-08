@@ -2,8 +2,9 @@
 
 ## Status
 
-Implemented for core storage consumers and [Profile removal](../30-subsystems/170-profiles.md#removing-a-profile).
-The restore flow below records the design used by the [retired backup module](../30-subsystems/160-backup.md).
+Implemented for core storage consumers, [Profile removal](../30-subsystems/170-profiles.md#removing-a-profile),
+[Vault reset](../30-subsystems/100-vault.md#resetting-the-vault), and internal Identity snapshot replacement.
+The [backup module](../30-subsystems/160-backup.md) is retired; there is no public replacement workflow.
 
 ## Context
 
@@ -19,17 +20,46 @@ as Vault retains an exclusive lock for its whole generation. A database-specific
 admission, cancels or drains admitted work, disposes runtime state and closes its database connection before releasing ownership. The lock
 grant, not a count of messages or tabs, proves that all participating storage owners have stopped.
 
-A restorer takes exclusive locks on only the selected destination databases in stable order, with bounded and abortable acquisition.
-It holds these locks across destination checks and all restore commits or aborts. A separate preparatory export happens outside
-this barrier. Cancellation after
-acquisition does not release a barrier while writes can still commit. New consumers contend at the same admission point. In browsers without
-the necessary coordination capabilities, the backup module refuses any write. Restore does not gain access to arbitrary databases.
+### Identity generation and maintenance order
+
+The Identities Service holds a shared `xshell:identity-generation:<identity database name>` lock for its generation. Short transactions
+separately take shared admission on the physical Identity database name. The lifetime lock proves that even an idle handle without an
+IndexedDB connection cannot access replacement data. It grants no ownership or Vault session rights and is not held on behalf of an
+authentication prompt. Generation admission is installed before metadata reads and handles are issued, independently of Vault.
+
+Identity replacement takes these locks in order, deriving all names from the originally admitted application mount and Profile:
+
+1. Shared non-default Profile admission, `xshell:profile-lifecycle:<encoded normalized mount>:<profile id>`; skip for Default.
+2. Exclusive non-queueing maintenance intent, `xshell:vault-reset:<vault database name>`, shared with Vault reset.
+3. Exclusive physical Vault database name, for worker shutdown and restart exclusion.
+4. Exclusive `xshell:identity-generation:<identity database name>`, for draining obsolete document generations.
+5. Exclusive `xshell:identity-lifecycle:<identity database name>`, for short owner lifecycle operations.
+6. Exclusive physical Identity database name, through the authorized replacement transaction.
+
+Vault reset stops at the Vault barrier. Profile removal instead starts with exclusive Profile admission, marks the Profile deleting, takes
+the Vault and Identity barriers in the same order, and takes the remaining physical database locks in stable name order. Acquiring
+Vault first allows worker shutdown to cancel and drain ownership, usage, and protected network work without a circular wait. Document
+invalidation aborts protected callers without waiting for interactive UI. Existing non-default Profile lifetime admission is unchanged.
+
+Maintenance broadcasts `prepare` on `xshell:storage-maintenance:<lock name>`; owners act only after Web Locks reports the exclusive
+request queued. Grant of the exclusive lock, not the notification, establishes that participating owners released admission. A document
+marks its generation permanently invalid, cancels queued work, drains admitted storage, and then releases the lock. A document entering
+the back-forward cache invalidates on `pagehide`. If a suspended member cannot cooperate, the bounded preparation fails without writing.
+Some participants may already be invalidated when an attempt fails; they must reload.
+
+Validate replacement inventory before preparation; recheck the admitted destination before submission. No destructive operation queues
+behind another intent. Preparation is bounded to five seconds once the barriers are requested. After submission, retain barriers until
+native completion or confirmed abort; a settled commit is not undone by a late cancellation. An open request canceled or blocked before
+an upgrade cannot initialize storage in a late callback. A blocked native deletion cannot be canceled; its owner retains the locks while
+it remains alive. Do not retry an uncertain operation automatically.
 
 ## Consequences
 
-There is no general maintenance Service or portable maintenance state. Browser locks provide cooperation, not origin-wide exclusivity:
-older Preferences builds and unrelated programs can bypass the protocol. Older Vault generations already own the same lock, but cannot
-acknowledge shutdown and therefore block restore while alive. Reconnecting Vault clients must authenticate against the newly loaded
-generation. A reload is for refreshing other application views and cached projections, not for disposing the Vault worker.
+There is no general maintenance Service, persistent generation database, or portable maintenance state. Browser locks provide cooperation,
+not origin-wide exclusivity. Historical document builds without Identity generation admission are not detectable through the lock; close
+or reload every such affected document before using internal replacement. Unrelated or hostile same-origin code can bypass the protocol.
+A historical Vault worker that holds the physical lock but cannot cooperate blocks preparation while alive. Reconnecting Vault clients
+must authenticate against the new worker; a document reload by itself is not a worker shutdown. No schema or worker protocol bump is
+needed for this coordination.
 
 See [Vault](../30-subsystems/100-vault.md).

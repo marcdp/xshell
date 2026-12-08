@@ -49,7 +49,7 @@ test("the authored singleton is discovered and injected through production Contr
         const controller = ({identities}) => ({identities});
         assert.equal(controller({identities:services.beginScope().resolve("identities", {type:"page", id:"fixture"})}).identities, instance);
         assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(instance)).filter(name => !["constructor", "dispose"].includes(name)).sort(),
-            Object.keys(contract.methods).sort());
+            [...Object.keys(contract.methods), ...Object.keys(contract.properties)].sort());
         assert.equal(Object.hasOwn(contract.methods, "dispose"), false);
         assert.equal(vaults, 0);
     } finally { await services.dispose(); }
@@ -136,4 +136,21 @@ test("the standard Profile inventory identifies the Identity database at the exa
     assert.ok(profileDatabaseNames("/apps/demo/", {id:"default"}).includes("/apps/demo:xshell-identities"));
     assert.ok(profileDatabaseNames("/apps/demo/", {id:"work"}).includes("/apps/demo:xshell-identities@work"));
     assert.ok(profileDatabaseNames("/apps/a:b@c/", {id:"work"}).includes("/apps/a%3Ab%40c:xshell-identities@work"));
+});
+
+test("Identity admission fails closed without coordination and never resolves Vault", async () => {
+    const native = Object.getOwnPropertyDescriptor(navigator, "locks");
+    Object.defineProperty(navigator, "locks", {configurable:true, value:undefined});
+    const identities = new Identities({config:{app:{}}, services:{has:() => false, resolve() { assert.fail("Unexpected Service resolution."); }}});
+    try {
+        await assert.rejects(identities.ready(), /requires Web Locks/);
+        await assert.rejects(identities.get(id), /requires Web Locks/);
+        assert.equal(Object.getOwnPropertyDescriptor(Identities.prototype, "generationSignal").set, undefined);
+        assert.equal(identities.replace, undefined);
+    } finally {
+        identities.dispose();
+        if (native) Object.defineProperty(navigator, "locks", native);
+        else delete navigator.locks;
+    }
+    await assert.rejects(identities.ready(), {code:"identity-context-invalid"});
 });

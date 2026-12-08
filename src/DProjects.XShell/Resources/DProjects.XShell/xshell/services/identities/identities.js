@@ -4,9 +4,18 @@ import {activeProfileId} from "../profiles/startup.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 import {removeIndependentIdentity} from "../vault/vault.js";
 import {identityResources} from "./resources.js";
+import IdentityGeneration from "./generation.js";
 
 const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];
+const contexts = new WeakMap();
+
+export function identityReplacementContext(service) {
+    // Internal maintenance accepts a real Service's immutable scope, not caller-selected database names.
+    const context = contexts.get(service);
+    if (!context) throw new TypeError("Identity replacement requires an admitted Identities Service.");
+    return context;
+}
 
 function identityId(id) {
     if (!validIdentityId(id)) throw new TypeError("Invalid Identity UUID.");
@@ -35,18 +44,24 @@ export default class Identities {
     #bus;
     #channel;
     #services;
-    #generation = new AbortController();
+    #generation;
+    #lifetime = new AbortController();
     #writes = 0;
 
     // ctor
     constructor({bus, config, services}) {
         // Capture the admitted storage scope once and defer Vault resolution until restricted removal.
-        this.#name = indexedDBName("identities", config.app.basePath ?? "", activeProfileId(services));
+        const basePath = config.app.basePath ?? "", profileId = activeProfileId(services);
+        this.#name = indexedDBName("identities", basePath, profileId);
         this.#bus = bus;
         this.#services = services;
+        this.#generation = new IdentityGeneration(this.#name);
         const {signal} = this.#generation;
-        this.#registry = new IdentitiesRegistry(this.#name, signal, this.#dispose);
-        globalThis.addEventListener?.("pagehide", event => { if (!event.persisted) this.#dispose(); }, {signal});
+        this.#registry = new IdentitiesRegistry(this.#name, signal, this.#generation.invalidate);
+        contexts.set(this, Object.freeze({basePath, profileId, generationSignal:signal, lifetime:this.#lifetime.signal,
+            admit:() => this.#generation.admit()}));
+        globalThis.addEventListener?.("pagehide", () => this.dispose(), {signal:this.#lifetime.signal});
+        signal.addEventListener("abort", () => { if (!this.#writes) this.#channel?.close(); }, {once:true});
 
         // Broadcasts are refresh hints and carry only the fields accepted by the local event contract.
         if (typeof globalThis.BroadcastChannel === "function") try {
@@ -59,10 +74,19 @@ export default class Identities {
         } catch { /* IndexedDB remains authoritative if notifications cannot be opened. */ }
     }
 
+    // props
+    get generationSignal() { return this.#generation.signal; }
+
     // methods
+    async ready() {
+        // Establish runtime admission without opening IndexedDB or resolving Vault.
+        await this.#generation.admit();
+    }
+
     dispose() {
-        // Use the same cleanup path as registry invalidation and document exit.
-        this.#dispose();
+        // A BFCache restore never reactivates this Service. Cancel unsubmitted maintenance as well.
+        this.#generation.invalidate();
+        this.#lifetime.abort(this.#generation.signal.reason);
     }
 
     async create(options) {
@@ -79,26 +103,27 @@ export default class Identities {
     }
 
     async get(id) {
-        const info = await this.#registry.get(identityId(id));
+        const info = await this.getInfo(id);
         this.#generation.signal.throwIfAborted();
         return info ? this.#handle(id) : undefined;
     }
 
     async getInfo(id) {
-        const info = await this.#registry.get(identityId(id));
+        identityId(id);
+        const info = await this.#generation.run(() => this.#registry.get(id));
         this.#generation.signal.throwIfAborted();
         return info;
     }
 
     async list() {
         // Use the framework's label ordering convention and resolve ties by UUID.
-        const records = await this.#registry.list();
+        const records = await this.#generation.run(() => this.#registry.list());
         this.#generation.signal.throwIfAborted();
         return records.sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
     }
 
     async has(id) {
-        const info = await this.#registry.get(identityId(id));
+        const info = await this.getInfo(id);
         this.#generation.signal.throwIfAborted();
         return info !== undefined;
     }
@@ -113,16 +138,16 @@ export default class Identities {
         identityId(id);
         const revision = expectedRevision(preconditions);
         const {signal} = this.#generation;
+        await this.#generation.admit();
         signal.throwIfAborted();
         // The worker owns admission, both database checks, and the post-commit notification.
-        await removeIndependentIdentity(this.#services?.resolve?.("vault"), id, revision, signal);
+        await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, revision, signal);
     }
 
     // methods private
     #handle(id) {
         // Each handle retains its original Service and reads live metadata within that generation.
         const {signal} = this.#generation;
-        signal.throwIfAborted();
         return Object.freeze({id, getInfo:() => this.getInfo(id),
             ...identityResources(() => this.#services?.resolve?.("vault"), this.#name, id, signal)});
     }
@@ -133,24 +158,16 @@ export default class Identities {
         signal.throwIfAborted();
         this.#writes++;
         try {
-            const result = await operation();
+            const result = await this.#generation.run(operation);
             if (result.changed) {
                 const detail = {id, action};
                 try { this.#channel?.postMessage(detail); } catch { /* Notification failure cannot undo the commit. */ }
                 if (!signal.aborted) this.#bus.emit(changed, detail);
             }
-            signal.throwIfAborted();
             return result.info;
         } finally {
             this.#writes--;
             if (signal.aborted && !this.#writes) this.#channel?.close();
         }
     }
-
-    #dispose = () => {
-        // Cancel queued work and invalidate this generation without releasing an admitted transaction early.
-        if (this.#generation.signal.aborted) return;
-        this.#generation.abort(Object.assign(new Error("The Identity storage context is no longer active."), {code:"identity-context-invalid"}));
-        if (!this.#writes) this.#channel?.close();
-    };
 }
