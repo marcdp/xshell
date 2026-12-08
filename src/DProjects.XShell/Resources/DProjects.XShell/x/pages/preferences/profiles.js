@@ -13,7 +13,6 @@ export default {
     template: `
         <p>Each profile has its own Preferences, Vault, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>
-        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
 
         <x-datafield label="Profiles" class="no-padding">
             <x-listview view="details" x-on:activate="edit">
