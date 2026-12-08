@@ -2,10 +2,10 @@
 
 import {isSlug} from "../../utils/slugs.js";
 import {UUID_PATTERN} from "./storage-schema.js";
-import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
+import {checkIdentityName, identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Independent Identity removal accepts explicit cascade authorization.
-export const VERSION = 26;
+// Connection Fetch uses a selector object instead of a nullable Identity UUID.
+export const VERSION = 27;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -41,7 +41,8 @@ const routingMessages = Object.freeze({
     "vault-orphan-not-found":"The selected Vault orphan record was not found.",
     "vault-orphan-ineligible":"The selected Vault record is not an orphan of that Identity.",
     "vault-orphan-conflict":"The selected Vault record changed. Refresh the orphan inventory and retry.",
-    "connection-not-found":"No Vault Connection matches this destination.",
+    "connection-not-found":"No Vault Connection matches this request in the selected Identity scope.",
+    "connection-realm-mismatch":"Request destination is outside the selected Vault Connection's realm.",
     "connection-ambiguous":"Multiple Vault Connections match this destination equally."
 });
 
@@ -76,6 +77,27 @@ export function checkIdentityId(id) {
     // Validate selectors before authentication or body admission.
     if (typeof id !== "string" || !UUID_PATTERN.test(id)) throw new TypeError("Vault Identity requires a UUID.");
     return id;
+}
+
+export function checkConnectionName(value) {
+    if (typeof value !== "string" || !value.trim()) throw new TypeError("Connection name must be a non-empty string.");
+}
+
+export const fetchSelectorFields = Object.freeze(["identity", "identityId", "connection", "connectionId"]);
+
+export function checkFetchSelectors(selectors) {
+    // Validate the same selector envelope before native Request construction and before worker admission.
+    if (!record(selectors, [], fetchSelectorFields) || !isJsonValue(selectors)) throw new TypeError("Invalid Connection Fetch selectors.");
+    const has = field => Object.hasOwn(selectors, field);
+    if (has("identity") && has("identityId")) throw new TypeError("Choose either identity or identityId.");
+    if (has("connection") && has("connectionId")) throw new TypeError("Choose either connection or connectionId.");
+    if ((has("connection") || has("connectionId")) && !has("identity") && !has("identityId")) {
+        throw new TypeError("A Connection selector requires identity or identityId.");
+    }
+    if (has("identity")) checkIdentityName(selectors.identity);
+    if (has("identityId") && !validIdentityId(selectors.identityId)) throw new TypeError("Identity selector identityId requires a UUID.");
+    if (has("connection")) checkConnectionName(selectors.connection);
+    if (has("connectionId") && !validIdentityId(selectors.connectionId)) throw new TypeError("Connection selector connectionId requires a UUID.");
 }
 
 export function routingError(code) {
@@ -226,7 +248,7 @@ export function checkResourceOptions(method, args) {
 
 export function scopedOperationOwner(method, args, scope) {
     // Only explicit, independently owned resource operations support scoped authentication and cancellation.
-    if (method === "connections.fetch") return args[1];
+    if (method === "connections.fetch") return args[1].identityId;
     if (method === "connections.test") return args[0]?.identityId;
     if (Object.hasOwn(resourceOptionSpecs, method) ||
         ["connections.create", "connections.has", "connections.getInfo", "connections.list", "connections.update", "connections.remove"].includes(method)) {

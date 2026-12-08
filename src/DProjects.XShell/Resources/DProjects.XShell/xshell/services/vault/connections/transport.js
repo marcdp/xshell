@@ -1,8 +1,8 @@
-import {binaryView, checkIdentityId, isJsonValue, record} from "../protocol.js";
+import {binaryView, checkFetchSelectors, fetchSelectorFields, isJsonValue, record} from "../protocol.js";
 import {matchesRealm, requestTarget} from "./realm.js";
 
 const initFields = ["method", "headers", "body", "signal", "mode", "credentials", "redirect", "cache", "referrer", "referrerPolicy",
-    "integrity", "keepalive", "duplex", "interactive", "identity"];
+    "integrity", "keepalive", "duplex", "interactive", ...fetchSelectorFields];
 const metaFields = ["url", "method", "headers", "mode", "integrity", "interactive"];
 const conflicts = new Set(["authorization", "proxy-authorization", "cookie", "cookie2", "signature", "signature-input", "dpop",
     "content-digest", "digest", "host", "forwarded"]);
@@ -43,8 +43,13 @@ export function prepareFetch(input, init = {}) {
     // Web IDL treats undefined dictionary members as absent, but null is an explicit value.
     const overrides = Object.fromEntries(initFields.filter(key => Object.hasOwn(init, key)).map(key => [key, init[key]])
         .filter(([, value]) => value !== undefined));
-    const {body, interactive, identity, headers:headerInit, ...requestInit} = overrides;
-    if (identity !== undefined) checkIdentityId(identity);
+    const selectors = {};
+    for (const field of fetchSelectorFields) {
+        if (Object.hasOwn(overrides, field)) selectors[field] = overrides[field];
+        delete overrides[field];
+    }
+    checkFetchSelectors(selectors);
+    const {body, interactive, headers:headerInit, ...requestInit} = overrides;
     if (interactive !== undefined && typeof interactive !== "boolean") throw new TypeError("Connection interactive must be a boolean.");
     const source = input instanceof Request ? input : null;
     const url = source?.url ?? (input instanceof URL ? input.href : input);
@@ -65,7 +70,7 @@ export function prepareFetch(input, init = {}) {
         throw new TypeError("A Connection streaming upload requires duplex: 'half'.");
     }
     const handoff = prepareBody(payload);
-    return {signal, handoff, identityId:identity ?? null, metadata:{url, method:probe.method, headers:[...headers], mode:probe.mode,
+    return {signal, handoff, selectors, metadata:{url, method:probe.method, headers:[...headers], mode:probe.mode,
         integrity:probe.integrity, interactive:interactive !== false}};
 }
 

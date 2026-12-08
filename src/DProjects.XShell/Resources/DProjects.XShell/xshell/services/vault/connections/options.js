@@ -1,4 +1,4 @@
-import {checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
+import {checkConnectionName, checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
 import {validIdentityId, validRevision} from "../../identities/metadata.js";
 import {checkData, getProvider} from "./registry.js";
 import {normalizeRealm, requestTarget} from "./realm.js";
@@ -23,10 +23,6 @@ function checkDefinition(value) {
     checkData(getProvider(value.authType), value.authInfo);
 }
 
-function checkName(value) {
-    if (typeof value !== "string" || !value.trim()) throw new TypeError("Connection name must be a non-empty string.");
-}
-
 function checkExpected(value) {
     // Both fields are required for an expected-record check.
     if (preconditions.every(field => !Object.hasOwn(value, field))) return;
@@ -49,7 +45,7 @@ export function checkConnectionArguments(method, args) {
         if (args.length !== 1) throw new TypeError("Invalid Connection test arguments.");
         if (isRecord(options) && Object.hasOwn(options, "name")) {
             checkOptions(options, ["identityId", "name"], ["url", ...preconditions]);
-            checkName(options.name);
+            checkConnectionName(options.name);
             checkExpected(options);
         } else {
             checkOptions(options, ["identityId", ...credentials], ["url"]);
@@ -67,7 +63,7 @@ export function checkConnectionArguments(method, args) {
     const remove = method === "connections.remove";
     const index = list ? 0 : update ? 2 : 1;
     if (args.length !== index + 1) throw new TypeError("Invalid Connection request arguments.");
-    if (!list) checkName(args[0]);
+    if (!list) checkConnectionName(args[0]);
     const options = args[index];
     if (list && record(options, ["all"])) {
         checkOptions(options, ["all"]);

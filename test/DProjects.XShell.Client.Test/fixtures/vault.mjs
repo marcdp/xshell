@@ -402,7 +402,7 @@ export function scopedConnections(vault, identityId) {
     };
 
     function optionsFromFetch(init) {
-        return init === undefined ? {identity:identityId} : Object.defineProperties({identity:identityId}, Object.getOwnPropertyDescriptors(init));
+        return init === undefined ? {identityId} : Object.defineProperties({identityId}, Object.getOwnPropertyDescriptors(init));
     }
 }
 

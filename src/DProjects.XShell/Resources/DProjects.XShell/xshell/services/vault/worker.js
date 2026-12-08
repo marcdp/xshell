@@ -13,8 +13,8 @@ import {checkConnectionArguments} from "./connections/options.js";
 import {checkFetchMetadata, readBody, transferResponse} from "./connections/transport.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
-    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
-    REMOVE_INDEPENDENT_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner
+    STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, binaryView, wireError, readError, timeout,
+    REMOVE_INDEPENDENT_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner, checkFetchSelectors, fetchSelectorFields
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -323,8 +323,8 @@ export class VaultWorkerHost {
             // Validate the request envelope before offering any authentication interaction.
             checkPasskeyArguments(method, args);
             if (fetch) {
+                checkFetchSelectors(args[1]);
                 checkFetchMetadata(args[0]);
-                if (args[1] !== null) checkIdentityId(args[1]);
             }
             if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
             const owner = scopedOperationOwner(method, args, scope);
@@ -336,7 +336,8 @@ export class VaultWorkerHost {
             const grant = resume && client.challenges?.get(resume);
             if (resume) client.challenges?.delete(resume);
             if (resume && (!interactive || !grant || grant.method !== method || grant.owner !== owner ||
-                grant.scoped !== scoped || grant.barrier !== this.#barrier || grant.revision + 1 !== revision || grant.deadline < Date.now())) {
+                grant.scoped !== scoped || grant.barrier !== this.#barrier || grant.revision + 1 !== revision || grant.deadline < Date.now() ||
+                (fetch && fetchSelectorFields.some(field => grant.selectors[field] !== args[1][field])))) {
                 throw new Error(STALE_ACCESS);
             }
             if (protectedOperation && (revision !== this.#revision || (resume && epoch === null))) {
@@ -353,7 +354,8 @@ export class VaultWorkerHost {
                     // Bound inactive challenges without invalidating earlier requests already waiting on the dialog.
                     for (const [challenge, grant] of challenges) if (grant.deadline < now) challenges.delete(challenge);
                     if (challenges.size >= 256) throw new Error("Too many pending Vault authentication requests.");
-                    challenges.set(id, {method, owner, scoped, revision, barrier:this.#barrier, deadline:now + REQUEST_TIMEOUT});
+                    challenges.set(id, {method, owner, scoped, revision, barrier:this.#barrier, deadline:now + REQUEST_TIMEOUT,
+                        ...(fetch && {selectors:args[1]})});
                     code = AUTH_REQUIRED;
                 }
                 throw new Error("Vault is locked.");

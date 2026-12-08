@@ -541,15 +541,15 @@ async function exerciseConnectionOwnership() {
         globalThis.connectionTestStage = "cross-context routing";
         await peerVault.connections.create("service", peerValue(options(second.id)));
         equal(await vault.connections.fetch(realm).catch(error => error.code), "connection-ambiguous");
-        equal((await vault.connections.fetch(realm, {identity:second.id})).status, 204);
+        equal((await vault.connections.fetch(realm, {identityId:second.id})).status, 204);
         // Simulate separate owner storage with the original authenticated Connection bytes still in Vault.
         const ownerRecord = await service.getInfo(second.id);
         await writeOwner(store => store.delete(second.id));
         equal((await vault.connections.fetch(realm)).status, 204);
-        equal(await vault.connections.fetch(realm, {identity:second.id}).catch(error => error.code), "identity-not-found");
+        equal(await vault.connections.fetch(realm, {identityId:second.id}).catch(error => error.code), "identity-not-found");
         equal(await vault.connections.list({all:true}).catch(error => error.code), "vault-orphaned-resource");
         await writeOwner(store => store.put(ownerRecord));
-        equal((await vault.connections.fetch(realm, {identity:second.id})).status, 204);
+        equal((await vault.connections.fetch(realm, {identityId:second.id})).status, 204);
         equal(await service.remove(first.id).catch(error => error.code), "identity-owned-resources");
         await vault.connections.remove("service", {identityId:first.id});
         await service.remove(first.id);
@@ -565,7 +565,7 @@ async function exerciseConnectionOwnership() {
 
         // Hold an upload, a response stream and a request awaiting headers in the same generation.
         globalThis.connectionTestStage = "network maintenance";
-        const reader = (await vault.connections.fetch(realm + "stream", {identity:second.id})).body.getReader();
+        const reader = (await vault.connections.fetch(realm + "stream", {identityId:second.id})).body.getReader();
         const firstChunk = await reader.read();
         equal(new TextDecoder().decode(firstChunk.value), "ready");
         const streaming = reader.read().then(() => "still streaming", error => error.name);
@@ -580,10 +580,10 @@ async function exerciseConnectionOwnership() {
         upload.postMessage({type:"hello", version:VERSION, url:workerUrl, basePath:mount, profileId:"default"});
         const {instance, state} = await greeting.promise;
         upload.postMessage({type:"request", instance, id:1, method:"connections.fetch", revision:state.revision, args:[
-            {url:realm + "upload", method:"POST", headers:[], mode:"cors", integrity:"", interactive:false}, second.id
+            {url:realm + "upload", method:"POST", headers:[], mode:"cors", integrity:"", interactive:false}, {identityId:second.id}
         ]});
         await ticket.promise;
-        const remote = vault.connections.fetch(realm + "slow", {identity:second.id}).catch(error => error.message);
+        const remote = vault.connections.fetch(realm + "slow", {identityId:second.id}).catch(error => error.message);
         await waitForRequest("/connection-test/slow");
         const replacement = (await service.list()).map(record => ({...record, lastUsedAt:null}));
         await replaceIdentityStorage(service, replacement);
@@ -983,7 +983,7 @@ async function exerciseReplacementOwnership() {
             await rejects(newVault[collection].list({identityId:owner.id}), /identity-not-found/);
         }
         await rejects(newVault.connections.fetch(realm), /connection-not-found/);
-        await rejects(newVault.connections.fetch(realm, {identity:owner.id}), /identity-not-found/);
+        await rejects(newVault.connections.fetch(realm, {identityId:owner.id}), /identity-not-found/);
 
         await replaceIdentityStorage(fresh.service, [metadata]);
         const restored = fixture(mount);

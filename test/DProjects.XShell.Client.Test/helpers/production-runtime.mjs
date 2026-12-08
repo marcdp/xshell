@@ -520,7 +520,8 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                 authInfo:{username:"package-test", password:"synthetic"}});
             const service = services.resolve("authenticatedFetch");
             const authenticatedFetch = services.resolve("authenticatedFetch", {type:"service", id:"browser-fixture"});
-            const response = await authenticatedFetch(new Request(realm + "items"), {interactive:false});
+            const response = await authenticatedFetch(new Request(realm + "items"),
+                {identity:"package-test", connection:"authenticated-fetch-test", interactive:false});
             const explicit = await service.fetch(new URL(realm + "items"));
             const communication = [response instanceof Response, response.status, await response.json(), explicit.status, await explicit.json()];
             const usage = await vault.connections.getInfo("authenticated-fetch-test", scope);

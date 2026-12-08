@@ -268,10 +268,11 @@
     },
     "connectionFetchOptions": {
       "type": "object",
-      "description": "Native RequestInit subset and interaction policy. Vault restricts routing to this Identity and enforces transport safeguards.",
+      "description": "Native RequestInit subset with interaction policy and optional Connection selection by name or UUID, not both. Undefined selectors are omitted. Vault uses this handle's exact Identity UUID; identity and identityId overrides are not accepted.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
+        "not": {"required": ["connection", "connectionId"]},
         "properties": {
           "method": {"type": "string"},
           "headers": {"description": "Native Headers or a name/value object or sequence."},
@@ -290,7 +291,9 @@
           "integrity": {"type": "string"},
           "keepalive": {"const": false},
           "duplex": {"const": "half"},
-          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
+          "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."},
+          "connection": {"type": "string", "pattern": "\\S", "description": "Connection name within this Identity."},
+          "connectionId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Exact Connection UUID within this Identity."}
         }
       }
     },
@@ -889,7 +892,7 @@
           "returns": {"type": "void"}
         },
         "fetch": {
-          "description": "Execute authenticated Fetch only through a matching Connection of this Identity; never fall back to another owner.",
+          "description": "Automatically route to a matching Connection of this Identity or explicitly select one by name or UUID. The selected Connection must match the destination realm; explicit selection never falls back.",
           "parameters": [
             {
               "name": "input",

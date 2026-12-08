@@ -628,10 +628,10 @@ export default class Vault {
         const observed = this.#connection;
         const revision = this.#state?.revision;
         const network = prepareFetch(input, init);
-        const {metadata, identityId} = network;
+        const {metadata, selectors} = network;
         if (access) network.signal = AbortSignal.any([network.signal, access.signal]);
         const interactive = access?.interactive ?? metadata.interactive;
-        return (await this.#admit(observed, revision, "connections.fetch", {args:[metadata, identityId], network},
+        return (await this.#admit(observed, revision, "connections.fetch", {args:[metadata, selectors], network},
             interactive, access)).value;
     }
 

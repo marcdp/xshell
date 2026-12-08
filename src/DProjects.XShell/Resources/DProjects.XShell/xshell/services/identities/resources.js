@@ -9,7 +9,7 @@ const connectionOptions = Object.freeze({
     "connections.remove":[1, ["expectedId", "expectedRevision"]]
 });
 const fetchOptions = ["method", "headers", "body", "signal", "mode", "credentials", "redirect", "cache", "referrer", "referrerPolicy",
-    "integrity", "keepalive", "duplex", "interactive"];
+    "integrity", "keepalive", "duplex", "interactive", "connection", "connectionId"];
 
 function scopedOptions(options, fields) {
     // Check descriptors before reading or copying fields, including matching owner selectors.
@@ -50,7 +50,7 @@ export function identityResources(resolve, database, id, signal) {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection Fetch arguments.");
         const [input, init = {}] = args;
         const {interactive = true, ...options} = scopedOptions(init, fetchOptions);
-        return invoke("connections.fetch", [input, {...options, identity:id}], interactive);
+        return invoke("connections.fetch", [input, {...options, identityId:id}], interactive);
     };
     groups.connections.test = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection test arguments.");

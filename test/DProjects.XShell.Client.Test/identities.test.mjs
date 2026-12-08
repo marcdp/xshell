@@ -83,6 +83,20 @@ test("scoped contract options prohibit owner overrides and orphan removal requir
     }
 });
 
+test("published Fetch option schemas describe selector combinations and exact UUIDs", () => {
+    const validator = new JsonValidator();
+    const scoped = contract.types.connectionFetchOptions.schema;
+    const unscoped = vaultContract.types.connectionFetchOptions.schema;
+    const check = (schema, valid, examples) => {
+        for (const example of examples) assert.equal(validator.validate(example, schema).valid, valid, JSON.stringify(example));
+    };
+    check(scoped, true, [{}, {connection:"files"}, {connectionId:id}]);
+    check(scoped, false, [{identity:"work"}, {identityId:id}, {connection:" "}, {connection:"files", connectionId:id}, {connectionId:id + "\n"}]);
+    check(unscoped, true, [{}, {identity:"work"}, {identityId:id}, {identity:id, connection:"files"}, {identityId:id, connectionId:id}]);
+    check(unscoped, false, [{identity:"Work"}, {identity:null}, {identityId:"name"}, {identity:"work", identityId:id},
+        {connection:"files"}, {connectionId:id}, {identity:"work", connection:"files", connectionId:id}]);
+});
+
 test("invalid metadata and preconditions reject before any persistence admission", async () => {
     const validator = new JsonValidator();
     const {createOptions, updateOptions, revisionPreconditions, removalOptions, identityId, identityName, identityInfo} = contract.types;

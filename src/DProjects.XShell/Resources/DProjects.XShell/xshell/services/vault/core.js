@@ -366,7 +366,7 @@ export default class VaultCore {
         update: (name, options, request) => this.#updateConnection(name, options, request),
         remove: (name, request) => this.#removeConnection(name, request),
         listProviders: async () => listProviders(),
-        fetch: (metadata, identityId, request) => this.#fetchConnection(metadata, identityId, request),
+        fetch: (metadata, selectors, request) => this.#fetchConnection(metadata, selectors, request),
         test: (options, request) => this.#testConnection(options, request)
     });
 
@@ -1469,6 +1469,27 @@ export default class VaultCore {
         return this.#authenticateConnection(record, session);
     }
 
+    async #readConnectionById(identityId, id, session) {
+        // A primary-key lookup never admits a Connection belonging to a different owner.
+        const record = await this.#readRecord(CONNECTION_STORE, store => store.get(id), session);
+        if (record && record.id !== id) throw new Error("Connection identity is damaged.");
+        return record?.identityId === identityId ? record : undefined;
+    }
+
+    async #selectExplicitConnection(target, identityId, {connection, connectionId}, session) {
+        // Resolve only the requested record and authenticate its persisted destination.
+        const routing = this.#connectionRouting;
+        let record;
+        if (connectionId === undefined) record = await this.#requiredConnection(identityId, connection, session);
+        else {
+            record = await this.#readConnectionById(identityId, connectionId, session);
+            if (!record) throw routingError("connection-not-found");
+            await this.#authenticateConnection(record, session);
+        }
+        if (!matchesRealm(target, record.realm)) throw routingError("connection-realm-mismatch");
+        return {record, routing};
+    }
+
     async #readOwnerIds(session) {
         // Use one authoritative registry snapshot and discard it after this admission.
         const owners = await this.#ownerRegistry.list(session.signal);
@@ -1549,15 +1570,15 @@ export default class VaultCore {
         }
         if (!record) throw routingError("connection-not-found");
         if (ambiguous) throw routingError("connection-ambiguous");
-        this.#checkConnectionTransport(record.realm, getProvider(record.authType));
         return {record, routing};
     }
 
-    async #fetchConnection(metadata, identityId, request) {
+    async #fetchConnection(metadata, selectors, request) {
         // Admit the route before requesting the one-shot body or reading credentials.
         const session = await this.#session(request);
         const target = requestTarget(metadata.url);
-        if (identityId !== null) checkIdentityId(identityId);
+        let identityId = selectors.identityId ?? null;
+        const explicit = selectors.connection !== undefined || selectors.connectionId !== undefined;
         const admit = operation => this.withResourceScope({all:true}, session, operation);
         const check = () => this.assertSession(session);
         const assertRouting = selected => {
@@ -1565,10 +1586,20 @@ export default class VaultCore {
             if (selected.routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
         };
         const {record, provider} = await admit(async admitted => {
-            const selected = await this.#selectConnection(target, identityId, admitted);
+            // Resolve the Identity name once under lifecycle admission, using the authoritative name index.
+            if (selectors.identity !== undefined) {
+                const owner = await this.#ownerRegistry.getByName(selectors.identity, admitted.signal);
+                if (!owner) throw routingError("identity-not-found");
+                identityId = owner.id;
+            } else if (explicit && !await this.#ownerRegistry.get(identityId, admitted.signal)) {
+                throw routingError("identity-not-found");
+            }
+            const selected = await (explicit ? this.#selectExplicitConnection(target, identityId, selectors, admitted)
+                : this.#selectConnection(target, identityId, admitted));
             assertRouting(selected);
             const {record} = selected;
             const provider = getProvider(record.authType);
+            this.#checkConnectionTransport(record.realm, provider);
             provider.validateHeaders?.(new Headers(metadata.headers));
             provider.validateMethod?.(metadata.method);
             this.#trackConnectionOperation(record.id, request);
@@ -1576,8 +1607,15 @@ export default class VaultCore {
             return {record, provider};
         });
         const assertSelected = async admitted => {
-            const selected = await this.#selectConnection(target, identityId, admitted);
+            // Preserve automatic route checks; an explicit selection rechecks only its admitted UUIDs and snapshot.
+            let selected;
+            if (explicit) {
+                const routing = this.#connectionRouting;
+                if (!await this.#ownerRegistry.get(record.identityId, admitted.signal)) throw routingError("identity-not-found");
+                selected = {record:await this.#readConnectionById(record.identityId, record.id, admitted), routing};
+            } else selected = await this.#selectConnection(target, identityId, admitted);
             this.#assertConnectionSnapshot(selected.record, record);
+            if (explicit) this.#validateConnectionRecord(selected.record);
             return selected;
         };
         const body = await request.body();

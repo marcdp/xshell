@@ -23,16 +23,26 @@ Inject `authenticatedFetch` as a callable Service, or resolve the Service and ca
 ```js
 const url = "https://api.example.com/files?limit=20";
 const response = await authenticatedFetch(url);
-const workResponse = await authenticatedFetch(url, {identity: identityId});
+const workResponse = await authenticatedFetch(url, {identity:"work"});
+const companyFiles = await authenticatedFetch(url, {identity:"work", connection:"company-files"});
+const exactConnection = await authenticatedFetch(url, {identityId:identity.id, connectionId:connection.id});
 ```
 
 ```js
 const response = await services.resolve("authenticatedFetch").fetch(url);
 ```
 
-The Service delegates to `vault.connections.fetch(input, init)`. An explicit `identity` selector is the independent Identity's immutable UUID.
-Otherwise routing searches across existing owners. The most specific matching realm wins and equally specific matches reject. Authenticated
-Connections whose original owners are missing stay persisted and ineligible. Integrity failures stop routing.
+The Service delegates unchanged to `vault.connections.fetch(input, init)`. Without a Connection selector, the most specific matching realm wins
+and equally specific matches reject. Without an Identity selector, automatic routing searches across existing owners.
+Connections whose authenticated owners are missing stay persisted and ineligible. Integrity failures stop routing.
+
+Use `identity` for an Identity name or `identityId` for its UUID, not both. With either owner selector, use `connection` for a Connection name
+or `connectionId` for its UUID, not both. An explicit Connection must belong to that Identity and match the destination realm; it never falls
+back to another Connection. Undefined selectors are omitted; null, empty, malformed, and conflicting selectors reject.
+
+**Migration:** replace earlier UUID usage `{identity: identity.id}` with `{identityId: identity.id}`. The option determines the meaning, so a
+UUID-shaped `identity` is still a name. Names are portable references and can be reused after deletion. A new request resolves the current
+owner of a name in its mount and Profile, but an admitted request stays bound to its original UUIDs and credential snapshot.
 
 The Vault SharedWorker selects the Connection, reads its encrypted credentials, and executes the request. The caller receives a native Response,
 not a prepared Request containing confidential credentials. Authenticated Fetch omits ambient credentials, disallows redirects, and does not
@@ -69,7 +79,7 @@ try {
         authType:"httpSignature",
         authInfo:{algorithm:"ml-dsa-65", keyId:"documents-signing-key", key:privateSeedBase64}
     });
-    const response = await authenticatedFetch("https://api.example.com/documents/latest", {identity:work.id});
+    const response = await authenticatedFetch("https://api.example.com/documents/latest", {identityId:work.id, connection:"documents"});
     showDocumentResponse(response);
 } catch (error) {
     showAuthenticationError(error.message);

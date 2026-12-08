@@ -100,7 +100,7 @@ for (const {connections, owners, orphans} of workloads) {
                 metrics = totals;
                 const destination = phase === "warm repeated" ? 0 : index % (owners === 1 ? connections : eligible);
                 await vault.connections.fetch(realm(destination), {
-                    interactive:false, ...(phase === "warm explicit" && {identity:ids[destination % owners]})
+                    interactive:false, ...(phase === "warm explicit" && {identityId:ids[destination % owners]})
                 });
                 metrics = null;
                 if (!Number.isFinite(totals.admissionMs)) throw new Error("Fetch RPC timing marker was not found.");

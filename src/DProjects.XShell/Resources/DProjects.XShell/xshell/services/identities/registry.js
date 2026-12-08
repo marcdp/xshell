@@ -52,7 +52,7 @@ export default class IdentitiesRegistry {
     }
 
     get(id, signal) { return this.#run("readonly", store => store.get(id), value => value === undefined ? undefined : identitySnapshot(value), signal); }
-    getByName(name) { return this.#run("readonly", store => store.index("name").get(name), value => value === undefined ? undefined : identitySnapshot(value)); }
+    getByName(name, signal) { return this.#run("readonly", store => store.index("name").get(name), value => value === undefined ? undefined : identitySnapshot(value), signal); }
     list(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal); }
     listExisting(signal) { return this.#run("readonly", store => store.getAll(), values => values.map(identitySnapshot), signal, undefined, false); }
 

@@ -463,7 +463,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
         return new Response(await request.text());
     });
     const body = Uint8Array.of(65, 66);
-    const response = identity.connections.fetch(url, {method:"POST", body});
+    const response = identity.connections.fetch(url, {connection:"endpoint", method:"POST", body});
     body.fill(0);
     await opened.promise;
     assert.equal(messages.some(message => message.type === "fetch-body" || message.type === "fetch-body-required"), false);
@@ -474,6 +474,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
     const requests = messages.filter(message => message.method === "connections.fetch");
     assert.equal(requests.length, 2);
     assert.equal(requests[1].resume, requests[0].id);
+    for (const request of requests) assert.deepEqual(request.args[1], {identityId:first.id, connection:"endpoint"});
 
     // Drop the reply after a confirmed commit; do not prompt, reconnect, or replay the mutation.
     const before = environment.connections.length;
@@ -1226,10 +1227,10 @@ test("Connection body handoff requires its exact port, instance, revision and on
         calls.push(await request.text());
         return new Response(null, {status:204});
     });
-    const pending = a.invoke("connections.fetch", [metadata, null]);
+    const pending = a.invoke("connections.fetch", [metadata, {}]);
     const bodyRequired = ({type, id}) => type === "fetch-body-required" && id === pending.id;
     const {ticket, revision} = await a.next(bodyRequired);
-    b.post({type:"request", id:pending.id, method:"connections.fetch", args:[metadata, null], revision});
+    b.post({type:"request", id:pending.id, method:"connections.fetch", args:[metadata, {}], revision});
     const other = await b.next(bodyRequired);
     assert.notEqual(ticket, other.ticket);
     const handoff = {type:"fetch-body", id:pending.id, ticket, revision, body:{kind:"text", value:"original"}};
@@ -1252,6 +1253,47 @@ test("Connection body handoff requires its exact port, instance, revision and on
     await flush();
     assert.deepEqual(calls, ["original"]);
     assert.equal((await a.invoke("connections.list", [{identityId:owner}]).result).value.length, 1);
+});
+
+test("the worker validates Fetch selectors before prompting and binds exact selectors to a resume", async () => {
+    const {worker, first} = ownershipDatabases();
+    const port = rawPort(worker);
+    await port.open();
+    await port.invoke("initialize", [{password}]).result;
+    await port.invoke("lock").result;
+    const metadata = {url:origin, method:"POST", headers:[], mode:"cors", integrity:"", interactive:true};
+    setGlobal("fetch", () => assert.fail("Malformed or substituted selectors reached Fetch."));
+
+    // The old wire forms, invalid selectors, and name-only scoped admission are all invalid before unlock.
+    for (const [selectors, extra] of [
+        [null], [first.id], [undefined], [[]], [{identity:"first", identityId:first.id}], [{identity:"First"}],
+        [{identityId:"broken"}], [{identity:null}], [{identity:undefined}], [{connection:"api"}],
+        [{identityId:first.id, connection:"api", connectionId:first.id}], [{identityId:first.id, connection:" "}],
+        [{identityId:first.id, connectionId:"bad"}], [{identityId:first.id, connectionId:null}], [{all:true}],
+        [{identity:"first", connection:"api"}, {scoped:true}], [{}, {scoped:true}]
+    ]) {
+        const result = await port.invoke("connections.fetch", [metadata, selectors], extra).result;
+        assert.equal(result.type, "failure");
+        assert.equal(result.error.name, "TypeError");
+        assert.equal(result.error.code, undefined);
+    }
+
+    // A grant authorizes only the captured choice, including the selector kind and Connection.
+    const attempts = [
+        [{identity:"first", connection:"api"}, {identity:"spare", connection:"api"}],
+        [{identityId:first.id, connection:"api"}, {identityId:first.id, connection:"different"}]
+    ];
+    for (const [original, replacement] of attempts) {
+        const scoped = original.identityId === undefined ? undefined : {scoped:true};
+        const admission = port.invoke("connections.fetch", [metadata, original], scoped);
+        assert.equal((await admission.result).error.code, "authentication-required");
+        await port.invoke("unlock", [{password}]).result;
+        const resumed = await port.invoke("connections.fetch", [metadata, replacement], {...scoped, resume:admission.id}).result;
+        assert.equal(resumed.type, "failure");
+        assert.match(resumed.error.message, /session changed/);
+        await port.invoke("lock").result;
+    }
+    assert.equal(port.queued.some(message => message.type === "fetch-body-required"), false);
 });
 
 test("Connection test requests accept strict envelopes and cancel only on their owning port and instance", {timeout:10_000}, async () => {

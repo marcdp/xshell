@@ -13,8 +13,8 @@ Accepted — Implemented.
   authoritative route before each outbound Fetch dispatch. Authenticated Fetch delegates to Vault Connections.
 - A master password or Passkey opens the same Profile-local Vault session and DEK. Protected operations resume only after the worker issues a
   definitive, single-use pre-execution challenge. Passkey updates and removal can require the exact enrollment and revision.
-- Identity schema 1, Vault schema 4, authentication format 2, named resource format 4, and Connection format 5 are current. Worker protocol 22
-  adds exact Passkey operation signatures. Existing records keep their formats. Earlier running workers require a new generation.
+- At original implementation, Identity schema 1, Vault schema 4, authentication format 2, named resource format 4, and Connection format 5
+  were in use. Worker protocol 22 added exact Passkey operation signatures. See [Vault](../30-subsystems/100-vault.md) for current compatibility.
 - Preferences exposes independent Identity management and shared ownership-aware Vault editors. Exact-record preconditions and generation
   and session signals protect delayed UI operations. Reset targets Vault alone. Internal atomic Identity replacement drains Vault and the
   participating Identity generation while preserving the encrypted Vault database.
@@ -234,13 +234,13 @@ and Message Signature providers, including existing ECDSA, HMAC, and ML-DSA sign
 belong to protected authentication context and stay outside Identity metadata. Claims intended to be inaccessible to ordinary JavaScript must
 have no supported public API that returns their values. Connection claim functionality is outside this decision's implementation scope.
 
-Preserve the application-facing AuthenticatedFetch Service and move its delegation to Vault's Connection execution infrastructure. The first
-call resolves automatically across eligible owners, the second restricts selection to one UUID, and the third calls the current worker-backed collection directly.
+Preserve the application-facing AuthenticatedFetch Service and move its delegation to Vault's Connection execution infrastructure.
+Name-based Identity selection and explicit Connection selection extend this architecture without changing UUID-based ownership or persistence.
 
 ```js
 await authenticatedFetch(url);
-await authenticatedFetch(url, {identity:identityId});
-await vault.connections.fetch(url, {identity:identityId});
+await authenticatedFetch(url, {identity:"work", connection:"company-files"});
+await vault.connections.fetch(url, {identityId, connectionId});
 ```
 
 The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
@@ -250,6 +250,10 @@ with `connection-ambiguous` before credential decryption or upload handoff. Pres
 the request. It revalidates session, owner, routing choice, and Connection admission after any upload handoff and before each outbound dispatch.
 It cancels invalidated operations. Selection or revalidation failure never retries through another Identity, Connection, or unauthenticated
 transport. No interactive Identity disambiguation is introduced.
+
+For explicit selection, the worker resolves a name in the admitted registry or owner scope, then binds the admitted request to the exact UUIDs.
+The selected Connection must authenticate and match the destination realm. A replacement with the same name is visible to later requests, not
+to one already admitted. Worker protocol 27 carries the selector object; it does not change storage schemas or encrypted record formats.
 
 Match realms on exact scheme, hostname, and effective port with whole path segments. HTTPS is required except for the exact `localhost`
 and `127.0.0.1` cases permitted for HTTP Basic and development generations. The worker omits ambient credentials, rejects redirects, applies
@@ -407,7 +411,7 @@ must be replaced for protected work. Independent metadata access and historical 
 Named Filesystems currently manage provider-specific credentials through dedicated Vault Secret entries. The later integration can list Identities
 without unlocking Vault (`await identities.list()`) and persist the authentication selection and optional Identity UUID on the Filesystem definition.
 The planned modes are `none`, `vault`, and `identity`. When operating with an explicit Identity, it can use
-`await authenticatedFetch(url, {identity:identityId})` and let Vault resolve the Connection and perform protected execution.
+`await authenticatedFetch(url, {identityId})` and let Vault resolve the Connection and perform protected execution.
 
 Retiring the Filesystems-specific credential mechanism and addressing Authenticated Fetch transport limitations are separate work. The same selection
 and protected execution model is reusable by DataSets, Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).

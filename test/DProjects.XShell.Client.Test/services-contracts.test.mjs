@@ -468,7 +468,7 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     // Preserve native input identity, unconsumed bodies, the AbortSignal, and the original Promise.
     const controller = new AbortController();
     const input = new Request("https://example.test/items", {method:"POST", body:"synthetic"});
-    const init = {body:new Blob(["synthetic"]), signal:controller.signal, interactive:false, identity:crypto.randomUUID()};
+    const init = {body:new Blob(["synthetic"]), signal:controller.signal, interactive:false, identity:"work", connection:"company-files"};
     assert.equal(injected(input, init), result);
     assert.equal(await result, response);
     assert.equal(calls[0][0], input);
