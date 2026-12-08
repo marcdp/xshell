@@ -80,7 +80,7 @@ export default {
 
         /* size */
         @media (min-width: 769px) {
-            dialog {max-width:33vw; min-width:0;}
+            dialog {max-width:33vw;}
             dialog.size-compact {width:24rem; min-width:0;}
             dialog.size-narrow {width:34rem; min-width:0;}
             dialog.size-medium {width:48rem; min-width:0;}

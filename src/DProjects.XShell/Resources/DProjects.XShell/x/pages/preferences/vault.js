@@ -182,50 +182,53 @@ export default {
                 </x-listview>
                 <x-empty class="plain" x-if="!state.secrets.length && !state.inventoryErrors.secrets && !state.loading" icon="x-password" label="No secrets"></x-empty>
             </x-datafield>
-
-            <x-details x-if="state.status == 'unlocked'" label="Advanced" class="datafield">
-                <x-datafields>
-                    <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy"></x-datafield>
-                    <x-datafield label="Master password" class="no-padding no-border">
-                        <x-button label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
-                    </x-datafield>
-                    <x-datafield label="Passkeys" class="no-padding" collapsible>
-                        <x-notice x-if="state.inventoryErrors.passkeys" type="error" x-attr:message="state.inventoryErrors.passkeys"></x-notice>
-                        <x-listview view="details" aria-label="Passkeys" data-collection="passkeys" x-on:activate="editResource">
-                            <x-listview-head>
-                                <x-listview-column label="Passkey"></x-listview-column>
-                                <x-listview-column label="Created" width="7em"></x-listview-column>
-                                <x-listview-column label="Last used" width="10em"></x-listview-column>
-                                <x-listview-column width="5em" style="text-align:right">
-                                    <x-button class="anchor" icon="x-add" tooltip="Add passkey" data-collection="passkeys" x-on:click="addResource" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
-                                </x-listview-column>
-                            </x-listview-head>
-                            <x-listview-body>
-                                <x-listview-item x-for="item in state.passkeys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.id"
-                                    x-attr:description="item.label" icon="x-key">
-                                    <span x-text="item.created"></span>
-                                    <span x-text="item.lastUsed"></span>
-                                    <div style="text-align:right">
-                                        <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
-                                        <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
-                                    </div>
-                                </x-listview-item>
-                            </x-listview-body>
-                        </x-listview>
-                        <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
-                    </x-datafield>
-                    <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding">
-                        <x-button label="Manage verified orphans" command="openOrphans" x-attr:disabled="state.busy"></x-button>
-                    </x-datafield>
-                    <x-datafield label="Vault recovery" class="no-padding"
-                        description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
-                        <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
-                    </x-datafield>
-                </x-datafields>
-            </x-details>
-
         </x-datafields> 
 
+        <x-details label="Advanced" class="datafield">
+            <x-datafields>
+
+                <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" x-if="state.status == 'unlocked'"></x-datafield>
+                
+                <x-datafield label="Master password" class="no-padding no-border" x-if="state.status == 'unlocked'">
+                    <x-button label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+                </x-datafield>
+
+                <x-datafield label="Passkeys" class="no-padding" collapsible x-if="state.status == 'unlocked'">
+                    <x-notice x-if="state.inventoryErrors.passkeys" type="error" x-attr:message="state.inventoryErrors.passkeys"></x-notice>
+                    <x-listview view="details" aria-label="Passkeys" data-collection="passkeys" x-on:activate="editResource">
+                        <x-listview-head>
+                            <x-listview-column label="Passkey"></x-listview-column>
+                            <x-listview-column label="Created" width="7em"></x-listview-column>
+                            <x-listview-column label="Last used" width="10em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add passkey" data-collection="passkeys" x-on:click="addResource" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.passkeys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.id"
+                                x-attr:description="item.label" icon="x-key">
+                                <span x-text="item.created"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
+                </x-datafield>
+
+                <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding">
+                    <x-button label="Manage verified orphans" command="openOrphans" x-attr:disabled="state.busy"></x-button>
+                </x-datafield>
+
+                <x-datafield label="Vault reset" class="no-padding no-border"
+                    description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
+                    <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
+                </x-datafield>
+            </x-datafields>
+        </x-details>
 
     `,
 
