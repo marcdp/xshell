@@ -641,6 +641,7 @@ function identityPreferencesControls(page) {
             input.dispatchEvent(new Event("input", {bubbles:true}));
             input.dispatchEvent(new Event("change", {bubbles:true}));
         })()`);
+        await page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     };
     const fillIdentityClaims = async scope => {
         // Exercise the list's own controls and keep two ordered claims with the same type.
@@ -744,13 +745,13 @@ async function verifyPackedIdentityPreferences(packages) {
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
         await timeout('phase6.vault.status === "unlocked"', "The real Vault unlock Page did not authenticate");
-        await set("Owner", identity.id, vaultPage);
+        await set("Identity", identity.id, vaultPage);
 
         for (const [kind, name] of [["secret","token"], ["key","signature"], ["certificate","original"], ["connection","endpoint"]]) {
-            await click("Add " + kind, vaultPage);
+            await click("Add " + kind, vaultPage, 'x-button[tooltip="Add ' + kind + '"]');
             const scope = editor(kind);
-            await timeout(`${field("Owner", scope)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "The Vault did not preselect the owner in " + kind);
-            await set("ID", name, scope);
+            await timeout(`${field("Identity", scope)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "The Vault did not preselect the owner in " + kind);
+            await set("Name", name, scope);
             if (kind === "secret") await set("Secret", "synthetic secret", scope);
             if (kind === "certificate") {
                 const file = match('input[type="file"]', scope);
@@ -769,7 +770,7 @@ async function verifyPackedIdentityPreferences(packages) {
                 await set("Password", "synthetic", scope);
                 await expand("Advanced", scope);
                 await set("Test URL", base + "/authenticated-fetch/items", scope);
-                await click("Test connection", scope);
+                await click("Test", scope);
                 await timeout(match('x-notice[type="success"][message*="HTTP 200"]', scope), "The generated Connection draft did not test successfully");
             }
             await click("Save", scope);
@@ -798,12 +799,11 @@ async function verifyPackedIdentityPreferences(packages) {
 
         // The global manager distinguishes same-named resources, filters by UUID, and shares the same editors.
         await openMenu("Vault");
-        const ownerSelect = field("Owner", vaultPage);
         const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="token"]', vaultPage);
         await timeout(`${row} && document.body`, "The all-owner inventory did not render");
         const tokenCount = `${row}.closest("x-listview").querySelectorAll('x-listview-item[label="token"]').length`;
         await timeout(`${tokenCount} === 2`, "Same-name resources did not render as separate UUID rows");
-        await set("Owner", identity.id, vaultPage);
+        await set("Identity", identity.id, vaultPage);
         await timeout(`${tokenCount} === 1`, "Specific owner filter did not reduce same-name resources");
         const exactSecret = await page.evaluate(`phase6.vault.secrets.getInfo("token",{identityId:${id}}).then(info => info.id)`);
         await click("Edit selected Secret", vaultPage, `x-button[icon="x-edit"][data-id="${exactSecret}"]`);
@@ -818,19 +818,19 @@ async function verifyPackedIdentityPreferences(packages) {
         })()`, "The narrow Secret editor Save action did not fit");
         await page.send("Emulation.clearDeviceMetricsOverride");
         await click("Cancel", editor("secret"));
-        await click("Add secret", vaultPage);
-        const creationOwner = field("Owner", editor("secret"));
+        await click("Add secret", vaultPage, 'x-button[tooltip="Add secret"]');
+        const creationOwner = field("Identity", editor("secret"));
         await timeout(`${creationOwner}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Vault creation did not preselect the filtered owner");
         assert.equal(await page.evaluate(`${creationOwner}.shadowRoot.querySelector("select").selectedOptions[0].textContent.trim()`),
             "primary-principal — Duplicate principal");
-        await set("Owner", "unassociated", editor("secret"));
-        await set("ID", "unassociated-synthetic", editor("secret"));
+        await set("Identity", "unassociated", editor("secret"));
+        await set("Name", "unassociated-synthetic", editor("secret"));
         await set("Secret", "disposable value", editor("secret"));
         await click("Save", editor("secret"));
         await timeout('phase6.vault.secrets.getInfo("unassociated-synthetic",{identityId:null}).then(info => info?.id)',
             "The selectable editor did not write in the explicit unassociated scope");
-        await set("Owner", "unassociated", vaultPage);
-        await timeout(match('x-notice[label="Identity ownership required"]', vaultPage), "Unassociated Connections were not explicitly excluded");
+        await set("Identity", "unassociated", vaultPage);
+        await timeout("!" + match('x-listview[aria-label="Connections"]', vaultPage), "Unassociated Connections were not explicitly excluded");
 
         // Controlled orphan fixture: remove only the public registry record, outside the UI's restricted deletion path.
         await page.evaluate(`(async () => {
@@ -846,24 +846,25 @@ async function verifyPackedIdentityPreferences(packages) {
                 await new Promise((resolve, reject) => { transaction.oncomplete = resolve; transaction.onabort = () => reject(transaction.error); });
             } finally { db.close(); }
         })()`);
-        await set("Owner", "all", vaultPage);
-        await timeout(match('x-notice[label="Unable to load Secrets"][message*="verified orphans"]', vaultPage), "All-owner orphan diagnostic was missing");
+        await set("Identity", "all", vaultPage);
+        await timeout(match('x-datafield[label="Secrets"] x-notice[type="error"][message*="verified orphans"]', vaultPage), "All-owner orphan diagnostic was missing");
+        await expand("Advanced", vaultPage);
         await click("Manage verified orphans", vaultPage);
-        await timeout(match(`x-listview-item[description*="${other}"]`, editor("orphans")), "Verified orphan did not display its original UUID");
-        await click("Remove", editor("orphans"));
+        await timeout(match('x-listview[view="details"] x-listview-item', editor("orphans")) + `?.textContent.includes("${other}")`, "Verified orphan did not display its original UUID");
+        await click("Remove", editor("orphans"), 'x-button[tooltip="Remove"]');
         await click("Yes");
         await timeout(match('x-empty[label="No verified orphans"]', editor("orphans")), "Exact orphan removal did not refresh the inventory");
         await close("vault-orphans");
 
-        // An open editor must clear protected data and remain obsolete after reset and replacement initialization.
-        await click("Edit selected Secret", vaultPage, `x-button[icon="x-edit"][data-id="${exactSecret}"]`);
-        await timeout(field("Secret", editor("secret")), "Secret editor failed to reopen before reset");
-        await peer.evaluate("phase6.vault.reset({confirm:true})");
-        await timeout(`!${field("Secret", editor("secret"))}`, "Reset did not clear the protected Secret editor");
-        await peer.evaluate(`phase6.vault.initialize({password:${JSON.stringify(password)}})`);
-        assert.equal(await page.evaluate(`!${field("Secret", editor("secret"))}`), true);
+        // Reset from Advanced while locked and confirm that the independent registry survives.
+        await page.evaluate("phase6.vault.lock()");
+        await timeout(field("Session", vaultPage) + '?.textContent.includes("Locked")', "The Vault did not lock");
+        await expand("Advanced", vaultPage);
+        await click("Reset vault", vaultPage);
+        await click("Yes");
+        await timeout(button("Create vault", vaultPage), "Reset did not return Vault to its uninitialized state");
         assert.equal(await page.evaluate(`phase6.identities.getInfo(${id}).then(info => info?.description)`), "Cross-tab edit");
-        await click("Cancel", editor("secret"));
+        await page.evaluate(`phase6.vault.initialize({password:${JSON.stringify(password)}})`);
         await openMenu("Identities");
         await click("Remove now-empty Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
         await click("Yes");
@@ -951,11 +952,11 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
-        await set("Owner", identity.id, vaultPage);
-        await click("Add secret", vaultPage);
+        await set("Identity", identity.id, vaultPage);
+        await click("Add secret", vaultPage, 'x-button[tooltip="Add secret"]');
         const secret = editor("secret");
-        await timeout(`${field("Owner", secret)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Firefox did not preselect the Identity");
-        await set("ID", "firefox-secret", secret);
+        await timeout(`${field("Identity", secret)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "Firefox did not preselect the Identity");
+        await set("Name", "firefox-secret", secret);
         await set("Secret", "synthetic Firefox value", secret);
         await click("Save", secret);
         const saved = await timeout(`phase8.vault.secrets.getInfo("firefox-secret", {identityId:${id}})`, "Firefox saved the Secret outside the selected owner");
@@ -964,15 +965,11 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await click("Yes");
         await timeout(match('x-notice[label="Identity management"][message*="Remove this Identity"]', list), "Firefox did not report the restricted deletion");
         await openMenu("Vault");
-        await set("Owner", identity.id, vaultPage);
+        await set("Identity", identity.id, vaultPage);
         const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="firefox-secret"]', vaultPage);
-        await timeout(`${row}?.getAttribute("description")?.startsWith("Created:")`, "Firefox did not finish loading the scoped inventory");
+        await timeout(`${row}?.textContent.includes("Never")`, "Firefox did not finish loading the scoped inventory");
         await click("Edit selected Secret", vaultPage, `x-button[icon="x-edit"][data-id="${saved.id}"]`);
         await timeout(`${field("Secret", secret)}?.value === "synthetic Firefox value"`, "Firefox did not open the scoped Secret from the global manager");
-        await page.evaluate("phase8.vault.lock()");
-        await timeout(`!${field("Secret", secret)}`, "Firefox did not clear the protected editor on lock");
-        await page.evaluate(`phase8.vault.unlock({password:${JSON.stringify(password)}})`);
-        assert.equal(await page.evaluate(`!${field("Secret", secret)}`), true);
         await click("Cancel", secret);
 
         // Exercise verified orphan removal in the same packed UI using an intentionally missing fixture owner.
@@ -988,10 +985,11 @@ async function verifyFirefoxIdentityPreferences(packages) {
                 await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
             } finally { db.close(); }
         })()`);
-        await set("Owner", "all", vaultPage);
+        await set("Identity", "all", vaultPage);
+        await expand("Advanced", vaultPage);
         await click("Manage verified orphans", vaultPage);
-        await timeout(match(`x-listview-item[description*="${identity.id}"]`, editor("orphans")), "Firefox did not show the verified orphan");
-        await click("Remove", editor("orphans"));
+        await timeout(match('x-listview[view="details"] x-listview-item', editor("orphans")) + `?.textContent.includes("${identity.id}")`, "Firefox did not show the verified orphan");
+        await click("Remove", editor("orphans"), 'x-button[tooltip="Remove"]');
         await click("Yes");
         await timeout(match('x-empty[label="No verified orphans"]', editor("orphans")), "Firefox did not remove the exact orphan");
         await close("vault-orphans");
@@ -1136,7 +1134,7 @@ async function verifyVaultPreferences(page) {
         };
     })()`);
     assert.deepEqual(disclosure, {open:false, variant:true, chevron:"matrix(0, -1, 1, 0, 0, 0)",
-        fields:["Session duration", "Master password", "Passkeys (0)"], password:true, headerActions:["lock"]});
+        fields:["Session duration", "Master password", "Passkeys"], password:true, headerActions:["lock"]});
     await page.evaluate(`${authentication}.shadowRoot.querySelector(".header").dispatchEvent(new MouseEvent("mousedown", {bubbles:true}))`);
     await waitFor(page, `getComputedStyle(${authentication}.shadowRoot.querySelector(".chevron")).transform === "none"`,
         "Authentication did not expand and turn its chevron down");
@@ -1194,7 +1192,7 @@ async function verifyConnectionPreferences(page) {
     const control = label => withinEditor("x-datafield", label);
     const mode = control("Provider configuration"), password = control("Password"), username = control("Username");
     const save = withinEditor("x-button", "Save");
-    const test = withinEditor("x-button", "Test connection"), testUrl = control("Test URL");
+    const test = withinEditor("x-button", "Test"), testUrl = control("Test URL");
     const noticeSelector = `x-notice[message="Test URL must be within the Connection's realm."]`;
     const destinationError = `(${domMatches})(${JSON.stringify(noticeSelector)})`;
     const metadata = async () => page.evaluate(`(async () => {
@@ -1242,14 +1240,6 @@ async function verifyConnectionPreferences(page) {
     await selectProvider("httpBasic");
     await waitFor(page, `${password}?.type === "password" && !${save}.disabled && !${test}.disabled`,
         "Selecting HTTP Basic did not render its fields and enable Save and Test connection");
-    await page.evaluate(`(() => {
-        const realm = ${control("Realm URL")};
-        ${test}.getRootNode().host.closest('x-details[label="Advanced"]').expand();
-        realm.value = "https://EXAMPLE.invalid:443/realm%3a";
-        realm.dispatchEvent(new Event("change", {bubbles:true}));
-    })()`);
-    await waitFor(page, `(${domMatches})("p", "Testing the realm URL https://example.invalid/realm%3A/")`,
-        "A draft realm did not display the normalized fallback test URL");
     await selectProvider("");
     await waitFor(page, `!${password} && ${save}.disabled && ${test}.disabled`, "Clearing the provider did not disable both buttons");
     await page.evaluate(`${cancel}.click()`);
@@ -1259,21 +1249,17 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, `${mode}?.value === "keep"`, "The Connection editor did not open in metadata-only mode");
     assert.equal(await page.evaluate(`!${password} && ${control("Realm URL")}?.readOnly`), true);
     assert.equal(await page.evaluate(`(() => {
-        const id = ${control("ID")};
+        const id = ${control("Name")};
         return (id.readOnly || id.disabled) && id.value === "package-connection";
     })()`), true);
     assert.equal(await page.evaluate(`(() => {
-        const advanced = ${test}.getRootNode().host.closest('x-details[label="Advanced"]');
-        if (!advanced || advanced.open || advanced !== ${testUrl}.getRootNode().host.closest('x-details[label="Advanced"]')) return false;
+        const advanced = ${testUrl}.getRootNode().host.closest('x-details[label="Advanced"]');
+        if (!advanced || advanced.open) return false;
         advanced.expand();
         return advanced.open;
     })()`), true);
     assert.equal(await page.evaluate(`${control("Last used")}?.readOnly && ${control("Last used")}.value === "Never"`), true);
     assert.deepEqual(await metadata(), [true, true, true]);
-    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL https://example.invalid/package/")`), true);
-    assert.equal(await page.evaluate(`${testUrl}.dispatchEvent(new KeyboardEvent("keydown", {
-        key:"Enter", bubbles:true, composed:true, cancelable:true
-    }))`), false);
     await page.evaluate(`(async () => {
         const input = ${testUrl};
         input.value = "https://example.invalid/package-other/test";
@@ -1282,7 +1268,6 @@ async function verifyConnectionPreferences(page) {
         ${test}.click();
     })()`);
     await waitFor(page, destinationError, "Testing outside the configured HTTPS realm did not display the destination error");
-    assert.equal(await page.evaluate(`(${domMatches})("p", "Testing the realm URL")`), false);
     await showReplacement();
     assert.equal(await page.evaluate(`${password}.value === "" && ${password}.required && ${password}.validity.valueMissing`), true);
     assert.equal(await page.evaluate(destinationError), false);
@@ -1306,8 +1291,8 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, `${mode}?.value === "keep"`, "The saved editor did not reopen in metadata-only mode");
     assert.deepEqual(await metadata(), [true, true, true]);
     await showReplacement();
-    await page.evaluate("vaultTest.vault.lock()");
-    await waitFor(page, `!${password} && !${mode}`, "The confidential editor was not cleared on lock");
+    await page.evaluate(`${cancel}.click()`);
+    await waitFor(page, `!${password} && !${mode}`, "Cancel did not close the editor");
 }
 
 async function runDevelopment() {

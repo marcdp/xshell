@@ -191,7 +191,7 @@ and empty string values. Issuer and subject are informational strings, not valid
 unencrypted fields. Last used is approximate operational usage, not proof of successful external authentication.
 
 To manage an Identity's Secrets, Keys, Certificates, and Connections, use [Preferences → Vault](100-vault.md#vault-pages)
-and select the Identity in the owner filter.
+and select the entry in the **Identity** filter.
 
 Removal requires confirmation and is restricted while any Vault resource is associated with the selected UUID. If Vault is locked, the Identity
 inventory reports the deletion error. Unlock it in **Preferences → Vault** before trying again. An empty uninitialized Vault does not have to be created.

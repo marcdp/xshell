@@ -14,8 +14,7 @@ const first = {id:"6d9fc7bd-abcb-4e75-901d-3d9d4f87c879", revision:1, name:"firs
     description:"Metadata only", claims:[], createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null};
 const second = {...first, id:"ecbbae5a-c53f-47b6-ac37-c080e70cc8bc", name:"second", subject:"second"};
 const code = (code, message = code) => Object.assign(new Error(message), {code});
-const fromRow = (id, key) => ({event:{currentTarget:{dataset:{id, key}}}});
-const latest = state => Object.fromEntries(state.resourceGroups.map(group => [group.key, group]));
+const fromRow = (id, collection) => ({event:{currentTarget:{dataset:{id, collection}}}});
 
 function fixture(definition, settings = {}) {
     // Mocks record dependency resolution; asynchronous gates control exactly when an operation can complete.
@@ -315,11 +314,13 @@ test("Identity removal uses the observed revision and reports errors without unl
     }
 });
 
-test("owner filtering, same-name UUID navigation, exact conditional removal and orphan diagnostics", async () => {
+
+test("Identity filtering keeps same-name resource rows distinct and uses conditional removal", async () => {
     const f = fixture(VaultPage);
-    const items = [first, second].map(({id, revision}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
-        name:"same-token", label:index ? "Other token" : "First token"}));
+    const items = [first, second].map(({id, revision, createdAt}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
+        name:"same-token", label:index ? "Other token" : "First token", createdAt}));
     f.vault.passkeys = {async list() { return []; }};
+    f.vault.connections.listProviders = async () => [];
     for (const collection of ["secrets", "connections"]) {
         f.vault[collection].list = async scope => {
             f.calls.list.push({collection, scope});
@@ -328,83 +329,47 @@ test("owner filtering, same-name UUID navigation, exact conditional removal and 
     }
     await f.changeSession("unlocked");
     await f.controller.load();
-    assert.equal(latest(f.state).secrets.phase, "loaded");
-    assert.deepEqual(latest(f.state).secrets.items.map(item => item.id), items.map(item => item.id));
-    assert.match(latest(f.state).secrets.items[0].summary, /first — Shared label/u);
-    assert.match(latest(f.state).secrets.items[1].summary, /second — Shared label/u);
+    assert.deepEqual(f.state.secrets.map(item => item.id), items.map(item => item.id));
+    assert.deepEqual(f.state.secrets.map(({identity, label}) => [identity, label]), [["first", "First token"], ["second", "Other token"]]);
     await f.controller.editResource(fromRow(items[1].id, "secrets"));
     assert.deepEqual(f.calls.navigate[0].params, {"secret-id":items[1].id, "identity-id":second.id});
-    assert.deepEqual(f.calls.navigate[0].context.resource, {id:items[1].id, identityId:second.id, revision:1, name:"same-token"});
     await f.controller.removeResource(fromRow(items[1].id, "secrets"));
     assert.deepEqual(f.calls.remove, [{collection:"secrets", name:"same-token", scope:{identityId:second.id, expectedId:items[1].id, expectedRevision:1}}]);
 
-    const select = value => f.controller.changeOwnerFilter({event:{detail:{newValue:value}}});
-    const old = Promise.withResolvers(), reading = Promise.withResolvers();
-    f.vault.secrets.list = async scope => {
-        if (scope.identityId === first.id) { reading.resolve(); return old.promise; }
-        if (scope.all) throw code("vault-orphaned-resource");
-        return [];
-    };
-    const stale = select(first.id);
-    await reading.promise;
+    const select = value => f.controller.changeIdentity({event:{detail:{newValue:value}}});
+    await select(first.id);
+    assert.deepEqual(f.state.secrets.map(item => item.id), [items[0].id]);
+    await f.controller.addResource(fromRow(undefined, "secrets"));
+    assert.deepEqual(f.calls.navigate.at(-1).params, {"identity-id":first.id});
     await select("unassociated");
-    old.resolve(items);
-    await stale;
-    assert.equal(latest(f.state).connections.phase, "unavailable");
-    assert.equal(latest(f.state).secrets.phase, "empty");
+    assert.deepEqual(f.state.connections, []);
+    assert.deepEqual(f.state.secrets, []);
     assert.equal(f.calls.list.some(item => item.collection === "connections" && item.scope.identityId === null), false);
+
+    f.vault.secrets.list = async () => { throw code("vault-orphaned-resource"); };
     await select("all");
-    assert.equal(latest(f.state).secrets.phase, "failed");
-    assert.match(latest(f.state).secrets.error, /verified orphans/u);
+    assert.match(f.state.inventoryErrors.secrets, /verified orphans/u);
     await f.controller.openOrphans();
     assert.match(f.calls.navigate.at(-1).href, /vault-orphans.js$/u);
 });
 
-test("orphan administration uses authoritative results, exact revisions and direct generation invalidation", async () => {
+test("Orphan administration uses authoritative results and refreshes after exact removal", async () => {
     const f = fixture(OrphansPage);
     const orphan = {collection:"keys", identityId:first.id, id:crypto.randomUUID(), revision:3, name:"selected orphan"};
     const row = fromRow("keys:" + orphan.id);
-    let listCalls = 0, ownerRestored = false;
-    f.vault.orphans.list = async () => { listCalls++; return ownerRestored ? [] : [orphan]; };
-    await f.controller.load();
-    assert.equal(listCalls, 0);
-    assert.deepEqual(f.state.items, []);
-    const unlocked = fixture(OrphansPage);
-    await unlocked.changeSession("unlocked");
-    unlocked.vault.orphans.list = f.vault.orphans.list;
-    unlocked.vault.orphans.remove = async options => {
-        unlocked.calls.remove.push(options);
-        ownerRestored = true;
-        throw code("vault-orphan-ineligible", "The selected Vault record is not an orphan of that Identity.");
+    let records = [orphan];
+    f.vault.orphans.list = async () => records;
+    f.vault.orphans.remove = async options => {
+        f.calls.remove.push(options);
+        records = [];
     };
-    // Setup the Page anew after unlocking so it cannot inherit a locked session's generation.
-    const fresh = fixture(OrphansPage);
-    fresh.vault.status = "unlocked";
-    fresh.vault.orphans.list = unlocked.vault.orphans.list;
-    fresh.vault.orphans.remove = unlocked.vault.orphans.remove;
-    await fresh.controller.load();
-    assert.equal(fresh.state.phase, "loaded");
-    assert.match(fresh.state.items[0].details, new RegExp(first.id));
-    await fresh.controller.remove(row);
-    assert.deepEqual(unlocked.calls.remove, [{collection:"keys", id:orphan.id, identityId:first.id, expectedRevision:3}]);
-    assert.match(fresh.state.error, /not an orphan/u);
-    assert.equal(fresh.state.phase, "empty");
-    fresh.vault.orphans.list = async () => { throw code("identity-registry-unavailable"); };
-    await fresh.controller.refresh();
-    assert.equal(fresh.state.registryError, true);
-    fresh.vault.orphans.list = async () => { throw new Error("Authenticated ownership is damaged."); };
-    await fresh.controller.refresh();
-    assert.equal(fresh.state.registryError, false);
-    assert.equal(fresh.state.phase, "failed");
-    ownerRestored = false;
-    fresh.vault.orphans.list = f.vault.orphans.list;
-    await fresh.controller.refresh();
-    const confirm = Promise.withResolvers();
-    fresh.dialog.confirm = () => confirm.promise;
-    const pending = fresh.controller.remove(row);
-    await fresh.changeSession("uninitialized", true, false);
-    confirm.resolve("yes");
-    await pending;
-    assert.equal(unlocked.calls.remove.length, 1);
-    assert.deepEqual(fresh.state.items, []);
+    await f.controller.load();
+    assert.equal(f.state.items[0].identityId, first.id);
+    assert.equal(f.state.items[0].kind, "Key");
+    await f.controller.remove(row);
+    assert.deepEqual(f.calls.remove, [{collection:"keys", id:orphan.id, identityId:first.id, expectedRevision:3}]);
+    assert.deepEqual(f.state.items, []);
+    f.vault.orphans.list = async () => { throw new Error("Identity registry unavailable."); };
+    await f.controller.refresh();
+    assert.match(f.state.error, /Identity registry unavailable/u);
 });

@@ -51,7 +51,7 @@ export default {
     style: `
         :host {display: block;}
 
-        .header {color:var(--x-color-text);min-height: 2.5em;padding: 0 .75em;padding-left:0;cursor: pointer;user-select: none;}
+        .header {color:var(--x-color-text); _min-height: 2.5em; padding: 0 .75em; padding-left:0;cursor: pointer;user-select: none;}
         :host([disabled]) .header { cursor: default; opacity: .6; }
         .header:hover {cursor:pointer;}
         .header:hover span {}

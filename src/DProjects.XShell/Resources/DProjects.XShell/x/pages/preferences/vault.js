@@ -1,5 +1,5 @@
-import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault/vault.js";
-import {vaultInventory, vaultInventoryState} from "../../utils/vault/vault-preferences.js";
+import {ownerLabel} from "../../utils/identity.js";
+import {passkeyEnrollmentSupported} from "../../utils/vault/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
@@ -19,379 +19,416 @@ export default {
     },
 
     style: `
-        .description {color: var(--x-color-text-xx-gray);}
+        _x-listview {overflow-x:auto; --vault-table-width:32em;}
+        _x-listview[data-collection="connections"], x-listview[data-collection="certificates"] {--vault-table-width:50em;}
+        _x-listview[data-collection="keys"] {--vault-table-width:46em;}
+        _x-listview[data-collection="secrets"] {--vault-table-width:36em;}
+        _x-listview-head, x-listview-body {min-width:var(--vault-table-width);}
+        _x-listview-item > span {overflow-wrap:anywhere;}
     `,
 
     template: `
-        <x-notice x-if="state.error" type="error" label="Error" x-attr:message="state.error"></x-notice>
+        <x-notice x-if="state.error" type="error" label="Vault" x-attr:message="state.error"></x-notice>
 
-        <x-toolbar slot="header-actions" x-if="state.ready && state.available && !state.resetPhase">
+        <x-toolbar slot="header-actions" x-if="state.ready">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-                        <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
+            <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
 
-        <x-datafields x-if="state.ready && state.available && !state.resetPhase">
+        <x-datafields>
 
-            <x-datafield label="Session" classs="no-padding">
-                <p x-if="state.status == 'uninitialized'">                    
-                    <x-empty icon="x-password" label="Vault not initialized" message="Create a vault in your browser to manage authentication and confidential resources.">
-                        <x-button x-if="state.status == 'uninitialized'" label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-                    </x-empty>                    
-                </p>
-                <p x-if="state.status == 'locked'">
-                    <x-icon icon="x-lock"></x-icon> 
-                    Locked 
-                    <span class="description">(unlock the vault to manage authentication and confidential resources.)</span>
-                </p>
-                <p x-if="state.status == 'unlocked'">
-                    <x-icon icon="x-unlock"></x-icon> 
-                    Unlocked
-                    <span class="description" x-if="state.sessionExpiresAt">
+            <x-datafield x-if="state.ready" label="Session">
+                <x-empty x-if="state.status == 'uninitialized'" icon="x-password" label="Vault not initialized">
+                    <x-button label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
+                <p x-elseif="state.status == 'locked'"><x-icon icon="x-lock"></x-icon> Locked</p>
+                <p x-elseif="state.status == 'unlocked'">
+                    <x-icon icon="x-unlock"></x-icon> Unlocked
+                    <span x-if="state.sessionExpiresAt">
                         (session expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
                     </span>
-                    <span class="description" x-if="!state.sessionExpiresAt">(automatic locking disabled)</span>
+                    <span x-else>(automatic locking disabled)</span>
                 </p>
             </x-datafield>
 
-            <x-details label="Authentication" description="Manage authentication methods and session settings." x-if="state.status == 'unlocked' && state.ready" class="datafield">
+        </x-datafields>
 
+
+        <x-datafields x-if="state.status == 'unlocked'">
+            <x-datafield type="select" label="Identity" x-prop:domain="state.identityOptions" x-prop:value="state.identity" x-on:change="changeIdentity"
+                x-attr:disabled="state.busy || state.loading"></x-datafield>
+            <x-notice x-if="state.loading" type="working" label="Loading Vault resources"></x-notice>
+
+            <x-datafield x-if="state.identity != 'unassociated'" label="Connections" class="no-padding" collapsible>
+                <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
+                <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
+                    <x-listview-head>
+                        <x-listview-column label="Connection" width="minmax(9em, 1.2fr)"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
+                        <x-listview-column label="Provider" width="7em"></x-listview-column>
+                        <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
+                        <x-listview-column label="Created" width="6em"></x-listview-column>
+                        <x-listview-column label="Last used" width="8em"></x-listview-column>
+                        <x-listview-column width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="item in state.connections" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                            x-attr:description="item.label" icon="x-link">
+                            <span x-text="item.identity"></span>
+                            <span x-text="item.provider"></span>
+                            <span x-text="item.realm"></span>
+                            <span x-text="item.created"></span>
+                            <span x-text="item.lastUsed"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty class="plain" x-if="!state.connections.length && !state.inventoryErrors.connections && !state.loading" icon="x-link" label="No connections"></x-empty>
+            </x-datafield>
+
+            <x-datafield label="Certificates" class="no-padding" collapsible>
+                <x-notice x-if="state.inventoryErrors.certificates" type="error" x-attr:message="state.inventoryErrors.certificates"></x-notice>
+                <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
+                    <x-listview-head>
+                        <x-listview-column label="Certificate"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
+                        <x-listview-column label="Type" width="5em"></x-listview-column>
+                        <x-listview-column label="Format" width="5em"></x-listview-column>
+                        <x-listview-column label="Size" width="5em"></x-listview-column>
+                        <x-listview-column label="Created" width="6em"></x-listview-column>
+                        <x-listview-column label="Last used" width="8em"></x-listview-column>
+                        <x-listview-column width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" data-collection="certificates" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="item in state.certificates" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                            x-attr:description="item.label" icon="x-file">
+                            <span x-text="item.identity"></span>
+                            <span x-text="item.type"></span>
+                            <span x-text="item.format"></span>
+                            <span x-text="item.size"></span>
+                            <span x-text="item.created"></span>
+                            <span x-text="item.lastUsed"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty class="plain" x-if="!state.certificates.length && !state.inventoryErrors.certificates && !state.loading" icon="x-file" label="No certificates"></x-empty>
+            </x-datafield>
+
+            <x-datafield label="Keys" class="no-padding" collapsible>
+                <x-notice x-if="state.inventoryErrors.keys" type="error" x-attr:message="state.inventoryErrors.keys"></x-notice>
+                <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
+                    <x-listview-head>
+                        <x-listview-column label="Key"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
+                        <x-listview-column label="Algorithm" width="10em"></x-listview-column>
+                        <x-listview-column label="Created" width="6em"></x-listview-column>
+                        <x-listview-column label="Last used" width="8em"></x-listview-column>
+                        <x-listview-column width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add key" data-collection="keys" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="item in state.keys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                            x-attr:description="item.label" icon="x-key">
+                            <span x-text="item.identity"></span>
+                            <span x-text="item.algorithm"></span>
+                            <span x-text="item.created"></span>
+                            <span x-text="item.lastUsed"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty class="plain" x-if="!state.keys.length && !state.inventoryErrors.keys && !state.loading" icon="x-key" label="No keys"></x-empty>
+            </x-datafield>
+
+            <x-datafield label="Secrets" class="no-padding" collapsible>
+                <x-notice x-if="state.inventoryErrors.secrets" type="error" x-attr:message="state.inventoryErrors.secrets"></x-notice>
+                <x-listview view="details" aria-label="Secrets" data-collection="secrets" x-on:activate="editResource">
+                    <x-listview-head>
+                        <x-listview-column label="Secret"></x-listview-column>
+                        <x-listview-column label="Identity" width="7em"></x-listview-column>
+                        <x-listview-column label="Created" width="6em"></x-listview-column>
+                        <x-listview-column label="Last used" width="8em"></x-listview-column>
+                        <x-listview-column width="5em" style="text-align:right">
+                            <x-button class="anchor" icon="x-add" tooltip="Add secret" data-collection="secrets" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
+                        </x-listview-column>
+                    </x-listview-head>
+                    <x-listview-body>
+                        <x-listview-item x-for="item in state.secrets" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                            x-attr:description="item.label" icon="x-password">
+                            <span x-text="item.identity"></span>
+                            <span x-text="item.created"></span>
+                            <span x-text="item.lastUsed"></span>
+                            <div style="text-align:right">
+                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                            </div>
+                        </x-listview-item>
+                    </x-listview-body>
+                </x-listview>
+                <x-empty class="plain" x-if="!state.secrets.length && !state.inventoryErrors.secrets && !state.loading" icon="x-password" label="No secrets"></x-empty>
+            </x-datafield>
+
+            <x-details x-if="state.status == 'unlocked'" label="Advanced" class="datafield">
                 <x-datafields>
-                    <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutesDraft" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" required ></x-datafield>
-
-                    <x-datafield label="Master password" description="Change your Vault password without affecting stored items." x-attr:disabled="state.busy" class="no-padding no-border">
+                    <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield label="Master password" class="no-padding no-border">
                         <x-button label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
                     </x-datafield>
-
-                    <x-datafield x-attr:label="'Passkeys' + (state.passkeys.length > 0 ? ' (' + state.passkeys.length + ')' : ' (0)')" description="Passkeys to unlock the vault" class="no-padding no-border" collapsible x-attr:collapsed="state.passkeys.length == 0">
-                        <p x-if="!state.passkeySupported">Adding a passkey requires WebAuthn on a secure origin. Password unlocking remains available.</p>
-                        <x-listview view="details" x-on:activate="editPasskey" x-if="state.passkeys.length > 0">
+                    <x-datafield label="Passkeys" class="no-padding" collapsible>
+                        <x-notice x-if="state.inventoryErrors.passkeys" type="error" x-attr:message="state.inventoryErrors.passkeys"></x-notice>
+                        <x-listview view="details" aria-label="Passkeys" data-collection="passkeys" x-on:activate="editResource">
                             <x-listview-head>
                                 <x-listview-column label="Passkey"></x-listview-column>
                                 <x-listview-column label="Created" width="7em"></x-listview-column>
                                 <x-listview-column label="Last used" width="10em"></x-listview-column>
-                                <x-listview-column label="Actions" width="5em" style="text-align:right">
-                                    <x-button class="anchor" icon="x-add" tooltip="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
+                                <x-listview-column width="5em" style="text-align:right">
+                                    <x-button class="anchor" icon="x-add" tooltip="Add passkey" data-collection="passkeys" x-on:click="addResource" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
                                 </x-listview-column>
                             </x-listview-head>
                             <x-listview-body>
-                                <x-listview-item x-for="passkey in state.passkeys" x-key="id" x-prop:value="passkey.id" x-attr:path="passkey.id" x-attr:label="passkey.id" x-attr:description="(passkey.label != passkey.id ? passkey.label : '')" icon="x-key">
-                                    <span x-text="passkey.createdDisplay"></span>
-                                    <span x-text="passkey.lastUsedDisplay"></span>
+                                <x-listview-item x-for="item in state.passkeys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.id"
+                                    x-attr:description="item.label" icon="x-key">
+                                    <span x-text="item.created"></span>
+                                    <span x-text="item.lastUsed"></span>
                                     <div style="text-align:right">
-                                        <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="passkey.id" x-on:click="editPasskey" x-attr:disabled="state.busy"></x-button>
-                                        <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="passkey.id" x-on:click="removePasskey" x-attr:disabled="state.busy"></x-button>
+                                        <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                        <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="passkeys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
                                     </div>
                                 </x-listview-item>
                             </x-listview-body>
                         </x-listview>
-                        <x-empty x-else icon="x-key" label="No passkeys" message="Password recovery remains available after passkeys are added.">
-                            <x-button icon="x-add" label="Add passkey" command="addPasskey" x-attr:disabled="state.busy || !state.passkeySupported"></x-button>
-                        </x-empty>
+                        <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
+                    </x-datafield>
+                    <x-datafield x-if="state.status == 'unlocked'" label="Verified orphans" class="no-padding">
+                        <x-button label="Manage verified orphans" command="openOrphans" x-attr:disabled="state.busy"></x-button>
+                    </x-datafield>
+                    <x-datafield label="Vault recovery" class="no-padding"
+                        description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
+                        <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
                     </x-datafield>
                 </x-datafields>
             </x-details>
 
+        </x-datafields> 
 
-        </x-datafields>
 
-        <x-notice x-if="state.resourceError" type="error" label="Vault resources" x-attr:message="state.resourceError"></x-notice>
-        <x-preferences-vault-inventory x-if="state.resourceStatus == 'unlocked'" x-prop:groups="state.resourceGroups" x-prop:busy="state.resourceBusy || state.busy"
-            x-on:resource-add="addResource" x-on:resource-edit="editResource" x-on:resource-remove="removeResource"
-            x-prop:owner-filter="state.ownerFilter" x-prop:owner-filters="state.ownerFilters" x-prop:owner-error="state.ownerError"
-            x-on:change-owner="changeOwnerFilter" x-on:orphans-open="openOrphans">
-        </x-preferences-vault-inventory>
-
-        <x-details label="Vault recovery" description="Permanently remove confidential Vault data and local authentication registrations for this Profile. Independent Identities and other Profile data are preserved.">
-            <x-notice x-if="state.resetPhase == 'blocked'" type="warning" label="Vault reset is still pending"
-                message="Close tabs or tools holding the Vault database open. The original reset can finish once they close."></x-notice>
-            <x-notice x-if="state.resetPhase && state.resetPhase != 'blocked'" type="working" label="Resetting vault"></x-notice>
-            <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy || state.resetPhase != null"></x-button>
-        </x-details>
     `,
 
     state: {
-        ready: false,
-        available: false,
-        busy: false,
-        error: "",
-        resetPhase: null,
-        status: "locked",
-        sessionExpiresAt: null,
-        sessionDurations: [],
-        sessionMinutes: "",
-        sessionMinutesDraft: "",
-        ...vaultInventoryState,
-        passkeys: [],
-        passkeySupported: false
+        ready:false, busy:false, loading:false, error:"", status:"", sessionExpiresAt:null, sessionMinutes:"", sessionDurations:[],
+        identity:"all", identityOptions:[], inventoryErrors:{}, passkeySupported:false,
+        passkeys:[], connections:[], certificates:[], keys:[], secrets:[]
     },
 
     controller({state, vault, identities, dialog, bus, events, navigation, page, profiles}) {
-        let alive = true;
-        let refreshRevision = 0;
-        let lockRevision = 0;
-        let generation = new AbortController();
-        let passkeySession;
-
-        const inventory = vaultInventory({state, getVault:() => vault, identities, bus, events, navigation, dialog, page});
+        const collections = {passkeys:"passkey", connections:"connection", certificates:"certificate", keys:"key", secrets:"secret"};
+        let owners = [];
+        let providerNames = new Map();
 
         return {
-            ...inventory,
-
             async load() {
-                // Observe lifecycle changes and detect support for new registrations.
-                events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
-                events.on(bus, "vault:changed", event => this.onChanged(event));
-                events.on(bus, "vault:settings-changed", () => this.syncSettings());
-                events.on(bus, "vault:generation-invalidated", () => this.invalidateGeneration());
-                events.on(bus, "vault:reset-changed", event => this.onResetChanged(event));
-                state.resetPhase = vault.resetProgress ?? null;
-                const credentials = globalThis.navigator?.credentials;
-                state.passkeySupported = globalThis.isSecureContext === true && typeof credentials?.get === "function" && typeof credentials?.create === "function";
-                this.initResources();
-                await Promise.all([this.refresh(), this.syncResources()]);
-            },
-
-            unload() {
-                // Discard restricted list data and ignore pending results.
-                alive = false;
-                generation.abort();
-                this.clearLists();
-                this.unloadResources();
-            },
-
-            clearLists() {
-                passkeySession = undefined;
-                state.passkeys = [];
-            },
-
-            invalidateGeneration() {
-                // Invalidate delayed confirmations, navigations and refresh results from this generation.
-                generation.abort();
-                generation = new AbortController();
-                refreshRevision++;
-                lockRevision++;
-                state.available = false;
-                this.clearLists();
-            },
-
-            async onResetChanged({detail:{phase}}) {
-                // Never display an authentication state or resource list while maintenance is active.
-                if (!alive) return;
-                if (["preparing", "deleting", "blocked"].includes(phase)) {
-                    if (!state.resetPhase) this.invalidateGeneration();
-                    state.error = "";
-                    state.resetPhase = phase;
-                } else {
-                    this.invalidateGeneration();
-                    state.resetPhase = null;
-                    if (phase !== "failed" || !state.busy) await this.refresh();
-                }
-            },
-
-            async resetVault() {
-                // Obtain informed confirmation outside maintenance admission, then verify the Page and its generation.
-                await this.runAction(async () => {
-                    const signal = vaultGenerationSignal(vault, generation.signal);
-                    const profile = profiles?.current;
-                    const profileName = profile?.id ?? "default";
-                    const result = await dialog.confirm({title:"Reset vault?", variant:"yesno",
-                        message:`Permanently remove all Secrets, Keys, Certificates, Connections, and local Vault authentication registrations for Profile '${profileName}'? Independent Identities and other Profile data are preserved. This cannot be undone.`});
-                    if (result !== "yes" || !alive || signal.aborted || state.resetPhase || profile?.id !== profiles?.current?.id) return;
-                    try { await vault.reset({confirm:true}); }
-                    catch (error) {
-                        await this.refresh();
-                        if (alive) state.error = error?.message || "Unable to reset the vault.";
-                        return;
-                    }
-                    if (alive && !state.available) await this.refresh();
-                });
-            },
-
-            syncStatus() {
-                // Reflect session changes before waiting for any list requests.
-                state.status = vault.status;
-                state.sessionExpiresAt = vault.sessionExpiresAt;
-                if (state.sessionMinutes !== String(vault.sessionMinutes) || state.status !== "unlocked") this.syncSettings();
-                if (state.status !== "unlocked") this.clearLists();
-            },
-
-            syncSettings() {
-                // Include custom persisted values in the selection domain.
-                if (!alive) return;
-                const current = String(vault.sessionMinutes);
-                const preset = sessionDurations.find(option => option.value === current);
-                state.sessionDurations = preset ? sessionDurations
-                    : [...sessionDurations, {value:current, label:formatSessionDuration(vault.sessionMinutes)}];
-                state.sessionMinutes = current;
-                state.sessionMinutesDraft = current;
-            },
-
-            async saveSessionMinutes({event}) {
-                // Skip changes emitted when the field reflects the synchronized setting.
-                if (!alive || state.busy || vault.status !== "unlocked") return;
-                const value = event.detail?.newValue;
-                if (value === state.sessionMinutes || !state.sessionDurations.some(option => option.value === value)) return;
-                await this.runAction(async () => {
-                    try {
-                        await vault.setSessionMinutes(Number(value));
-                    } finally {
-                        this.syncSettings();
-                    }
-                });
-            },
-
-            async onStatusChanged(event) {
-                // A lock invalidates pending confirmations and clears the old session's lists.
-                if (!alive) return;
-                lockRevision++;
-                if ((event?.detail?.status ?? vault.status) !== "unlocked") this.clearLists();
-                this.syncStatus();
+                // Refresh on ordinary Service notifications.
+                events.on(bus, "vault:status-changed", "refresh");
+                events.on(bus, "vault:changed", "refresh");
+                events.on(bus, "vault:settings-changed", "syncSettings");
+                events.on(bus, "identities:changed", "refresh");
+                state.passkeySupported = passkeyEnrollmentSupported();
                 await this.refresh();
             },
 
-            async onChanged({detail} = {}) {
-                // Protected resource collections are refreshed independently of authentication settings.
-                if ((!detail?.kind || detail.kind === "passkey") && alive && vault.status === "unlocked") await this.refresh();
-            },
-
-            formatLastUsed(timestamp) {
-                // Show the time so usage in a later minute is visible on the same day.
-                if (timestamp == null) return "Never";
-                const date = new Date(timestamp);
-                return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"});
-            },
-
-            formatDate(value) {
-                // Use the browser's date format for list columns.
-                const date = value ? new Date(value) : null;
-                return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : "—";
+            syncSettings() {
+                // Include a persisted duration even when it is outside the presets.
+                const value = String(vault.sessionMinutes);
+                state.sessionDurations = sessionDurations.some(option => option.value === value) ? sessionDurations
+                    : [...sessionDurations, {value, label:formatSessionDuration(vault.sessionMinutes)}];
+                state.sessionMinutes = value;
+                state.sessionExpiresAt = vault.sessionExpiresAt;
             },
 
             async refresh() {
-                // Only the newest refresh may publish metadata from the current session.
-                if (!alive || state.resetPhase) return;
-                const revision = ++refreshRevision;
-                const generationSignal = vaultGenerationSignal(vault, generation.signal);
-                const current = () => alive && !generationSignal.aborted && revision === refreshRevision;
-                state.error = "";
+                // Show the session before reading its inventories.
                 try {
                     await vault.ready();
-                    if (!current()) return;
-                    state.available = true;
-                    this.syncStatus();
-                    if (state.status !== "unlocked") return;
-
-                    // Keep authentication metadata isolated from the resource inventories.
-                    const session = passkeySession = vaultSessionSignal(vault, generationSignal);
-                    session.addEventListener("abort", () => { if (passkeySession === session) this.clearLists(); }, {once:true});
-                    const passkeys = await vault.passkeys.list();
-                    if (!current() || !currentVaultSession(vault, session)) return;
-                    this.syncStatus();
-                    state.passkeys = passkeys.map(passkey => ({
-                        ...passkey, createdDisplay:this.formatDate(passkey.createdAt), lastUsedDisplay:this.formatLastUsed(passkey.lastUsedAt)
-                    }));
+                    state.ready = true;
+                    state.status = vault.status;
+                    this.syncSettings();
+                    if (state.status !== "unlocked") {
+                        Object.assign(state, {passkeys:[], connections:[], certificates:[], keys:[], secrets:[], inventoryErrors:{}});
+                        return;
+                    }
+                    await this.refreshInventories();
                 } catch (error) {
-                    if (!current()) return;
-                    state.available = false;
-                    this.syncStatus();
-                    this.clearLists();
-                    state.error = error?.message || "Unable to load the vault.";
-                } finally {
-                    if (current()) state.ready = true;
+                    state.error = error?.message || "Unable to load Vault.";
                 }
+            },
+
+            async refreshInventories() {
+                // Read each collection independently so a failure has its own notice.
+                state.loading = true;
+                try {
+                    owners = await identities.list();
+                    state.identityOptions = [{value:"all", label:"All"}, {value:"unassociated", label:"Unassociated"},
+                        ...owners.map(owner => ({value:owner.id, label:ownerLabel(owner)}))];
+                    if (!state.identityOptions.some(option => option.value === state.identity)) state.identity = "all";
+                    const scope = state.identity === "all" ? {all:true} : {identityId:state.identity === "unassociated" ? null : state.identity};
+                    await Promise.all(Object.keys(collections).map(collection => this.loadCollection(collection, scope)));
+                } catch (error) {
+                    state.error = error?.message || "Unable to load Identities.";
+                } finally {
+                    state.loading = false;
+                }
+            },
+
+            async loadCollection(collection, scope) {
+                // Map only table fields and the identifiers needed by management actions.
+                try {
+                    if (collection === "connections" && scope.identityId === null) {
+                        state.connections = [];
+                        return;
+                    }
+                    if (collection === "connections") {
+                        const providers = await vault.connections.listProviders();
+                        providerNames = new Map(providers.map(({id, label}) => [id, label]));
+                    }
+                    const records = collection === "passkeys" ? await vault.passkeys.list() : await vault[collection].list(scope);
+                    state[collection] = records.map(record => this.present(record, collection));
+                    state.inventoryErrors[collection] = "";
+                } catch (error) {
+                    state[collection] = [];
+                    state.inventoryErrors[collection] = error?.code === "vault-orphaned-resource"
+                        ? "This collection contains verified orphans. Select an Identity or open Verified orphans in Advanced."
+                        : error?.message || "Unable to load this collection.";
+                }
+            },
+
+            present(record, collection) {
+                // Format resource-specific metadata without including confidential values.
+                const {id, name, label, identityId, revision, createdAt, lastUsedAt, registration} = record;
+                const row = {id, name, label:label === (name ?? id) ? "" : label, identityId, revision, registration,
+                    identity:identityId == null ? "Unassociated" : owners.find(owner => owner.id === identityId)?.name ?? identityId,
+                    created:new Date(createdAt).toLocaleDateString(),
+                    lastUsed:lastUsedAt == null ? "Never" : new Date(lastUsedAt).toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"})};
+                if (collection === "connections") Object.assign(row, {provider:providerNames.get(record.authType) ?? record.authType, realm:record.realm});
+                if (collection === "certificates") Object.assign(row, {type:record.type === "personal" ? "Personal" : "Public",
+                    format:record.format === "pkcs12" ? "PKCS#12" : record.format.toUpperCase(), size:record.size.toLocaleString() + " B"});
+                if (collection === "keys") row.algorithm = [record.algorithm, record.namedCurve ?? (record.modulusLength && record.modulusLength + " bits")].filter(Boolean).join(" · ");
+                return row;
+            },
+
+            changeIdentity({event}) {
+                // Avoid reloading when the control reports its initial value.
+                const value = event.detail.newValue;
+                if (value === state.identity || state.loading || !state.identityOptions.some(option => option.value === value)) return;
+                state.identity = value;
+                return this.refreshInventories();
             },
 
             async runAction(action) {
-                // Serialize management dialogs and mutations independently of status refreshes.
-                if (!alive || state.busy || state.resetPhase) return;
-                const signal = vaultGenerationSignal(vault, generation.signal);
+                // Report ordinary failures and keep each action independently retryable.
+                if (state.busy) return;
                 state.busy = true;
                 state.error = "";
-                try {
-                    await action();
-                } catch (error) {
-                    if (alive && !signal.aborted) state.error = error?.message || "The operation failed.";
-                } finally {
-                    if (alive) state.busy = false;
-                }
+                try { await action(); }
+                catch (error) { state.error = error?.message || "The Vault operation failed."; }
+                finally { state.busy = false; }
             },
 
-            async openUnlock() {
-                // Delegate creation and authentication to the configured Page.
-                if (vault.status === "unlocked") return;
-                await this.runAction(async () => {
+            saveSessionMinutes({event}) {
+                const value = event.detail.newValue;
+                if (state.status !== "unlocked" || Number(value) === vault.sessionMinutes ||
+                    !state.sessionDurations.some(option => option.value === value)) return;
+                return this.runAction(async () => {
+                    try { await vault.setSessionMinutes(Number(value)); }
+                    finally { this.syncSettings(); }
+                });
+            },
+
+            openUnlock() {
+                return this.runAction(async () => {
                     const href = vault.options.pageUnlock;
                     if (!href) throw new Error("Vault unlock Page is not configured.");
-                    const signal = vaultGenerationSignal(vault, generation.signal);
-                    const result = await dialog.open({href, context:{vaultGeneration:signal}});
-                    if (alive && !signal.aborted && result?.unlocked === true && vault.status === "unlocked") await Promise.all([this.refresh(), this.syncResources()]);
+                    await dialog.open({href});
+                    await this.refresh();
                 });
             },
 
-            async lock() {
-                // Wait for the worker acknowledgement; the Bus refreshes the shared status.
-                if (!alive || state.busy || vault.status !== "unlocked") return;
-                await this.runAction(async () => {
+            lock() {
+                return this.runAction(async () => {
                     await vault.lock();
-                    if (alive) { this.syncStatus(); await this.syncResources(); }
+                    await this.refresh();
                 });
             },
 
-            async openEditor(href, params = {}, generationOnly = false, passkey) {
-                // Open management editors as stacked Pages without waiting for close results.
-                if (!alive || state.busy || state.resetPhase) return;
-                const session = passkey ? passkeySession : vaultSessionSignal(vault, generation.signal);
-                if (!currentVaultSession(vault, session)) return void (state.error = "Unlock the vault first.");
-                state.error = "";
-                try {
-                    const context = generationOnly ? {vaultGeneration:vaultGenerationSignal(vault, generation.signal), vaultSession:session} :
-                        {vaultGeneration:session, ...(passkey && {passkey})};
-                    await navigation.navigate({href, page, open:"stack", params, context});
-                } catch (error) {
-                    if (alive && currentVaultSession(vault, session)) state.error = error?.message || "Unable to open the Vault editor.";
-                }
+            open(editor, params = {}) {
+                // Stack editors using resource and Identity identifiers only.
+                if (state.status !== "unlocked") return;
+                return this.runAction(() => navigation.navigate({href:"page:x:/pages/preferences/vault-" + editor + ".js", page, open:"stack", params}));
             },
 
-            async changePassword() {
-                // Open the password editor without passing any context or query values.
-                if (!alive || state.busy || vault.status !== "unlocked") return;
-                await this.openEditor("page:x:/pages/preferences/vault-password.js", {}, true);
+            changePassword() { return this.open("password"); },
+            openOrphans() { return this.open("orphans"); },
+
+            addResource({event}) {
+                const collection = event.currentTarget.dataset.collection;
+                const identityId = state.identityOptions.find(option => option.value === state.identity)?.value;
+                const params = collection !== "passkeys" && identityId && identityId !== "all" && identityId !== "unassociated"
+                    ? {"identity-id":identityId} : {};
+                return this.open(collections[collection], params);
             },
 
-            async addPasskey() {
-                // Enrollment requires both WebAuthn credential operations.
-                if (!state.passkeySupported) return;
-                await this.openEditor("page:x:/pages/preferences/vault-passkey.js");
+            editResource({event}) {
+                const {collection, id} = event.currentTarget.dataset;
+                const item = state[collection].find(row => row.id === (event.detail?.value ?? id));
+                if (!item) return;
+                const kind = collections[collection];
+                return this.open(kind, {[kind + "-id"]:item.id, ...(item.identityId && {"identity-id":item.identityId})});
             },
 
-            async editPasskey({event}) {
-                // Bind delayed stack navigation to the registration and revision shown in this inventory.
-                const passkeyId = event.detail?.value ?? event.currentTarget?.dataset.id;
-                const passkey = state.passkeys.find(item => item.id === passkeyId);
-                if (!passkey) return;
-                const {id, registration, revision} = passkey;
-                await this.openEditor("page:x:/pages/preferences/vault-passkey.js", {"passkey-id":id}, false, Object.freeze({id, registration, revision}));
-            },
-
-            async confirmRemoval(options, remove, signal) {
-                // Recheck the session after the confirmation dialog closes.
-                if (!currentVaultSession(vault, signal)) return;
-                await this.runAction(async () => {
-                    const revision = lockRevision;
-                    const result = await dialog.confirm(options);
-                    if (result !== "yes" || !alive || revision !== lockRevision || !currentVaultSession(vault, signal)) return;
-                    await remove();
+            removeResource({event}) {
+                // Keep the worker's immutable identity and revision preconditions on the deletion.
+                const {collection, id} = event.currentTarget.dataset;
+                const item = state[collection].find(row => row.id === id);
+                if (!item) return;
+                const kind = collections[collection];
+                return this.runAction(async () => {
+                    const result = await dialog.confirm({title:"Remove " + kind + "?", variant:"yesno",
+                        message:"Permanently remove " + kind + " '" + (item.name ?? id) + "'?"});
+                    if (result !== "yes") return;
+                    if (collection === "passkeys") {
+                        await vault.passkeys.remove(id, {expectedRegistration:item.registration, expectedRevision:item.revision});
+                    } else {
+                        await vault[collection].remove(item.name, {identityId:item.identityId, expectedId:id, expectedRevision:item.revision});
+                    }
+                    await this.refresh();
                 });
             },
 
-            async removePasskey({event}) {
-                // Remove the selected local registration after confirmation.
-                const passkey = state.passkeys.find(item => item.id === event.currentTarget.dataset.id);
-                if (!passkey) return;
-                const {id, registration:expectedRegistration, revision:expectedRevision} = passkey;
-                await this.confirmRemoval({
-                    title:"Remove passkey", message:`Remove passkey '${id}' from this local vault?`
-                }, () => vault.passkeys.remove(id, {expectedRegistration, expectedRevision}), passkeySession);
+            resetVault() {
+                // Confirm permanent removal without requiring an unlocked session.
+                return this.runAction(async () => {
+                    const profile = profiles?.current?.id ?? "default";
+                    const result = await dialog.confirm({title:"Reset vault?", variant:"yesno",
+                        message:"Permanently remove Vault resources and local authentication registrations for Profile '" + profile +
+                            "'? Independent Identities and other Profile data are preserved. This cannot be undone."});
+                    if (result !== "yes") return;
+                    await vault.reset({confirm:true});
+                    await this.refresh();
+                });
             }
         };
     }

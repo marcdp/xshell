@@ -1,110 +1,87 @@
-import {displayDate, identitiesHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity.js";
-import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault/vault.js";
+import {displayDate} from "../../utils/identity.js";
 
 const kinds = {secrets:"Secret", keys:"Key", certificates:"Certificate", connections:"Connection"};
 
 export default {
     contract:{description:"Inspect and remove individual Vault resources with verified missing owners."},
     meta:{title:"Verified Vault orphans", icon:"x-key"},
-    template:`
-        <x-notice type="info" label="Verified missing owners"
-            message="An orphan has authenticated ownership, but its original Identity UUID is absent from the authoritative registry. This does not mean the record is damaged."></x-notice>
-        <x-notice x-if="state.error" type="error" label="Orphan administration" x-attr:message="state.error"></x-notice>
-        <x-button x-if="state.registryError" label="Open Identities" command="openIdentities"></x-button>
-        <x-button x-if="state.available" label="Refresh" command="refresh" x-attr:disabled="state.busy"></x-button>
-        <x-notice x-if="state.phase == 'loading'" type="working" label="Checking for verified orphans"></x-notice>
-        <x-empty x-elseif="state.phase == 'empty'" label="No verified orphans" icon="x-key"></x-empty>
-        <x-listview x-elseif="state.phase == 'loaded'" view="list" aria-label="Verified Vault orphans">
-            <x-listview-body>
-                <x-listview-item x-for="item in state.items" x-key="rowId" x-attr:path="item.rowId" x-attr:label="item.title" x-attr:description="item.details" icon="x-key">
-                    <span slot="bottom" x-text="item.details"></span>
-                    <x-button slot="right" icon="x-close" label="Remove" x-on:click="remove" x-attr:data-id="item.rowId" x-attr:disabled="state.busy"></x-button>
-                </x-listview-item>
-            </x-listview-body>
-        </x-listview>
+    style:`
+        x-listview {overflow-x:auto;}
+        x-listview-head, x-listview-body {min-width:53em;}
     `,
-    state:{phase:"loading", items:[], available:false, busy:false, error:"", registryError:false},
+    template:`
+        <x-notice type="info" label="Verified missing ownership"
+            message="These resources have authenticated ownership, but their original Identity UUIDs are absent from the registry."></x-notice>
+        <x-notice x-if="state.error" type="error" label="Verified orphans" x-attr:message="state.error"></x-notice>
+        <x-notice x-if="state.loading" type="working" label="Checking for verified orphans"></x-notice>
+        <x-datafield label="Verified orphans" class="no-padding">
+            <x-listview view="details" aria-label="Verified Vault orphans">
+                <x-listview-head>
+                    <x-listview-column label="Resource"></x-listview-column>
+                    <x-listview-column label="Collection" width="8em"></x-listview-column>
+                    <x-listview-column label="Original Identity UUID" width="20em"></x-listview-column>
+                    <x-listview-column label="Last used" width="10em"></x-listview-column>
+                    <x-listview-column width="4em" style="text-align:right">
+                        <x-button label="Refresh" class="anchor" command="refresh" x-attr:disabled="state.busy || state.loading"></x-button>
+                    </x-listview-column>
+                </x-listview-head>
+                <x-listview-body>
+                    <x-listview-item x-for="item in state.items" x-key="rowId" x-attr:path="item.rowId" x-attr:label="item.name"
+                        x-attr:description="item.label" icon="x-key">
+                        <span x-text="item.kind"></span>
+                        <span x-text="item.identityId"></span>
+                        <span x-text="item.lastUsed"></span>
+                        <div style="text-align:right">
+                            <x-button class="anchor" icon="x-close" tooltip="Remove" x-on:click="remove" x-attr:data-id="item.rowId"
+                                x-attr:disabled="state.busy"></x-button>
+                        </div>
+                    </x-listview-item>
+                </x-listview-body>
+            </x-listview>
+            <x-empty class="plain" x-if="!state.loading && !state.error && !state.items.length" label="No verified orphans" icon="x-key"></x-empty>
+        </x-datafield>
+    `,
+    state:{items:[], loading:true, busy:false, error:""},
 
-    controller({state, page, vault, identities, dialog, bus, events, navigation}) {
-        const lifetime = new AbortController();
-        const signal = vaultSessionSignal(vault, lifetime.signal, page.context?.vaultGeneration);
-        let invalid = false;
-        let sequence = 0;
-
+    controller({state, vault, dialog}) {
         return {
-            async load() {
-                // Orphan administration uses only the worker's verified inventory and requires this unlocked session.
-                if (!observeIdentityGeneration(identities, events, () => this.invalidate(), page.context?.identityGeneration)) return;
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidate(), signal)) return;
-                events.on(bus, "vault:status-changed", () => { if (!this.active()) this.invalidate(); });
-                events.on(bus, "vault:changed", "refresh");
-                events.on(bus, "identities:changed", "refresh");
-                try {
-                    await vault.ready();
-                    if (!this.active()) return this.invalidate();
-                    state.available = true;
-                    await this.refresh();
-                } catch (error) {
-                    if (!invalid && !lifetime.signal.aborted) Object.assign(state, {phase:"failed", error:error?.message || "Vault is unavailable."});
-                }
-            },
-
-            active() { return !invalid && !identities?.generationSignal?.aborted && !page.context?.identityGeneration?.aborted && currentVaultSession(vault, signal); },
-
-            invalidate() {
-                invalid = true;
-                Object.assign(state, {available:false, items:[], phase:"unavailable", registryError:false,
-                    error:(identities?.generationSignal?.aborted || page.context?.identityGeneration?.aborted) ? invalidIdentityContext :
-                        "This Vault session is unavailable or has ended. Unlock Vault and reopen orphan administration."});
-            },
-
-            unload() {
-                lifetime.abort();
-                this.invalidate();
-            },
+            load() { return this.refresh(); },
 
             async refresh() {
-                if (!this.active() || !state.available) return;
-                const read = ++sequence;
-                Object.assign(state, {phase:"loading", items:[], error:"", registryError:false});
+                // Use the authoritative orphan inventory.
+                state.loading = true;
+                state.error = "";
                 try {
                     const items = await vault.orphans.list();
-                    if (read !== sequence || !this.active()) return;
-                    state.items = items.map(({collection, id, identityId, revision, name, label, description, createdAt, lastUsedAt}) => ({
-                        rowId:`${collection}:${id}`, collection, id, identityId, revision, name, title:`${kinds[collection]} · ${name}`,
-                        details:[label && label !== name && label, description, `Original owner: ${identityId}`, `Revision: ${revision}`,
-                            `Created: ${displayDate(createdAt)}`, `Last used: ${displayDate(lastUsedAt)}`].filter(Boolean).join(" · ")
+                    state.items = items.map(({collection, id, identityId, revision, name, label, lastUsedAt}) => ({
+                        rowId:collection + ":" + id, collection, id, identityId, revision, name, label:label === name ? "" : label,
+                        kind:kinds[collection], lastUsed:displayDate(lastUsedAt)
                     }));
-                    state.phase = items.length ? "loaded" : "empty";
                 } catch (error) {
-                    if (read !== sequence || !this.active()) return;
-                    Object.assign(state, {phase:"failed", registryError:error?.code?.startsWith("identity-") ?? false,
-                        error:error?.message || "Unable to verify orphan records."});
+                    state.items = [];
+                    state.error = error?.message || "Unable to verify orphan records.";
+                } finally {
+                    state.loading = false;
                 }
-            },
-
-            async openIdentities() {
-                await navigation.navigate({href:identitiesHref, page, open:"stack"});
             },
 
             async remove({event}) {
+                // Confirm individual removal and supply the Service's required revision.
                 const item = state.items.find(row => row.rowId === event.currentTarget.dataset.id);
-                if (!item || state.busy || !this.active()) return;
-                const {collection, id, identityId, revision, name} = item;
+                if (!item || state.busy) return;
+                const {collection, id, identityId, revision, name, kind} = item;
                 state.busy = true;
                 state.error = "";
                 try {
-                    const result = await dialog.confirm({title:"Permanently remove this orphan?", variant:"yesno",
-                        message:`Remove ${kinds[collection]} '${name}' (original owner ${identityId}) from local Vault storage? This cannot be undone.`});
-                    if (result !== "yes" || !this.active()) return;
+                    const result = await dialog.confirm({title:"Remove verified orphan?", variant:"yesno",
+                        message:"Permanently remove " + kind + " '" + name + "' from local Vault storage?"});
+                    if (result !== "yes") return;
                     await vault.orphans.remove({collection, id, identityId, expectedRevision:revision});
-                    if (this.active()) await this.refresh();
+                    await this.refresh();
                 } catch (error) {
-                    if (!this.active()) return;
-                    if (["vault-orphan-ineligible", "vault-orphan-not-found", "vault-orphan-conflict"].includes(error?.code)) await this.refresh();
-                    if (this.active()) state.error = error?.message || "Orphan removal could not be confirmed.";
+                    state.error = error?.message || "Unable to remove the orphan.";
                 } finally {
-                    if (!lifetime.signal.aborted) state.busy = false;
+                    state.busy = false;
                 }
             }
         };
