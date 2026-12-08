@@ -1,4 +1,4 @@
-import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu-presenter.js";
+import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu.js";
 import { profileColorStyle, resolveProfileIcon } from "../utils/profiles.js";
 // component
 export default {

@@ -35,7 +35,7 @@ export function normalizeRealm(realm) {
 export default normalizeRealm;
 
 export function checkRealmTransport(realm, allowHttpLocalhost) {
-    // The HTTP exception applies only to the exact localhost hostname.
+    // When the transport policy allows loopback HTTP, only localhost and 127.0.0.1 qualify.
     const {protocol, hostname} = new URL(realm);
     if (protocol !== "https:" && !(protocol === "http:" && allowHttpLocalhost && (hostname === "localhost" || hostname === "127.0.0.1"))) {
         throw new TypeError("This Connection provider requires an HTTPS realm.");

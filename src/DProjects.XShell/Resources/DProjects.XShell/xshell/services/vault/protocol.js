@@ -3,8 +3,8 @@
 import {UUID_PATTERN} from "./storage-schema.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Older worker generations do not enforce conditional named-resource operations.
-export const VERSION = 21;
+// Older worker generations do not enforce exact Passkey registration preconditions.
+export const VERSION = 22;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -34,6 +34,7 @@ const routingMessages = Object.freeze({
     "identity-schema-unsupported":"Unsupported Identity database schema.",
     "identity-registry-unavailable":"The authoritative Identity registry is unavailable.",
     "vault-resource-conflict":"The selected Vault resource changed. Reopen it or refresh the inventory.",
+    "vault-passkey-conflict":"The selected Vault passkey registration changed. Reopen it or refresh the inventory.",
     "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
     "vault-orphan-not-found":"The selected Vault orphan record was not found.",
     "vault-orphan-ineligible":"The selected Vault record is not an orphan of that Identity.",
@@ -133,6 +134,27 @@ export function checkCredentials(method, options = {}) {
     const [label, ...fields] = credentials[method];
     if (!isRecord(options)) throw new TypeError(`${label} options must be an object.`);
     if (Reflect.ownKeys(options).some(key => !fields.includes(key))) throw new TypeError(`${label} options contain an unknown property.`);
+}
+
+const expectedPasskey = ["expectedRegistration", "expectedRevision"];
+
+export function checkPasskeyPreconditions(options = {}) {
+    // Both fields are required for an exact observation. Validate descriptors before reading values.
+    if (!record(options, [], expectedPasskey) || !isJsonValue(options) ||
+        (Object.keys(options).length && (typeof options.expectedRegistration !== "string" ||
+            !/^[0-9a-f]{64}$/u.test(options.expectedRegistration) || !validRevision(options.expectedRevision)))) {
+        throw new TypeError("Invalid Vault passkey registration preconditions.");
+    }
+}
+
+export function checkPasskeyArguments(method, args) {
+    // Check mutation envelopes before sending them or making a worker admission decision.
+    if (method === "passkeys.update") {
+        if (!record(args[1], [], ["label", "description"]) || !isJsonValue(args[1]) || !Object.keys(args[1]).length) {
+            throw new TypeError("Passkey metadata must contain only a label, a description, or both.");
+        }
+        checkPasskeyPreconditions(args[2]);
+    } else if (method === "passkeys.remove") checkPasskeyPreconditions(args[1]);
 }
 
 const expectedRecord = ["expectedId", "expectedRevision"];

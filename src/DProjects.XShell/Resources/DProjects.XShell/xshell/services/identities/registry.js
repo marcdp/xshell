@@ -1,4 +1,4 @@
-import {useStorage} from "../../utils/storage-maintenance.js";
+import {requireIdentityMaintenance, useStorage} from "../../utils/storage-maintenance.js";
 import {identitySnapshot} from "./metadata.js";
 
 const STORE = "identities";
@@ -81,8 +81,9 @@ export default class IdentitiesRegistry {
         return this.#edit(id, expectedRevision, (_, store, guard) => guard(store.delete(id)), signal, checkCurrent);
     }
 
-    replaceUnderMaintenance(records) {
+    replaceUnderMaintenance(records, admission) {
         // The replacement coordinator already holds exclusive database admission. Never acquire it again.
+        requireIdentityMaintenance(admission, this.#name);
         const populate = store => { for (const record of records) store.add(record); };
         return this.#run("readwrite", store => store.clear(), (_, store) => populate(store), undefined, undefined, true, populate);
     }

@@ -1,7 +1,5 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
-
-import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault-password-policy.js";
-import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
+import {MIN_PASSWORD_LENGTH, currentVaultSession, meetsPasswordMinimum, observeVaultGeneration, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault.js";
+import {formatVaultSessionDuration} from "../../utils/format.js";
 
 export default {
     meta: {
@@ -75,6 +73,8 @@ export default {
         let closing = false;
         let initializing = false;
         let enrollmentPassword = null;
+        let enrollmentSession;
+        const generation = vaultGenerationSignal(vault, page.context?.vaultGeneration);
 
         return {
             clearPasswords() {
@@ -86,6 +86,23 @@ export default {
             clearEnrollmentPassword() {
                 // Release the master password retained for optional passkey enrollment.
                 enrollmentPassword = null;
+                enrollmentSession = undefined;
+            },
+
+            invalidateEnrollment() {
+                // A fresh unlocked session cannot reuse the previous session's enrollment password.
+                if (!this.canAuthenticate() || !state.setupPasskey) return;
+                this.clearEnrollmentPassword();
+                state.setupPasskey = false;
+                state.status = vault.status;
+                state.error = vault.status === "unlocked" ? "The Vault session changed before passkey setup completed."
+                    : "The vault was locked before passkey setup completed. Unlock it to continue.";
+            },
+
+            canAuthenticate() {
+                // Check the captured generation before using credentials or accepting asynchronous results.
+                if (generation?.aborted || vault.resetProgress) this.invalidateGeneration();
+                return alive && !closing && !state.obsolete;
             },
 
             invalidateGeneration() {
@@ -99,7 +116,7 @@ export default {
 
             async closeUnlocked() {
                 // Close the dialog only when the Vault Service confirms an unlocked vault.
-                if (!alive || closing || state.obsolete || initializing || state.setupPasskey || vault.status !== "unlocked") return false;
+                if (!this.canAuthenticate() || initializing || state.setupPasskey || !currentVaultSession(vault)) return false;
                 closing = true;
                 this.clearPasswords();
                 this.clearEnrollmentPassword();
@@ -109,7 +126,7 @@ export default {
 
             async execute(operation) {
                 // Run one authentication operation and prevent duplicate submissions.
-                if (!alive || closing || state.obsolete || state.busy) return;
+                if (!this.canAuthenticate() || state.busy) return;
                 state.busy = true;
                 state.error = "";
 
@@ -117,7 +134,7 @@ export default {
                     await operation();
                     if (alive && !closing) await this.closeUnlocked();
                 } catch (error) {
-                    if (alive && !closing && !state.obsolete) state.error = error?.message || "Authentication failed.";
+                    if (this.canAuthenticate()) state.error = error?.message || "Authentication failed.";
                 } finally {
                     this.clearPasswords();
                     if (alive) {
@@ -129,7 +146,7 @@ export default {
 
             async load() {
                 // Observe vault lifecycle changes.
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration())) return;
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration(), generation)) return;
                 events.on(bus, "vault:status-changed", "onStatusChanged");
 
                 events.on(bus, "vault:settings-changed", "syncSessionDescription");
@@ -141,15 +158,13 @@ export default {
                 try {
                     // Wait for the vault to discover its state.
                     await vault.ready();
-                    if (!alive || closing || state.obsolete) return;
-                    if (await this.closeUnlocked() || !alive || closing || state.obsolete) return;
+                    if (!this.canAuthenticate() || await this.closeUnlocked() || !this.canAuthenticate()) return;
                     this.syncSessionDescription();
                     state.status = vault.status;
 
                     // Load registered vault passkeys and append the master-password alternative.
                     const passkeys = state.status === "uninitialized" ? [] : await vault.passkeys.list();
-                    if (!alive || closing || state.obsolete) return;
-                    if (await this.closeUnlocked() || !alive || closing || state.obsolete) return;
+                    if (!this.canAuthenticate() || await this.closeUnlocked() || !this.canAuthenticate()) return;
 
                     state.credentials = state.passkeySupported
                         ? passkeys.map(item => ({
@@ -171,7 +186,7 @@ export default {
                         postRender("authenticate");
                     }
                 } catch (error) {
-                    if (!alive || closing || state.obsolete) return;
+                    if (!this.canAuthenticate()) return;
                     state.status = vault.status;
                     state.credentials = [{value:"password", label:"Master password", description:"Lorem ipsum", "icon":"x-password"}];
                     state.credential = "password";
@@ -199,23 +214,19 @@ export default {
 
             async onStatusChanged() {
                 // Handle external unlocking without interrupting an active operation.
-                if (!alive || closing || state.obsolete) return;
+                if (!this.canAuthenticate()) return;
                 if (vault.status === "unlocked") {
                     if (!initializing && !state.setupPasskey && !state.busy) await this.closeUnlocked();
                 } else {
                     // Terminate optional enrollment if the initialized vault becomes locked.
-                    if (state.setupPasskey) {
-                        state.setupPasskey = false;
-                        this.clearEnrollmentPassword();
-                        state.error = "The vault was locked before passkey setup completed. Unlock it to continue.";
-                    }
+                    this.invalidateEnrollment();
                     state.status = vault.status;
                 }
             },
 
             async initialize() {
                 // Validate the master password and confirmation.
-                if (!alive || closing || state.obsolete || state.busy) return;
+                if (!this.canAuthenticate() || state.busy) return;
                 state.error = "";
                 if (!state.password) return void (state.error = "Enter a master password.");
                 if (!meetsPasswordMinimum(state.password)) {
@@ -234,15 +245,21 @@ export default {
                 try {
                     // Initialize the vault before offering passkey setup.
                     await vault.initialize({password});
-                    if (!alive || closing || state.obsolete) return;
-                    if (vault.status !== "unlocked") throw new Error("The vault was locked during initialization.");
+                    if (!this.canAuthenticate()) return;
+                    if (!currentVaultSession(vault)) throw new Error("The vault was locked during initialization.");
                     state.status = vault.status;
 
                     // Prepare optional passkey enrollment.
                     state.setupPasskey = createPasskey;
+                    if (createPasskey) {
+                        const session = enrollmentSession = vaultSessionSignal(vault, generation);
+                        if (session) events.on(session, "abort", () => {
+                            if (session === enrollmentSession) this.invalidateEnrollment();
+                        });
+                    }
                 } catch (error) {
                     this.clearEnrollmentPassword();
-                    if (alive && !closing && !state.obsolete) {
+                    if (this.canAuthenticate()) {
                         state.status = vault.status;
                         state.error = error?.message || "Vault initialization failed.";
                     }
@@ -263,7 +280,9 @@ export default {
 
             async enrollPasskey() {
                 // Register the default passkey automatically or retry from the setup form.
-                if (!alive || closing || state.obsolete || state.busy || !state.setupPasskey) return;
+                if (!this.canAuthenticate() || state.busy || !state.setupPasskey) return;
+                const session = enrollmentSession;
+                if (!currentVaultSession(vault, session)) return this.invalidateEnrollment();
 
                 state.busy = true;
                 state.error = "";
@@ -271,13 +290,16 @@ export default {
 
                 try {
                     await vault.passkeys.add({id:"this-device", label:"This device", description:"Use this device to unlock vault", password:enrollmentPassword});
-                    if (!alive || closing || state.obsolete) return;
+                    if (!this.canAuthenticate()) return;
+                    if (!currentVaultSession(vault, session)) return this.invalidateEnrollment();
 
                     state.setupPasskey = false;
                     this.clearEnrollmentPassword();
                     await this.closeUnlocked();
                 } catch (error) {
-                    if (alive && !closing && !state.obsolete) state.error = error?.message || "Passkey registration failed.";
+                    if (this.canAuthenticate() && state.setupPasskey && currentVaultSession(vault, session)) {
+                        state.error = error?.message || "Passkey registration failed.";
+                    }
                 } finally {
                     if (alive) state.busy = false;
                 }
@@ -297,7 +319,7 @@ export default {
 
             async authenticate() {
                 // Validate the selected credential.
-                if (!alive || closing || state.obsolete || state.busy) return;
+                if (!this.canAuthenticate() || state.busy) return;
                 state.error = "";
                 state.message = "Unlocking...";
 
@@ -324,7 +346,7 @@ export default {
 
             async cancel() {
                 // Cancel authentication without changing the shared vault state.
-                if (!alive || closing || state.obsolete || state.busy) return;
+                if (!alive || closing || state.busy) return;
                 if (state.setupPasskey) return await this.skipPasskey();
                 closing = true;
                 this.clearPasswords();

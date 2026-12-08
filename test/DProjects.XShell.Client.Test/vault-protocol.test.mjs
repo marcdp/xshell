@@ -1363,6 +1363,40 @@ test("WebAuthn adapter clears native PRF data when the worker cancels a late bro
     assert.deepEqual(await a.passkeys.list(), []);
 });
 
+test("the Passkey wire operations enforce exact registrations and reject obsolete authentication", async () => {
+    const worker = host(), a = rawPort(worker), b = rawPort(worker);
+    const query = port => port.next(({type}) => type === "interaction");
+    const reply = (port, {id, request}, credential) => port.post({type:"interaction-result", id, request,
+        value:{rawId:Uint8Array.of(credential), prfEnabled:true, prfOutput:new Uint8Array(32).fill(credential)}});
+    const enroll = async credential => {
+        const adding = b.invoke("passkeys.add", [{id:"device", label:"Device", password}]).result;
+        reply(b, await query(b), credential);
+        return (await adding).value;
+    };
+    await Promise.all([a.open(), b.open()]);
+    await a.invoke("initialize", [{password}]).result;
+    const first = await enroll(1);
+    const expected = {expectedRegistration:first.registration, expectedRevision:first.revision};
+    for (const [method, args] of [["passkeys.remove", ["device", {expectedRevision:1}]],
+        ["passkeys.update", ["device", {label:"New"}, {...expected, identityId:crypto.randomUUID()}]]]) {
+        assert.equal((await a.invoke(method, args).result).error.name, "TypeError");
+    }
+
+    // Perform reauthentication while the existing session allows another port to replace the registration.
+    const authenticating = a.invoke("unlockWithPasskey", [{id:"device"}]).result;
+    const pending = await query(a);
+    const revision = b.revision();
+    assert.equal((await b.invoke("passkeys.remove", ["device", expected]).result).type, "result");
+    const second = await enroll(2);
+    assert.equal(second.revision, first.revision);
+    reply(a, pending, 1);
+    assert.equal((await authenticating).error.code, "vault-passkey-conflict");
+    assert.equal(a.revision(), revision);
+    assert.equal((await a.invoke("passkeys.update", ["device", {label:"Old editor"}, expected]).result).error.code, "vault-passkey-conflict");
+    assert.equal((await a.invoke("passkeys.remove", ["device", expected]).result).error.code, "vault-passkey-conflict");
+    assert.deepEqual((await b.invoke("passkeys.list").result).value, [second]);
+});
+
 test("an abandoned WebAuthn interaction times out without locking other clients", async () => {
     const nativeTimeout = setTimeout;
     setGlobal("setTimeout", (callback, delay) => {

@@ -2,33 +2,32 @@
 
 ## Status
 
-Accepted — Phases 1 through 7 implemented. Phase 8 remains open.
+Accepted — Implemented.
 
-Phase 1 introduced the independent Identity registry. Phase 2 added authenticated optional ownership of Secrets, Keys, and Certificates,
-restricted deletion, and dependency-aware maintenance. Phase 3 makes that registry authoritative for all Vault ownership. It moves Connections
-to `vault.connections`, removes encrypted Vault Identity storage and its API, and extends restricted deletion to all four resource collections.
+## Implementation summary
 
-Connections use encrypted record format 5 and require an independent UUID. Vault continues to use database schema 4.
-The worker checks the authoritative owner and original authenticated Connection before each native dispatch, with short lifecycle admission
-during routing, credential decryption, and dispatch. Remote I/O and streams proceed after admission releases. See
-[Identity](../30-subsystems/70-identity.md) and [Vault](../30-subsystems/100-vault.md#connections) for current behavior.
+- The independent Identities Service owns the single registry, public metadata, ordered informational claims, and best-effort operational usage.
+  The Service exposes metadata and revision-based edits independently of Vault. Frozen handles scope confidential operations to one owner and generation.
+- The Vault Service owns Secrets, Keys, Certificates, Connections, and verified orphan administration. Ownership is optional for the first three
+  collections and required for Connections. The worker authenticates ownership and names, coordinates restricted deletion, and verifies the
+  authoritative route before each outbound Fetch dispatch. Authenticated Fetch delegates to Vault Connections.
+- A master password or Passkey opens the same Profile-local Vault session and DEK. Protected operations resume only after the worker issues a
+  definitive, single-use pre-execution challenge. Passkey updates and removal can require the exact enrollment and revision.
+- Identity schema 1, Vault schema 4, authentication format 2, named resource format 4, and Connection format 5 are current. Worker protocol 22
+  adds exact Passkey operation signatures. Existing records keep their formats. Earlier running workers require a new generation.
+- Preferences exposes independent Identity management and shared ownership-aware Vault editors. Exact-record preconditions and generation
+  and session signals protect delayed UI operations. Reset targets Vault alone. Internal atomic Identity replacement drains Vault and the
+  participating Identity generation while preserving the encrypted Vault database.
+- Public restoration, archives, synchronization, and Filesystem authentication integration remain separate work.
 
-Phase 4 added frozen, lazy Identity resource facades, single-use pre-execution authentication resume, verified orphan inventory and exact
-removal, and best-effort operational Identity usage. It introduced worker protocol 20 without changing database schemas or encrypted formats,
-and retained the explicit-owner Connection editor. The repository retired `x-backup` before Phase 3; no archive path was restored.
+The browser-local boundary is cooperative. Arbitrary hostile same-origin code can bypass application coordination, invoke unlocked
+Vault operations, or read public Identity metadata. Ownership adds organizational and lifecycle guarantees within a shared session.
+Database rollback, physical erasure, and historical documents outside the generation protocol remain outside these guarantees.
 
-Phase 5 finalized storage diagnostics, explicit Vault reset, and authentication grant revocation. It kept the existing storage formats and
-worker protocol 20.
-
-Phase 6 exposes [independent Identity management](../30-subsystems/70-identity.md#identities-in-preferences) and
-[ownership-aware Vault administration](../30-subsystems/100-vault.md#vault-pages) as peer Preferences contributions. Shared stacked editors
-address exact resource UUIDs and immutable owner scopes. The worker now uses protocol 21 to enforce optional exact-record preconditions and
-create-only Secrets; Vault schema 4, authentication format 2, resource format 4, Connection format 5, and Identity schema 1 do not change.
-Public restoration, archives and synchronization remain deferred.
-
-Phase 7 establishes independent Identity generation admission, user-interface invalidation, and internal atomic snapshot replacement.
-Vault-only reset preserves Identity generations; Identity-only replacement drains the dependent Vault worker without modifying its
-database. Identity schema 1, Vault schema 4, encrypted formats, and worker protocol 21 are unchanged.
+Focused Identity, Vault, and Profile regressions ran with native Chromium and Firefox. Both browsers exercised packed Preferences
+and tested obsolete state after same-UUID replacement. Native history traversal reloaded the document in both runs. The tests also
+exercised persisted page lifecycle events. Passkey regression coverage uses synthetic WebAuthn results with real cryptography.
+The [Vault validation and benchmark commands](../30-subsystems/100-vault.md#release-validation) describe the test scope.
 
 [ADR-0010](0010-vault-identities.md) records the superseded Vault Identity persistence, ownership, and public API. The current model preserves
 UUID-based ownership, destination routing, and worker-side confidential execution. ADR-0010 superseded
@@ -57,20 +56,22 @@ XShell Profile
 │   └── Identities
 │       ├── Metadata
 │       └── Informational claims
-└── Vault Service
-    ├── Authentication
-    │   ├── Master password
-    │   └── Passkeys
-    ├── Secrets          (optional Identity association)
-    ├── Keys             (optional Identity association)
-    ├── Certificates     (optional Identity association)
-    └── Connections      (required Identity association)
+├── Vault Service
+│   ├── Authentication
+│   │   ├── Master password
+│   │   └── Passkeys
+│   ├── Secrets          (optional Identity association)
+│   ├── Keys             (optional Identity association)
+│   ├── Certificates     (optional Identity association)
+│   ├── Connections      (required Identity association)
+│   └── Verified orphan administration
+└── Authenticated Fetch Service
 ```
 
 Identities owns definitions, metadata, claims, lifecycle, and selection by consumers. Its handles provide convenient access to associated Vault
 resources. Vault owns confidential persistence, master password and Passkey authentication, session lifecycle, cryptographic operations, Connection
 providers, and authenticated request execution. All associated confidential records remain physically and cryptographically owned by Vault.
-The Vault database has no Identity collection in the target design. Vault remains directly usable without going through an Identity handle.
+The Vault database has no Identity collection. Vault remains directly usable without going through an Identity handle.
 
 ## Identity entity
 
@@ -92,7 +93,7 @@ or a locally defined principal without any external issuer. A principal need not
 for their own configuration or operation. The Service has no active, primary, default, or preferred Identity. Destination realms belong to Connections.
 
 Issuer and subject are descriptive and carry no local verification. Labels, issuers, subjects, and claims confer no local identity equivalence.
-Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID. Supported restoration preserves original UUIDs.
+Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID. Internal snapshot replacement preserves UUIDs.
 
 ### Claims and privacy
 
@@ -117,15 +118,14 @@ automatic confidentiality classification. A concrete future requirement may just
 
 ## Identities Service and persistence
 
-The conceptual metadata API is `identities.create(options)`, `get(id)`, `getInfo(id)`, `list()`, `has(id)`, `update(id, options, preconditions)`,
+The metadata API is `identities.create(options)`, `get(id)`, `getInfo(id)`, `list()`, `has(id)`, `update(id, options, preconditions)`,
 and `remove(id, preconditions)`. `get()` yields an Identity handle and metadata reads yield defensive snapshots. Use explicit input validation,
 immutable UUIDs, revision-based write preconditions checked at commit, regular Service contracts and dependency injection, and Profile admission.
 Publish cross-tab mutation notifications after commit so consumers can refresh. Notifications do not replace fresh reads or concurrency checks.
 
 Create, get, list, existence checks, selection, and ordinary metadata updates do not invoke Vault. Removal follows the ownership checks below.
 The Identities Service owns no cryptographic operations, credential storage, authentication providers, or authenticated HTTP execution.
-Expected implementation locations are `xshell/services/identities/identities.js`, `xshell/services/identities/registry.js`, and
-`xshell/contracts/identities.json`, subject to the existing [Service conventions](../10-architecture/100-services.md).
+The implementation uses the ordinary [Service lifecycle and contract validation](../10-architecture/100-services.md).
 
 Store Identity metadata in a dedicated IndexedDB database with its own schema version, independent of Vault's schema and encrypted record formats.
 Use the existing `indexedDBName("identities", basePath, profileId)` convention. Examples are `xshell-identities` for root Default,
@@ -147,7 +147,7 @@ or the intentionally unassociated scope. Two Identities and the unassociated sco
 `signing-key`. Each record retains an immutable internal UUID. Ownership is immutable after creation. Normal metadata edits and supported resource
 renames preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
 
-Phase 2 indexes the canonical `ownerScope` and the tuple `[ownerScope, name]`. The internal scope is an owner UUID or the empty string
+Named resource indexes use the canonical `ownerScope` and the tuple `[ownerScope, name]`. The internal scope is an owner UUID or the empty string
 for an unassociated resource. IndexedDB does not index `null` as a valid key component. A unique compound index using
 nullable `identityId` alone would leave unassociated names outside the uniqueness check. The implementation must enforce uniqueness in both
 scopes and keep intentionally unassociated records distinct from records whose owners cannot be resolved.
@@ -244,10 +244,10 @@ the request. It revalidates session, owner, routing choice, and Connection admis
 It cancels invalidated operations. Selection or revalidation failure never retries through another Identity, Connection, or unauthenticated
 transport. No interactive Identity disambiguation is introduced.
 
-Match realms on exact scheme, hostname, and effective port with whole path segments. Preserve the existing HTTPS policy and its exact `localhost`
-exceptions for HTTP Basic and development generations, ambient credential omission, redirect rejection, cache and referrer restrictions, abort
-handling, and sanitized diagnostics. The document-side Service delegates execution and receives a response. Credential preparation stays in the
-worker. See [Vault routing and providers](../30-subsystems/100-vault.md#providers-and-realms).
+Match realms on exact scheme, hostname, and effective port with whole path segments. HTTPS is required except for the exact `localhost`
+and `127.0.0.1` cases permitted for HTTP Basic and development generations. The worker omits ambient credentials, rejects redirects, applies
+cache and referrer restrictions, and sanitizes diagnostics. The document-side Service delegates execution and receives a response. See
+[Vault routing and providers](../30-subsystems/100-vault.md#providers-and-realms).
 
 ## Cross-database lifecycle
 
@@ -257,7 +257,7 @@ admitted application and Profile's authoritative Identity store. A document asse
 
 - Serialize owner validation and ownership-changing commits against Identity removal and storage replacement. A normal associated-resource create
   verifies an existing owner under that coordination and holds admission through the Vault commit. Owner-scoped operations reject stale handles
-  whose Identity was removed. Restoration may introduce valid unresolved owner references through the separately authorized restore workflow.
+  whose Identity was removed. Internal Identity replacement can leave valid unresolved owner references.
 - Protect request admission and the final pre-dispatch check against concurrent Identity removal or replacement. Do not retain admission while
   waiting for user interaction or remote I/O. Revalidate after those waits when resuming protected work. Close or cancel affected worker operations
   and invalidate routing state and stale handles when storage is replaced or Profile admission is lost.
@@ -359,11 +359,13 @@ The lifetime generation mechanism and lock order are specified by [ADR-0009](000
 The Vault worker drains before Identity barriers are acquired. The exclusive Identity generation grant rules out access by obsolete
 participating documents even with no open IndexedDB connection, or when incoming UUIDs and revisions are unchanged. Metadata operations
 and lifetime admission remain independent of Vault. Identity-only replacement does not rewrite encrypted data or revive the old session.
-The verified orphan policy applies to unresolved ownership; later restoration of the original UUID can restore eligibility.
+The internal registry write requires a permit for the same database while its exclusive barriers are held. Usage transactions from the obsolete
+Vault generation settle before replacement and cannot update the new record, even when its UUID, revision, and creation timestamp are unchanged.
+The verified orphan policy applies to unresolved ownership. Restoring the original UUID through internal replacement can restore eligibility.
 
 This phase supersedes the former “Profiles and Backup” roadmap entry. `x-backup` is retired and `x-sync` remains separate planned work.
-A future workflow must authorize the exact mount and Profile, exclude historical nonparticipating documents, validate each independent
-resource, and provide appropriate confidentiality and integrity for Identity metadata as well as Vault's encrypted records. Preserve
+A future workflow must authorize the exact mount and Profile, revalidate destination state prepared before maintenance, exclude historical
+nonparticipating documents, validate each independent resource, and protect Identity metadata as well as Vault's encrypted records. Preserve
 Vault's encrypted bytes, authenticated owner UUIDs and associated data, immutable resource IDs, and required authentication wrappers.
 Do not decrypt for transport. A combined workflow must apply dependency-aware maintenance and report partial completion; there is no
 cross-database atomicity. Remote storage, schedules, conflict resolution, archives, and public import, export, and restore are out of scope.

@@ -955,13 +955,19 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     await assert.rejects(identity.connections.test(bearer(http)), /requires an HTTPS realm/);
     await assert.rejects(identity.connections.test({authType:"httpApiKey", realm:http, authInfo:{headerName:"X-API-Key", apiKey:"test"}}),
         /requires an HTTPS realm/);
-    // IP addresses and related hostnames do not qualify for the localhost exception.
-    for (const hostname of ["storage.example", "127.0.0.1", "[::1]", "localhost.example", "localhost."]) {
+    // The supported IPv4 host is a separate realm. Other IP addresses and related hostnames are ineligible.
+    const ipv4 = "http://127.0.0.1:8080/docs/";
+    await assert.rejects(identity.connections.fetch(ipv4), {code:"connection-not-found"});
+    for (const hostname of ["storage.example", "127.0.0.2", "[::1]", "localhost.example", "localhost."]) {
         const options = basic(`http://${hostname}:8080/docs`, "synthetic");
         await assert.rejects(identity.connections.create("remote-http", options), /requires an HTTPS realm/);
         await assert.rejects(identity.connections.test(options), /requires an HTTPS realm/);
     }
     assert.equal(outbound.length, 5);
+    await identity.connections.create("plain-ipv4", basic(ipv4, "ipv4"));
+    assert.equal((await identity.connections.fetch(ipv4)).status, 204);
+    assert.deepEqual([outbound.at(-1).url, outbound.at(-1).headers.get("authorization")],
+        [ipv4, "Basic " + Buffer.from("test:ipv4").toString("base64")]);
 });
 
 test("native Request inheritance reaches the provider and preserves request-local cancellation", {timeout:10_000}, async t => {

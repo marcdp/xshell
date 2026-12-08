@@ -1,6 +1,6 @@
 # Authentication
 
-Use the `authenticatedFetch` Service to execute authenticated HTTP requests. A [independent Identity](70-identity.md) owns the [Connections](100-vault.md#connections)
+Use the `authenticatedFetch` Service to execute authenticated HTTP requests. An [independent Identity](70-identity.md) owns the [Connections](100-vault.md#connections)
 that specify the destination scope, provider, and encrypted credentials. The destination server decides whether to trust the credential and authorize
 the operation.
 
@@ -85,8 +85,8 @@ and reports an explicit error if the required ML-DSA operation is unavailable. E
 Vault unlock is separate from authentication to an HTTP destination. The Vault SharedWorker derives the password wrapping key from the exact
 validated configuration stored with the encrypted DEK. New Vaults use PBKDF2-HMAC-SHA-256 with 600,000 iterations and a random 16-byte salt.
 Existing wrappers can use 600,000–5,000,000 iterations; unlocking does not rewrite them, and password replacement keeps a stronger count.
-Passkeys still derive their independent wrapping key from WebAuthn PRF output using HKDF-SHA-256. Cancellation prevents a late result
-from unlocking Vault; it need not interrupt native cryptography that has already started. See
+Passkeys derive their independent wrapping key from WebAuthn PRF output using HKDF-SHA-256. The worker rechecks the enrollment before
+installing the session. Removal, replacement, or cancellation can make an in-flight result ineligible even after native cryptography succeeds. See
 [Vault password key derivation](100-vault.md#password-key-derivation).
 
 ### Protected Identity operations
@@ -97,10 +97,11 @@ or uninitialized without opening or waiting for the dialog. Direct Vault managem
 restricted Identity removal do not prompt.
 
 The worker can challenge a call only before confidential execution, lifecycle admission, storage mutation, or upload handoff. Concurrent
-interactive calls in one document share a dialog. Each call retains its own original arguments and can resume once with the challenge for
-that worker, owner, and newly admitted session. The worker checks the authoritative owner on resume. A successful dialog is not permission
-to replay a transaction, a dispatched request, a timed-out operation, or work from a superseded session. Neither user interaction nor remote
-network I/O holds an Identity lifecycle lock. Disposed operations cannot resume; a committed write is not rolled back by disposal.
+interactive calls in one document share a dialog. The proxy retains each call's original arguments. The worker grants one resume for the
+originating port, worker generation, method, owner, and first eligible session transition. Grants expire and can be revoked independently
+of the dialog. The worker checks the authoritative owner on resume. This is a cooperative same-origin protocol. The grant carries admission
+state, while the supported proxy carries the arguments. User interaction and remote network I/O run outside Identity lifecycle admission.
+Disposal prevents resume. If a commit or dispatch outcome is uncertain, the proxy reports failure without replaying the operation.
 
 ## Related documentation
 

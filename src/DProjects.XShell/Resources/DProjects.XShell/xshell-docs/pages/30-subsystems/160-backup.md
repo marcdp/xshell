@@ -10,9 +10,9 @@ ineligible until its authenticated ownership is verified and the exact owner exi
 
 The internal Identity snapshot replacement foundation is described in
 [ADR-0013](../60-adr/0013-first-class-identities-and-vault-ownership.md#profiles-storage-lifecycle-and-synchronization-readiness).
-A future consumer must authorize the exact destination mount and Profile, validate complete data, and ensure the participating runtimes
-support coordinated replacement. Identity metadata is locally cleartext but may contain personal or organizational information; a remote
-design must provide confidentiality, integrity, authorization, and destination protection. This phase defines no transport or encryption format.
+A future consumer must authorize the exact destination mount and Profile, revalidate destination state prepared before maintenance,
+and close historical nonparticipating runtimes. Identity metadata can contain personal or organizational information. A remote design
+must provide confidentiality, integrity, authorization, and destination protection. Transport and archive formats remain future work.
 
 A future Vault replacement must preserve its supported encrypted bytes, immutable resource IDs, authenticated owner UUIDs and associated
 data, and the required authentication wrappers. Do not decrypt Vault data just to move it. Identities and Vault may be replaced independently;

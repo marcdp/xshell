@@ -505,7 +505,7 @@ test("Chromium fetches and tests an HTTP Basic localhost realm in production", c
     const received = [];
     const crossOrigin = [];
     await withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
-        const localhost = origin;
+        const localhost = origin.replace("127.0.0.1", "localhost");
         const generation = "1.0.0";
         assert.equal(await setup(page, localhost, {generation}), "uninitialized");
         assert.deepEqual(await page.evaluate(`(async () => {
@@ -565,7 +565,7 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
         const serve = (request, response) => {
             if (!request.url.startsWith("/dev-provider/")) return false;
             if (request.method === "GET") received.push([request.url, request.headers.authorization, request.headers["x-api-key"]]);
-            response.writeHead(204, {"Access-Control-Allow-Origin":request.headers.origin,
+            response.writeHead(204, {...(request.headers.origin && {"Access-Control-Allow-Origin":request.headers.origin}),
                 "Access-Control-Allow-Methods":"GET", "Access-Control-Allow-Headers":"Authorization, X-API-Key"}).end();
             return true;
         };
@@ -575,7 +575,7 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
                 const result = await page.evaluate(`(async () => {
                     const {vault} = fixture;
                     await vault.initialize({password:${literal(password)}});
-            await fixture.createOwner("fixture");
+                    await fixture.createOwner("fixture");
                     const host = "http://localhost:" + location.port + "/dev-provider/";
                     const bearer = {authType:"httpBearer", realm:host + "bearer", authInfo:{token:"fixture-bearer"}};
                     const apiKey = {authType:"httpApiKey", realm:host + "api-key", authInfo:{headerName:"X-API-Key", apiKey:"fixture-api-key"}};
@@ -584,11 +584,12 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
                     const fetched = await vault.connections.fetch(bearer.realm + "/fetch");
                     const saved = await fixture.connections.test({name:"bearer"});
                     const draft = await fixture.connections.test(apiKey);
-                    const denied = await Promise.all(["http://127.0.0.1:5000/", "http://localhost.example.test:5000/", "http://localhost.:5000/"]
+                    const ipv4 = await fixture.connections.test({...bearer, realm:location.origin + "/dev-provider/ipv4/"});
+                    const denied = await Promise.all(["http://localhost.example.test:5000/", "http://localhost.:5000/"]
                         .map(realm => fixture.connections.test({...bearer, realm}).then(() => "response", error => error.message)));
-                    return {statuses:[fetched.status, saved.status, draft.status], denied};
+                    return {statuses:[fetched.status, saved.status, draft.status, ipv4.status], denied};
                 })()`);
-                assert.deepEqual(result.statuses, [204, 204, 204]);
+                assert.deepEqual(result.statuses, [204, 204, 204, 204]);
                 assert.ok(result.denied.every(message => /requires an HTTPS realm/.test(message)));
             });
 
@@ -603,7 +604,8 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
                     const draft = {authType:"httpBearer", realm, authInfo:{token:"fixture-bearer"}};
                     const rejected = await Promise.all([
                         fixture.connections.create("new", draft), vault.connections.fetch(realm),
-                        fixture.connections.test({name:"bearer"}), fixture.connections.test(draft)
+                        fixture.connections.test({name:"bearer"}), fixture.connections.test(draft),
+                        fixture.connections.test({...draft, realm:location.origin + "/dev-provider/ipv4/"})
                     ].map(operation => operation.then(() => "response", error => error.message)));
                     await fixture.connections.remove("bearer");
                     return {names, rejected, removed:!(await fixture.connections.has("bearer"))};
@@ -616,7 +618,8 @@ test("Chromium permits Bearer and API key HTTP localhost realms only in a develo
         assert.deepEqual(received, [
             ["/dev-provider/bearer/fetch", "Bearer fixture-bearer", undefined],
             ["/dev-provider/bearer/", "Bearer fixture-bearer", undefined],
-            ["/dev-provider/api-key/", undefined, "fixture-api-key"]
+            ["/dev-provider/api-key/", undefined, "fixture-api-key"],
+            ["/dev-provider/ipv4/", "Bearer fixture-bearer", undefined]
         ]);
     });
 
@@ -645,7 +648,7 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
         return true;
     };
     await withVaultBrowserFixture(async ({origin, profile}) => {
-        const realm = origin + "/legacy/basic/";
+        const realm = origin.replace("127.0.0.1", "localhost.") + "/legacy/basic/";
         const options = literal({authType:"httpBasic", realm, authInfo:{username:"fixture", password:"synthetic"}});
         await withChromiumPage(profile, async a => {
             assert.equal(await setup(a, origin), "uninitialized");

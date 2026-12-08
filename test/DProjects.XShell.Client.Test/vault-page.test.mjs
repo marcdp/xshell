@@ -18,7 +18,7 @@ const secret = {
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2
 };
 const passkey = {id:"passkey-id", label:"Laptop", description:"Work computer",
-    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2};
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2, registration:"a".repeat(64)};
 const key = {id:"b057be74-452d-40c9-8439-96118e7891fb", identityId:null, revision:2, name:"Signing", label:"Signing key", algorithm:"ECDSA", namedCurve:"P-256", createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null};
 const secretButton = {event:{currentTarget:{dataset:{key:"secrets", id:secret.id}}}};
 const passkeyButton = {event:{currentTarget:{dataset:{id:passkey.id}}}};
@@ -62,7 +62,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
         },
         passkeys: {
             async list() { calls.listPasskeys++; return [passkey]; },
-            async remove(id) { calls.removePasskey.push(id); await dispatch("vault:changed", {kind:"passkey", action:"removed"}); }
+            async remove(...args) { calls.removePasskey.push(args); await dispatch("vault:changed", {kind:"passkey", action:"removed"}); }
         },
         keys: {
             async list() { calls.listKeys++; return keys; },
@@ -404,9 +404,24 @@ test("Vault removes resources and passkeys only after exact confirmation", async
         for (const [records, item] of [[calls.delete, secret], [calls.deleteKey, key], [calls.removeCertificate, certificate]]) {
             assert.deepEqual(records, confirmed ? [{name:item.name, scope:preconditions(item)}] : []);
         }
-        assert.deepEqual(calls.removePasskey, confirmed ? [passkey.id] : []);
+        assert.deepEqual(calls.removePasskey, confirmed ?
+            [[passkey.id, {expectedRegistration:passkey.registration, expectedRevision:passkey.revision}]] : []);
         assert.equal(group(state, "keys").phase, confirmed ? "empty" : "loaded");
     }
+});
+
+test("Vault confirms the original Passkey even if the inventory refreshes while the dialog is open", async () => {
+    const manager = createPage({status:"unlocked"});
+    const {calls, controller, dialog, vault} = manager;
+    await controller.load();
+    const confirmed = Promise.withResolvers();
+    dialog.confirm = () => confirmed.promise;
+    const pending = controller.removePasskey(passkeyButton);
+    vault.passkeys.list = async () => [{...passkey, registration:"b".repeat(64)}];
+    await manager.change("passkey", "saved");
+    confirmed.resolve("yes");
+    await pending;
+    assert.deepEqual(calls.removePasskey, [[passkey.id, {expectedRegistration:passkey.registration, expectedRevision:passkey.revision}]]);
 });
 
 test("Vault waits for lock acknowledgement, clears protected lists, and reloads them after unlock", async () => {

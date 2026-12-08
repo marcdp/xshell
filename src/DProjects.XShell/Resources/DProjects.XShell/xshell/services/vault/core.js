@@ -11,7 +11,7 @@ import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION,
     NAMED_STORES, STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
 import {withIdentityLifecycle} from "../../utils/identity-lifecycle.js";
 import {validIdentityId, validRevision} from "../identities/metadata.js";
-import {binaryView, checkCredentials, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
+import {binaryView, checkCredentials, checkPasskeyArguments, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
 import {ConnectionDiagnosticError, guardedFetch, isHttpResponse, makeRequest} from "./connections/transport.js";
@@ -282,9 +282,23 @@ function validatePasskey(record) {
     return record;
 }
 
-function passkeyInfo({id, label, description, createdAt, modifiedAt, lastUsedAt, revision}) {
+function samePasskeyRegistration(left, right) {
+    // Compare immutable material from independent database reads, ignoring editable metadata and usage.
+    return left.id === right.id && left.version === right.version && left.createdAt === right.createdAt && left.credentialId === right.credentialId &&
+        sameBytes(left.prfSalt, right.prfSalt) && sameBytes(left.wrappedDek?.iv, right.wrappedDek.iv) &&
+        sameBytes(left.wrappedDek?.ciphertext, right.wrappedDek.ciphertext);
+}
+
+function passkeyRegistration({id, version, createdAt, credentialId, prfSalt, wrappedDek}) {
+    // A fresh wrap has a fresh IV even when another enrollment reuses the XShell ID and credential.
+    return sha256Hex(ENCODER.encode(JSON.stringify(["xshell-passkey-registration", id, version, createdAt, credentialId,
+        base64urlEncode(prfSalt), base64urlEncode(wrappedDek.iv), base64urlEncode(wrappedDek.ciphertext)])));
+}
+
+async function passkeyInfo(record) {
     // Expose public registration metadata without the credential ID or wrapping material.
-    return {id, label, description, createdAt, modifiedAt, lastUsedAt, revision};
+    const {id, label, description, createdAt, modifiedAt, lastUsedAt, revision} = record;
+    return {id, label, description, createdAt, modifiedAt, lastUsedAt, revision, registration:await passkeyRegistration(record)};
 }
 
 function getCredentialId(credential) {
@@ -355,8 +369,8 @@ export default class VaultCore {
     #passkeys = Object.freeze({
         add: (options, request) => this.#addPasskey(options, request),
         list: () => this.#listPasskeys(),
-        update: (id, options, request) => this.#updatePasskey(id, options, request),
-        remove: (id, request) => this.#removePasskey(id, request)
+        update: (id, options, preconditions, request) => this.#updatePasskey(id, options, preconditions, request),
+        remove: (id, preconditions, request) => this.#removePasskey(id, preconditions, request)
     });
     #connections = Object.freeze({
         create: (name, options, request) => this.#createConnection(name, options, request),
@@ -753,7 +767,7 @@ export default class VaultCore {
         check();
         const rawDek = await this.#unwrapWithPassword(password, metadata, check);
         try {
-            await this.#activate(rawDek, metadata, epoch, "unlocking", signal, true);
+            await this.#activate(rawDek, metadata, epoch, "unlocking", signal);
         } finally {
             rawDek.fill(0);
         }
@@ -804,7 +818,7 @@ export default class VaultCore {
                 check();
                 throw new Error("The passkey could not unlock this vault or its wrapped key is damaged.", {cause:error});
             }
-            usageSession = await this.#activate(rawDek, metadata, epoch, "passkey unlocking", signal);
+            usageSession = await this.#activate(rawDek, metadata, epoch, "passkey unlocking", signal, registration);
             usedAt = Date.now();
         } finally {
             assertion.prfOutput?.fill(0);
@@ -1438,7 +1452,7 @@ export default class VaultCore {
     }
 
     #checkConnectionTransport(realm, provider) {
-        // HTTP on localhost is available when the provider or worker generation allows it.
+        // The provider or development generation can permit HTTP on the supported loopback hosts.
         checkRealmTransport(realm, provider.allowHttpLocalhost || this.#allowHttpLocalhost);
     }
 
@@ -1805,6 +1819,7 @@ export default class VaultCore {
             wrappedDek,
             ...this.#newNamedRevision()
         };
+        const info = await passkeyInfo(record);
         // Serialize enrollment with password changes as well as concurrent registrations.
         await this.#writeRecord([PASSKEY_STORE, META_STORE], session, (store, transaction) =>
             [store.getAll(), transaction.objectStore(META_STORE).get(VAULT_ID)], (store, [registrations, current]) => {
@@ -1820,7 +1835,7 @@ export default class VaultCore {
         });
         this.#notifyChanged("passkey", "saved");
         check();
-        return passkeyInfo(record);
+        return info;
     }
 
     async #listPasskeys() {
@@ -1829,28 +1844,23 @@ export default class VaultCore {
         if (!this.#metadata) return [];
         validateMetadata(this.#metadata);
         const records = await this.#loadPasskeys();
-        return records.map(passkeyInfo).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+        const inventory = await Promise.all(records.map(passkeyInfo));
+        return inventory.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     }
 
-    async #updatePasskey(id, options, request) {
+    async #updatePasskey(id, options, preconditions = {}, request) {
         // Validate the editable metadata without accepting identity or cryptographic fields.
         checkPasskeyId(id);
-        if (!options || typeof options !== "object" || Array.isArray(options)) {
-            throw new TypeError("Passkey metadata must be an object.");
-        }
-        const fields = Object.keys(options);
-        if (!fields.length || fields.some(key => key !== "label" && key !== "description")) {
-            throw new TypeError("Passkey metadata must contain only a label, a description, or both.");
-        }
+        checkPasskeyArguments("passkeys.update", [id, options, preconditions]);
         const metadata = {};
         if (Object.hasOwn(options, "label")) metadata.label = checkLabel(options.label);
         if (Object.hasOwn(options, "description")) metadata.description = checkDescription(options.description);
 
         // Merge with the current registration and advance its revision in the same transaction.
         const session = await this.#session(request);
-        this.assertSession(session);
+        const observed = await this.#observePasskey(id, preconditions, session);
         await this.#writeRecord(PASSKEY_STORE, session, store => store.get(id), (store, existing) => {
-            this.assertSession(session);
+            this.#requirePasskey(existing, observed);
             if (!existing) throw new Error("The selected passkey is not registered in this local vault.");
             const current = validatePasskey(existing);
             return store.put({...current, ...metadata, ...this.#nextNamedRevision(current, "Passkey")});
@@ -1859,14 +1869,15 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    async #removePasskey(id, request) {
+    async #removePasskey(id, preconditions = {}, request) {
         // Remove a registered passkey from the vault.
         checkPasskeyId(id);
+        checkPasskeyArguments("passkeys.remove", [id, preconditions]);
         const session = await this.#session(request);
-        this.assertSession(session);
+        const observed = await this.#observePasskey(id, preconditions, session);
         let removed = false;
         await this.#writeRecord(PASSKEY_STORE, session, store => store.get(id), (store, existing) => {
-            this.assertSession(session);
+            this.#requirePasskey(existing, observed);
             if (!existing) return;
             validatePasskey(existing);
             removed = true;
@@ -1874,6 +1885,23 @@ export default class VaultCore {
         });
         if (removed) this.#notifyChanged("passkey", "removed");
         this.assertSession(session);
+    }
+
+    async #observePasskey(id, {expectedRegistration, expectedRevision}, session) {
+        // Derive the opaque identity outside IndexedDB, then carry the exact snapshot into the write transaction.
+        if (expectedRegistration === undefined) return;
+        const current = await this.#readRecord(PASSKEY_STORE, store => store.get(id), session);
+        if (!current || validatePasskey(current).revision !== expectedRevision || await passkeyRegistration(current) !== expectedRegistration) {
+            throw routingError("vault-passkey-conflict");
+        }
+        return current;
+    }
+
+    #requirePasskey(current, observed) {
+        // Recheck the revision and the full immutable registration within the same transaction as the mutation.
+        if (observed && (!current || validatePasskey(current).revision !== observed.revision || !samePasskeyRegistration(current, observed))) {
+            throw routingError("vault-passkey-conflict");
+        }
     }
 
     #validateNamedRecord(record, kind = "Secret", version = RESOURCE_RECORD_VERSION) {
@@ -2174,18 +2202,22 @@ export default class VaultCore {
         return records.map(validatePasskey);
     }
 
-    async #activate(rawDek, metadata, epoch, operation, signal, usedPassword = false) {
+    async #activate(rawDek, metadata, epoch, operation, signal, registration) {
         // Install a non-extractable DEK only if authentication is still current.
         const check = () => this.#assertAuthentication(epoch, operation, signal);
         check();
         const dek = await importDek(rawDek);
         check();
 
-        // Read after any queued metadata writes to select the duration at session installation.
-        const current = await this.#loadMetadata(check, signal);
+        // Read the latest authentication records together, after any queued password or registration writes.
+        const [current, passkey] = registration ? await this.#storage.read([META_STORE, PASSKEY_STORE], (store, transaction) =>
+            [store.get(VAULT_ID), transaction.objectStore(PASSKEY_STORE).get(registration.id)], check, signal) :
+            [await this.#loadMetadata(check, signal)];
         check();
+        validateMetadata(current);
         if (current.vaultId !== metadata.vaultId) throw new Error("Vault identity changed during authentication.");
-        if (usedPassword && !samePasswordWrapper(metadata.password, current.password)) {
+        if (registration && (!passkey || !samePasskeyRegistration(validatePasskey(passkey), registration))) throw routingError("vault-passkey-conflict");
+        if (!registration && !samePasswordWrapper(metadata.password, current.password)) {
             throw new Error("Vault password metadata changed during authentication.");
         }
         this.#metadata = current;
@@ -2309,9 +2341,7 @@ export default class VaultCore {
             await this.#writeRecord(storeName, session, store => store.get(record.id), (store, current) => {
                 // Use the stable UUID, or match the original registration when the ID is caller-assigned.
                 if (!current || current.id !== record.id || current.version !== record.version || current.createdAt !== record.createdAt) return;
-                if (storeName === PASSKEY_STORE && (current.credentialId !== record.credentialId ||
-                    !sameBytes(current.prfSalt, record.prfSalt) || !sameBytes(current.wrappedDek?.iv, record.wrappedDek.iv) ||
-                    !sameBytes(current.wrappedDek?.ciphertext, record.wrappedDek.ciphertext))) return;
+                if (storeName === PASSKEY_STORE && !samePasskeyRegistration(current, record)) return;
 
                 // Match the authenticated name and owner before applying usage to the current resource.
                 if (storeName === SECRET_STORE) this.#assertNamedSnapshot(current, record, secretNamePurpose, "Secret");

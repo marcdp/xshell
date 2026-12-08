@@ -1,4 +1,4 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
+import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "../../utils/vault.js";
 
 export default {
     contract: {
@@ -66,24 +66,31 @@ export default {
         let alive = true;
         let closing = false;
         let locked = false;
+        let session;
+        let preconditions;
 
         return {
             async load() {
                 // Require an unlocked vault and use the query identity to select a registration.
                 const id = state.passkeyId;
                 state.editing = Boolean(id);
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true))) return;
+                session = vaultSessionSignal(vault, page.context?.vaultGeneration);
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.onStatusChanged(undefined, true), session)) return;
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
-                    if (!alive || closing || locked) return;
-                    if (vault.status !== "unlocked") return this.onStatusChanged();
+                    if (!this.canAccessVault()) return;
 
                     if (state.editing) {
                         // Load editable metadata and display the immutable registration ID.
                         const passkey = (await vault.passkeys.list()).find(item => item.id === id);
                         if (!this.canAccessVault()) return;
                         if (!passkey) throw new Error("Passkey not found.");
+                        const opened = page.context?.passkey;
+                        if (opened && (opened.id !== id || opened.registration !== passkey.registration || opened.revision !== passkey.revision)) {
+                            throw new Error("The selected Vault passkey registration changed. Reopen it or refresh the inventory.");
+                        }
+                        preconditions = {expectedRegistration:passkey.registration, expectedRevision:passkey.revision};
                         state.id = passkey.id;
                         state.label = passkey.label;
                         state.description = passkey.description;
@@ -104,16 +111,20 @@ export default {
                     }
                     state.ready = true;
                 } catch (error) {
-                    if (alive && !closing && !locked) state.error = error?.message || "Unable to load the passkey editor.";
+                    if (this.canAccessVault()) state.error = error?.message || "Unable to load the passkey editor.";
                 }
             },
 
             canAccessVault() {
-                return alive && !closing && !locked && vault.status === "unlocked";
+                if (!alive || closing || locked) return false;
+                if (currentVaultSession(vault, session)) return true;
+                this.onStatusChanged(undefined, session?.aborted || !!vault.resetProgress || vault.status === "unlocked");
+                return false;
             },
 
             clear() {
                 // Discard credentials and form fields when the editor is invalidated or closed.
+                preconditions = undefined;
                 Object.assign(state, {ready:false, busy:false, error:"", passkeyId:"", id:"", label:"", description:"",
                     createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null, warning:false, password:""});
             },
@@ -147,7 +158,7 @@ export default {
                 state.busy = true;
                 try {
                     if (state.editing) {
-                        await vault.passkeys.update(passkeyId, {label, description});
+                        await vault.passkeys.update(passkeyId, {label, description}, preconditions);
                     } else {
                         // Keep the disabled password field populated while enrollment is pending.
                         await vault.passkeys.add({id, label, description, password:state.password});

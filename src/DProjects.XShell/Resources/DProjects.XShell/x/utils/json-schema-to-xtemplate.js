@@ -1,3 +1,0 @@
-export function jsonSchemaToXTemplate(schema, options = {}) {
-    // ...
-}

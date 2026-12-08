@@ -955,6 +955,101 @@ async function exerciseReplacementOwnership() {
     return "passed";
 }
 
+function gateIdentityUsageTransaction() {
+    // Keep an actual IndexedDB usage transaction active until the test releases its requested abort.
+    const channel = new BroadcastChannel("identity-usage-fixture");
+    const put = IDBObjectStore.prototype.put;
+    let armed = false;
+    channel.onmessage = ({data}) => {
+        if (data !== "arm") return;
+        armed = true;
+        channel.postMessage("armed");
+    };
+    IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        const transaction = this.transaction;
+        if (!armed || transaction.db.name !== "/phase-8-usage:xshell-identities" || !record.lastUsedAt) return request;
+        armed = false;
+        const abort = transaction.abort.bind(transaction);
+        let hold = true, abortRequested = false;
+        transaction.abort = () => {
+            if (!hold) return abort();
+            if (!abortRequested) channel.postMessage("abort-requested");
+            abortRequested = true;
+        };
+        channel.onmessage = event => {
+            if (event.data !== "release") return;
+            hold = false;
+            if (abortRequested) abort();
+            channel.close();
+        };
+        const keepAlive = () => {
+            if (hold) this.get(record.id).onsuccess = keepAlive;
+        };
+        request.addEventListener("success", () => { keepAlive(); channel.postMessage("write-pending"); }, {once:true});
+        return request;
+    };
+}
+
+async function exerciseIdentityUsageReplacement() {
+    const {replaceIdentityStorage} = await import("/services/identities/replacement.js");
+    const mount = "/phase-8-usage", password = "native Identity usage fixture passphrase";
+    const old = fixture(mount), fresh = fixture(mount);
+    const channel = new BroadcastChannel("identity-usage-fixture");
+    const armed = Promise.withResolvers(), write = Promise.withResolvers(), draining = Promise.withResolvers();
+    channel.onmessage = ({data}) => {
+        if (data === "armed") armed.resolve();
+        if (data === "write-pending") write.resolve();
+        if (data === "abort-requested") draining.resolve();
+    };
+    const check = (condition, message) => { if (!condition) throw new Error(message); };
+    try {
+        await old.getVault().initialize({password});
+        const owner = await old.service.create({label:"Original"});
+        const metadata = await owner.getInfo();
+        const snapshot = {...metadata, label:"Replacement"};
+        await owner.secrets.set("token", "synthetic");
+        channel.postMessage("arm");
+        await armed.promise;
+        const using = owner.secrets.get("token").then(value => ({value}), error => ({error}));
+        await write.promise;
+
+        // Maintenance must wait for the worker and the admitted transaction before changing any Identity generation.
+        let replaced = false;
+        const replacing = replaceIdentityStorage(old.service, [snapshot]).then(() => { replaced = true; });
+        try {
+            await draining.promise;
+            const {pending} = await navigator.locks.query();
+            check(!replaced && pending.some(lock => lock.name === mount + ":xshell-vault" && lock.mode === "exclusive"),
+                "Maintenance passed the Vault barrier before the usage transaction settled.");
+            check(!old.service.generationSignal.aborted, "Identity maintenance started before the Vault worker drained.");
+        } finally { channel.postMessage("release"); }
+        await replacing;
+        const {error} = await using;
+        check(error && /identity-context-invalid|connection was lost|locked during access/.test(error.code ?? error.message),
+            "The obsolete protected request did not reject.");
+        const replacement = await fresh.service.getInfo(owner.id);
+        check(JSON.stringify(replacement) === JSON.stringify(snapshot), "The old usage transaction changed the replacement snapshot.");
+        await owner.secrets.get("token").then(() => { throw new Error("An obsolete handle resumed."); }, error => {
+            if (error.code !== "identity-context-invalid") throw error;
+        });
+        const vault = fresh.getVault();
+        for (let attempt = 0; ; attempt++) {
+            try { await vault.ready(); break; }
+            catch (error) {
+                if (attempt === 29 || !/incompatible|lost|started|maintenance/.test(error.message)) throw error;
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+        }
+        await vault.unlock({password});
+        check(await vault.secrets.get("token", {identityId:owner.id}) === "synthetic", "The encrypted resource was lost.");
+        const used = await fresh.service.getInfo(owner.id);
+        check(used.lastUsedAt !== null && used.revision === snapshot.revision && used.modifiedAt === snapshot.modifiedAt,
+            "Fresh usage did not advance independently of the descriptive revision.");
+        return "passed";
+    } finally { channel.close(); old.dispose(); fresh.dispose(); }
+}
+
 async function exerciseHistoryRestore(page) {
     // Navigate away from an actual document with an idle handle, replace in the next document, then go back.
     async function waitFor(expression) {
@@ -1013,7 +1108,11 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 return;
             }
             if (!/^\/[\w./-]+\.js$/u.test(req.url)) return res.writeHead(404).end();
-            try { res.writeHead(200, {"Content-Type":"text/javascript"}).end(await readFile(new URL(req.url.slice(1), resources))); }
+            try {
+                const source = await readFile(new URL(req.url.slice(1), resources), "utf8");
+                const instrumentation = req.url === "/services/vault/worker.js" ? `\n(${gateIdentityUsageTransaction})();` : "";
+                res.writeHead(200, {"Content-Type":"text/javascript"}).end(source + instrumentation);
+            }
             catch { res.destroy(); }
         });
         const temp = await mkdtemp(join(tmpdir(), "xshell-identities-browser-"));
@@ -1032,7 +1131,17 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 assert.equal(await page.evaluate(`(${exerciseVaultOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exercisePhaseFour})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseIdentityReplacement})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
-                assert.equal(await page.evaluate(`(${exerciseReplacementOwnership})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
+                // Long sequences can span multiple native maintenance waits. Use short browser commands while waiting for the result.
+                for (const exercise of [exerciseReplacementOwnership, exerciseIdentityUsageReplacement]) {
+                    await page.evaluate(`(globalThis.replacementOutcome = null, void (${exercise})().then(
+                        result => replacementOutcome = result, error => replacementOutcome = String(error) + "\\n" + error.stack), true)`);
+                    let result;
+                    for (let attempt = 0; attempt < 120 && !result; attempt++) {
+                        result = await page.evaluate("replacementOutcome");
+                        if (!result) await new Promise(resolve => setTimeout(resolve, 250));
+                    }
+                    assert.equal(result ?? exercise.name + " did not settle", "passed");
+                }
                 await page.evaluate(`(globalThis.connectionOutcome = null, void (${exerciseConnectionOwnership})().then(
                     result => connectionOutcome = result, error => connectionOutcome = String(error) + "\\n" + error.stack), true)`);
                 let result;

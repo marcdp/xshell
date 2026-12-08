@@ -1,6 +1,6 @@
-import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault-generation.js";
+import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault.js";
 import {vaultInventory, vaultInventoryState} from "../../utils/vault-preferences.js";
-import {formatVaultSessionDuration} from "../../utils/vault-session-duration.js";
+import {formatVaultSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
     value:String(minutes),
@@ -338,15 +338,18 @@ export default {
                 });
             },
 
-            async openEditor(href, params = {}, generationOnly = false) {
+            async openEditor(href, params = {}, generationOnly = false, passkey) {
                 // Open management editors as stacked Pages without waiting for close results.
                 if (!alive || state.busy || state.resetPhase) return;
-                if (vault.status !== "unlocked") return void (state.error = "Unlock the vault first.");
+                const session = passkey ? passkeySession : vaultSessionSignal(vault, generation.signal);
+                if (!currentVaultSession(vault, session)) return void (state.error = "Unlock the vault first.");
                 state.error = "";
                 try {
-                    await navigation.navigate({href, page, open:"stack", params, context:{vaultGeneration:generationOnly ? vaultGenerationSignal(vault, generation.signal) : vaultSessionSignal(vault, generation.signal)}});
+                    const context = generationOnly ? {vaultGeneration:vaultGenerationSignal(vault, generation.signal), vaultSession:session} :
+                        {vaultGeneration:session, ...(passkey && {passkey})};
+                    await navigation.navigate({href, page, open:"stack", params, context});
                 } catch (error) {
-                    if (alive) state.error = error?.message || "Unable to open the Vault editor.";
+                    if (alive && currentVaultSession(vault, session)) state.error = error?.message || "Unable to open the Vault editor.";
                 }
             },
 
@@ -363,16 +366,18 @@ export default {
             },
 
             async editPasskey({event}) {
-                // Pass the registration id through its canonical query parameter.
+                // Bind delayed stack navigation to the registration and revision shown in this inventory.
                 const passkeyId = event.detail?.value ?? event.currentTarget?.dataset.id;
-                if (passkeyId) await this.openEditor("page:x:/pages/preferences/vault-passkey.js", {"passkey-id":passkeyId});
+                const passkey = state.passkeys.find(item => item.id === passkeyId);
+                if (!passkey) return;
+                const {id, registration, revision} = passkey;
+                await this.openEditor("page:x:/pages/preferences/vault-passkey.js", {"passkey-id":id}, false, Object.freeze({id, registration, revision}));
             },
 
-            async confirmRemoval(options, remove) {
+            async confirmRemoval(options, remove, signal) {
                 // Recheck the session after the confirmation dialog closes.
-                if (!currentVaultSession(vault)) return;
+                if (!currentVaultSession(vault, signal)) return;
                 await this.runAction(async () => {
-                    const signal = vaultSessionSignal(vault, generation.signal);
                     const revision = lockRevision;
                     const result = await dialog.confirm(options);
                     if (result !== "yes" || !alive || revision !== lockRevision || !currentVaultSession(vault, signal)) return;
@@ -383,9 +388,11 @@ export default {
             async removePasskey({event}) {
                 // Remove the selected local registration after confirmation.
                 const passkey = state.passkeys.find(item => item.id === event.currentTarget.dataset.id);
-                if (passkey) await this.confirmRemoval({
-                    title:"Remove passkey", message:`Remove passkey '${passkey.id}' from this local vault?`
-                }, () => vault.passkeys.remove(passkey.id));
+                if (!passkey) return;
+                const {id, registration:expectedRegistration, revision:expectedRevision} = passkey;
+                await this.confirmRemoval({
+                    title:"Remove passkey", message:`Remove passkey '${id}' from this local vault?`
+                }, () => vault.passkeys.remove(id, {expectedRegistration, expectedRevision}), passkeySession);
             }
         };
     }

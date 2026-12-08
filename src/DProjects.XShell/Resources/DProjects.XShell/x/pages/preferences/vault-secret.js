@@ -1,4 +1,4 @@
-import {uuidQuery} from "../../utils/identity-preferences.js";
+import {uuidQuery} from "../../utils/identity.js";
 import {editorOwnerProperties, editorOwnerState, vaultEditorScope} from "../../utils/vault-editor-scope.js";
 
 export default {

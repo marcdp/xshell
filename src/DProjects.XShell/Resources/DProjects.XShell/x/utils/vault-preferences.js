@@ -1,5 +1,5 @@
-import {displayDate, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "./identity-preferences.js";
-import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "./vault-generation.js";
+import {displayDate, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel} from "./identity.js";
+import {currentVaultSession, vaultGenerationSignal, vaultSessionSignal} from "./vault.js";
 
 const preferences = "page:x:/pages/preferences/";
 export const orphansHref = preferences + "vault-orphans.js";

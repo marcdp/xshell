@@ -58,6 +58,8 @@ test("Obsolete authentication Pages discard input and cannot initialize or unloc
     const old = createPage({status:"uninitialized", context:{vaultGeneration:delayed.signal}});
     await old.controller.load();
     assert.equal(old.state.obsolete, true);
+    await old.controller.cancel();
+    assert.deepEqual(old.calls.close, [null]);
 
     const {state, vault, calls, controller, invalidateGeneration} = await loadInitializationPage();
     const initializing = Promise.withResolvers();
@@ -317,6 +319,30 @@ test("Vault authentication Page does not complete enrollment after an external l
         assert.equal(page.state.setupPasskey, false);
         assert.equal(page.state.status, "locked");
         assert.match(page.state.error, /locked before passkey setup completed/u);
+    });
+});
+
+test("Vault authentication Page discards a late enrollment result after a new unlocked session", async () => {
+    await withWebAuthn(async () => {
+        const page = await loadInitializationPage();
+        const oldSession = new AbortController();
+        page.vault.sessionSignal = oldSession.signal;
+        const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+        page.vault.passkeys.add = options => {
+            page.calls.addPasskey.push(options);
+            entered.resolve();
+            return proceed.promise;
+        };
+        const opening = page.controller.initialize();
+        await entered.promise;
+        oldSession.abort();
+        page.vault.sessionSignal = new AbortController().signal;
+        proceed.resolve();
+        await opening;
+        assert.equal(page.state.setupPasskey, false);
+        assert.deepEqual(page.calls.close, []);
+        await page.controller.enrollPasskey();
+        assert.equal(page.calls.addPasskey.length, 1);
     });
 });
 

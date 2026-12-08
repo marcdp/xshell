@@ -1,5 +1,5 @@
 import {indexedDBName} from "../../utils/storage-names.js";
-import {maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
+import {maintainIdentityStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
 import {DEFAULT_PROFILE} from "../profiles/id.js";
 import ProfilesRegistry from "../profiles/registry.js";
 import {requireUsableProfile, withProfileLock} from "../profiles/startup.js";
@@ -33,12 +33,12 @@ export async function replaceIdentityStorage(identities, inventory, cancellation
         await validateProfile();
         await admit();
         generationSignal.throwIfAborted();
-        await maintainStorage([], signal, async () => {
+        await maintainIdentityStorage(basePath, profileId, signal, async admission => {
             // Generation invalidation is expected, but the original document and Profile must still authorize this submission.
             await validateProfile();
-            await new IdentitiesRegistry(identityDatabase, signal, () => {}).replaceUnderMaintenance(records);
+            await new IdentitiesRegistry(identityDatabase, signal, () => {}).replaceUnderMaintenance(records, admission);
         }, () => Object.assign(new Error("Could not prepare Identity storage for replacement. Close other XShell tabs and retry."),
-            {code:"identity-replacement-preparation-failed"}), {vault, identities:identityDatabase});
+            {code:"identity-replacement-preparation-failed"}));
     });
     await (profileId === DEFAULT_PROFILE ? replace() : withProfileLock(basePath, profileId, "shared", replace));
 }

@@ -1,4 +1,4 @@
-import {displayDate, identityError, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, uuidQuery} from "../../utils/identity-preferences.js";
+import {displayDate, identityError, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, uuidQuery} from "../../utils/identity.js";
 import {vaultInventory, vaultInventoryState} from "../../utils/vault-preferences.js";
 
 export default {

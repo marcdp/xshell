@@ -2,9 +2,29 @@
 // Keep physical database lock names unchanged so earlier Vault workers also block replacement.
 
 import {identityGenerationName, identityLifecycleName} from "./identity-lifecycle.js";
+import {indexedDBName} from "./storage-names.js";
 
 const channelName = name => "xshell:storage-maintenance:" + name;
 const preparationTimeout = 5000;
+const identityMaintenance = new WeakMap();
+
+export function requireIdentityMaintenance(admission, database) {
+    // The opaque admission only covers the exact Identity database while its maintenance callback is active.
+    const admitted = identityMaintenance.get(admission);
+    if (!admitted || admitted !== database) throw new Error("Exclusive Identity database maintenance is required.");
+}
+
+export function maintainIdentityStorage(basePath, profileId, signal, operation, prepareFailed) {
+    // Derive both barriers from one admitted scope before issuing a permit for the registry write.
+    const vault = indexedDBName("vault", basePath, profileId);
+    const identities = indexedDBName("identities", basePath, profileId);
+    return maintainStorage([], signal, async () => {
+        const admission = {};
+        identityMaintenance.set(admission, identities);
+        try { return await operation(admission); }
+        finally { identityMaintenance.delete(admission); }
+    }, prepareFailed, {vault, identities});
+}
 
 export function storageMaintenanceAvailable() {
     const locks = globalThis.navigator?.locks;

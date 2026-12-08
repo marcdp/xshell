@@ -1,5 +1,5 @@
-import {identitiesHref, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel, uuidQuery} from "./identity-preferences.js";
-import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "./vault-generation.js";
+import {identitiesHref, invalidIdentityContext, isPreferenceUuid, observeIdentityGeneration, ownerLabel, uuidQuery} from "./identity.js";
+import {currentVaultSession, observeVaultGeneration, vaultSessionSignal} from "./vault.js";
 
 const unassociated = "unassociated";
 export const editorOwnerProperties = {

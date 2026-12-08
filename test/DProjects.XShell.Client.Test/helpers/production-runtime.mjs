@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { withChromiumPage } from "./chromium.mjs";
+import { withFirefoxPage } from "./firefox.mjs";
 import { createZipWorker } from "./service-worker-zip.mjs";
 
 const [workspace, resources, assembly, expectedPath, scenario] = process.argv.slice(2);
@@ -604,6 +605,61 @@ async function installPhase6Services(page, xshellUrl) {
     assert.equal(result.result.value, true);
 }
 
+function identityPreferencesControls(page) {
+    const match = (selector, scope) => `(${phase6Element})(${JSON.stringify(selector)},${JSON.stringify(scope ?? "")})`;
+    const field = (label, scope) => match(`x-datafield[label="${label}"]`, scope);
+    const button = (label, scope) => match(`x-button[label="${label}"]`, scope);
+    const timeout = async (expr, message) => {
+        try { return await waitFor(page, expr, message); }
+        catch (error) {
+            const diagnostics = await page.evaluate(`(() => {
+                const roots = [document], found = [];
+                for (const root of roots) {
+                    for (const node of root.querySelectorAll("x-page,x-notice,x-datafield,x-error")) {
+                        found.push([node.tagName, node.getAttribute("src"), node.getAttribute("label"), node.getAttribute("message"), node.layout, node.tagName === "X-ERROR" && [node.message, node.details, node.stack, node.errors]]);
+                    }
+                    for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
+                }
+                return found;
+            })()`);
+            throw new Error(error.message + "\nRendered controls: " + JSON.stringify(diagnostics) + "\nRuntime errors: " +
+                JSON.stringify((page.events ?? []).filter(({method}) => method === "Runtime.exceptionThrown").map(({params}) => params.exceptionDetails.exception?.description)));
+        }
+    };
+    const click = async (label, scope, selector) => {
+        const host = selector ? match(selector, scope) : button(label, scope);
+        const native = `${host}?.shadowRoot?.querySelector("button")`;
+        await timeout(`${native}?.disabled === false`, "Missing or disabled " + label);
+        await page.evaluate(`(${native}.click(), true)`);
+    };
+    const set = async (label, value, scope) => {
+        const target = field(label, scope);
+        await timeout(`${target}?.shadowRoot?.querySelector("input,textarea,select")`, "Missing field " + label);
+        await page.evaluate(`(() => {
+            const input = ${target}.shadowRoot.querySelector("input,textarea,select");
+            input.value = ${JSON.stringify(value)};
+            input.dispatchEvent(new Event("input", {bubbles:true}));
+            input.dispatchEvent(new Event("change", {bubbles:true}));
+        })()`);
+    };
+    const expand = async (label, scope) => {
+        const target = match(`x-details[label="${label}"]`, scope);
+        await timeout(`${target}`, "Missing disclosure " + label);
+        await page.evaluate(`(${target}.expand(), true)`);
+    };
+    const close = async name => {
+        const host = match(`x-page[src*="/preferences/${name}.js"]`);
+        await page.evaluate(`(${host}.close(), true)`);
+        await timeout(`!${host}`, "The " + name + " stack entry did not close");
+    };
+    const menu = label => `${match(`x-menuitem[label="${label}"]`)}?.shadowRoot?.querySelector("x-anchor")?.shadowRoot?.querySelector("a")`;
+    const openMenu = async label => {
+        await timeout(menu(label), "Missing Preferences menu item " + label);
+        await page.evaluate(`(${menu(label)}.click(), true)`);
+    };
+    return {match, field, button, timeout, click, set, expand, close, menu, openMenu};
+}
+
 async function verifyPackedIdentityPreferences(packages) {
     site = {name:"root", prefix:""};
     const base = localhostOrigin(appServer);
@@ -613,57 +669,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const config = await effectiveConfig(page);
         const framework = base + config.xshell.assets.path + "/xshell.js";
         await installPhase6Services(page, framework);
-        const match = (selector, scope) => `(${phase6Element})(${JSON.stringify(selector)},${JSON.stringify(scope ?? "")})`;
-        const field = (label, scope) => match(`x-datafield[label="${label}"]`, scope);
-        const button = (label, scope) => match(`x-button[label="${label}"]`, scope);
-        const timeout = async (expr, message) => {
-            try { await waitFor(page, expr, message); }
-            catch (error) {
-                const diagnostics = await page.evaluate(`(() => {
-                    const roots = [document], found = [];
-                    for (const root of roots) {
-                        for (const node of root.querySelectorAll("x-page,x-notice,x-datafield,x-error")) {
-                            found.push([node.tagName, node.getAttribute("src"), node.getAttribute("label"), node.getAttribute("message"), node.layout, node.tagName === "X-ERROR" && [node.message, node.details, node.stack, node.errors]]);
-                        }
-                        for (const element of root.querySelectorAll("*")) if (element.shadowRoot) roots.push(element.shadowRoot);
-                    }
-                    return found;
-                })()`);
-                throw new Error(error.message + "\nRendered controls: " + JSON.stringify(diagnostics) + "\nRuntime errors: " +
-                    JSON.stringify(page.events.filter(({method}) => method === "Runtime.exceptionThrown").map(({params}) => params.exceptionDetails.exception?.description)));
-            }
-        };
-        const click = async (label, scope, selector) => {
-            const host = selector ? match(selector, scope) : button(label, scope);
-            const native = `${host}?.shadowRoot?.querySelector("button")`;
-            await timeout(`${native}?.disabled === false`, "Missing or disabled " + label);
-            await page.evaluate(`${native}.click(); true`);
-        };
-        const set = async (label, value, scope) => {
-            const target = field(label, scope);
-            await timeout(`${target}?.shadowRoot?.querySelector("input,textarea,select")`, "Missing field " + label);
-            await page.evaluate(`(() => {
-                const input = ${target}.shadowRoot.querySelector("input,textarea,select");
-                input.value = ${JSON.stringify(value)};
-                input.dispatchEvent(new Event("input", {bubbles:true}));
-                input.dispatchEvent(new Event("change", {bubbles:true}));
-            })()`);
-        };
-        const expand = async (label, scope) => {
-            const target = match(`x-details[label="${label}"]`, scope);
-            await timeout(`${target}`, "Missing disclosure " + label);
-            await page.evaluate(`${target}.expand(); true`);
-        };
-        const close = async name => {
-            const host = match(`x-page[src*="/preferences/${name}.js"]`);
-            await page.evaluate(`${host}.close(); true`);
-            await timeout(`!${host}`, "The " + name + " stack entry did not close");
-        };
-        const menu = label => `${match(`x-menuitem[label="${label}"]`)}?.shadowRoot?.querySelector("x-anchor")?.shadowRoot?.querySelector("a")`;
-        const openMenu = async label => {
-            await timeout(menu(label), "Missing Preferences menu item " + label);
-            await page.evaluate(`${menu(label)}.click(); true`);
-        };
+        const {match, field, button, timeout, click, set, expand, close, menu, openMenu} = identityPreferencesControls(page);
         const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
         const password = "synthetic phase six master password";
@@ -854,6 +860,119 @@ async function verifyPackedIdentityPreferences(packages) {
         assert.deepEqual(await page.evaluate(`phase6.identities.getInfo(${sameId})`), {...obsolete, label:"After replacement"});
     });
     console.log("Verified packed Identity and Vault Preferences");
+}
+
+async function verifyFirefoxIdentityPreferences(packages) {
+    site = {name:"root", prefix:""};
+    const base = localhostOrigin(appServer), framework = packages.get("xshell");
+    const assets = `${base}/_assets/xshell/${framework.version}.${framework.entry.hash}`;
+    const password = "synthetic Firefox Preferences password";
+    await withFirefoxPage(join(workspace, "firefox-identity-preferences"), base + "/", async page => {
+        await waitForPage(page, home);
+        const {match, field, button, timeout, click, set, expand, close, openMenu} = identityPreferencesControls(page);
+        const list = "preferences/identities.js", detail = "preferences/identity.js", vaultPage = "preferences/vault.js";
+        const editor = kind => "preferences/vault-" + kind + ".js";
+
+        // A separate client of the packed worker supplies fixture state and observes committed service results.
+        await page.evaluate(`(async () => {
+            const [{default:Vault}, {default:Identities}] = await Promise.all([
+                import(${JSON.stringify(assets + "/services/vault/vault.js")}),
+                import(${JSON.stringify(assets + "/services/identities/identities.js")})
+            ]);
+            const vault = new Vault();
+            globalThis.phase8 = {vault, identities:new Identities({bus:{emit() {}}, config:{app:{}}, services:{}})};
+            await vault.initialize({password:${JSON.stringify(password)}});
+            await vault.lock();
+            return true;
+        })()`);
+        await openMenu("Default");
+        await openMenu("Manage preferences");
+        await openMenu("Identities");
+        await click("Add Identity", list);
+        await set("Label", "Firefox Identity", detail);
+        await expand("Claims", detail);
+        await click("Add claim", detail);
+        await set("Claim 1 type", "department", detail);
+        await set("Claim 1 value", "Engineering", detail);
+        await click("Add claim", detail);
+        await set("Claim 2 type", "department", detail);
+        await click("Move up", detail, 'x-button[data-offset="-1"]:not([disabled])');
+        await click("Save Identity", detail);
+        const identity = await timeout("phase8.identities.list().then(items => items[0])", "Firefox did not save the Identity while locked");
+        assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
+        const id = JSON.stringify(identity.id);
+        await close("identity");
+        await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
+        await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
+        await set("Description", "Metadata edited while locked", detail);
+        await click("Save Identity", detail);
+        await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2)`, "Firefox did not save the metadata edit");
+        assert.equal(await page.evaluate("phase8.vault.status"), "locked");
+
+        // Use the real authentication dialog and the shared Secret editor with a fixed owner.
+        await expand("Vault resources", detail);
+        await click("Show Vault resources", detail);
+        await click("Unlock Vault", detail);
+        await set("Master password", password, editor("unlock"));
+        await click("Unlock", editor("unlock"));
+        await click("Add secret", detail);
+        const secret = editor("secret");
+        await timeout(`${field("Owner", secret)}?.shadowRoot?.querySelector("input")?.readOnly`, "Firefox did not lock the editor to the Identity");
+        await set("ID", "firefox-secret", secret);
+        await set("Secret", "synthetic Firefox value", secret);
+        await click("Save", secret);
+        const saved = await timeout(`phase8.vault.secrets.getInfo("firefox-secret", {identityId:${id}})`, "Firefox saved the Secret outside the selected owner");
+        await close("identity");
+        await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
+        await click("Yes");
+        await timeout(button("Open Identity resources", list), "Firefox did not report the restricted deletion");
+        await openMenu("Vault");
+        await set("Owner", identity.id, vaultPage);
+        const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="firefox-secret"]', vaultPage);
+        await timeout(`${row}?.getAttribute("description")?.startsWith("Created:")`, "Firefox did not finish loading the scoped inventory");
+        await click("Edit selected Secret", vaultPage, `x-button[icon="x-edit"][data-id="${saved.id}"]`);
+        await timeout(`${field("Secret", secret)}?.value === "synthetic Firefox value"`, "Firefox did not open the scoped Secret from the global manager");
+        await page.evaluate("phase8.vault.lock()");
+        await timeout(`!${field("Secret", secret)}`, "Firefox did not clear the protected editor on lock");
+        await page.evaluate(`phase8.vault.unlock({password:${JSON.stringify(password)}})`);
+        assert.equal(await page.evaluate(`!${field("Secret", secret)}`), true);
+        await click("Cancel", secret);
+
+        // Exercise verified orphan removal in the same packed UI using an intentionally missing fixture owner.
+        await page.evaluate(`(async () => {
+            const request = indexedDB.open("xshell-identities");
+            const db = await new Promise((resolve, reject) => {
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            try {
+                const tx = db.transaction("identities", "readwrite");
+                tx.objectStore("identities").delete(${id});
+                await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+            } finally { db.close(); }
+        })()`);
+        await set("Owner", "all", vaultPage);
+        await click("Manage verified orphans", vaultPage);
+        await timeout(match(`x-listview-item[description*="${identity.id}"]`, editor("orphans")), "Firefox did not show the verified orphan");
+        await click("Remove", editor("orphans"));
+        await click("Yes");
+        await timeout(match('x-empty[label="No verified orphans"]', editor("orphans")), "Firefox did not remove the exact orphan");
+        await close("vault-orphans");
+
+        // A same-UUID replacement invalidates the open form and its list even while the draft is still visible.
+        const before = await page.evaluate('phase8.identities.create({label:"Before replacement"}).then(owner => owner.getInfo())');
+        await openMenu("Identities");
+        await click("Edit before replacement", list, `x-button[icon="x-edit"][data-id="${before.id}"]`);
+        await set("Description", "Draft from the obsolete Firefox generation", detail);
+        await page.evaluate(`(async () => {
+            const {replaceIdentityStorage} = await import(${JSON.stringify(assets + "/services/identities/replacement.js")});
+            await replaceIdentityStorage(phase8.identities, [${JSON.stringify({...before, label:"After replacement"})}]);
+        })()`);
+        await timeout(button("Reload XShell", detail), "Firefox did not invalidate the obsolete Identity editor");
+        await timeout(button("Reload XShell", list), "Firefox did not invalidate the obsolete Identity inventory");
+        assert.equal(await page.evaluate(`!${button("Save Identity", detail)}`), true);
+    });
+    console.log("Verified packed Firefox Identity and Vault Preferences");
 }
 
 async function verifyProfilesPreferences(page, firstZip) {
@@ -2043,6 +2162,8 @@ try {
         console.log("Verified packed Cookbook charts");
     } else if (scenario === "identity-preferences") {
         await verifyPackedIdentityPreferences(packages);
+    } else if (scenario === "identity-preferences-firefox") {
+        await verifyFirefoxIdentityPreferences(packages);
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
     } else {

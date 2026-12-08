@@ -1,7 +1,0 @@
-export function formatBytes(bytes) {
-    // Use binary units for browser storage diagnostics.
-    if (bytes == null) return "Unavailable";
-    if (bytes < 1024) return `${bytes} B`;
-    const unit = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
-    return `${(bytes / (1024 ** unit)).toFixed(2)} ${["B", "KiB", "MiB", "GiB", "TiB"][unit]}`;
-}

@@ -108,9 +108,10 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision", "registration"],
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "Unique immutable XShell passkey ID." },
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "description": "XShell passkey ID. It can be reused after removal." },
+          "registration": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Opaque identity of this enrollment for conditional updates and removal." },
           "label": { "type": "string", "minLength": 1 },
           "description": { "type": "string", "description": "Plaintext descriptive metadata. Never use this field for sensitive data." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the passkey was registered." },
@@ -313,6 +314,19 @@
         "properties": {
           "label": { "type": "string", "pattern": "\\S" },
           "description": { "type": "string" }
+        }
+      }
+    },
+    "passkeyPreconditions": {
+      "type": "object",
+      "description": "Supply both the registration token and revision from observed passkey metadata, or omit both for an unconditional operation.",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "dependentRequired": { "expectedRegistration": ["expectedRevision"], "expectedRevision": ["expectedRegistration"] },
+        "properties": {
+          "expectedRegistration": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         }
       }
     },
@@ -1097,7 +1111,7 @@
           "returns": { "ref": "passkeyInfo" }
         },
         "list": {
-          "description": "Lists safe local registration metadata, including timestamps and revision. Does not require an unlocked vault.",
+          "description": "Lists safe local registration metadata, including the opaque enrollment identity, timestamps and revision. Available while Vault is locked.",
           "returns": {
             "type": "array",
             "schema": {
@@ -1105,9 +1119,10 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+                "required": ["id", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision", "registration"],
                 "properties": {
                   "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+                  "registration": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
                   "label": { "type": "string", "minLength": 1 },
                   "description": { "type": "string" },
                   "createdAt": { "type": "string", "format": "date-time" },
@@ -1120,16 +1135,20 @@
           }
         },
         "update": {
-          "description": "Updates a passkey's label, description, or both by XShell ID. Updates modifiedAt and increments the revision atomically. Requires an unlocked vault.",
+          "description": "Updates a passkey's label, description, or both by XShell ID. Updates modifiedAt and increments the revision atomically. An obsolete or missing conditional registration rejects with vault-passkey-conflict. An unconditional update also rejects if the ID is missing. Requires an unlocked vault.",
           "parameters": [
             { "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } },
-            { "name": "options", "ref": "passkeyMetadata", "required": true }
+            { "name": "options", "ref": "passkeyMetadata", "required": true },
+            { "name": "preconditions", "ref": "passkeyPreconditions", "required": false }
           ],
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes one local passkey wrapping without changing secrets, other passkeys, or master-password recovery. Requires an unlocked vault.",
-          "parameters": [{ "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } }],
+          "description": "Removes one local passkey wrapping. An obsolete or missing conditional registration rejects with vault-passkey-conflict. An unconditional removal of a missing ID resolves without a change. Requires an unlocked vault.",
+          "parameters": [
+            { "name": "id", "type": "string", "required": true, "schema": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" } },
+            { "name": "preconditions", "ref": "passkeyPreconditions", "required": false }
+          ],
           "returns": { "type": "void" }
         }
       }

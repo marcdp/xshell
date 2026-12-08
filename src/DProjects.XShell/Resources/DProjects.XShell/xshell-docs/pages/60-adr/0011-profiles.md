@@ -30,7 +30,9 @@ Selection keys have no profile suffix: `/admin:xshell-profile` is per tab and `/
 
 Keep physical names in `xshell/utils/storage-names.js`, shared by bootstrap and the runtime and based on the URL utility's mount normalization.
 Use one standard log database per mount and profile. Vault uses its profile-aware database name as the SharedWorker and generation
-lock name. A versioned handshake validates this identity. The OPFS provider owns one directory per mount and profile, using
+lock name. A versioned handshake validates this identity. The Identities Service owns a separate database for the same admitted Profile,
+with its own generation. Vault reset preserves it. See [ADR-0013](0013-first-class-identities-and-vault-ownership.md).
+The OPFS provider owns one directory per mount and profile, using
 `[application-path:]xshell-opfs[@{profile-id}]` with the mount escaped as a single segment. It resolves that directory lazily from the
 admitted runtime identity and keeps `opfs:` and `/` as its logical URL and root. Module packages, Service Worker state, external files,
 unrelated origin files and browser permissions are outside profile ownership. Only the explicit module references belong to the profile,

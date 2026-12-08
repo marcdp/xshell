@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented in the core Vault. Supersedes [ADR-0007](0007-client-realm-identity.md).
+Historical. [ADR-0013](0013-first-class-identities-and-vault-ownership.md) supersedes this record's Vault Identity storage, ownership, and API.
+This decision originally superseded [ADR-0007](0007-client-realm-identity.md).
 
 ## Context
 

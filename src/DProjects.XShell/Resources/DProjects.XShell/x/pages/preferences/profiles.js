@@ -1,5 +1,5 @@
 import {formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
-import {formatBytes} from "../../utils/format-bytes.js";
+import {formatBytes} from "../../utils/format.js";
 
 export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},

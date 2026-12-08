@@ -10,7 +10,7 @@ import {resetLockName, resetVaultStorage} from "./reset.js";
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT, GENERATION_EVENT, RESET_EVENT, storageError, isRecord,
-    record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, binaryView, validSnapshot, validConnectionTestResult,
+    record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, checkPasskeyArguments, binaryView, validSnapshot, validConnectionTestResult,
     wireError, readError, timeout, REMOVE_INDEPENDENT_IDENTITY
 } from "./protocol.js";
 
@@ -359,6 +359,7 @@ export default class Vault {
         const observed = this.#connection;
         const revision = this.#state?.revision;
         if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
+        checkPasskeyArguments(method, args);
         if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
         const scope = checkResourceOptions(method, args);
         const interactive = access?.interactive ?? (method === "secrets.get" && scope.interactive);

@@ -1,5 +1,5 @@
 import { getDeepActiveElement } from "../utils/dom.js";
-import { mergeLayoutClasses } from "../utils/layout-classes.js";
+import { mergeLayoutClasses } from "../utils/layout.js";
 
 // layout
 export default {

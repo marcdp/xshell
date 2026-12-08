@@ -250,8 +250,9 @@ work, and releases its generation lock. Maintenance then holds the Vault restart
 (`xshell:identity-generation:<identity database name>`), exclusive Identity lifecycle admission
 (`xshell:identity-lifecycle:<identity database name>`), the exclusive Identity database lock, and finally the remaining
 database locks in stable name order. Pending Connection work is cancelled, including upload handoffs, remote requests, and response streams.
-The worker needs the Identity locks to finish protected work, so maintenance waits for the worker
-before taking any Identity lock. Preparation failure preserves the Profile's stores for retry.
+The worker can hold Identity database admission until a usage write commits or aborts. Maintenance drains the worker before taking any
+Identity lock. Preparation failure preserves the Profile's stores for retry. See
+[Cooperative IndexedDB Maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md#identity-generation-and-maintenance-order).
 Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
 stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
 that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.

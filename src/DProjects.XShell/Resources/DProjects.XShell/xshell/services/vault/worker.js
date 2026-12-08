@@ -14,7 +14,7 @@ import {checkFetchMetadata, readBody, transferResponse} from "./connections/tran
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, checkIdentityId, binaryView, wireError, readError, timeout,
-    REMOVE_INDEPENDENT_IDENTITY, checkOrphanOptions, scopedOperationOwner
+    REMOVE_INDEPENDENT_IDENTITY, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
@@ -52,8 +52,8 @@ const operations = Object.freeze({
     [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], a[1], r)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
-    "passkeys.update": [2, 2, (c, a, r) => c.passkeys.update(a[0], a[1], r)],
-    "passkeys.remove": [1, 1, (c, a, r) => c.passkeys.remove(a[0], r)],
+    "passkeys.update": [2, 3, (c, a, r) => c.passkeys.update(a[0], a[1], a[2], r)],
+    "passkeys.remove": [1, 2, (c, a, r) => c.passkeys.remove(a[0], a[1], r)],
     "connections.create": [2, 2, (c, a, r) => c.connections.create(a[0], creationOptions(a[1]), r)],
     "connections.has": [2, 2, (c, a, r) => c.connections.has(a[0], r)],
     "connections.getInfo": [2, 2, (c, a, r) => c.connections.getInfo(a[0], r)],
@@ -325,6 +325,7 @@ export class VaultWorkerHost {
 
             // Validate the request envelope before offering any authentication interaction.
             if (method === "secrets.get") checkName(args[0]);
+            checkPasskeyArguments(method, args);
             if (fetch) {
                 checkFetchMetadata(args[0]);
                 if (args[1] !== null) checkIdentityId(args[1]);

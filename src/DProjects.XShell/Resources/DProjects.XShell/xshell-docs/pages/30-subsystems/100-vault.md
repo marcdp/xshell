@@ -453,24 +453,25 @@ emit mutation events, or move the session deadline.
 
 ```js
 const registration = await vault.passkeys.add({ id: "work-laptop", label: "Laptop", password, description: "Work computer" });
-const registrations = await vault.passkeys.list();
-await vault.passkeys.update(registration.id, { label: "Workstation", description: "Primary workstation" });
-await vault.passkeys.remove(registration.id);
+const expected = item => ({expectedRegistration:item.registration, expectedRevision:item.revision});
+await vault.passkeys.update(registration.id, {label:"Workstation", description:"Primary workstation"}, expected(registration));
+const current = (await vault.passkeys.list()).find(item => item.id === registration.id);
+await vault.passkeys.remove(current.id, expected(current));
 ```
 
-Each passkey has an immutable XShell `id` chosen during enrollment and unique within the vault. Use lowercase ASCII letters and digits, with
-optional single hyphens between groups. `vault.passkeys.add()` and `vault.passkeys.list()` return `id`, `label`, `description`, `createdAt`,
-`modifiedAt`, `lastUsedAt`, and `revision` for each registration. Listing is safe while locked.
+Each passkey has a caller-chosen XShell `id` that can be reused after removal. Use lowercase ASCII letters and digits, with optional single
+hyphens between groups. `vault.passkeys.add()` and `vault.passkeys.list()` return `id`, `registration`, `label`, `description`, `createdAt`,
+`modifiedAt`, `lastUsedAt`, and `revision`. Listing is available while locked. The opaque `registration` token identifies one enrollment.
 Use the XShell ID to select a passkey for unlock, update, or removal. Omitting the ID on unlock lets WebAuthn select among registered credentials.
 
 `vault.passkeys.add()` requires an unlocked session and master-password reauthentication before prompting for WebAuthn. It checks ID uniqueness before
 the prompt and enforces uniqueness of both the XShell ID and credential ID within the write transaction. `vault.passkeys.update()` accepts a label,
 a description, or both. The ID, creation time, PRF salt, and wrapped DEK are immutable.
 
-Revision starts at 1. Each committed metadata update sets `modifiedAt` and advances the revision. The Passkey editor shows the timestamps and
-revision under **Advanced**.
-
-Updating or removing a passkey also requires an unlocked vault.
+Both management mutations require an unlocked Vault. Supply both `expectedRegistration` and `expectedRevision` to match the observed
+enrollment in the write transaction. A missing, replaced, or revised registration rejects with `vault-passkey-conflict`.
+Omitting the pair preserves unconditional behavior. An unconditional update requires a matching ID, and removing a missing ID is a no-op.
+Revision starts at 1 and advances with each metadata update. The Preferences editor and removal confirmation use both observed values.
 
 ### Certificates
 
@@ -551,9 +552,9 @@ object against that schema on creation, replacement, testing, and after decrypti
 worker's guarded Fetch helper. The schemas require all listed fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
 API keys, and signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
 
-Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` on any port. The other five providers accept
-that exception only when the Vault worker loads from an XShell development generation (`<version>.dev`). The hostname must be exactly
-`localhost`. HTTP sends provider credentials without transport encryption. Connections with realms disallowed by the current policy can still be
+Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` and `http://127.0.0.1` on any port.
+The other five providers accept those exact loopback hosts over HTTP only when Vault loads from an XShell development generation
+(`<version>.dev`). HTTP sends provider credentials without transport encryption. Connections with disallowed realms can still be
 listed and removed.
 Existing HTTP Basic Connections with an empty password need a replacement configuration before they can be used for Fetch.
 
@@ -925,6 +926,9 @@ assertion matching, and PRF inputs keyed by credential. HKDF-SHA-256 derives the
 vault user ID as salt, and the credential ID in the domain-separated context. The same credential ID binds the AES-256-GCM authenticated
 additional data for that credential's independent wrapping of the DEK.
 
+After WebAuthn and key import, the worker reads the current Vault metadata and selected enrollment together before activating the session.
+An in-flight assertion for a removed or replaced enrollment cannot unlock Vault. Metadata edits and usage timestamps preserve enrollment identity.
+
 Multiple passkeys do not duplicate or re-encrypt secret records. Removing a registration deletes only its local wrapped DEK. It does not remove the
 credential from an authenticator, alter other registrations, or change master-password recovery.
 
@@ -957,7 +961,8 @@ diagnostics. Incorrect authentication remains an authentication error. Startup p
 or destructive cleanup. An explicit reset can remove it.
 
 Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
-The worker handshake uses protocol 21 for conditional named-resource operations. The independent Identity database uses schema version 1.
+The worker handshake uses protocol 22, including conditional named-resource and Passkey operations. The independent Identity database uses schema
+version 1. Close old tabs and reload if an older worker is still running. Protocol 22 reads the existing persistence formats.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals
@@ -1029,23 +1034,26 @@ memory or storage erasure. Only the password- and passkey-wrapped DEKs persist.
 
 ## Release validation
 
-The client test suite covers password initialization and fixed KDF validation, password and mocked-PRF passkey unlock, optional automatic
-enrollment, worker startup, protocol and disconnection handling, finite and unlimited sessions, duration persistence, authenticated names, concurrent
-mutations, editor cancellation, and Certificate metadata management. Chromium uses native SharedWorker, IndexedDB, Web Crypto and trusted input
-to verify the session policy across tabs and duration persistence after browser restart. A separate Chromium scenario covers reload in the only tab
-when the browser supports extended lifetime. The .NET runtime integration exercises the worker through development mappings and production ZIP-backed bootstrap.
-Key tests additionally validate the public contract and Pages, exercise signing and verification across the supported algorithms, and check
-the version 1 layout, authenticated storage, metadata editing, concurrent mutations, and session invalidation. Run these checks.
+The client test suite covers password KDF agility, password rotation, mocked-PRF Passkey enrollment and unlock, exact registration checks,
+session transitions, authentication resume, conditional resource mutations, ownership integrity, and authenticated routing. Chromium and Firefox
+exercise native IndexedDB, Web Locks, and SharedWorker coordination for Identity replacement and interrupted reset. The packed runtime tests
+exercise the real bootstrap, Service contracts, and Identity and Vault Preferences in both browsers. Signature tests exercise Web Crypto
+with capability-based skips for unavailable algorithms. The separate XVault workflow verifies V1 and V2 file-format interoperability with Python.
 
 ```powershell
 $env:XSHELL_TEST_BROWSER = "C:/Program Files/Google/Chrome/Application/chrome.exe"
+$env:XSHELL_TEST_FIREFOX = "C:/Program Files/Mozilla Firefox/firefox.exe"
 Push-Location test/DProjects.XShell.Client.Test
-node --test --test-concurrency=1 vault*.test.mjs
 npm test
+node benchmark-vault-routing.mjs --expanded
 Pop-Location
 
 dotnet test --project test/DProjects.XShell.Test/DProjects.XShell.Test.csproj -- --filter-class '*ProductionRuntimeTests'
 ```
+
+The routing benchmark uses mocked IndexedDB and a local Fetch stub with real Web Crypto. It measures worker admission separately from remote
+execution. Expanded inventory workloads sample process ArrayBuffers while scanning full records. Browser IndexedDB allocation and peak memory
+require native profiling. Routing still reads the authenticated inventory and the authoritative owner registry at each admission boundary.
 
 Mocked WebAuthn verifies XShell's request, response, error, and lifecycle handling but cannot prove browser, operating-system, or authenticator
 compatibility. Before release, serve XShell from its normal secure origin and complete this checklist with a real PRF-capable authenticator in each

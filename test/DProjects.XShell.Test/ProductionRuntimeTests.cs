@@ -20,9 +20,13 @@ namespace DProjects.XShell.Test {
         [Fact]
         public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() => RunProductionRuntimeAsync("identity-preferences");
 
+        [Fact]
+        public Task PackedIdentityAndVaultPreferencesRenderInFirefox() => RunProductionRuntimeAsync("identity-preferences-firefox");
+
         private static async Task RunProductionRuntimeAsync(string scenario) {
-            Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XSHELL_TEST_BROWSER")),
-                "Set XSHELL_TEST_BROWSER to a Chromium executable.");
+            // Select the native browser required by the scenario.
+            var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
+            Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(browser)), $"Set {browser} to a browser executable.");
             var token = TestContext.Current.CancellationToken;
             var assembly = typeof(Extensions).Assembly;
             var project = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
@@ -87,6 +91,7 @@ namespace DProjects.XShell.Test {
                     Assert.Contains(scenario switch {
                         "charts" => "Verified packed Cookbook charts",
                         "identity-preferences" => "Verified packed Identity and Vault Preferences",
+                        "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

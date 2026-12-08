@@ -1,4 +1,4 @@
-import {formatBytes} from "../../utils/format-bytes.js";
+import {formatBytes} from "../../utils/format.js";
 
 const application = "Shared application storage";
 const origin = "Shared origin storage";

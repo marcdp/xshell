@@ -1,5 +1,5 @@
-import {displayDate, identityError, identityHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity-preferences.js";
-import {currentVaultSession, vaultGenerationSignal} from "../../utils/vault-generation.js";
+import {displayDate, identityError, identityHref, invalidIdentityContext, observeIdentityGeneration} from "../../utils/identity.js";
+import {currentVaultSession, vaultGenerationSignal} from "../../utils/vault.js";
 
 export default {
     contract:{description:"Manage independent Identity metadata and informational claims."},

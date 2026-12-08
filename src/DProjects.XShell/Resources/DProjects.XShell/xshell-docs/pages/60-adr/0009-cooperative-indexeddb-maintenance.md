@@ -53,6 +53,9 @@ native completion or confirmed abort; a settled commit is not undone by a late c
 an upgrade cannot initialize storage in a late callback. A blocked native deletion cannot be canceled; its owner retains the locks while
 it remains alive. Do not retry an uncertain operation automatically.
 
+The Identity registry bypasses its usual shared database admission only with an internal permit for the same database, issued while the
+coordinator holds the exclusive barriers. An in-flight worker usage write keeps its admission until the native transaction settles.
+
 ## Consequences
 
 There is no general maintenance Service, persistent generation database, or portable maintenance state. Browser locks provide cooperation,

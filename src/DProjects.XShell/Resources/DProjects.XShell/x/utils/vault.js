@@ -1,3 +1,6 @@
+// Mirror the worker policy without importing across independently versioned modules.
+export const MIN_PASSWORD_LENGTH = 12;
+
 export function vaultGenerationSignal(vault, ...signals) {
     // Capture the current Service generation together with any originating Page lifetime.
     const active = [vault.generationSignal, ...signals].filter(Boolean);
@@ -27,4 +30,11 @@ export function observeVaultGeneration(page, vault, bus, events, invalidate, sig
         if (["preparing", "deleting", "blocked"].includes(detail.phase)) invalidate();
     });
     return true;
+}
+
+export function meetsPasswordMinimum(password) {
+    // Count Unicode code points without transforming the password or allocating a copy.
+    let length = 0;
+    for (const character of password) if (++length === MIN_PASSWORD_LENGTH) return true;
+    return false;
 }

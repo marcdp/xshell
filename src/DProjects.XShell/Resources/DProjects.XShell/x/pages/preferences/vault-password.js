@@ -1,6 +1,4 @@
-import {observeVaultGeneration} from "../../utils/vault-generation.js";
-
-import {MIN_PASSWORD_LENGTH, meetsPasswordMinimum} from "../../utils/vault-password-policy.js";
+import {MIN_PASSWORD_LENGTH, currentVaultSession, meetsPasswordMinimum, observeVaultGeneration, vaultGenerationSignal, vaultSessionSignal} from "../../utils/vault.js";
 
 export default {
     contract: {
@@ -37,6 +35,8 @@ export default {
         let closing = false;
         let observing = false;
         let invalidated = false;
+        const generation = vaultGenerationSignal(vault, page.context?.vaultGeneration);
+        const session = vaultSessionSignal(vault, generation, page.context?.vaultSession);
         const guardClose = event => {
             // Back, backdrop and Escape share this event before the host handles it.
             if (state.busy) event.stopImmediatePropagation();
@@ -45,13 +45,14 @@ export default {
         return {
             async load() {
                 // Do not display credential inputs without an unlocked session.
-                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration())) return;
+                if (!observeVaultGeneration(page, vault, bus, events, () => this.invalidateGeneration(), generation)) return;
+                if (session) events.on(session, "abort", () => this.onStatusChanged());
                 events.on(bus, "vault:status-changed", event => this.onStatusChanged(event));
                 try {
                     await vault.ready();
                     if (!alive || closing || invalidated) return;
                     observing = true;
-                    if (vault.status !== "unlocked") return this.onStatusChanged();
+                    if (!currentVaultSession(vault, session)) return this.onStatusChanged();
                     state.ready = true;
                 } catch {
                     if (alive && !closing && !invalidated) state.error = "Unable to open the Vault password editor.";
@@ -110,7 +111,8 @@ export default {
 
             async save() {
                 // Read the fields directly and submit precisely the two Service credentials.
-                if (!alive || closing || invalidated || !page.host || !state.ready || state.busy || vault.status !== "unlocked") return;
+                if (!alive || closing || invalidated || !page.host || !state.ready || state.busy) return;
+                if (!currentVaultSession(vault, session)) return this.onStatusChanged();
                 try {
                     let pending;
                     {
@@ -132,8 +134,9 @@ export default {
                     // Report local, sanitized messages; a lost acknowledgement does not prove rollback.
                     if (!alive || closing) return;
                     state.busy = false;
+                    if (generation?.aborted || vault.resetProgress) this.invalidateGeneration();
                     if (invalidated) return;
-                    if (!state.ready || vault.status !== "unlocked") {
+                    if (!state.ready || !currentVaultSession(vault, session)) {
                         invalidated = true;
                         state.error = "Vault locked before the change was confirmed. Check which password unlocks it.";
                     } else if (error?.message === "The new master password must be cryptographically different from the current password.") {
@@ -146,6 +149,7 @@ export default {
                 }
                 // Only a current acknowledgement can close the editor after the worker's own lock.
                 if (!alive || closing) return;
+                if (generation?.aborted || vault.resetProgress) this.invalidateGeneration();
                 if (invalidated) state.busy = false;
                 else await this.close();
             },

@@ -4,14 +4,14 @@ import test from "node:test";
 import PasskeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-passkey.js";
 
 const registration = {id:"passkey-id", label:"Laptop", description:"Work computer",
-    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T10:00:00.000Z", revision:2};
+    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T10:00:00.000Z", revision:2, registration:"a".repeat(64)};
 
-function createPage({passkeyId = "", status = "unlocked"} = {}) {
+function createPage({passkeyId = "", status = "unlocked", context, sessionSignal} = {}) {
     // Record enrollment, metadata edits, and dialog closure independently.
     const state = {...structuredClone(PasskeyPage.state), passkeyId};
     const calls = {listPasskeys:0, addPasskey:[], updatePasskey:[], close:[]};
     const vault = {
-        status,
+        status, sessionSignal,
         async ready() { return this.status; },
         passkeys: {
             async list() { calls.listPasskeys++; return [registration]; },
@@ -22,7 +22,7 @@ function createPage({passkeyId = "", status = "unlocked"} = {}) {
     let onStatusChanged;
     const controller = PasskeyPage.controller({
         state, vault,
-        page:{async close(result) { calls.close.push(result); }},
+        page:{context, async close(result) { calls.close.push(result); }},
         bus:{},
         events:{on(target, event, listener) { onStatusChanged = listener; }}
     });
@@ -102,9 +102,30 @@ test("passkey editor loads the immutable ID and updates the label and descriptio
     await controller.save();
 
     assert.deepEqual(calls.addPasskey, []);
-    assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"Workstation", description:"Primary workstation"}]]);
+    assert.deepEqual(calls.updatePasskey, [[registration.id, {label:"Workstation", description:"Primary workstation"},
+        {expectedRegistration:registration.registration, expectedRevision:registration.revision}]]);
     assert.deepEqual(calls.close, [undefined]);
     assert.deepEqual([state.createdDisplay, state.modifiedDisplay, state.revision], ["", "", null]);
+});
+
+test("passkey editor rejects a replaced row on delayed navigation and a replaced session before save", async () => {
+    const navigation = createPage({passkeyId:registration.id, context:{passkey:{...registration, registration:"b".repeat(64)}}});
+    await navigation.controller.load();
+    assert.equal(navigation.state.ready, false);
+    assert.match(navigation.state.error, /registration changed/u);
+    await navigation.controller.save();
+    assert.deepEqual(navigation.calls.updatePasskey, []);
+
+    const session = new AbortController();
+    const page = createPage({passkeyId:registration.id, sessionSignal:session.signal});
+    await page.controller.load();
+    page.state.description = "Unsaved";
+    session.abort();
+    page.vault.sessionSignal = new AbortController().signal;
+    await page.controller.save();
+    assert.deepEqual(page.calls.updatePasskey, []);
+    assert.equal(page.state.description, "");
+    assert.match(page.state.error, /reopen the editor/iu);
 });
 
 for (const capabilities of [{secure:false}, {create:false}, {get:false}]) {

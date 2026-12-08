@@ -143,6 +143,10 @@ inventory, then drains Vault and the document generation before taking Identity 
 the replacement atomically using the supported schema. It does not emit per-record `identities:changed` events, or report a failed attempt
 as a commit. See [ADR-0009](../60-adr/0009-cooperative-indexeddb-maintenance.md) for admission, ordering, and compatibility.
 
+An admitted operational usage write must commit or abort before the Vault worker releases its generation. Even when replacement preserves the
+UUID, revision, and creation timestamp, obsolete operations cannot change the replacement's supplied `lastUsedAt`. Fresh qualifying operations
+can advance usage independently of descriptive revisions.
+
 ### Restricted removal
 
 The Vault worker holds exclusive lifecycle admission across the authoritative owner lookup, its Vault ownership inventory, and the independent

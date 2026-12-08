@@ -7,7 +7,7 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 const currentPassword = "synthetic current passphrase";
 const newPassword = " " + "🔑".repeat(10) + " ";
 
-function createPage(status = "unlocked", mounted = true) {
+function createPage(status = "unlocked", mounted = true, context) {
     // Keep field values separate from the Page's reactive state.
     const state = {...PasswordPage.state};
     const refs = Object.fromEntries(["currentPassword", "newPassword", "confirmPassword"].map(name => [name, {value:""}]));
@@ -19,7 +19,7 @@ function createPage(status = "unlocked", mounted = true) {
     };
     let statusListener;
     const controller = PasswordPage.controller({
-        state, vault, bus:{}, page:{
+        state, vault, bus:{}, page:{context,
             host:mounted ? new EventTarget() : null,
             get refs() { if (!this.host) throw new Error("Page is not mounted."); return refs; },
             async close(...args) { calls.close.push({args, status:vault.status}); }
@@ -41,6 +41,23 @@ function createPage(status = "unlocked", mounted = true) {
         }
     };
 }
+
+test("password editor rejects a session that expired before navigation or before save", async () => {
+    const old = AbortSignal.abort();
+    const stale = createPage("unlocked", true, {vaultSession:old});
+    await stale.controller.load();
+    assert.equal(stale.state.ready, false);
+
+    const session = new AbortController();
+    const page = createPage("unlocked", true, {vaultSession:session.signal});
+    await page.controller.load();
+    page.fill();
+    session.abort();
+    await page.controller.save();
+    assert.deepEqual(page.calls.change, []);
+    assert.equal(page.state.ready, false);
+    page.assertCleared();
+});
 
 test("password editor requires exact confirmation and twelve Unicode code points and closes after an acknowledged lock", async () => {
     const page = createPage();

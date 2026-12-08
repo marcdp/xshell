@@ -1,5 +1,5 @@
 
-import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu-presenter.js";
+import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu.js";
 
 export default {
     contract: {

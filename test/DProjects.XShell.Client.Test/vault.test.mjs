@@ -774,8 +774,10 @@ test("multiple PRF passkeys wrap the same DEK without re-encrypting secrets", as
     assert.equal(webauthn.calls.create.length, 2);
     assert.equal(webauthn.calls.get.length, 2, "registration without PRF output must obtain an assertion");
     assert.deepEqual(await vault.passkeys.list(), [
-        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, lastUsedAt:null, revision:1 },
-        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, lastUsedAt:null, revision:1 }
+        { id: laptop.id, label: "Laptop", description: "Work computer", createdAt: laptop.createdAt, modifiedAt:laptop.createdAt, lastUsedAt:null,
+            revision:1, registration:laptop.registration },
+        { id: phone.id, label: "Phone", description: "", createdAt: phone.createdAt, modifiedAt:phone.createdAt, lastUsedAt:null,
+            revision:1, registration:phone.registration }
     ]);
     assert.deepEqual([laptop.modifiedAt, laptop.revision, phone.modifiedAt, phone.revision], [laptop.createdAt, 1, phone.createdAt, 1]);
     assert.deepEqual(database.records("secrets")[0], encryptedSecret);
@@ -3450,7 +3452,55 @@ test("Secret usage merges concurrent edits by UUID and cannot mark an entity rec
     }
 });
 
-test("Passkey usage cannot mark a replacement registration that reuses the XShell ID", async t => {
+test("Passkey mutations check the exact registration again at commit after deriving its token", async t => {
+    const database = createIndexedDB();
+    installEnvironment(database, createWebAuthn({registrationResult:true}));
+    installClock(Date.parse("2026-12-04T15:30:59.983Z"));
+    const vault = new Vault(), peer = new Vault();
+    const password = "synthetic master passphrase", id = "shared-id";
+    await vault.initialize({password});
+    const first = await vault.passkeys.add({id, label:"Original", password});
+    const expected = {expectedRegistration:first.registration, expectedRevision:first.revision};
+    assert.match(first.registration, /^[0-9a-f]{64}$/u);
+    await assert.rejects(vault.passkeys.remove(id, {expectedRegistration:first.registration}), TypeError);
+    await assert.rejects(vault.passkeys.update(id, {description:"invalid"}, {expectedRevision:first.revision}), TypeError);
+    await assert.rejects(vault.passkeys.remove(id, {...expected, get unexpected() { assert.fail("Executed a getter"); }}), TypeError);
+    await assert.rejects(vault.passkeys.remove(id, {...expected, get expectedRevision() { assert.fail("Executed a getter"); }}), TypeError);
+
+    // Let the update read the original enrollment and pause while deriving its token. Another tab can still write.
+    const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let pause = true;
+    t.mock.method(crypto.subtle, "digest", async (...args) => {
+        if (pause) {
+            pause = false;
+            entered.resolve();
+            await proceed.promise;
+        }
+        return digest(...args);
+    });
+    const conflict = {code:"vault-passkey-conflict"};
+    const updating = assert.rejects(vault.passkeys.update(id, {label:"Stale edit"}, expected), conflict);
+    await entered.promise;
+    let replacement;
+    try {
+        await peer.passkeys.remove(id);
+        await assert.rejects(peer.passkeys.remove(id, expected), conflict);
+        replacement = await peer.passkeys.add({id, label:"Replacement", password});
+        assert.deepEqual([replacement.id, replacement.revision, replacement.createdAt], [first.id, first.revision, first.createdAt]);
+        assert.notEqual(replacement.registration, first.registration);
+    } finally { proceed.resolve(); }
+    await updating;
+    await assert.rejects(vault.passkeys.remove(id, expected), conflict);
+    const current = {expectedRegistration:replacement.registration, expectedRevision:replacement.revision};
+    await vault.passkeys.update(id, {label:"Current edit"}, current);
+    assert.equal((await peer.passkeys.list())[0].registration, replacement.registration);
+    await assert.rejects(peer.passkeys.remove(id, current), conflict);
+    await peer.passkeys.remove(id, {...current, expectedRevision:replacement.revision + 1});
+    assert.deepEqual(await vault.passkeys.list(), []);
+});
+
+test("Passkey unlock cannot activate a registration replaced during WebAuthn", async t => {
     const database = createIndexedDB();
     const authentication = installEnvironment(database, createWebAuthn({registrationResult:true}));
     installClock(Date.parse("2026-12-04T15:30:59.983Z"));
@@ -3471,14 +3521,14 @@ test("Passkey usage cannot mark a replacement registration that reuses the XShel
         await resume.promise;
         return assertion;
     });
-    const pending = vault.unlockWithPasskey({id});
+    const pending = assert.rejects(vault.unlockWithPasskey({id}), {code:"vault-passkey-conflict"});
     await entered.promise;
     await remote.passkeys.remove(id);
     const replacement = await remote.passkeys.add({id, label:"Replacement", password});
     const current = database.records("passkeys");
     resume.resolve();
     await pending;
-    assert.equal(vault.status, "unlocked");
+    assert.equal(vault.status, "locked");
     assert.equal(replacement.lastUsedAt, null);
     assert.deepEqual(await vault.passkeys.list(), [replacement]);
     assert.deepEqual(database.records("passkeys"), current);
