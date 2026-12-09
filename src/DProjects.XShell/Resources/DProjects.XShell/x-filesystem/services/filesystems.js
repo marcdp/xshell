@@ -89,7 +89,7 @@ export default class Filesystems {
                     required: ["implementation"],
                     properties: {
                         label: { type: "string", minLength: 1 },
-                        icon: { type: "string" },
+                        icon: { type: "string", description: "Logical XShell icon identifier, such as x-folder or contributor-storage." },
                         description: { type: "string" },
                         implementation: { type: "string", minLength: 1 },
                         options: { type: "object" }

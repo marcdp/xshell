@@ -33,7 +33,7 @@ export default {
                 <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly x-prop:value="state.identityDisplay"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Provider" placeholder="Select a provider" required
+                <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Provider" placeholder="Select a provider" required
                     x-prop:domain="state.providerDomain" x-model="state.type" x-on:change="providerChanged"
                     x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="Provider" readonly x-prop:value="state.providerLabel"></x-datafield>
@@ -94,7 +94,7 @@ export default {
                     const identityId = state.identityId ?? null;
                     state.editing = id !== null;
                     providers = await connections.listProviders();
-                    state.providerDomain = providers.map(({id, label}) => ({value:id, label}));
+                    state.providerDomain = providers.map(({id, label, icon, description}) => ({value:id, label, icon, description}));
                     if (state.editing) {
                         original = await readVaultResource(vault.connections, id, identityId);
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;

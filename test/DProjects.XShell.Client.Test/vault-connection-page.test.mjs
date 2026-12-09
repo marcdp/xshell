@@ -42,9 +42,11 @@ function fixture(editing = false) {
 test("the Connection editor builds provider fields from registry metadata", async () => {
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /x-prop:schema="provider.optionsSchema"/u);
+    assert.match(Page.template, /<x-datafield[^>]*type="select" class="rich-options" label="Provider"[^>]*x-prop:domain="state.providerDomain"/u);
     assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|httpAuthorization|httpSignature|httpDigest|username|token/u);
     const f = fixture();
     await f.controller.load();
+    assert.deepEqual(f.state.providerDomain, available.map(({id, label, icon, description}) => ({value:id, label, icon, description})));
     assert.equal(f.state.identitySelection, owner);
     assert.equal(f.state.type, "");
     assert.deepEqual(f.state.configurationProviders, []);

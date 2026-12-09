@@ -152,7 +152,7 @@ preserved and is visible again when the configuration no longer reserves its nam
 ### Preferences
 
 The inventory shows the provider and Connection reference. The inspect action indicates when a configured definition shadows a stored registration.
-The **Provider** selector displays `id (label)` when the registration supplies a distinct label and shows the ID alone otherwise.
+The **Provider** selector displays the registration's label and falls back to the provider ID when the registration omits the label.
 It displays the registration's icon and description in browsers that support [rich options](../20-components/80-forms.md#native-selects-with-rich-options).
 Filesystem definitions store the provider ID.
 Configured definitions open read-only with **Test** and **Close**. For editable definitions, the detail Page
@@ -193,10 +193,19 @@ page:x-filesystem:/pages/explorer.js?src=named%3Adocuments&path=%2F
 
 ## Providers
 
-`options.providers` is an object keyed by normalized URL scheme without the trailing colon. Each descriptor has a required `implementation` string,
-an optional `options` object containing provider-level defaults, and optional display metadata. Supply a nonempty `label`, an `icon` name or
-asset path, and a short `description` as strings. Each module contribution can supply its own metadata, including when registrations share
-an implementation. `listProviders()` returns this metadata and defaults the label to the provider ID.
+`options.providers` is an object keyed by normalized URL scheme without the trailing colon. Each descriptor has a required `implementation` string
+and an optional `options` object containing provider-level defaults. It also accepts optional display metadata.
+
+- `label` is a nonempty human-readable string.
+- `icon` is a logical XShell icon identifier such as `x-folder` or `contributor-storage`. Direct SVG asset paths are unsupported here.
+- `description` is an explanatory string.
+
+Module contributions use the standard module icon naming and resolution conventions. For example, `x-icon` passes `contributor-storage` to the
+Loader as `icon:contributor-storage`, and the Resolver maps it to the contributing module's icon file.
+See [Resource-addressing conventions](../10-architecture/80-resolvers.md#resource-addressing-conventions).
+
+Each registration can supply its own metadata, including when registrations share an implementation. `listProviders()` returns this metadata
+and defaults the label to the provider ID.
 
 Every selected provider class must expose one static provider options definition:
 

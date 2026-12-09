@@ -14,7 +14,8 @@ import XVault from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vaul
 import JSON5 from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vault/vendor/json5.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
-import {mergeManifests, normalizeManifest} from "./helpers/manifest-composition.mjs";
+import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import {fillResolverRules, mergeManifests, normalizeManifest} from "./helpers/manifest-composition.mjs";
 
 const repository = new URL("../../", import.meta.url);
 const filesystemAssets = "/src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem";
@@ -88,22 +89,32 @@ test("Filesystems validates declarative filter descriptors", () => {
 });
 
 test("a module contributes filesystem provider presentation metadata and its own implementation path", async () => {
-    // Compose an external registration and keep its display text literal through bootstrap.
+    // Keep literal display metadata and resolve the implementation relative to its declaring module.
     const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
+    const descriptor = {label: "/ Shared filesystem", icon: "contributor-storage", description: "/ Shared workspace", implementation: "/filesystem-provider.mjs"};
     const contributor = normalizeModule("contributor", "/test/DProjects.XShell.Client.Test/fixtures", {
-        modules: {contributor: {}}, xshell: {services: {filesystems: {options: {providers: {
-            external: {label: "/ Shared filesystem", icon: "/icons/external.svg", description: "/ Shared workspace", implementation: "/filesystem-provider.mjs"}
-        }}}}}
+        modules: {contributor: {}}, xshell: {services: {filesystems: {options: {providers: {external: descriptor}}}}}
     }, {"x-filesystem": true});
-    const {options} = mergeManifests([framework, filesystem, contributor], contributor).xshell.services.filesystems;
+    const expected = {...descriptor, implementation: `${contributor.assetsPath}/filesystem-provider.mjs`};
+    assert.deepEqual({...contributor.manifest.xshell.services.filesystems.options.providers.external}, expected);
+    const config = mergeManifests([framework, filesystem, contributor], contributor);
+    const {options} = config.xshell.services.filesystems;
     assert.equal(new JsonValidator().validate(options, Filesystems.optionsSchema).valid, true);
-    assert.equal(options.providers.external.implementation, `${contributor.assetsPath}/filesystem-provider.mjs`);
+    assert.deepEqual(options.providers.external, expected);
+
+    // Verify service metadata feeds the ordinary generated icon resolver rule.
     const {filesystems} = await createRuntime(options);
     const [external, ...builtIn] = await filesystems.listProviders();
     assert.deepEqual([external.id, external.label, external.icon, external.description], [
-        "external", "/ Shared filesystem", `${contributor.assetsPath}/icons/external.svg`, "/ Shared workspace"
+        "external", descriptor.label, descriptor.icon, descriptor.description
     ]);
+    config.app = {baseUrl: repository.href};
+    fillResolverRules(config);
+    const resolvedIcon = new Resolver({config}).resolve(`icon:${external.icon}`);
+    assert.equal(resolvedIcon.path, `${contributor.assetsPath}/icons/contributor-storage.svg`);
+    assert.equal(resolvedIcon.definition.moduleId, contributor.name);
+    assert.equal(resolvedIcon.definition.loader, "icon-svg");
     assert.ok(builtIn.every(({icon, description}) => icon && description));
     assert.deepEqual(builtIn.map(({id, label}) => [id, label]), [
         ["file", "Local filesystem"], ["http", "HTTP filesystem"], ["https", "HTTPS filesystem"],

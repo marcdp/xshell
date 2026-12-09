@@ -834,9 +834,11 @@ prevent a concurrent same-name creation from turning it into an update. Existing
 The Secret, Key, and Certificate editors require a Name on creation and show it read-only when editing. Label and Description remain editable
 under Advanced. Private Key and personal Certificate removals warn about local private material.
 
-Connection editors discover providers through `listProviders()` and never retrieve stored credential configuration. **Replace entire configuration**
-opens a blank schema-driven form. **Advanced → Test connection** uses saved credentials in keep mode, or the current generated form for a new
-Connection or replacement. Leave **Test URL** blank to use the normalized realm. Test results are invalidated when the test context changes.
+Connection editors discover providers through `listProviders()` and never retrieve stored credential configuration. The Provider selector shows registry
+icons and descriptions in browsers that support [rich options](../20-components/80-forms.md#native-selects-with-rich-options).
+**Replace entire configuration** opens a blank schema-driven form. **Advanced → Test connection** uses saved credentials in keep mode,
+or the current generated form for a new Connection or replacement. Leave **Test URL** blank to use the normalized realm.
+Test results are invalidated when the test context changes.
 Failed tests do not prevent saving a structurally valid draft.
 
 Orphan removal has no bulk or automatic mode and cannot transfer ownership. It requires the authoritative registry: an unavailable registry or damaged

@@ -163,8 +163,8 @@ test("Filesystem detail selects Memory for new definitions and switches provider
     assert.deepEqual(calls.getDefinition, []);
     assert.equal(state.provider, "mem");
     assert.deepEqual(state.providerDomain, [
-        {value: "secure", label: "secure (Secure)", icon: undefined, description: undefined},
-        {value: "mem", label: "mem (Memory)", icon: "x-thunder", description: "Temporary storage"},
+        {value: "secure", label: "Secure", icon: undefined, description: undefined},
+        {value: "mem", label: "Memory", icon: "x-thunder", description: "Temporary storage"},
         {value: "local", label: "local", icon: undefined, description: undefined},
         {value: "legacy", label: "legacy", icon: undefined, description: undefined}
     ]);
@@ -520,7 +520,7 @@ test("Filesystem Preferences render Test feedback, configured inspection, and th
         check(providerField.classList.contains("rich-options"), "The Provider selector did not enable rich options");
         const bindings = providerField._propertiesToInitialize;
         const provider = bindings.find(({name}) => name === "domain").value[0];
-        check(provider.label === "mem (Memory)" && provider.value === "mem", "The Provider selector did not retain the ID with its display label");
+        check(provider.label === "Memory" && provider.value === "mem", "The Provider selector did not bind the display label and ID separately");
         check(provider.icon === "x-thunder" && provider.description === "Temporary storage", "The Provider selector did not receive rich option metadata");
         check(bindings.find(({name}) => name === "value").value === "mem", "The bound Provider value did not retain the ID");
 

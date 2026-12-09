@@ -109,7 +109,7 @@ export default {
                     state.providers = providers;
                     state.providerDomain = providers.map(provider => ({
                         value: provider.id,
-                        label: provider.label && provider.label !== provider.id ? `${provider.id} (${provider.label})` : provider.id,
+                        label: provider.label ?? provider.id,
                         icon: provider.icon,
                         description: provider.description
                     }));

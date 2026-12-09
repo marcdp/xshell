@@ -35,7 +35,7 @@
     },
     "methods": {
         "listProviders": {
-            "description": "Lists configured providers with a label that defaults to the provider ID, an optional icon and description, cloned option schemas and defaults, and an authentication capability of none, optional, or required.",
+            "description": "Lists configured providers with a label that defaults to the provider ID, an optional logical XShell icon identifier and description, cloned option schemas and defaults, and an authentication capability of none, optional, or required.",
             "returns": {
                 "type": "array",
                 "description": "Promise resolving to provider metadata sorted by provider ID."

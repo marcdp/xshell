@@ -1047,6 +1047,10 @@
                   "description": {
                     "type": "string"
                   },
+                  "icon": {
+                    "type": "string",
+                    "description": "Icon identifier for the provider."
+                  },
                   "optionsSchema": {
                     "type": "object",
                     "description": "Declarative JSON Schema describing the complete confidential configuration."

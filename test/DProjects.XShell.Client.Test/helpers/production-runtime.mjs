@@ -1442,6 +1442,16 @@ async function verifyConnectionPreferences(page) {
     await selectProvider("httpBasic");
     await waitFor(page, `${password}?.type === "password" && !${save}.disabled && !${test}.disabled`,
         "Selecting HTTP Basic did not render its fields and enable Save and Test connection");
+    const basic = await page.evaluate('vaultTest.vault.connections.listProviders().then(providers => providers.find(({id}) => id === "httpBasic"))');
+    assert.ok(basic.icon);
+    const providerIcon = target => `${provider}?.querySelector(${JSON.stringify(target + " x-icon")})`;
+    const optionIcon = providerIcon('option[value="httpBasic"]');
+    const selectedIcon = providerIcon("selectedcontent");
+    await waitFor(page, `${optionIcon}?.icon === ${JSON.stringify(basic.icon)} && ${optionIcon}.shadowRoot?.querySelector("svg path")`,
+        "The HTTP Basic option did not render its registry icon");
+    await waitFor(page, `${selectedIcon}?.icon === ${JSON.stringify(basic.icon)} &&
+        ${selectedIcon}.shadowRoot?.querySelector("svg path")?.getBoundingClientRect().width > 0`,
+        "The selected HTTP Basic provider did not display its registry icon");
     await selectProvider("");
     await waitFor(page, `!${password} && ${save}.disabled && ${test}.disabled`, "Clearing the provider did not disable both buttons");
     await page.evaluate(`${cancel}.click()`);

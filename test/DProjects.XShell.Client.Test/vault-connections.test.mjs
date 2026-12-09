@@ -778,7 +778,8 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     const providers = await vault.connections.listProviders();
     assert.deepEqual(providers.map(p => p.id), ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"]);
     for (const provider of providers) {
-        assert.deepEqual(Object.keys(provider), ["id", "label", "description", "optionsSchema"]);
+        assert.deepEqual(Object.keys(provider), ["id", "label", "description", "icon", "optionsSchema"]);
+        assert.equal(typeof provider.icon, "string");
         assert.equal(provider.optionsSchema.type, "object");
         assert.equal(provider.optionsSchema.additionalProperties, false);
         assert.deepEqual(provider, JSON.parse(JSON.stringify(provider)));
