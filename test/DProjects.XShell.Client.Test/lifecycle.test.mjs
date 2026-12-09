@@ -455,8 +455,10 @@ class RenderEngineFactory {
 
     init() {}
 
-    create({ state } = {}) {
+    create({ state, handler, invalidate } = {}) {
         const renderEngine = {
+            handler,
+            invalidate,
             mountCount: 0,
             renderCount: 0,
             unmountCount: 0,
@@ -479,7 +481,7 @@ class RenderEngineFactory {
 
 let definitionServices;
 
-function configureDefinitionLoaders() {
+function configureDefinitionLoaders(RenderFactory = RenderEngineFactory) {
     const config = {
         modules: {
             test: {
@@ -493,7 +495,7 @@ function configureDefinitionLoaders() {
     const loader = {
         async load(resource) {
             if (resource.startsWith("schema:")) return {};
-            return resource.startsWith("state-engine:") ? StateEngineFactory : RenderEngineFactory;
+            return resource.startsWith("state-engine:") ? StateEngineFactory : RenderFactory;
         }
     };
     const modules = { getModuleById() { return { controller: {} }; } };
@@ -849,6 +851,124 @@ test("component explicit unload while mounted unmounts before final cleanup", as
     assert.deepEqual(commands, ["mount", "unmount", "unload"]);
     assert.equal(renderEngine.unmountCount, 1);
     assert.equal(component._renderEngine, null);
+});
+
+test("late render commands are harmless after final Component disposal", async () => {
+    configureDefinitionLoaders();
+    const calls = [];
+    const failure = new Error("controller failure");
+    const Component = await createComponentClassFromJsDefinition("late-transition.js", createContext(), {
+        meta: { id: "x-late-transition-test" },
+        controller() {
+            return {
+                onTransitionEnd(value) { return this.record(value); },
+                record(value) { calls.push(value); return value; },
+                fail() { throw failure; },
+                unload() { return this.record("unload"); }
+            };
+        }
+    }, {});
+    const component = new Component();
+    component.connectedCallback();
+    flushAnimationFrames();
+    const { handler } = component._renderEngine;
+
+    // Verify dispatch while the controller is available, then deliver a late event.
+    assert.equal(component.onCommand("missing"), undefined);
+    assert.equal(component.onCommand("onTransitionEnd", "direct"), "direct");
+    handler("onTransitionEnd", "active");
+    assert.throws(() => handler("fail"), error => error === failure);
+    assert.equal(await component.unload(), "unload");
+    assert.doesNotThrow(() => handler("onTransitionEnd", "late"));
+    assert.equal(component.onCommand("onTransitionEnd", "late"), undefined);
+    assert.deepEqual(calls, ["direct", "active", "unload"]);
+});
+
+test("synchronous Component render callbacks are accepted during engine creation and mount", async () => {
+    configureDefinitionLoaders(class extends RenderEngineFactory {
+        create(options) {
+            // Exercise the same callbacks a render-engine factory receives.
+            const engine = super.create(options);
+            engine.handler("record", "create");
+            engine.invalidate();
+            engine.mount = () => {
+                engine.handler("record", "engine mount");
+                engine.invalidate();
+            };
+            return engine;
+        }
+    });
+    const calls = [];
+    const Component = await createComponentClassFromJsDefinition("sync-render-callback.js", createContext(), {
+        meta: { id: "x-sync-render-callback-test" },
+        controller() {
+            return {
+                record(value) { calls.push(value); },
+                mount() { calls.push("controller mount"); }
+            };
+        }
+    }, {});
+    const component = new Component();
+    component.connectedCallback();
+    flushAnimationFrames();
+    assert.deepEqual(calls, ["create", "engine mount", "controller mount"]);
+    assert.equal(component._renderEngine.renderCount, 1);
+    await component.unload();
+});
+
+test("obsolete render callbacks cannot reach a disconnected, reconnected, or unloading Component", async () => {
+    configureDefinitionLoaders();
+    const unload = createDeferred();
+    const calls = [];
+    const Component = await createComponentClassFromJsDefinition("obsolete-render.js", createContext(), {
+        meta: { id: "x-obsolete-render-test" },
+        controller() {
+            return {
+                mount() { calls.push("mount"); },
+                unmount() { calls.push("unmount"); },
+                async unload() {
+                    assert.equal(current.unmountCount, 1);
+                    calls.push("unload");
+                    await unload.promise;
+                    calls.push("unload complete");
+                },
+                record(value) { calls.push(value); }
+            };
+        }
+    }, {});
+    const component = new Component();
+    component._servicesScope.addDisposable({ dispose() { calls.push("scope dispose"); } });
+    component.connectedCallback();
+    flushAnimationFrames();
+    const first = component._renderEngine;
+
+    // Retain the old callbacks across unmount and reconnect.
+    component.disconnectedCallback();
+    first.handler("record", "disconnected callback");
+    component.connectedCallback();
+    flushAnimationFrames();
+    const current = component._renderEngine;
+    first.handler("record", "previous callback");
+    first.invalidate();
+    flushAnimationFrames();
+    const rendersAfterObsoleteInvalidation = current.renderCount;
+    current.handler("record", "current callback");
+    current.invalidate();
+    flushAnimationFrames();
+
+    // Deliver another callback before asynchronous unload has released the controller or scope.
+    const unloading = component.unload();
+    current.handler("record", "unloading callback");
+    current.invalidate();
+    const callsDuringUnload = [...calls];
+    unload.resolve();
+    await unloading;
+
+    assert.deepEqual(callsDuringUnload, ["mount", "unmount", "mount", "current callback", "unmount", "unload"]);
+    assert.deepEqual(calls.slice(-2), ["unload complete", "scope dispose"]);
+    assert.equal(component._servicesScope, null);
+    assert.equal(rendersAfterObsoleteInvalidation, 1);
+    assert.equal(current.renderCount, 2);
 });
 
 test("temporary parent disconnection preserves the parent and unloads its discarded rendered child", async () => {

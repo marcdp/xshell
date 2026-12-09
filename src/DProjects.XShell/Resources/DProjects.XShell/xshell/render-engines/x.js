@@ -433,6 +433,7 @@ class XTemplateInstance {
 	// methods
 	render(state) {
 		//render vdom
+		if (!this._element) return;
 		let vdom = this._xtemplate.render(state, this._handler, this._invalidate, this._xtemplate.utils, this._i18n, this._renderCount++);
 		//render vdom to dom
 		if (this._vdom == null) {
@@ -455,6 +456,14 @@ class XTemplateInstance {
 			this._diffDom(this._vdom, vdom, this._element, 0);
 			this._vdom = vdom;
 		}
+	}
+	unmount() {
+		// Retire listeners before child cleanup. A retained node can still receive events.
+		const element = this._element;
+		if (!element) return;
+		this._element = null;
+		unloadComponents(...element.childNodes);
+		element.replaceChildren();
 	}
 	_createDomElement(vNode) {
 		//create element from vdom node        
@@ -517,6 +526,8 @@ class XTemplateInstance {
 				}
 				if (typeof (eventHandler) == "string") throw new Error("XTemplate event handlers must be precompiled functions.");
 				el.addEventListener(name, (event, ...args) => {
+					// Model listeners write state before they request invalidation.
+					if (!this._element) return;
 					//mouse button
 					if (options.left && event.button !== 0) return false;
 					if (options.middle && event.button !== 1) return false;
@@ -899,8 +910,7 @@ export class RenderEngineX {
 		this._renderCount++;
     }
 	unmount() {
-        unloadComponents(...this._host.childNodes);
-        this._host.replaceChildren();
+        this._xtemplateInstance.unmount();
     }
 }
 export default function createRenderEngineFactoryX(template, context, templateRenderer) {

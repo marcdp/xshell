@@ -503,12 +503,22 @@ export async function createComponentClassFromJsDefinition(src, context, definit
         _mount() {
             // mount only the current connected instance after awaited initialization succeeds
             if (this._unloaded || !this._connected || this._loadState !== "ready" || this._renderEngine) return;
-            this._renderEngine = renderEngineFactory.create({ host: this.shadowRoot, state: this._state, handler:(command, ...params) => {
-                this.onCommand(command, ...params);
-            }, invalidate: () => {
-                this.invalidate();
-            } });
-            this._renderEngine.mount();
+
+            // Accept synchronous factory callbacks, then bind callbacks to the installed engine.
+            let renderEngine;
+            let creating = true;
+            const isCurrent = () => creating ? this._connected && !this._unloaded : this._renderEngine === renderEngine;
+            try {
+                renderEngine = renderEngineFactory.create({ host: this.shadowRoot, state: this._state, handler: (command, ...params) => {
+                    if (isCurrent()) this.onCommand(command, ...params);
+                }, invalidate: () => {
+                    if (isCurrent()) this.invalidate();
+                } });
+            } finally {
+                creating = false;
+            }
+            this._renderEngine = renderEngine;
+            renderEngine.mount();
             this.onCommand("mount", {});
             this.invalidate();
         }
