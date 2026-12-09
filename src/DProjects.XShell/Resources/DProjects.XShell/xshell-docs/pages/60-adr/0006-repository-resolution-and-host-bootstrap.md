@@ -59,6 +59,11 @@ Development middleware generates the root catalog on demand. Pack holds a local 
 replaces the root catalog. The catalog is the publication boundary for every selection in the batch. The developer supplies hosting and
 application startup files.
 
+Production generation identities use the full SHA-256 digest of canonical package content in lowercase hexadecimal. The production catalog records
+separate SHA-256 integrity for each selected published manifest. The external manifest carries the digest of its ZIP.
+The canonical manifest embedded in the ZIP omits publication integrity, preserving the existing generation hashing algorithm. Bootstrap performs
+structural checks and retains ZIP integrity in effective configuration. Runtime verification of the bytes is deferred.
+
 After publication, Pack uses the committed selections to prune superseded directories for the exact module and version pairs in the batch.
 It performs cleanup under the publication lock and preserves those directories when invoked with `--keep-generations`.
 
@@ -70,6 +75,10 @@ repository index. The earlier `latest` catalog field remains retired. See the [m
 
 The initial single-index publisher kept all superseded generation directories. This behavior is now available through the
 [retention option](../10-architecture/50-packaging.md#generation-retention).
+
+Earlier generation addresses used only the first 16 hexadecimal characters of the canonical hash. Production now uses all 64 characters, preserving
+the hashing inputs and giving regenerated packages distinct URLs. Regenerate catalogs that use the old representation, lack artifact integrity,
+or use the older two-level layout. Retention leaves legacy generation directories untouched.
 
 ## Related documentation
 

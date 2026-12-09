@@ -6,13 +6,15 @@ namespace DProjects.XShell.Services {
     internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
         IReadOnlyList<string>? Tags);
 
-    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
+    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, string? Integrity = null);
     internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
 
     internal sealed class RepositoryIndexBuilder {
 
         // vars
-        internal const string LegacyIndexError = "Incompatible legacy repository index. Regenerate or migrate the repository before publishing.";
+        internal const string LegacyIndexError = "Incompatible legacy repository index. " + RegenerationGuidance;
+        private const string MissingIntegrityError = "Production repository index lacks manifest integrity metadata. " + RegenerationGuidance;
+        private const string RegenerationGuidance = "Regenerate the production repository from its source versions into a new destination.";
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
@@ -72,11 +74,14 @@ namespace DProjects.XShell.Services {
                         var url = RequireProperty(version.Value, "url", JsonValueKind.String, versionContext).GetString()!;
                         var hash = RequireProperty(version.Value, "hash", JsonValueKind.String, versionContext).GetString()!;
                         var dependencies = ModuleManifest.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
-                        if (version.Value.GetPropertyCount() != 3) throw new InvalidOperationException($"{versionContext} contains unexpected properties.");
                         ValidateVersionIdentity(version.Name, hash, versionContext);
                         var expectedUrl = GetManifestUrl(module.Name, version.Name, hash);
                         if (url != expectedUrl) throw new InvalidOperationException($"{versionContext} must use the relative manifest URL '{expectedUrl}'.");
-                        versions.Add(version.Name, new(hash, dependencies));
+                        if (!version.Value.TryGetProperty("integrity", out var declaredIntegrity)) throw new InvalidOperationException(MissingIntegrityError);
+                        var integrity = declaredIntegrity.ValueKind == JsonValueKind.String ? declaredIntegrity.GetString() : null;
+                        if (!ArtifactIntegrity.IsValid(integrity)) throw new InvalidOperationException($"{versionContext} must supply valid SHA-256 manifest integrity.");
+                        if (version.Value.GetPropertyCount() != 4) throw new InvalidOperationException($"{versionContext} contains unexpected properties.");
+                        versions.Add(version.Name, new(hash, dependencies, integrity));
                     }
                     modules.Add(module.Name, versions);
                 }
@@ -90,9 +95,9 @@ namespace DProjects.XShell.Services {
                 StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
             var incoming = new HashSet<(string Module, string Version)>();
             foreach (var package in packages) {
-                ValidateModuleId(package.Id);
+                ValidatePackageIdentity(package);
                 var context = $"Production module '{package.Id}' version '{package.Version}'";
-                ValidateVersionIdentity(package.Version, package.Hash, context);
+                if (!ArtifactIntegrity.IsValid(package.ManifestIntegrity)) throw new InvalidOperationException($"{context} must supply valid SHA-256 manifest integrity.");
                 ModuleManifest.ValidateDependencies(package.Dependencies, context);
                 if (!incoming.Add((package.Id, package.Version))) {
                     throw new InvalidOperationException($"Competing package selections for '{package.Id}' version '{package.Version}'.");
@@ -101,12 +106,12 @@ namespace DProjects.XShell.Services {
                 // Preserve matching metadata or select a different immutable generation.
                 if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = new(StringComparer.Ordinal));
                 if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == package.Hash) {
-                    if (!previous.Dependencies.SequenceEqual(package.Dependencies)) {
+                    if (previous.Integrity != package.ManifestIntegrity || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
                         throw new InvalidOperationException($"Conflicting metadata for '{package.Id}' version '{package.Version}' and hash '{package.Hash}'.");
                     }
                     continue;
                 }
-                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray());
+                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), package.ManifestIntegrity);
             }
             var previousMetadata = existing?.Metadata ?? default;
             return new(new RepositoryMetadata(
@@ -121,12 +126,14 @@ namespace DProjects.XShell.Services {
             foreach (var (id, entries) in index.Modules.OrderBy(module => module.Key, StringComparer.Ordinal)) {
                 var versions = new JsonObject();
                 foreach (var (version, entry) in entries.OrderBy(item => item.Key, StringComparer.Ordinal)) {
-                    versions[version] = new JsonObject {
+                    var value = new JsonObject {
                         ["url"] = GetManifestUrl(id, version, entry.Hash),
-                        ["hash"] = entry.Hash,
-                        ["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
-                            new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value))))
+                        ["hash"] = entry.Hash
                     };
+                    if (entry.Integrity != null) value["integrity"] = entry.Integrity;
+                    value["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
+                        new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value))));
+                    versions[version] = value;
                 }
                 modules[id] = new JsonObject { ["versions"] = versions };
             }
@@ -147,7 +154,13 @@ namespace DProjects.XShell.Services {
             }.ToJsonString(JsonOptions);
         }
 
-        internal static bool IsValidGenerationHash(string? hash) => hash is { Length: 16 } && hash.All(char.IsAsciiHexDigitLower);
+        internal static bool IsValidGenerationHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
+
+        internal static void ValidatePackageIdentity(BuiltPackage package) {
+            // Validate path components before the publisher uses them to inspect an immutable generation.
+            ValidateModuleId(package.Id);
+            ValidateVersionIdentity(package.Version, package.Hash, $"Production module '{package.Id}' version '{package.Version}'");
+        }
 
         // private methods
         private static string GetManifestUrl(string id, string version, string hash) => $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
@@ -159,7 +172,10 @@ namespace DProjects.XShell.Services {
         private static void ValidateVersionIdentity(string version, string hash, string context) {
             if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
             if (!IsValidGenerationHash(hash)) {
-                throw new InvalidOperationException($"{context} must have a 16-character lowercase hexadecimal hash.");
+                if (hash is { Length: 16 } && hash.All(char.IsAsciiHexDigitLower)) {
+                    throw new InvalidOperationException($"{context} uses a legacy 16-character generation hash. {RegenerationGuidance}");
+                }
+                throw new InvalidOperationException($"{context} must have a 64-character lowercase hexadecimal hash.");
             }
         }
 

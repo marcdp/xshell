@@ -53,8 +53,24 @@ namespace DProjects.XShell.Services {
                 var xshell = root["xshell"] as JsonObject ?? throw new InvalidOperationException($"XShell configuration '{descriptorPath}' must contain xshell.");
                 xshell["files"] = inventory;
             }
+            RemovePublicationIntegrity(root);
             return root.ToJsonString(JsonOptions);
         }
+
+        internal static void RemovePublicationIntegrity(JsonObject root) {
+            // Strip publication fields at asset ownership sites, including authored contributions.
+            RemoveIntegrity(root["xshell"] as JsonObject);
+            if (root["modules"] is JsonObject modules) {
+                foreach (var item in modules) RemoveIntegrity(item.Value as JsonObject);
+            }
+
+            static void RemoveIntegrity(JsonObject? definition) {
+                if (definition?["assets"] is JsonObject assets && assets.Remove("integrity") && assets.Count == 0) {
+                    definition.Remove("assets");
+                }
+            }
+        }
+
         public static JsonArray CreateJsonArray(IEnumerable<EnrichedFileIndexItem> files) {
             // keep the structured inventory authoritative until descriptor serialization
             return new JsonArray(files.Select(file => {

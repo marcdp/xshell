@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
@@ -20,6 +21,9 @@ const bootstrapSource = hostScript(readFileSync(bootstrapPath, "utf8"))
     .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";
+const generationHash = (id, version) => createHash("sha256").update(id + "@" + version).digest("hex");
+const manifestIntegrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+const zipIntegrity = "sha256-" + Buffer.alloc(32, 2).toString("base64");
 const plain = value => JSON.parse(JSON.stringify(value));
 const readManifest = id => JSON.parse(readFileSync(new URL(id + "/manifest.jsonc", resources), "utf8")
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
@@ -34,17 +38,25 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
         for (const [version, { manifest, hash, dependencies = {} }] of Object.entries(versions)) {
             const url = id + "/" + version + "/manifest.json";
             entries[version] = { url, hash, dependencies };
+            if (hash !== "dev") {
+                entries[version].integrity = manifestIntegrity;
+                const owner = id === "xshell" ? manifest.xshell : manifest.modules?.[id];
+                if (owner) {
+                    owner.hash ??= hash;
+                    (owner.assets ??= {}).integrity ??= zipIntegrity;
+                }
+            }
             documents.set(new URL(url, repositoryIndexUrl).href, manifest);
         }
     }
     return documents;
 }
 
-const entry = (id, version = "1.0.0", { hash = id + "-hash", dependencies, ...definition } = {}) => ({
+const entry = (id, version = "1.0.0", { hash = generationHash(id, version), dependencies, ...definition } = {}) => ({
     hash, dependencies, manifest: { modules: { [id]: { version, files: [], ...definition } } }
 });
 const framework = () => ({
-    hash: "framework-hash",
+    hash: generationHash("xshell", "0.9.0"),
     manifest: readManifest("xshell")
 });
 function application(root = {}, modules = {}) {
@@ -650,15 +662,75 @@ test("production uses indexed hashes and sends the generated application-relativ
         assert.deepEqual(errors, []);
         assert.deepEqual(worker.registration, [basePath + "/sw.js", { scope: basePath + "/" }]);
         const rules = [
-            { src: origin + basePath + "/_assets/xshell/0.9.0.framework-hash", dst: new URL(".", frameworkUrl).href,
+            { src: origin + basePath + "/_assets/xshell/0.9.0." + generationHash("xshell", "0.9.0"), dst: new URL(".", frameworkUrl).href,
                 version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
-            { src: origin + basePath + "/_assets/app/1.0.0.app-hash", dst: new URL("app.zip", rootUrl).href,
+            { src: origin + basePath + "/_assets/app/1.0.0." + generationHash("app", "1.0.0"), dst: new URL("app.zip", rootUrl).href,
                 version: "1.0.0", name: "app", exceptions: [rootUrl] }
         ];
         assert.deepEqual(worker.message, { type: "registerMappings", payload: { rules } });
         assert.deepEqual(plain(config.xshell.serviceWorker.mappings), rules);
+        assert.equal(config.xshell.hash, generationHash("xshell", "0.9.0"));
+        assert.equal(config.modules.app.hash, generationHash("app", "1.0.0"));
         assert.equal(config.modules.app.assets.url, new URL("app.zip", rootUrl).href);
+        assert.equal(config.modules.app.assets.integrity, zipIntegrity);
+        assert.equal(config.xshell.assets.integrity, zipIntegrity);
     }
+});
+
+test("bootstrap rejects invalid production generation identities in catalogs and manifests", async () => {
+    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    for (const [hash, error] of [
+        [undefined, /Missing package hash/], ["", /Missing package hash/],
+        ["a".repeat(16), /Legacy 16-character generation hash.*Regenerate.*new destination/],
+        ...["a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => [hash, /Invalid package hash/])
+    ]) {
+        const docs = application();
+        docs.get(repositoryUrl).modules.app.versions["1.0.0"].hash = hash;
+        const result = await start(docs, { environment: "Production" });
+        assert.match(result.errors[0]?.message, error);
+        assert.ok(!result.calls.includes(rootUrl));
+    }
+
+    for (const hash of [undefined, "", "a".repeat(16), "b".repeat(64), "dev"]) {
+        const docs = application();
+        docs.get(rootUrl).modules.app.hash = hash;
+        const result = await start(docs, { environment: "Production" });
+        assert.match(result.errors[0]?.message, /Manifest hash does not match the repository index/);
+        assert.equal(result.worker.message, undefined);
+    }
+});
+
+test("bootstrap enforces integrity structure and keeps Development free of publication integrity", async () => {
+    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    for (const invalid of [undefined, null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", "sha256-" + "A".repeat(42) + "B="]) {
+        const catalog = application();
+        const selected = catalog.get(repositoryUrl).modules.app.versions["1.0.0"];
+        if (invalid === undefined) delete selected.integrity;
+        else selected.integrity = invalid;
+        const badCatalog = await start(catalog);
+        assert.match(badCatalog.errors[0]?.message, /Invalid or missing SHA-256 integrity/);
+        assert.ok(!badCatalog.calls.includes(rootUrl));
+
+        const manifests = application();
+        const assets = manifests.get(rootUrl).modules.app.assets;
+        if (invalid === undefined) delete assets.integrity;
+        else assets.integrity = invalid;
+        const badManifest = await start(manifests);
+        assert.match(badManifest.errors[0]?.message, /Invalid or missing SHA-256 integrity/);
+        assert.equal(badManifest.imported, undefined);
+    }
+
+    const development = application({ hash: "dev" }, {
+        xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } }
+    });
+    const result = await start(development);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config.modules.app.assets.integrity, undefined);
+    assert.equal(result.config.xshell.assets.integrity, undefined);
+    development.get(rootUrl).modules.app.assets = { integrity: zipIntegrity };
+    assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
+    development.get(repositoryUrl).modules.app.versions["1.0.0"].integrity = manifestIntegrity;
+    assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
 });
 
 test("bootstrap reports malformed roots, invalid assets and unresolved dependencies before starting XShell", async () => {
@@ -779,7 +851,7 @@ test("the Cookbook chart dependency resolves all chart Components through automa
     assert.equal(manifest.xshell?.resolver?.component, undefined);
     const docs = application({dependencies: {"x-chart": dependency}}, {
         x: {[core.version]: entry("x", core.version)},
-        "x-chart": {[chart.version]: {manifest, dependencies: chart.dependencies, hash: "chart-hash"}}
+        "x-chart": {[chart.version]: {manifest, dependencies: chart.dependencies, hash: generationHash("x-chart", chart.version)}}
     });
     const {config, errors} = await start(docs);
     assert.deepEqual(errors, []);

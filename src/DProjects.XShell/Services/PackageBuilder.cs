@@ -10,7 +10,8 @@ namespace DProjects.XShell.Services {
 
     internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind,
         IReadOnlyList<KeyValuePair<string, string>> Dependencies);
-    internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, string StagedDirectory) {
+    internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
+        string StagedDirectory, string ManifestIntegrity) {
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
         public DescriptorKind Kind => Id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
     }
@@ -50,6 +51,7 @@ namespace DProjects.XShell.Services {
             var stagedDescriptor = Path.Combine(workPath, ManifestFileNames.Json);
             var sourceOwner = GetOwner(module.Configuration, module.Kind, module.Id)!;
             var root = (JsonObject)Canonicalize(module.Configuration, sourceOwner["dependencies"] as JsonObject)!;
+            DescriptorInventory.RemovePublicationIntegrity(root);
             var owner = GetOwner(root, module.Kind, module.Id)!;
             if (module.Kind == DescriptorKind.Module) {
                 foreach (var item in (JsonObject)root["modules"]!) (item.Value as JsonObject)?.Remove("builtAt");
@@ -71,9 +73,9 @@ namespace DProjects.XShell.Services {
 
             // stage a complete immutable package independently of the destination
             var hash = await ComputeHashAsync(workPath, cancellationToken);
-            var package = new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, Path.Combine(stagingPath, "packages", module.Id, $"{module.Version}.{hash}"));
-            Directory.CreateDirectory(package.StagedDirectory);
-            var zipPath = Path.Combine(package.StagedDirectory, ArchiveName);
+            var packageDirectory = Path.Combine(stagingPath, "packages", module.Id, $"{module.Version}.{hash}");
+            Directory.CreateDirectory(packageDirectory);
+            var zipPath = Path.Combine(packageDirectory, ArchiveName);
             await CreateZipAsync(workPath, zipPath, cancellationToken);
             if (new FileInfo(zipPath).Length >= uint.MaxValue) {
                 throw new InvalidOperationException($"Module '{module.Id}' exceeds the classic ZIP archive size limit required by the Service Worker.");
@@ -82,28 +84,37 @@ namespace DProjects.XShell.Services {
                 throw new InvalidOperationException($"Generated ZIP for '{module.Id}' does not match its package hash.");
             }
 
-            // stage the published manifest for installation or validation under the publication lock
+            // Write the external manifest with ZIP integrity, then record the digest of the bytes written.
             owner["hash"] = hash;
             var assets = owner["assets"] as JsonObject ?? new JsonObject();
             assets["url"] = $"url:./{ArchiveName}";
+            assets["integrity"] = await ArtifactIntegrity.ComputeFileAsync(zipPath, cancellationToken);
             owner["assets"] = assets;
             owner["builtAt"] = UtcTimestamp();
-            await File.WriteAllTextAsync(Path.Combine(package.StagedDirectory, ManifestFileNames.Json), root.ToJsonString(JsonOptions), cancellationToken);
-            return package;
+            var manifestBytes = Encoding.UTF8.GetBytes(root.ToJsonString(JsonOptions));
+            await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ManifestFileNames.Json), manifestBytes, cancellationToken);
+            return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory, ArtifactIntegrity.Compute(manifestBytes));
         }
 
-        internal async Task ValidateExistingPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
-            // compare published metadata, retaining the original build time when present
-            var (existing, owner) = await ReadPublishedPackageAsync(target, package.Id, cancellationToken);
+        internal async Task<string> ValidateExistingPackageAsync(string target, BuiltPackage package, string? indexedIntegrity,
+            CancellationToken cancellationToken) {
+            // Compare logical metadata independently of the original build time and archive representation.
+            var (existing, owner, manifestIntegrity, zipIntegrity) = await ReadPublishedPackageAsync(target, package.Id, indexedIntegrity, cancellationToken);
             var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ManifestFileNames.Json), cancellationToken);
+            var expectedOwner = GetOwner(expected, package.Kind, package.Id)!;
             owner.Remove("builtAt");
-            GetOwner(expected, package.Kind, package.Id)!.Remove("builtAt");
+            expectedOwner.Remove("builtAt");
+            ((JsonObject)owner["assets"]!).Remove("integrity");
+            ((JsonObject)expectedOwner["assets"]!).Remove("integrity");
             if (!JsonNode.DeepEquals(existing, expected) || !MatchesDependencies(owner, package.Dependencies)) {
                 throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
             }
 
-            // verify archive contents and the canonical descriptor before reuse
+            // Verify the exact ZIP bytes and the canonical package content before reuse.
             var archive = Path.Combine(target, ArchiveName);
+            if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
+                throw new InvalidOperationException($"Existing immutable package ZIP integrity does not match the published manifest: {archive}");
+            }
             try {
                 if (await ComputeZipHashAsync(archive, cancellationToken) != package.Hash) {
                     throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
@@ -112,11 +123,12 @@ namespace DProjects.XShell.Services {
             } catch (InvalidDataException exception) {
                 throw new InvalidOperationException($"Existing immutable package has a damaged archive: {archive}", exception);
             }
+            return manifestIntegrity;
         }
 
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // validate indexed identity without rehashing an unrelated archive
-            var (_, owner) = await ReadPublishedPackageAsync(target, id, cancellationToken);
+            var (_, owner, _, _) = await ReadPublishedPackageAsync(target, id, entry.Integrity, cancellationToken);
             if (!JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)entry.Hash) ||
                 !JsonNode.DeepEquals((owner["assets"] as JsonObject)?["url"], (JsonNode?)$"url:./{ArchiveName}") ||
                 !MatchesDependencies(owner, entry.Dependencies)) {
@@ -133,13 +145,20 @@ namespace DProjects.XShell.Services {
         }
 
         // private methods
-        private static async Task<(JsonObject Manifest, JsonObject Owner)> ReadPublishedPackageAsync(string target, string id, CancellationToken cancellationToken) {
-            // read the owner of the verified two-file representation
+        private static async Task<(JsonObject Manifest, JsonObject Owner, string ManifestIntegrity, string ZipIntegrity)> ReadPublishedPackageAsync(
+            string target, string id, string? indexedIntegrity, CancellationToken cancellationToken) {
+            // Verify indexed manifest bytes before consuming descriptor metadata.
             ValidatePackageFiles(target);
             var descriptor = Path.Combine(target, ManifestFileNames.Json);
+            var bytes = await File.ReadAllBytesAsync(descriptor, cancellationToken);
+            var integrity = ArtifactIntegrity.Compute(bytes);
+            if (indexedIntegrity != null && integrity != indexedIntegrity) {
+                throw new InvalidOperationException($"Existing immutable package manifest integrity does not match the repository index: {descriptor}");
+            }
             JsonObject manifest;
             try {
-                manifest = await ReadJsonObjectAsync(descriptor, cancellationToken);
+                using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+                manifest = ParseJsonObject(reader.ReadToEnd(), descriptor);
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid published manifest: {descriptor}", exception);
             }
@@ -155,7 +174,15 @@ namespace DProjects.XShell.Services {
                     DateTimeStyles.AssumeUniversal, out _))) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid builtAt timestamp: {target}");
             }
-            return (manifest, owner);
+            // A published descriptor must supply the ZIP digest even when the archive is not reread.
+            if (owner["assets"] is not JsonObject assets || !assets.TryGetPropertyValue("integrity", out var declaredIntegrity)) {
+                throw new InvalidOperationException($"Existing immutable package lacks ZIP integrity metadata: {descriptor}. " +
+                    "Regenerate the production repository from its source versions into a new destination.");
+            }
+            if (declaredIntegrity is not JsonValue digest || !digest.TryGetValue<string>(out var zipIntegrity) || !ArtifactIntegrity.IsValid(zipIntegrity)) {
+                throw new InvalidOperationException($"Existing immutable package has invalid SHA-256 ZIP integrity: {descriptor}");
+            }
+            return (manifest, owner, integrity, zipIntegrity!);
         }
         private static bool MatchesDependencies(JsonObject owner, IReadOnlyList<KeyValuePair<string, string>> expected) {
             // published manifests may omit an empty declaration
@@ -257,7 +284,7 @@ namespace DProjects.XShell.Services {
                 int read;
                 while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0) hash.AppendData(buffer.AsSpan(0, read));
             }
-            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant()[..16];
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
         }
         private static async Task CreateZipAsync(string sourcePath, string archivePath, CancellationToken cancellationToken) {
             // sorted entries and a fixed ZIP timestamp make archive bytes reproducible
@@ -301,7 +328,7 @@ namespace DProjects.XShell.Services {
                 int read;
                 while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0) hash.AppendData(buffer.AsSpan(0, read));
             }
-            return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant()[..16];
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
         }
         private static async Task CompileResourcesAsync(string workPath, string descriptorPath, CancellationToken cancellationToken) {
             // compile authored resources once and reject conflicting HTML and JavaScript targets
@@ -324,8 +351,11 @@ namespace DProjects.XShell.Services {
             }
         }
         private static async Task<JsonObject> ReadJsonObjectAsync(string path, CancellationToken cancellationToken) {
+            return ParseJsonObject(await File.ReadAllTextAsync(path, cancellationToken), path);
+        }
+        private static JsonObject ParseJsonObject(string json, string path) {
             // published descriptors are strict JSON and have exactly one value for each property
-            return JsonNode.Parse(await File.ReadAllTextAsync(path, cancellationToken), documentOptions: new JsonDocumentOptions {
+            return JsonNode.Parse(json, documentOptions: new JsonDocumentOptions {
                 AllowDuplicateProperties = false
             }) as JsonObject ?? throw new JsonException($"Descriptor '{path}' must contain a JSON object.");
         }

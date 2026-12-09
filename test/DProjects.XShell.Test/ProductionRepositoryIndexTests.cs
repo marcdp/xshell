@@ -38,9 +38,10 @@ namespace DProjects.XShell.Test {
             using var document = JsonDocument.Parse(json);
             var entry = Assert.Single(document.RootElement.GetProperty("modules").GetProperty(module).GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", entry.Name);
-            Assert.Equal(["url", "hash", "dependencies"], entry.Value.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(["url", "hash", "integrity", "dependencies"], entry.Value.EnumerateObject().Select(property => property.Name));
             Assert.Equal($"{module}/0.9.0.{FirstHash}/manifest.json", entry.Value.GetProperty("url").GetString());
             Assert.Equal(FirstHash, entry.Value.GetProperty("hash").GetString());
+            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("integrity").GetString());
             Assert.Empty(entry.Value.GetProperty("dependencies").EnumerateObject());
             Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.ParseProduction(json)));
         }
@@ -95,6 +96,8 @@ namespace DProjects.XShell.Test {
                 Assert.Contains("Conflicting metadata", exception.Message);
             }
             Assert.Equal(Dependencies, existing.Modules["demo"]["1.0.0"].Dependencies);
+            Assert.Contains("Conflicting metadata", Assert.Throws<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.MergeProduction(existing, [original with { ManifestIntegrity = "sha256-AEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }])).Message);
         }
 
         [Theory]
@@ -132,17 +135,19 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"modules":{"demo":{"url":"demo/index.json"}}}""", "Incompatible legacy repository index")]
         [InlineData("""{"modules":{"demo":{"versions":[]}}}""", "versions")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "url")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","dependencies":{}}}}}}""", "hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa"}}}}}""", "dependencies")]
-        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"url":"demo/bad.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "semantic version")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","dependencies":{}}}}}}""", "hash")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}""", "dependencies")]
+        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"url":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "semantic version")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.bad/manifest.json","hash":"bad","dependencies":{}}}}}}""", "hexadecimal hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":[]}}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":"latest"}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":[]}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":"latest"}}}}}}""", "invalid dependency")]
         [InlineData("""{"modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
         [InlineData("""{"modules":{},"modules":{}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""",
+            "Regenerate the production repository from its source versions into a new destination.")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"one","url":"two","hash":"aaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":"one","x":"two"}}}}}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"one","url":"two","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":"one","x":"two"}}}}}}""", "invalid JSON")]
         [InlineData("""{"modules":{},}""", "invalid JSON")]
         [InlineData("""{/* comment */"modules":{}}""", "invalid JSON")]
         public void Production_RejectsMalformedIndexes(string json, string message) {
@@ -152,13 +157,49 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("/1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("../1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json?query=1")]
-        [InlineData("demo/2.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("demo/1.0.0.bbbbbbbbbbbbbbbb/manifest.json")]
-        [InlineData("1.0.0.aaaaaaaaaaaaaaaa\\manifest.json")]
+        [InlineData(0, 'a', "64-character lowercase hexadecimal hash")]
+        [InlineData(16, 'a', "legacy 16-character generation hash")]
+        [InlineData(63, 'a', "64-character lowercase hexadecimal hash")]
+        [InlineData(65, 'a', "64-character lowercase hexadecimal hash")]
+        [InlineData(64, 'A', "64-character lowercase hexadecimal hash")]
+        [InlineData(64, 'g', "64-character lowercase hexadecimal hash")]
+        public void Production_RejectsInvalidGenerationHashes(int length, char digit, string message) {
+            var hash = new string(digit, length);
+            var json = $$"""
+                { "modules": { "demo": { "versions": {
+                    "1.0.0": { "url": "demo/1.0.0.{{hash}}/manifest.json", "hash": "{{hash}}", "integrity": "{{ManifestIntegrity}}", "dependencies": {} }
+                } } } }
+                """;
+            var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json));
+
+            Assert.Contains(message, exception.Message);
+            if (length == 16) Assert.Contains("source versions into a new destination", exception.Message);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
+        [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+        [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=")]
+        [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_=")]
+        [InlineData("sha256-AA==")]
+        public void Production_RejectsNonCanonicalManifestIntegrity(string integrity) {
+            var json = $$"""
+                { "modules": { "demo": { "versions": {
+                    "1.0.0": { "url": "demo/1.0.0.{{FirstHash}}/manifest.json", "hash": "{{FirstHash}}", "integrity": "{{integrity}}", "dependencies": {} }
+                } } } }
+                """;
+            Assert.Contains("valid SHA-256 manifest integrity", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+        }
+
+        [Theory]
+        [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("../1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json?query=1")]
+        [InlineData("demo/2.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("demo/1.0.0.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/manifest.json")]
+        [InlineData("1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\manifest.json")]
         public void Production_RejectsManifestUrlsOutsideTheExactLocalLayout(string url) {
             var json = $$"""
                 { "modules": { "demo": { "versions": {
@@ -170,14 +211,15 @@ namespace DProjects.XShell.Test {
         }
 
         // private members
-        private const string FirstHash = "aaaaaaaaaaaaaaaa";
-        private const string SecondHash = "bbbbbbbbbbbbbbbb";
+        private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        private const string SecondHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        private const string ManifestIntegrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
         private static readonly KeyValuePair<string, string>[] Dependencies = [
             new("z-base", "module:z-base:latest"), new("a-override", "module:a-override:^1.0.0")
         ];
 
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
-            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging");
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity);
         }
 
     }

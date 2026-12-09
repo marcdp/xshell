@@ -574,11 +574,32 @@ namespace DProjects.XShell.Test {
             var generation = index.RootElement.GetProperty("modules").GetProperty(moduleId).GetProperty("versions").GetProperty("0.9.0");
             Assert.Equal($"{moduleId}/0.9.0.dev/manifest.json", generation.GetProperty("url").GetString());
             Assert.Equal("dev", generation.GetProperty("hash").GetString());
+            Assert.False(generation.TryGetProperty("integrity", out _));
             Assert.False(generation.TryGetProperty("path", out _));
             Assert.Equal(["dependencies", "hash", "url"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
             if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }
+
+        [Theory]
+        [InlineData("demo")]
+        [InlineData("xshell")]
+        public async Task DevelopmentManifest_OmitsAuthoredArtifactIntegrity(string moduleId) {
+            using var workspace = new TemporaryDirectory();
+            const string definition = """{ "version": "0.9.0", "assets": { "url": "url:./", "integrity": "stale" } }""";
+            var source = moduleId == "xshell" ? $$"""{ "xshell": {{definition}} }""" : $$"""{ "modules": { "demo": {{definition}} } }""";
+            workspace.Write($"resources/{moduleId}/manifest.jsonc", source);
+            workspace.Write($"resources/{moduleId}/example.txt", "development resource");
+
+            var response = await SendAsync(workspace.PathFor("resources"), $"/_resources/{moduleId}/0.9.0.dev/manifest.json");
+            Assert.Equal(200, response.StatusCode);
+            using var manifest = JsonDocument.Parse(response.Text);
+            var owner = moduleId == "xshell" ? manifest.RootElement.GetProperty("xshell") : manifest.RootElement.GetProperty("modules").GetProperty("demo");
+            Assert.Equal("url:./", owner.GetProperty("assets").GetProperty("url").GetString());
+            Assert.False(owner.GetProperty("assets").TryGetProperty("integrity", out _));
+            Assert.Contains(owner.GetProperty("files").EnumerateArray(), file => file.GetProperty("path").GetString() == "/example.txt");
+        }
+
         [Theory]
         [InlineData("/providers/logger-console.js", "LoggerConsole")]
         [InlineData("/providers/logger-indexeddb.js", "LoggerIndexedDB")]

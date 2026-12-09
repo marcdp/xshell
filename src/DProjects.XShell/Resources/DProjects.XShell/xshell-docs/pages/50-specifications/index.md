@@ -30,7 +30,9 @@ See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60
 
 `xshell/schemas/repository-index.schema.json` describes the root `index.json` shared by Development and Production. The `modules` map contains
 a `versions` map for each Module and the XShell framework. Every version entry carries a manifest URL, the selected generation hash, and direct
-dependency references in declaration order. Manifest URLs can be relative to the catalog or absolute HTTP(S) URLs. Repository metadata is optional.
+dependency references in declaration order. Production entries use the full 64-character lowercase hexadecimal SHA-256 generation hash and require
+an `integrity` string for the exact published manifest bytes. Development entries use the generation hash `dev` and omit `integrity`. Manifest URLs
+can be relative to the catalog or absolute HTTP(S) URLs. Repository metadata is optional.
 
 Bootstrap and Pack apply operational checks in addition to the interchange schema. See
 [Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the local Pack layout.

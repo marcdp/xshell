@@ -18,7 +18,6 @@ export function createXPageClass(runtime) {
             return ["src", "layout", "module", "loading"];
         }
 
-
         //fields
         _connected = false;
         _src = "";

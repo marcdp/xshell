@@ -74,6 +74,21 @@ function configuration(module) {
     };
 }
 
+test("effective configuration validates optional ZIP integrity for modules and the framework", () => {
+    const config = configuration(moduleDefinition());
+    const integrity = "sha256-" + "A".repeat(43) + "=";
+    for (const assets of [config.xshell.assets, config.modules.test.assets]) {
+        assets.integrity = integrity;
+        const valid = validator.validate(config);
+        assert.equal(valid.valid, true, JSON.stringify(valid.errors));
+        for (const invalid of ["sha256-AA==", integrity.slice(0, -2) + "B=", "", null]) {
+            assets.integrity = invalid;
+            assert.equal(validator.validate(config).valid, false, JSON.stringify(invalid));
+        }
+        delete assets.integrity;
+    }
+});
+
 test("Menus options schema accepts nested and identified shortcut declarations and rejects invalid types", () => {
     const item = {id: "search", shortcut: "Ctrl+K"};
     const options = { definitions: {tools: {scope: "global", items: [{label: "Group", children: [item]}]}} };
@@ -494,17 +509,20 @@ test("effective schema rejects obsolete flat asset fields", () => {
     }
 });
 
-test("effective schema accepts optional published package hashes but rejects empty values", () => {
+test("effective schema accepts full generation hashes and Development identities", () => {
     const config = configuration(moduleDefinition());
     assert.equal(validator.validate(config).valid, true);
-    config.modules.test.hash = "a82c31f943e01abc";
-    config.xshell.hash = "31d04ab8e220a581";
-    assert.equal(validator.validate(config).valid, true);
-    config.modules.test.hash = "";
-    assert.equal(validator.validate(config).valid, false);
-    config.modules.test.hash = "a82c31f943e01abc";
-    config.xshell.hash = "";
-    assert.equal(validator.validate(config).valid, false);
+    for (const owner of [config.modules.test, config.xshell]) {
+        for (const hash of ["a".repeat(64), "dev"]) {
+            owner.hash = hash;
+            assert.equal(validator.validate(config).valid, true);
+        }
+        for (const hash of ["", "a".repeat(16), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)]) {
+            owner.hash = hash;
+            assert.equal(validator.validate(config).valid, false);
+        }
+        delete owner.hash;
+    }
 });
 
 test("effective schema validates inventory path, size, and hash", () => {

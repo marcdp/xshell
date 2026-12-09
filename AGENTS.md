@@ -84,6 +84,10 @@ In particular:
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production
   packages incrementally and atomically commits their selections in the root repository index. It cleans superseded generations of the published
   module and version pairs under the publication lock after the commit. The `--keep-generations` flag preserves generation directories.
+  Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
+  `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
+  entries digest the external manifest, whose `assets.integrity` digests the ZIP. Both use full SHA-256 and canonical padded Base64. Development
+  descriptors omit these digests.
   The Chromium integration test verifies production Cookbook startup from ZIPs using the existing host bootstrap.
 
 ## Components, Pages, and contracts

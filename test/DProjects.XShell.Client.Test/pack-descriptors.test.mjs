@@ -73,6 +73,17 @@ function readDescriptor(path) {
     return JSON.parse(readFileSync(path, "utf8"));
 }
 
+const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
+
+function pinManifest(output, id, version, path, bytes) {
+    // Pin fixture bytes so tests can reach validations that follow the manifest digest check.
+    const catalogPath = join(output, "index.json");
+    const catalog = readDescriptor(catalogPath);
+    catalog.modules[id].versions[version].integrity = sri(bytes);
+    writeFileSync(path, bytes);
+    writeFileSync(catalogPath, JSON.stringify(catalog));
+}
+
 function assertCatalog(output, ids) {
     // Check the single discovery index and follow its manifest URLs.
     const { modules, ...metadata } = readDescriptor(join(output, "index.json"));
@@ -83,7 +94,7 @@ function assertCatalog(output, ids) {
     assert.deepEqual(readdirSync(output, { recursive: true }).filter(path => basename(path) === "index.json"), ["index.json"]);
     for (const [id, { versions }] of Object.entries(modules)) {
         for (const [version, entry] of Object.entries(versions)) {
-            assert.match(entry.hash, /^[0-9a-f]{16}$/);
+            assert.match(entry.hash, /^[0-9a-f]{64}$/);
             assert.equal(entry.url, id + "/" + version + "." + entry.hash + "/manifest.json");
             const manifestPath = join(output, entry.url);
             assert.deepEqual(readdirSync(dirname(manifestPath)).sort(), ["manifest.json", "module.zip"]);
@@ -91,6 +102,9 @@ function assertCatalog(output, ids) {
             const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
             assert.equal(owner.version, version);
             assert.equal(owner.hash, entry.hash);
+            assert.deepEqual(Object.keys(entry), ["url", "hash", "integrity", "dependencies"]);
+            assert.equal(entry.integrity, sri(readFileSync(manifestPath)));
+            assert.equal(owner.assets.integrity, sri(readFileSync(join(dirname(manifestPath), "module.zip"))));
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(owner.dependencies ?? {}));
         }
     }
@@ -135,7 +149,7 @@ function contentHash(archive) {
         fileLength.writeBigInt64LE(BigInt(content.length));
         hash.update(pathLength).update(path).update(fileLength).update(content);
     }
-    return hash.digest("hex").slice(0, 16);
+    return hash.digest("hex");
 }
 
 function assertPackage(path, id, version = "1.0.0") {
@@ -152,12 +166,45 @@ function assertPackage(path, id, version = "1.0.0") {
     assert.equal(basename(directory), version + "." + hash);
     assert.equal(publishedOwner.assets.url, "url:./module.zip");
     assert.equal(publishedOwner.assets.path, undefined);
+    assert.equal(publishedOwner.assets.integrity, sri(readFileSync(join(directory, "module.zip"))));
+    assert.equal(canonicalOwner.assets?.integrity, undefined);
     assert.equal(canonicalOwner.hash, "");
     assert.equal(canonicalOwner.builtAt, undefined);
     assert.match(publishedOwner.builtAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     assert.deepEqual(canonicalOwner.files, publishedOwner.files);
     return { published, canonical, archive };
 }
+
+test("full canonical hashes retain the baseline module and framework prefixes", t => {
+    const root = fixture(t);
+    const source = join(root, "sources");
+    const output = join(root, "repository");
+    const baseline = [
+        ["demo", { modules: { demo: { version: "1.0.0" } } }, "unchanged module content", "30056e82d2ed1c4f"],
+        ["xshell", { xshell: { version: "1.0.0" } }, "unchanged framework content", "89b18906079d0e20"]
+    ];
+    for (const [id, descriptor, content] of baseline) {
+        const directory = join(source, id);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(join(directory, "manifest.json"), JSON.stringify(descriptor));
+        writeFileSync(join(directory, "example.txt"), content);
+    }
+
+    // These prefixes were captured by packing the same sources before full hashes and artifact integrity.
+    const paths = successfulPack(source, output);
+    const original = readFileSync(join(output, "index.json"));
+    for (const [index, [id, descriptor, , prefix]] of baseline.entries()) {
+        const owner = id === "xshell" ? descriptor.xshell : descriptor.modules[id];
+        const { published } = assertPackage(paths[index], id);
+        const publishedOwner = id === "xshell" ? published.xshell : published.modules[id];
+        assert.equal(publishedOwner.hash.slice(0, 16), prefix);
+        owner.assets = { integrity: "stale-authored-value" };
+        writeFileSync(join(source, id, "manifest.json"), JSON.stringify(descriptor));
+    }
+    assert.deepEqual(successfulPack(source, output), paths);
+    assert.deepEqual(readFileSync(join(output, "index.json")), original);
+    assertCatalog(output, ["demo", "xshell"]);
+});
 
 test("a single module preserves requirements and configuration contributions without resolving them", t => {
     const root = fixture(t);
@@ -298,7 +345,7 @@ test("dependency order and requirements affect package identity", t => {
 
     const manifest = readDescriptor(first);
     manifest.modules.app.dependencies = Object.fromEntries(reversed);
-    writeFileSync(first, JSON.stringify(manifest));
+    pinManifest(output, "app", "1.0.0", first, JSON.stringify(manifest));
     assertPackFails(source, output, /collides with different or damaged content/);
 });
 
@@ -349,6 +396,8 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     module(childSource, "z-existing");
     const [path] = successfulPack(childSource, output);
     const original = readFileSync(path);
+    const catalogPath = join(output, "index.json");
+    const originalCatalog = readFileSync(catalogPath);
     const archivePath = join(dirname(path), "module.zip");
     const archive = readFileSync(archivePath);
     const extraFile = join(dirname(path), "index.html");
@@ -359,22 +408,43 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     rmSync(extraFile);
 
     writeFileSync(path, "{");
+    assertPackFails(source, output, /manifest integrity does not match the repository index/);
+    assert.deepEqual(readFileSync(catalogPath), originalCatalog);
+    pinManifest(output, "z-existing", "1.0.0", path, "{");
     assertPackFails(source, output, /invalid published manifest/);
     writeFileSync(path, original);
     const published = readDescriptor(path);
     published.modules["z-existing"].builtAt = "not-utc";
-    writeFileSync(path, JSON.stringify(published));
+    pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
     assertPackFails(source, output, /invalid builtAt timestamp/);
 
     published.modules["z-existing"].builtAt = JSON.parse(original).modules["z-existing"].builtAt;
     published.modules["z-existing"].assets.url = "url:./other.zip";
-    writeFileSync(path, JSON.stringify(published));
+    pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
     assertPackFails(source, output, /collides with different or damaged content/);
 
     writeFileSync(path, original);
+    writeFileSync(catalogPath, originalCatalog);
+    const assets = published.modules["z-existing"].assets;
+    assets.url = "url:./module.zip";
+    for (const [value, message] of [
+        [undefined, /lacks ZIP integrity metadata/],
+        ["sha256-AA==", /invalid SHA-256 ZIP integrity/],
+        ["sha256-" + "A".repeat(43) + "=", /ZIP integrity does not match/]
+    ]) {
+        assets.integrity = value;
+        const bytes = JSON.stringify(published);
+        pinManifest(output, "z-existing", "1.0.0", path, bytes);
+        assertPackFails(source, output, message);
+        assert.equal(readFileSync(path, "utf8"), bytes);
+    }
+    writeFileSync(path, original);
+    writeFileSync(catalogPath, originalCatalog);
     writeFileSync(archivePath, archive.subarray(0, archive.length - 1));
+    assertPackFails(source, output, /ZIP integrity does not match the published manifest/);
+    assets.integrity = sri(readFileSync(archivePath));
+    pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
     assertPackFails(source, output, /damaged archive/);
-    assert.deepEqual(readFileSync(path), original);
     assert.deepEqual(readdirSync(output).sort(), ["index.json", "z-existing"]);
 });
 
@@ -387,11 +457,48 @@ test("immutable packages without builtAt are reused without rewriting their desc
     const descriptor = readDescriptor(path);
     delete descriptor.modules.app.builtAt;
     const legacyDescriptor = JSON.stringify(descriptor);
-    writeFileSync(path, legacyDescriptor);
+    pinManifest(output, "app", "1.0.0", path, legacyDescriptor);
 
     assert.deepEqual(successfulPack(source, output), [path]);
     assert.equal(readFileSync(path, "utf8"), legacyDescriptor);
 });
+
+for (const indexed of [true, false]) {
+    test(`reuses the bytes of an ${indexed ? "indexed" : "unindexed"} generation with alternate ZIP metadata`, t => {
+        const root = fixture(t);
+        const source = join(root, "app");
+        const output = join(root, "repository");
+        module(source, "app");
+        const [manifestPath] = successfulPack(source, output);
+        const zipPath = join(dirname(manifestPath), "module.zip");
+        const zip = readFileSync(zipPath);
+        const stagedZipIntegrity = sri(zip);
+        const canonicalHash = contentHash(entries(zipPath));
+
+        // Change the DOS timestamp in the first local and central header without changing any entry bytes.
+        const firstCentral = zip.readUInt32LE(zip.length - 22 + 16);
+        const newTime = zip.readUInt16LE(10) ^ 1;
+        zip.writeUInt16LE(newTime, 10);
+        zip.writeUInt16LE(newTime, firstCentral + 12);
+        writeFileSync(zipPath, zip);
+        assert.equal(contentHash(entries(zipPath)), canonicalHash);
+        assert.notEqual(sri(zip), stagedZipIntegrity);
+
+        const manifest = readDescriptor(manifestPath);
+        manifest.modules.app.assets.integrity = sri(zip);
+        manifest.modules.app.builtAt = "2001-02-03T00:00:00Z";
+        const publishedBytes = JSON.stringify(manifest) + "\n";
+        pinManifest(output, "app", "1.0.0", manifestPath, publishedBytes);
+        if (!indexed) writeFileSync(join(output, "index.json"), '{"modules":{}}');
+
+        assert.deepEqual(successfulPack(source, output), [manifestPath]);
+        assert.equal(readFileSync(manifestPath, "utf8"), publishedBytes);
+        assert.deepEqual(readFileSync(zipPath), zip);
+        const selection = readDescriptor(join(output, "index.json")).modules.app.versions["1.0.0"];
+        assert.equal(selection.integrity, sri(publishedBytes));
+        assert.equal(selection.hash, canonicalHash);
+    });
+}
 
 test("pack enforces descriptor ownership and rejects an immutable package used as source", t => {
     const root = fixture(t);
@@ -460,7 +567,7 @@ test("repacking identical content leaves the manifest, archive, catalog and stab
     for (const path of paths) utimesSync(path, stamp, stamp);
     const snapshot = paths.map(path => [readFileSync(path), statSync(path).mtimeMs]);
     // Simulate unindexed artifacts left by a previous publication.
-    const stale = join(output, "app", "1.0.0.0000000000000000");
+    const stale = join(output, "app", "1.0.0." + "0".repeat(64));
     mkdirSync(stale);
 
     assert.deepEqual(successfulPack(source, output), [manifest]);
@@ -490,7 +597,7 @@ test("pack rejects incompatible legacy catalogs and preserves their selections a
     writeFileSync(legacyPath, legacyIndex);
     writeFileSync(catalogPath, legacyCatalog);
 
-    assertPackFails(incoming, output, /Incompatible legacy repository index.*Regenerate or migrate/);
+    assertPackFails(incoming, output, /Incompatible legacy repository index.*Regenerate.*new destination/);
     assert.equal(readFileSync(catalogPath, "utf8"), legacyCatalog);
     rmSync(catalogPath);
     assertPackFails(incoming, output, /Incompatible legacy repository index/);
@@ -498,6 +605,40 @@ test("pack rejects incompatible legacy catalogs and preserves their selections a
     assert.equal(readFileSync(legacyPath, "utf8"), legacyIndex);
     assert.equal(existsSync(existing), true);
     assert.equal(existsSync(join(output, "incoming")), false);
+});
+
+test("pack rejects truncated generation catalogs without changing legacy files or metadata", t => {
+    const root = fixture(t);
+    const source = join(root, "demo");
+    const output = join(root, "repository");
+    module(source, "demo");
+    const [current] = successfulPack(source, output, "--label", "Existing repository", "--tags", "demo");
+    const catalogPath = join(output, "index.json");
+    const catalog = readDescriptor(catalogPath);
+    const entry = catalog.modules.demo.versions["1.0.0"];
+    const oldHash = entry.hash.slice(0, 16);
+    const legacy = join(output, "demo", "1.0.0." + oldHash);
+    mkdirSync(legacy);
+    const legacyManifest = readDescriptor(current);
+    legacyManifest.modules.demo.hash = oldHash;
+    const manifestBytes = Buffer.from(JSON.stringify(legacyManifest));
+    const zipBytes = readFileSync(join(dirname(current), "module.zip"));
+    writeFileSync(join(legacy, "manifest.json"), manifestBytes);
+    writeFileSync(join(legacy, "module.zip"), zipBytes);
+    catalog.modules.demo.versions["1.0.0"] = {
+        ...entry, url: `demo/1.0.0.${oldHash}/manifest.json`, hash: oldHash, integrity: sri(manifestBytes)
+    };
+    const legacyCatalog = Buffer.from(JSON.stringify(catalog));
+    writeFileSync(catalogPath, legacyCatalog);
+
+    const incoming = join(root, "incoming");
+    module(incoming, "incoming");
+    assertPackFails(incoming, output, /legacy 16-character generation hash.*Regenerate.*new destination/);
+    assert.deepEqual(readFileSync(catalogPath), legacyCatalog);
+    assert.deepEqual(readFileSync(join(legacy, "manifest.json")), manifestBytes);
+    assert.deepEqual(readFileSync(join(legacy, "module.zip")), zipBytes);
+    assert.equal(existsSync(join(output, "incoming")), false);
+    assertNoTemporaryFiles(root);
 });
 
 test("invalid existing selections and filesystem conflicts are rejected before anything is installed", t => {
@@ -515,6 +656,8 @@ test("invalid existing selections and filesystem conflicts are rejected before a
 
     for (const [value, message] of [
         ["{", /contains invalid JSON/],
+        [JSON.stringify({ ...catalog, modules: { existing: { versions: { "1.0.0": { ...entry, integrity: undefined } } } } }),
+            /lacks manifest integrity metadata.*Regenerate.*new destination/],
         [JSON.stringify({ ...catalog, modules: { existing: { versions: { bad: entry } } } }), /valid semantic version/],
         [catalogBytes.toString().replace(/"hash": "[a-f0-9]+"/, '"hash": "invalid"'), /lowercase hexadecimal hash/],
         [catalogBytes.toString().replace("/manifest.json", "/elsewhere.json"), /relative manifest URL/]
@@ -523,6 +666,7 @@ test("invalid existing selections and filesystem conflicts are rejected before a
         assertPackFails(incoming, output, message);
         assert.equal(readFileSync(catalogPath, "utf8"), value);
         assert.equal(existsSync(join(output, "incoming")), false);
+        assert.equal(sri(readFileSync(existing)), entry.integrity);
     }
     writeFileSync(catalogPath, catalogBytes);
 
@@ -534,10 +678,15 @@ test("invalid existing selections and filesystem conflicts are rejected before a
 
     const manifestBytes = readFileSync(existing);
     const altered = JSON.parse(manifestBytes);
-    altered.modules.existing.hash = "aaaaaaaaaaaaaaaa";
-    writeFileSync(existing, JSON.stringify(altered));
+    altered.modules.existing.hash = "a".repeat(64);
+    const alteredBytes = JSON.stringify(altered);
+    writeFileSync(existing, alteredBytes);
+    assertPackFails(incoming, output, /manifest integrity does not match the repository index/);
+    assert.deepEqual(readFileSync(catalogPath), catalogBytes);
+    pinManifest(output, "existing", "1.0.0", existing, alteredBytes);
     assertPackFails(incoming, output, /metadata does not match the repository index/);
     writeFileSync(existing, manifestBytes);
+    writeFileSync(catalogPath, catalogBytes);
 
     writeFileSync(join(output, "incoming"), "path conflict");
     assertPackFails(incoming, output, /occupied by a conflicting entry/);

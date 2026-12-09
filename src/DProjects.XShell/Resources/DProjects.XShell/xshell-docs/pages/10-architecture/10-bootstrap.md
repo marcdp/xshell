@@ -133,15 +133,21 @@ The catalog can publish full semantic versions, including prerelease and build m
 Bootstrap resolves the selected version entry's `url` against the repository index URL. The result must be an HTTP(S) URL whose path ends in `/manifest.json` and has no query or fragment. The downloaded
 document must contain `xshell` for the framework or `modules.<selected-id>` for a normal module, with a version equal to the selected index version.
 
+For production generations, Bootstrap checks the syntax of the catalog entry's manifest digest and the published manifest's ZIP digest.
+Both use canonical padded SHA-256 integrity strings. Development entries and manifests omit these fields. Bootstrap does not compare the
+digests with fetched bytes in this phase. See [Artifact integrity](50-packaging.md#artifact-integrity).
+
 For each selected generation, bootstrap adds effective metadata:
 
 - `configUrl`: the absolute selected manifest URL;
 - `assets.url`: the absolute physical directory or ZIP URL, resolved from authored `url:...` and defaulting to `url:./`;
+- `assets.integrity`: the production ZIP digest from the selected owning manifest, retained through composition;
 - `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
 The host currently fixes the effective virtual base to `/_assets`; it does not derive a selectable base from authored configuration. Production
-generations use the package hash from the selected version entry in the repository index.
+generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
+manifest must carry the same hash.
 
 Manifest values are normalized recursively. `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL,
 absolute schemes remain unchanged, `/` starts at the owning generation's virtual root, and `./` or `../` resolve from the declaring logical path

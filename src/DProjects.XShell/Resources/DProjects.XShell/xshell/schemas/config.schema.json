@@ -106,7 +106,7 @@
         "repositoryId": {"$ref": "./module.schema.json#/properties/repositoryId", "description": "ID of the configured repository that supplied the selected XShell framework version."},
         "assets": {"$ref": "#/$defs/xshellAssets", "description": "Virtual namespace and physical addressing for XShell assets."},
         "serviceWorker": {"$ref": "#/$defs/xshellServiceWorker", "description": "Merged Service Worker configuration augmented by bootstrap with the mappings requested by this effective application generation; not the worker's complete persisted registry."},
-        "hash": {"type": "string", "minLength": 1, "description": "Generated immutable package-generation hash when published."},
+        "hash": {"$ref": "./module.schema.json#/properties/hash"},
         "builtAt": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", "description": "Optional UTC time when the immutable XShell package was originally built by pack; excluded from canonical hashing."},
         "ui": {"$ref": "#/$defs/xshellUi", "description": "Global ui settings."},
         "resolver": {"$ref": "#/$defs/resolver", "description": "Logical resource resolver configuration."},
@@ -122,7 +122,8 @@
       "properties": {
         "basePath": {"type": "string", "pattern": "^/", "description": "Normalized application-relative root of the virtual asset namespace. (e.g. /_assets)"},
         "path": {"type": "string", "pattern": "^/", "description": "Application-root-relative generation-qualified virtual path for XShell assets."},
-        "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing XShell assets."}
+        "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing XShell assets."},
+        "integrity": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/integrity"}
       },
       "additionalProperties": false,
       "description": "Effective XShell asset addressing."

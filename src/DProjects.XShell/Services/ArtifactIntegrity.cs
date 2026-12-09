@@ -1,0 +1,30 @@
+using System.Security.Cryptography;
+
+namespace DProjects.XShell.Services {
+
+    internal static class ArtifactIntegrity {
+
+        // consts
+        private const string Prefix = "sha256-";
+
+        // methods
+        internal static string Compute(ReadOnlySpan<byte> bytes) => Encode(SHA256.HashData(bytes));
+
+        internal static async Task<string> ComputeFileAsync(string path, CancellationToken cancellationToken) {
+            // Hash the artifact stream without loading a ZIP into memory.
+            await using var stream = File.OpenRead(path);
+            return Encode(await SHA256.HashDataAsync(stream, cancellationToken));
+        }
+
+        internal static bool IsValid(string? value) {
+            // Require exactly one full SHA-256 digest in its canonical padded Base64 form.
+            if (value is not { Length: 51 } || !value.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            return Convert.TryFromBase64Chars(value.AsSpan(Prefix.Length), digest, out var length) &&
+                length == digest.Length && value == Encode(digest);
+        }
+
+        // private methods
+        private static string Encode(ReadOnlySpan<byte> digest) => Prefix + Convert.ToBase64String(digest);
+    }
+}

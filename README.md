@@ -76,8 +76,9 @@ dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- serv
 Open the URL reported by ASP.NET. The [production configuration](config/server.demo-prod.json) serves the packed repository at
 `/_resources/DProjects.XShell` and starts the Cookbook in Production. Pack writes directly to the Git-ignored `dist/` directory. After publishing,
 it removes superseded generations of each version packed in that run. Add `--keep-generations` if existing browser sessions or manual rollback
-need those files. For a repository created by the earlier two-level format, follow the
-[migration instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#migrating-an-existing-repository).
+need those files. Production names generations with the full 64-character lowercase hexadecimal SHA-256 digest of canonical content. Pack also
+publishes separate SHA-256 integrity values for the manifest and ZIP. Repositories using truncated generation hashes or missing integrity must be
+regenerated into a fresh destination. [Migration instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#migrating-an-existing-repository)
 From `src/DProjects.XShell`, you can also run the `DProjects.XShell pack` and `DProjects.XShell x-demo Production` launch profiles
 with `dotnet run --launch-profile "<profile name>"`.
 

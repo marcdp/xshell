@@ -16,7 +16,7 @@
     "params": {"type": "object", "additionalProperties": true, "description": "Parameters supplied to the canonical module by root application composition."},
     "requires": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "Names of services that must be registered before the module is initialized."},
     "assets": {"$ref": "#/$defs/moduleAssets", "description": "Virtual and physical addressing for module assets."},
-    "hash": {"type": "string", "minLength": 1, "description": "Generated immutable package-generation hash when published."},
+    "hash": {"type": "string", "pattern": "^(?:[0-9a-f]{64}|dev)$", "description": "Generated generation identity. Production uses a full lowercase hexadecimal SHA-256 digest. Development uses dev when present."},
     "builtAt": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", "description": "Optional UTC time when the immutable module package was originally built by pack; excluded from canonical hashing."},
     "defaults": {"$ref": "#/$defs/moduleDefaults", "description": "Defaults for that module."},
     "dependencies": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Module dependencies mapped to their canonical identifiers."},
@@ -30,7 +30,8 @@
       "required": ["path", "url"],
       "properties": {
         "path": {"type": "string", "pattern": "^/", "description": "Application-root-relative generation-qualified virtual path for the module assets."},
-        "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing the module assets."}
+        "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing the module assets."},
+        "integrity": {"type": "string", "pattern": "^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$", "description": "Full SHA-256 integrity of the published ZIP in canonical padded Base64. Omitted in Development."}
       },
       "additionalProperties": false,
       "description": "Effective module asset addressing."

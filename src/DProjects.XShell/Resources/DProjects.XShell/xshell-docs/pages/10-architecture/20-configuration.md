@@ -138,9 +138,9 @@ For example:
 }
 ```
 
-Development generation names are `<version>.dev`. Other environments require a `hash` from the repository index and use `<version>.<hash>`. The active host
-sets `xshell.assets.basePath` to `/_assets` explicitly. The framework manifest still authors `app:/_assets`, but the current host does not use that
-value to select a different virtual namespace.
+Development generation names are `<version>.dev`. Other environments use `<version>.<hash>` with the full lowercase hexadecimal SHA-256 digest
+from the repository index. The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The framework manifest still authors
+`app:/_assets`, but the current host does not use that value to select a different virtual namespace.
 
 Physical inventory entries in served manifests are package-relative. Recursive manifest normalization changes their effective copies to virtual
 generation paths while preserving `size` and `hash`.

@@ -46,7 +46,8 @@
       "required": ["url", "hash", "dependencies"],
       "properties": {
         "url": { "type": "string", "minLength": 1, "format": "uri-reference", "description": "HTTP(S) manifest URL or reference relative to this repository index." },
-        "hash": { "type": "string", "minLength": 1, "description": "Selected generation hash. Development uses dev. Local Pack output uses 16 lowercase hexadecimal characters." },
+        "hash": { "type": "string", "pattern": "^(?:[0-9a-f]{64}|dev)$", "description": "Selected generation identity. Production uses a full lowercase hexadecimal SHA-256 digest. Development uses dev." },
+        "integrity": { "type": "string", "pattern": "^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$", "description": "Full SHA-256 integrity of the exact published manifest bytes in canonical padded Base64." },
         "dependencies": {
           "type": "object",
           "description": "Authored Module references keyed by canonical Module ID in dependency declaration order.",
@@ -54,6 +55,9 @@
           "additionalProperties": { "$ref": "#/$defs/moduleReference" }
         }
       },
+      "if": { "properties": { "hash": { "const": "dev" } }, "required": ["hash"] },
+      "then": { "not": { "required": ["integrity"] } },
+      "else": { "required": ["integrity"] },
       "additionalProperties": false
     },
     "moduleReference": {

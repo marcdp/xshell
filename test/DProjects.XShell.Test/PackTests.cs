@@ -110,6 +110,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal(ModuleVersion, replacementVersion.Name);
             Assert.NotEqual(initial.GetProperty("versions").GetProperty(ModuleVersion).GetProperty("hash").GetString(),
                 replacementVersion.Value.GetProperty("hash").GetString());
+            Assert.NotEqual(initial.GetProperty("versions").GetProperty(ModuleVersion).GetProperty("integrity").GetString(),
+                replacementVersion.Value.GetProperty("integrity").GetString());
             Assert.Equal(modules.GetProperty("extra").GetRawText(), replacementModules.GetProperty("extra").GetRawText());
 
             // Update and explicitly clear individual metadata fields through the CLI.
@@ -386,6 +388,7 @@ namespace DProjects.XShell.Test {
             var manifestUri = new Uri(new Uri(Path.Combine(repositoryDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);
             Assert.Equal(package.Hash, entry.Hash);
+            Assert.Equal(package.ManifestIntegrity, entry.Integrity);
             Assert.Equal(expected, entry.Dependencies);
             Assert.Equal(archiveBytes, File.ReadAllBytes(archivePath));
             Assert.Equal(manifestBytes, File.ReadAllBytes(publishedManifest));
@@ -520,7 +523,7 @@ namespace DProjects.XShell.Test {
             var identity = Path.GetFileName(package);
             Assert.StartsWith(version + ".", identity);
             var hash = identity[(version.Length + 1)..];
-            Assert.Matches("^[0-9a-f]{16}$", hash);
+            Assert.Matches("^[0-9a-f]{64}$", hash);
         }
         private static Dictionary<string, byte[]> ReadZipFiles(string archivePath) {
             using var archive = ZipFile.OpenRead(archivePath);

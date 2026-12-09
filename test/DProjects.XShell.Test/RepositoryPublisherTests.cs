@@ -163,11 +163,14 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(second.Hash, RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id][version].Hash);
 
                 // Include an abandoned generation, a similarly named generation of another version, and unrelated entries.
-                var abandoned = Directory.CreateDirectory(Path.Combine(module, $"{version}.0000000000000000"));
-                var otherHistory = Directory.CreateDirectory(Path.Combine(module, $"{otherVersion}.0000000000000000"));
-                var unrelatedHistory = Directory.CreateDirectory(Path.Combine(repository, "unrelated", $"{version}.0000000000000000"));
-                var unknown = Directory.CreateDirectory(Path.Combine(module, $"{version}.AAAAAAAAAAAAAAAA"));
-                var unrelatedFile = Path.Combine(module, $"{version}.1111111111111111");
+                var abandoned = Directory.CreateDirectory(Path.Combine(module, $"{version}.0000000000000000000000000000000000000000000000000000000000000000"));
+                var otherHistory = Directory.CreateDirectory(Path.Combine(module, $"{otherVersion}.0000000000000000000000000000000000000000000000000000000000000000"));
+                var unrelatedHistory = Directory.CreateDirectory(Path.Combine(repository, "unrelated", $"{version}.0000000000000000000000000000000000000000000000000000000000000000"));
+                var unknown = Directory.CreateDirectory(Path.Combine(module, $"{version}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+                var legacy = Directory.CreateDirectory(Path.Combine(module, $"{version}.0000000000000000"));
+                var legacyArtifact = Path.Combine(legacy.FullName, "manifest.json");
+                File.WriteAllText(legacyArtifact, "legacy generation bytes");
+                var unrelatedFile = Path.Combine(module, $"{version}.1111111111111111111111111111111111111111111111111111111111111111");
                 File.WriteAllText(unrelatedFile, "preserve");
 
                 // The default policy prunes all older hashes of the published version.
@@ -184,6 +187,7 @@ namespace DProjects.XShell.Test {
                 Assert.True(Directory.Exists(otherHistory.FullName));
                 Assert.True(Directory.Exists(unrelatedHistory.FullName));
                 Assert.True(Directory.Exists(unknown.FullName));
+                Assert.Equal("legacy generation bytes", File.ReadAllText(legacyArtifact));
                 Assert.Equal("preserve", File.ReadAllText(unrelatedFile));
             } finally {
                 workspace.Delete(recursive: true);
@@ -201,7 +205,7 @@ namespace DProjects.XShell.Test {
                 var original = await BuildAsync(workspace.FullName, "demo");
                 await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var previous = File.ReadAllBytes(catalogPath);
-                var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000"));
+                var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000000000000000000000000000000000000000000000000000"));
 
                 // A failed build never reaches cleanup.
                 await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository,
@@ -246,7 +250,7 @@ namespace DProjects.XShell.Test {
                 var selected = await BuildAsync(workspace.FullName, "demo");
                 await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([selected]), token);
                 var module = Path.Combine(repository, "demo");
-                var history = Path.Combine(module, "1.0.0.0000000000000000");
+                var history = Path.Combine(module, "1.0.0.0000000000000000000000000000000000000000000000000000000000000000");
 
                 // Redirect the generation, a child entry, or a parent on the path from the repository root.
                 string linkPath, linkTarget;
@@ -341,7 +345,7 @@ namespace DProjects.XShell.Test {
                 var incoming = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var oldDirectory = Path.Combine(repository, original.RelativeDirectory);
-                var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000"));
+                var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000000000000000000000000000000000000000000000000000"));
                 var warnings = new List<string>();
                 using var cleanup = CancellationTokenSource.CreateLinkedTokenSource(token);
 

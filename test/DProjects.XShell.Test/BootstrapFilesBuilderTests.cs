@@ -333,6 +333,8 @@ namespace DProjects.XShell.Test {
                 var app = result.RootElement.GetProperty("app");
                 Assert.Equal("1.10.0", app.GetProperty("version").GetString());
                 Assert.Equal(appHash, app.GetProperty("hash").GetString());
+                Assert.Equal(packages.Single(package => package.Id == "app" && package.Version == "1.10.0").ManifestIntegrity,
+                    app.GetProperty("integrity").GetString());
                 Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/manifest.json", app.GetProperty("manifestUrl").GetString());
                 Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/module.zip", app.GetProperty("assetsUrl").GetString());
                 Assert.Equal(frameworkHash, result.RootElement.GetProperty("xshell").GetProperty("hash").GetString());

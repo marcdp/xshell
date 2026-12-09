@@ -32,33 +32,39 @@ namespace DProjects.XShell.Services {
                 throw new InvalidOperationException(RepositoryIndexBuilder.LegacyIndexError);
             }
 
-            // Build every incoming package and prepare the complete catalog in memory.
+            // Build every incoming package in private staging.
             var packages = await buildPackages(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            var merged = RepositoryIndexBuilder.MergeProduction(previous, packages, metadata);
-            var catalog = RepositoryIndexBuilder.CreateJson(merged);
 
-            // Validate every incoming target before installing any generation.
+            // Validate every incoming target and resolve its actual manifest digest before merging the catalog.
             var builder = new PackageBuilder();
             var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
             var pendingPackages = new List<(string Source, string Target)>();
             var validatedPackages = new HashSet<string>(StringComparer.Ordinal);
+            var publishedPackages = new List<BuiltPackage>(packages.Count);
             foreach (var package in packages) {
                 cancellationToken.ThrowIfCancellationRequested();
+                RepositoryIndexBuilder.ValidatePackageIdentity(package);
                 var modulePath = Path.Combine(repositoryPath, package.Id);
                 if (File.Exists(modulePath) || (Directory.Exists(modulePath) && !directoryNames.Contains(package.Id))) {
                     throw new IOException($"Cannot publish module '{package.Id}': its directory path '{modulePath}' is occupied by a conflicting entry.");
                 }
                 var target = Path.Combine(repositoryPath, package.RelativeDirectory);
                 if (Directory.Exists(target)) {
-                    await builder.ValidateExistingPackageAsync(target, package, cancellationToken);
+                    var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
+                    var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Integrity : null;
+                    var actualIntegrity = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
+                    publishedPackages.Add(package with { ManifestIntegrity = actualIntegrity });
                     validatedPackages.Add(package.RelativeDirectory);
                     continue;
                 }
                 if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
                 PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
                 pendingPackages.Add((package.StagedDirectory, target));
+                publishedPackages.Add(package);
             }
+            var merged = RepositoryIndexBuilder.MergeProduction(previous, publishedPackages, metadata);
+            var catalog = RepositoryIndexBuilder.CreateJson(merged);
 
             // Validate previously indexed selections that were not already checked against a staged generation.
             if (previous != null) {
@@ -83,8 +89,8 @@ namespace DProjects.XShell.Services {
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, cancellationToken);
-            if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, packages, reportWarning, cancellationToken);
-            return packages;
+            if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, publishedPackages, reportWarning, cancellationToken);
+            return publishedPackages;
         }
 
         // private methods

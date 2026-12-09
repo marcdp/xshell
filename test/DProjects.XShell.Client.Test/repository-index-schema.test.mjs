@@ -9,6 +9,8 @@ const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
 repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
 const manifest = { url: "x/0.9.0.dev/manifest.json", hash: "dev", dependencies: {} };
+const integrity = "sha256-" + "A".repeat(43) + "=";
+const production = { ...manifest, url: `x/0.9.0.${"a".repeat(64)}/manifest.json`, hash: "a".repeat(64), integrity };
 const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
 
 test("repository index schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
@@ -21,7 +23,7 @@ test("repository index schema accepts minimal catalogs, complete metadata and em
             id: "official", label: "XShell Official", description: "Official XShell modules",
             author: "XShell Team", website: "https://example.test", icon: "x-module", tags: ["framework", "file-management"],
             modules: { xshell: { versions: { "0.9.0": { ...manifest, url: "xshell/0.9.0.dev/manifest.json" } } },
-                "x-tools": { versions: { "1.0.0": { url: "https://packages.example.test/x-tools/manifest.json", hash: "external-generation", dependencies: {} } } } }
+                "x-tools": { versions: { "1.0.0": { ...production, url: "https://packages.example.test/x-tools/manifest.json" } } } }
         }
     ]) {
         const result = repositoryValidator.validate(index);
@@ -47,9 +49,9 @@ test("repository index schema accepts Development and Production generations and
     for (const index of [
         catalog(),
         catalog({ ...manifest, dependencies: { xshell: "module:xshell:latest" } }),
-        catalog({ url: "https://packages.example.test/x/manifest.json", hash: "external-generation", dependencies: {} }),
+        catalog({ ...production, url: "https://packages.example.test/x/manifest.json" }),
         catalog({
-            url: "x/0.9.0.b72e491ac91f283b/manifest.json", hash: "b72e491ac91f283b",
+            ...production,
             dependencies: { xshell: "module:xshell:1.0.0", "x-tools": "module:x-tools:^1.0.0", "x-data": "module:x-data:~1.0.0" }
         }),
         catalog({ ...manifest, dependencies: { xshell: "module:xshell:*", "x-tools": "module:x-tools:^1" } }),
@@ -60,6 +62,18 @@ test("repository index schema accepts Development and Production generations and
     }
 });
 
+test("repository index schema requires canonical SHA-256 only on production versions", () => {
+    const missingIntegrity = { ...production };
+    delete missingIntegrity.integrity;
+    for (const entry of [
+        missingIntegrity, { ...manifest, integrity }, { ...manifest, integrity: null },
+        ...[null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", integrity.slice(0, -1), integrity.slice(0, -2) + "B=",
+            integrity + "\n"].map(value => ({ ...production, integrity: value }))
+    ]) {
+        assert.equal(repositoryValidator.validate(catalog(entry)).valid, false, JSON.stringify(entry));
+    }
+});
+
 test("repository index schema rejects malformed identities, versions and entries", () => {
     // Check the version keys and each required entry field.
     for (const index of [
@@ -67,6 +81,7 @@ test("repository index schema rejects malformed identities, versions and entries
         catalog(null), catalog({}), catalog({ ...manifest, url: 1 }), catalog({ ...manifest, url: "" }), catalog({ ...manifest, url: "bad url" }),
         catalog({ url: manifest.url, hash: "dev" }), catalog({ url: manifest.url, dependencies: {} }),
         catalog({ ...manifest, hash: 123 }), catalog({ ...manifest, hash: "" }), catalog({ ...manifest, dependencies: [] }),
+        ...["a".repeat(16), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => catalog({ ...production, hash })),
         catalog({ ...manifest, dependencies: { "X-tools": "module:x-tools:latest" } }),
         ...[null, "latest", "module:X:latest", "module:x:", "module:x:  "].map(reference =>
             catalog({ ...manifest, dependencies: { x: reference } })),

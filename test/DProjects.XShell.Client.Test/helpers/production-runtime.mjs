@@ -19,6 +19,7 @@ const changedHome = "Production generation updated.";
 const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
     "treemap", "sunburst", "tree", "sankey", "network"];
@@ -137,7 +138,7 @@ async function verifyRepository() {
         assert.deepEqual(Object.keys(versions), [module.Version]);
         assert.deepEqual(Object.keys(versions), Object.keys(dev));
         const entry = versions[module.Version];
-        assert.match(entry.hash, /^[0-9a-f]{16}$/);
+        assert.match(entry.hash, /^[0-9a-f]{64}$/);
         assert.equal(entry.url, `${id}/${module.Version}.${entry.hash}/manifest.json`);
         const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
         assert.deepEqual(Object.entries(entry.dependencies), dependencies);
@@ -148,13 +149,18 @@ async function verifyRepository() {
         const manifestPath = join(directory, "manifest.json");
         const archivePath = join(directory, "module.zip");
         files.push(manifestPath, archivePath);
-        const manifest = await readJson(manifestPath);
+        const manifestBytes = await readFile(manifestPath);
+        const archive = await readFile(archivePath);
+        assert.deepEqual(Object.keys(entry), ["url", "hash", "integrity", "dependencies"]);
+        assert.equal(entry.integrity, sri(manifestBytes));
+        const manifest = JSON.parse(manifestBytes);
         const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
         assert.equal(owner.version, module.Version);
         assert.equal(owner.hash, entry.hash);
         assert.equal(owner.assets.url, "url:./module.zip");
+        assert.equal(owner.assets.integrity, sri(archive));
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
-        const worker = createZipWorker({archive: await readFile(archivePath)});
+        const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
         if (id === "xshell") {
             // Require the relocated service entry points and support files in the generated inventory.
@@ -206,7 +212,7 @@ async function verifyRepository() {
             assert.equal(manifest.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
-        packages.set(id, {entry, manifestPath, archivePath, version: module.Version});
+        packages.set(id, {entry, manifestPath, archivePath, zipIntegrity: owner.assets.integrity, version: module.Version});
     }
     return {files, packages};
 }
@@ -1508,6 +1514,8 @@ async function runDevelopment() {
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, "Development");
             assert.match(config.xshell.assets.path, /\.dev$/);
+            assert.equal(config.xshell.assets.integrity, undefined);
+            assert.equal(config.modules["x-demo"].assets.integrity, undefined);
             if (scenario === "charts") {
                 await verifyDevelopmentCharts(page, address, config, "");
                 assertBrowserHealthy(page);
@@ -2230,8 +2238,10 @@ async function runSite(packages, name, prefix) {
         for (const id of ordered) {
             const info = packages.get(id);
             const definition = id === "xshell" ? config.xshell : config.modules[id];
+            assert.equal(definition.hash, info.entry.hash);
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
             assert.equal(definition.assets.url, zipUrl(id, info));
+            assert.equal(definition.assets.integrity, info.zipIntegrity);
             assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.url}`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
             assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);

@@ -34,7 +34,7 @@ test("Areas identifies modules under a normalized multi-segment assets.basePath"
     const config = { modules: {}, xshell: { assets: { basePath: "/virtual/assets" } } };
     const areas = new Areas({ config, bus: { addEventListener() {} } }, { default: null, definitions: {} });
     assert.equal(areas.getModuleId("/demo/virtual/assets/x/pages/index.js"), "x");
-    assert.equal(areas.getModuleId("/demo/virtual/assets/orders/1.4.0.a82c31f943e01abc/pages/index.js"), "orders");
+    assert.equal(areas.getModuleId(`/demo/virtual/assets/orders/1.4.0.${"a".repeat(64)}/pages/index.js`), "orders");
     assert.equal(areas.getModuleId("/demo/_assets/x/pages/index.js"), null);
 });
 

@@ -170,6 +170,18 @@ function fillXShellOverrides(config) {
 // repositories
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const generationHashPattern = /^[0-9a-f]{64}$/;
+// The final Base64 data character has two zero padding bits for a 32-byte digest.
+const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+
+function validateArtifactIntegrity(descriptor, hash, context) {
+    // Validate the canonical encoding without hashing the fetched artifact.
+    if (hash === "dev") {
+        if (Object.hasOwn(descriptor, "integrity")) throw new Error(`Development artifacts must omit integrity: ${context}`);
+    } else if (typeof descriptor.integrity !== "string" || !artifactIntegrityPattern.test(descriptor.integrity)) {
+        throw new Error(`Invalid or missing SHA-256 integrity: ${context}`);
+    }
+}
 
 function parseModuleReference(reference) {
     // Parse the reference shape shared by repository resolution and module selection.
@@ -272,8 +284,16 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
                 throw new Error(`Invalid manifest URL: ${entry.url}`);
             }
             if (typeof entry.hash !== "string" || !entry.hash.trim()) throw new Error(`Missing package hash: ${name}@${version}`);
+            if (entry.hash !== "dev" && !generationHashPattern.test(entry.hash)) {
+                if (/^[0-9a-f]{16}$/.test(entry.hash)) {
+                    throw new Error(`Legacy 16-character generation hash: ${name}@${version}. Regenerate the repository from its source versions into a new destination.`);
+                }
+                throw new Error(`Invalid package hash: ${name}@${version}. Expected 64 lowercase hexadecimal characters.`);
+            }
             if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${name}@${version}`);
-            return { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies, manifestUrl: manifestUrl.href };
+            validateArtifactIntegrity(entry, entry.hash, manifestUrl.href);
+            return { name, hash: entry.hash, integrity: entry.integrity, version, repositoryPosition,
+                dependencies: entry.dependencies, manifestUrl: manifestUrl.href };
         }
         throw new Error(`Cannot resolve module: ${reference}`);
     }
@@ -497,10 +517,12 @@ async function loadModuleManifest(module, signal) {
     const manifest = await response.json();
     const definition = module.name === "xshell" ? manifest.xshell : manifest.modules?.[module.name];
     if (!definition || definition.version !== module.version) throw new Error(`Invalid manifest: ${module.manifestUrl}`);
+    if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Manifest hash does not match the repository index: ${module.manifestUrl}`);
     const value = definition.assets?.url ?? "url:./";
     if (typeof value !== "string" || !value.startsWith("url:")) throw new Error(`Invalid assets.url: ${module.name}`);
     const assetsUrl = new URL(value.slice(4).trim(), module.manifestUrl);
     if (!["http:", "https:"].includes(assetsUrl.protocol) || assetsUrl.search || assetsUrl.hash) throw new Error(`Invalid assets URL: ${value}`);
+    validateArtifactIntegrity(definition.assets ?? {}, module.hash, assetsUrl.href);
     module.manifest = manifest;
     module.assetsUrl = assetsUrl.href;
     return definition;
@@ -655,6 +677,9 @@ function mergeManifests(order) {
     config.xshell.assets ??= {};
     config.xshell.assets.url = framework.assetsUrl;
     config.xshell.assets.path = framework.assetsPath;
+    if (framework.hash !== "dev") config.xshell.hash = framework.hash;
+    if (frameworkDefinition.assets?.integrity === undefined) delete config.xshell.assets.integrity;
+    else config.xshell.assets.integrity = frameworkDefinition.assets.integrity;
     config.xshell.configUrl = framework.manifestUrl;
     // Restore generation-owned Module metadata, including optional defaults.
     for (const module of order) {
@@ -667,6 +692,9 @@ function mergeManifests(order) {
         definition.assets ??= {};
         definition.assets.url = module.assetsUrl;
         definition.assets.path = module.assetsPath;
+        if (module.hash !== "dev") definition.hash = module.hash;
+        if (ownedDefinition.assets?.integrity === undefined) delete definition.assets.integrity;
+        else definition.assets.integrity = ownedDefinition.assets.integrity;
         definition.configUrl = module.manifestUrl;
     }
     return config;

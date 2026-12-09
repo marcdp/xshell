@@ -48,8 +48,9 @@ for manifests and skips directories without one, such as `bootstrap`. Pack rejec
 sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
-It enriches the owning descriptor's inventory and derives a 16-character content hash from the sorted canonical paths and bytes. The deterministic
-archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The repository root holds the discovery index.
+It enriches the owning descriptor's inventory and hashes the sorted canonical paths and bytes with SHA-256. The deterministic
+archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The
+repository root holds the discovery index.
 
 ```text
 repository/
@@ -65,6 +66,30 @@ and configuration contributions. Pack builds only the discovered sources, so inc
 staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and commits the catalog.
 
+### Artifact integrity
+
+The generation `hash` encodes the complete SHA-256 digest as 64 lowercase hexadecimal characters. The hashing inputs remain the sorted canonical
+package-relative paths and file contents, including the canonical manifest, with their lengths encoded before their bytes. Archive compression
+and timestamps can change ZIP bytes independently of the generation identity. Each `files[].hash` still describes a single resource.
+
+Pack stages and compiles the resources, writes the canonical manifest and inventory, computes the generation hash, then creates the ZIP and validates
+its canonical content. It hashes the exact ZIP bytes and writes that digest as `assets.integrity` in the external manifest alongside `assets.url`.
+It then hashes the exact external manifest bytes for the version entry's `integrity` in the root catalog. Keeping ZIP integrity in the external
+manifest avoids a circular digest because the ZIP already contains the canonical manifest.
+
+For example, the published asset fields for the demo package shown in the catalog below are:
+
+```json
+{
+    "url": "url:./module.zip",
+    "integrity": "sha256-4ft2mLWXrYDsvDUO1jy9Q4D5OKKxqBgOiDzFA9eXsbQ="
+}
+```
+
+Both integrity fields use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
+a trusted catalog to the published manifest and then to the ZIP. Establish catalog authenticity and publisher identity separately. Bootstrap checks
+integrity field presence and syntax. Verification of fetched manifest and ZIP bytes in the browser is deferred.
+
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
@@ -74,7 +99,7 @@ for the same authored source. Use `--keep-generations` to keep the earlier gener
 
 The [repository index schema](../50-specifications/index.md#repository-index-schemas) describes the shared Development and Production format.
 The root `index.json` maps module IDs to `versions` objects. Each semantic version selects one generation with a manifest URL, hash, and direct
-dependency map.
+dependency map. Production entries also record the published manifest digest.
 
 ```json
 {
@@ -82,20 +107,22 @@ dependency map.
     "label": "XShell Official",
     "tags": ["framework", "ui", "utilities"],
     "modules": {
-        "x": {
+        "demo": {
             "versions": {
-                "0.9.0": {
-                    "url": "x/0.9.0.b72e491ac91f283b/manifest.json",
-                    "hash": "b72e491ac91f283b",
-                    "dependencies": { "xshell": "module:xshell:latest" }
+                "1.0.0": {
+                    "url": "demo/1.0.0.30056e82d2ed1c4f8b5d55a3e5d32349c31d09ca3f686854c66994e65e0f34e1/manifest.json",
+                    "hash": "30056e82d2ed1c4f8b5d55a3e5d32349c31d09ca3f686854c66994e65e0f34e1",
+                    "integrity": "sha256-GubwkKJK7DZ8o+ipjNlWcaPMmoXhmOQ7ZxOSTpdQbOI=",
+                    "dependencies": {}
                 }
             }
         },
         "xshell": {
             "versions": {
-                "0.9.0": {
-                    "url": "xshell/0.9.0.1a2b3c4d5e6f7890/manifest.json",
-                    "hash": "1a2b3c4d5e6f7890",
+                "1.0.0": {
+                    "url": "xshell/1.0.0.89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd/manifest.json",
+                    "hash": "89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd",
+                    "integrity": "sha256-yhDVMvv3UBIVqCdZFMhxBOVfxwtVAogZcXpiXKfTshs=",
                     "dependencies": {}
                 }
             }
@@ -105,9 +132,10 @@ dependency map.
 ```
 
 Bootstrap accepts relative manifest URLs resolved against the root index and absolute HTTP(S) URLs. Pack writes and validates the canonical
-local URL `<module-id>/<version>.<hash>/manifest.json`, with a 16-character lowercase hexadecimal hash. Development uses
-`<module-id>/<version>.dev/manifest.json` and the hash value `dev`. Each entry includes a dependency map, including an empty object when the
-owning definition declares no dependencies.
+local URL `<module-id>/<version>.<hash>/manifest.json`, with the complete 64-character hash. Bootstrap checks that the Production manifest's hash
+matches the selected catalog entry and uses it in the virtual asset path `/_assets/<module-id>/<version>.<hash>`. Development uses
+`<module-id>/<version>.dev/manifest.json` and the hash value `dev`. Development catalog entries and generated manifests omit production integrity
+fields. Each entry includes a dependency map, including an empty object when the owning definition declares no dependencies.
 
 Generated indexes include the `id`, `label`, `description`, `author`, `website`, and `icon` strings, which default to empty strings.
 The optional `tags` field defaults to `[]` and preserves the order of unique lowercase kebab-case identifiers. It follows the
@@ -126,10 +154,13 @@ The root index is authoritative for the last successfully published generation o
 versions and replaces the selection when a published version gets a new hash. Repacking identical content preserves the selection and skips
 the catalog write when the serialized contents match. Pack rejects duplicate incoming selections and conflicting metadata for an identical hash.
 
-Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through commit. It parses and validates the
-existing index, builds the incoming packages, and prepares the merged catalog in memory. Before installation it validates the previously
-selected manifests and archive files. When reusing an existing incoming generation, it verifies the archive contents and the published
-manifest against the staged package.
+Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through cleanup. It validates the existing
+index and builds incoming packages. For an incoming generation already on disk, Pack checks the published manifest against any indexed digest
+for that generation and compares its logical metadata with the staged manifest. It verifies the published ZIP digest and the canonical archive
+content. The merged catalog uses the digest of the manifest that stays on disk, preserving its original bytes and build timestamp.
+
+Before installation, Pack checks previously indexed manifests against their catalog digests and validates their package layout and ZIP integrity
+field. Full ZIP rehashing is limited to incoming generations.
 
 After installing every required generation directory, Pack writes the new catalog to a temporary file beside the old catalog and atomically
 renames it to `index.json`. A failure before that rename preserves the previous catalog. Installed but unindexed generations remain on disk and
@@ -143,7 +174,8 @@ module and exact semantic version included in the run. Publishing a new semantic
 Only publication of the same version can prune its generation history. Other modules and their generation history stay available until packed.
 
 Cleanup runs after catalog replacement or validation of an unchanged catalog, while Pack still holds the publication lock. It skips unrelated
-directory names, files beside the generation directories, and paths or generation contents with symbolic links, junctions, or other reparse points.
+directory names, including legacy 16-character generations, as well as files beside the generation directories and paths or generation contents
+with symbolic links, junctions, or other reparse points.
 If cleanup cannot remove an eligible directory, Pack reports a warning and continues where possible. The catalog and its selected packages are
 already published. Retry the same Pack command to finish cleanup, including after an interruption. An identical repack can clean superseded
 generations without rewriting the index.
@@ -155,15 +187,15 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 ### Migrating an existing repository
 
-The single-index format is a breaking change. Upgrade the host bootstrap and publish the converted repository together. Pack rejects legacy or
-malformed catalogs before writing packages. Existing generation directories and ZIPs use the same format.
+Production repositories using legacy 16-character hashes or missing artifact integrity require regeneration. Pack rejects their catalogs and leaves
+their selections and immutable artifacts intact. Build into a fresh destination and pack every required semantic version from its corresponding
+source revision. To preserve repository metadata, pass the old `id`, `label`, `description`, `author`, `website`, and `icon` through their
+matching Pack flags. Repeat `--tags` in the published order. Subsequent invocations preserve metadata fields whose flags are omitted.
 
-- **Regenerate** into a new directory when the sources for all required module versions are available. Pack each required semantic version and
-  verify the new catalog before switching the host to it.
-- **Migrate in place** during a publication pause. Back up the root catalog and all per-module indexes. Copy each module's complete `versions`
-  map from its old index into `modules.<id>.versions` in the new root catalog. Rebase each manifest URL against the root by prefixing
-  `<id>/` for standard Pack output. Keep the selected hashes, dependency order, and root metadata. Check that each entry points to its
-  existing manifest and ZIP. Publish the new root index atomically, then remove the obsolete per-module index files from the served repository.
+Deploy the updated host bootstrap with the regenerated catalog and its packages. With identical canonical content, the first 16 characters still
+match the legacy hash. The full digest gives the regenerated packages distinct manifest URLs and virtual asset paths. The Service Worker retains
+its immutable mappings, so keep old packages available for existing sessions that still use their legacy URLs. See
+[Service Worker mappings](110-service-worker.md).
 
 ## Production startup validation
 
@@ -183,8 +215,8 @@ endpoints, including Temp uploads and hosted filesystems.
 
 ## Authoring rules that remain valid
 
-Modules and the framework may be authored as `manifest.json` or `manifest.jsonc`. Generated `files`, `hash`, `builtAt`, `configUrl`, and
-`assets.path` are effective or publication metadata and should not be manually maintained in normal source manifests. This includes generated
-`file.resource` values. A module inventory belongs to its local `modules.<id>` definition; framework inventory belongs to `xshell.files`.
+Modules and the framework may be authored as `manifest.json` or `manifest.jsonc`. The host or Pack supplies the generated `files`, `hash`,
+`builtAt`, `configUrl`, `assets.path`, and `assets.integrity` fields. Pack strips authored ZIP integrity before hashing canonical content, and Development
+omits it from generated descriptors. A module inventory belongs to its local `modules.<id>` definition. Framework inventory belongs to `xshell.files`.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).
