@@ -1,5 +1,5 @@
 import {storageMaintenanceAvailable, watchStorageMaintenance} from "../../utils/storage-maintenance.js";
-import {identityGenerationName} from "../../utils/identity-lifecycle.js";
+import {identityGenerationName} from "../../utils/identity.js";
 
 export function identityContextError() {
     return Object.assign(new Error("The Identity storage context is no longer active. Reload XShell to continue."), {code:"identity-context-invalid"});

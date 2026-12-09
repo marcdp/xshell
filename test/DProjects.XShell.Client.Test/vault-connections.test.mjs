@@ -11,7 +11,7 @@ import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.X
 import {digestResponse} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-digest.js";
 import {normalizeRealm, matchesRealm, requestTarget} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/realm.js";
 import {CONNECTION_TEST_TIMEOUT, REQUEST_TIMEOUT} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
-import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity-lifecycle.js";
+import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity.js";
 import {CONNECTION_RECORD_VERSION} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 
 const password = "connections synthetic test password";

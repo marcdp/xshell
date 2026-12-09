@@ -57,7 +57,7 @@ async function raceIdentityName(page, peer) {
 }
 
 async function exerciseIdentities() {
-    const {identityLifecycleName, withIdentityLifecycle} = await import("/utils/identity-lifecycle.js");
+    const {identityLifecycleName, withIdentityLifecycle} = await import("/utils/identity.js");
     function equal(actual, expected) {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(JSON.stringify({actual, expected}));
     }
@@ -298,7 +298,7 @@ async function exerciseIdentities() {
 
 async function exerciseVaultOwnership() {
     const [{identityLifecycleName}, {maintainStorage}, {indexedDBName}] = await Promise.all([
-        import("/utils/identity-lifecycle.js"), import("/utils/storage-maintenance.js"), import("/utils/storage-names.js")
+        import("/utils/identity.js"), import("/utils/storage-maintenance.js"), import("/utils/storage-names.js")
     ]);
     function equal(left, right) {
         if (JSON.stringify(left) !== JSON.stringify(right)) throw new Error(JSON.stringify({left, right}));
@@ -504,7 +504,7 @@ async function exerciseConnectionOwnership() {
     const mount = "/phase-3", runtime = fixture(mount);
     const {service, name} = runtime, vault = runtime.getVault();
     const vaultName = indexedDBName("vault", mount);
-    const {identityLifecycleName} = await import("/utils/identity-lifecycle.js");
+    const {identityLifecycleName} = await import("/utils/identity.js");
     const lifecycle = identityLifecycleName(name);
     const password = "phase three synthetic password";
     globalThis.connectionTestStage = "initialize";
@@ -633,7 +633,7 @@ async function exerciseConnectionOwnership() {
 }
 
 async function exercisePhaseFour() {
-    const {withIdentityLifecycle, identityLifecycleName} = await import("/utils/identity-lifecycle.js");
+    const {withIdentityLifecycle, identityLifecycleName} = await import("/utils/identity.js");
     const password = "native phase four fixture password", mount = "/phase-4";
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
     async function rejects(work, code) {
@@ -740,7 +740,7 @@ async function exercisePhaseFour() {
 
 async function exerciseIdentityReplacement() {
     const [{replaceIdentityStorage}, {identityGenerationName, identityLifecycleName}, {inspectIndexedDB}] = await Promise.all([
-        import("/services/identities/replacement.js"), import("/utils/identity-lifecycle.js"), import("/utils/storage-estimation.js")
+        import("/services/identities/replacement.js"), import("/utils/identity.js"), import("/utils/storage-estimation.js")
     ]);
     function equal(actual, expected) {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(JSON.stringify({actual, expected}));
@@ -920,7 +920,7 @@ async function exerciseIdentityReplacement() {
 
 async function exerciseReplacementOwnership() {
     const [{replaceIdentityStorage}, {identityLifecycleName}] = await Promise.all([
-        import("/services/identities/replacement.js"), import("/utils/identity-lifecycle.js")
+        import("/services/identities/replacement.js"), import("/utils/identity.js")
     ]);
     const password = "phase seven synthetic password";
     const mount = "/phase-7-ownership", vaultName = mount + ":xshell-vault";

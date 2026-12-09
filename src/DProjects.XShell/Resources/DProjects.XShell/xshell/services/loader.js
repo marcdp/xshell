@@ -163,10 +163,13 @@ export default class Loader {
         // Reuse a materialized value or an in-flight load before starting a concrete attempt.
         const cached = this.#cache[cacheKey];
         if (cached) return cached.promise ?? cached.value;
-        const name = resource.split(":")[1];
+        let name = resource.split(":")[1];
         const {definition} = location;
-        // Preserve the existing built-in Component shortcut without extending it to aliases.
+        // Generated Component and Layout locators end with the element name before any logical suffix.
         if (definition.loader === "component-js") {
+            if (resource.startsWith("component:") || resource.startsWith("layout:")) {
+                name = resource.split(/[?#]/, 1)[0].split(":").at(-1);
+            }
             const component = window.customElements.get(name);
             if (component) return component;
         }

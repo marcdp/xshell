@@ -226,7 +226,7 @@ export async function createComponentClassFromJsDefinition(src, context, definit
     // render engine
     const renderEngineFactoryCreator = await context.services.loader.load("render-engine:" + definition.meta.renderEngine);
     const renderContext = {
-        resourceName: context.resourceName,
+        resourceName: definition.meta.id,
         resourcePath: context.resourcePath,
         resourceDefinition: context.resourceDefinition,
         appBasePath: context.appBasePath,

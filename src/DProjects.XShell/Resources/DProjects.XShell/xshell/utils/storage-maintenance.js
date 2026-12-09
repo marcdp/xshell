@@ -1,7 +1,7 @@
 // Cooperative IndexedDB admission within a browser storage partition.
 // Keep physical database lock names unchanged so earlier Vault workers also block replacement.
 
-import {identityGenerationName, identityLifecycleName} from "./identity-lifecycle.js";
+import {identityGenerationName, identityLifecycleName} from "./identity.js";
 import {indexedDBName} from "./storage-names.js";
 
 const channelName = name => "xshell:storage-maintenance:" + name;
