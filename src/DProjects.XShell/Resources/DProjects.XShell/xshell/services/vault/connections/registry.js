@@ -8,12 +8,12 @@ import HttpSignatureProvider from "./providers/http-signature.js";
 import HttpDigestProvider from "./providers/http-digest.js";
 
 const providers = Object.freeze({
-    httpBasic:{label:"HTTP Basic", icon:"x-vault-connection-http-basic", description:"Authenticate with a username and password.", implementation:HttpBasicProvider},
-    httpBearer:{label:"HTTP Bearer", icon:"x-vault-connection-http-bearer", description:"Authenticate with a bearer token in the Authorization header.", implementation:HttpBearerProvider},
-    httpApiKey:{label:"HTTP API key", icon:"x-vault-connection-http-api-key", description:"Authenticate with an API key in a custom request header.", implementation:HttpApiKeyProvider},
-    httpAuthorization:{label:"HTTP Authorization", icon:"x-vault-connection-http-authorization", description:"Send a preconfigured credential using a custom Authorization scheme.", implementation:HttpAuthorizationProvider},
-    httpSignature:{label:"HTTP Message Signature", icon:"x-vault-connection-http-signature", description:"Sign HTTP requests using ECDSA P-256/SHA-256, HMAC-SHA256, or ML-DSA.", implementation:HttpSignatureProvider},
-    httpDigest:{label:"HTTP Digest", icon:"x-vault-connection-http-digest", description:"Authenticate bodyless GET and HEAD requests with SHA-256 Digest.", implementation:HttpDigestProvider}
+    httpBasic:{label:"HTTP Basic", icon:"x-connection-http-basic", description:"Authenticate with a username and password.", implementation:HttpBasicProvider},
+    httpBearer:{label:"HTTP Bearer", icon:"x-connection-http-bearer", description:"Authenticate with a bearer token in the Authorization header.", implementation:HttpBearerProvider},
+    httpApiKey:{label:"HTTP API key", icon:"x-connection-http-api-key", description:"Authenticate with an API key in a custom request header.", implementation:HttpApiKeyProvider},
+    httpAuthorization:{label:"HTTP Authorization", icon:"x-connection-http-authorization", description:"Send a preconfigured credential using a custom Authorization scheme.", implementation:HttpAuthorizationProvider},
+    httpSignature:{label:"HTTP Message Signature", icon:"x-connection-http-signature", description:"Sign HTTP requests using ECDSA P-256/SHA-256, HMAC-SHA256, or ML-DSA.", implementation:HttpSignatureProvider},
+    httpDigest:{label:"HTTP Digest", icon:"x-connection-http-digest", description:"Authenticate bodyless GET and HEAD requests with SHA-256 Digest.", implementation:HttpDigestProvider}
 });
 const validator = new JsonValidator();
 
