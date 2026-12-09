@@ -19,14 +19,6 @@ export default {
     },
 
     style: `
-        _x-listview {overflow-x:auto; --vault-table-width:32em;}
-        _x-listview[data-collection="connections"], x-listview[data-collection="certificates"] {--vault-table-width:50em;}
-        _x-listview[data-collection="keys"] {--vault-table-width:46em;}
-        _x-listview[data-collection="secrets"] {--vault-table-width:36em;}
-        _x-listview-head, x-listview-body {min-width:var(--vault-table-width);}
-        _x-listview-item > span {overflow-wrap:anywhere;}
-        x-listview.orphans {overflow-x:auto; --vault-table-width:53em;}
-        .orphans > x-listview-head {min-width:var(--vault-table-width);}
     `,
 
     template: `
@@ -39,8 +31,8 @@ export default {
 
         <x-datafields>
 
-            <x-datafield x-if="state.ready" label="Session">
-                <x-empty x-if="state.status == 'uninitialized'" icon="x-password" label="Vault not initialized">
+            <x-datafield x-if="state.ready" label="Status" description="Current status of the Vault">
+                <x-empty x-if="state.status == 'uninitialized'" icon="x-password" label="Vault not initialized" message="The vault has not been initialized yet.">
                     <x-button label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
                 </x-empty>
                 <p x-elseif="state.status == 'locked'"><x-icon icon="x-lock"></x-icon> Locked</p>
@@ -481,8 +473,7 @@ export default {
                 return this.runAction(async () => {
                     const profile = profiles?.current?.id ?? "default";
                     const result = await dialog.confirm({title:"Reset vault?", variant:"yesno",
-                        message:"Permanently remove Vault resources and local authentication registrations for Profile '" + profile +
-                            "'? Independent Identities and other Profile data are preserved. This cannot be undone."});
+                        message:"Permanently remove Vault resources and local authentication registrations?\n\nIndependent Identities and other Profile data are preserved. This cannot be undone."});
                     if (result !== "yes") return;
                     await vault.reset({confirm:true});
                     await this.refresh();

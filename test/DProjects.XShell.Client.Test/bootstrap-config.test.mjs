@@ -69,8 +69,8 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered" }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {} } = {}) {
-    const calls = [], errors = [], warnings = [], worker = { reloads: 0 };
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure } = {}) {
+    const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
         "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
@@ -108,8 +108,10 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             adoptedStyleSheets: [],
             body: { append(value) { notice = value; }, replaceChildren(value) { errorPage = value; } }
         },
-        async fetch(url) {
+        async fetch(url, options) {
             calls.push(url);
+            requests.push({ url, options });
+            fetchFailure?.(url);
             const value = documents.get(url);
             return { ok: value !== undefined, status: value === undefined ? 404 : 200, json: async () => structuredClone(value) };
         },
@@ -144,7 +146,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
     for (const listener of listeners) listener();
-    return { calls, errors, warnings, worker, config, imported, errorPage, notice };
+    return { calls, requests, errors, warnings, worker, config, imported, errorPage, notice };
 }
 
 test("repository indexes select the root and dependencies before bootstrapping effective configuration", async () => {
@@ -398,7 +400,8 @@ test("malformed catalog entries do not hide valid modules in the same repository
 test("the selected module graph reuses identical generations and rejects a different manifest for the same version", async () => {
     const rootReference = "module:app:1.0.0", frameworkReference = "module:xshell:latest";
     const exact = "module:shared:1.0.0", latest = "module:shared:latest", addon = "module:addon:latest";
-    const make = (name, dependencies = {}) => ({ name, version: "1.0.0", manifestUrl: `https://packages.test/${name}/manifest.json`, dependencies });
+    const make = (name, dependencies = {}) => ({ name, version: "1.0.0", manifestUrl: `https://packages.test/${name}/manifest.json`,
+        hash: generationHash(name, "1.0.0"), integrity: manifestIntegrity, dependencies });
     const root = make("app", { xshell: frameworkReference, shared: exact });
     const docs = new Map([[rootReference, root], [frameworkReference, make("xshell")],
         [exact, make("shared")], [latest, make("shared")], [addon, make("addon", { shared: latest })]]);
@@ -417,8 +420,10 @@ test("the selected module graph reuses identical generations and rejects a diffe
         assert.deepEqual(requiredModules, ["shared"]);
     }
 
-    docs.set(latest, { ...make("shared"), manifestUrl: "https://mirror.test/shared/manifest.json" });
-    await assert.rejects(resolveModuleGraph(rootReference, [addon], async reference => docs.get(reference)), /Conflicting module generations: shared/);
+    for (const change of [{ manifestUrl: "https://mirror.test/shared/manifest.json" }, { integrity: zipIntegrity }]) {
+        docs.set(latest, { ...make("shared"), ...change });
+        await assert.rejects(resolveModuleGraph(rootReference, [addon], async reference => docs.get(reference)), /Conflicting module generations: shared/);
+    }
 });
 
 test("user selections are scoped to the application mount and root ID", async () => {
@@ -457,7 +462,7 @@ test("bootstrap composes user entries in selection order with exact versions and
     for (const [url, document] of repository({ beta: { "1.0.0": entry("beta", "1.0.0", { label: "Mirror" }) } }, fallbackUrl)) docs.set(url, document);
     const pending = ["module:beta:1.0.0", "module:alpha:1.0.0", "module:common:1.0.0"];
     const storage = storeSelection({ modules: [], pending });
-    const { config, calls, errors, worker } = await start(docs, { storage, repositories: [repositoryUrl, fallbackUrl],
+    const { config, calls, requests, errors, worker } = await start(docs, { storage, repositories: [repositoryUrl, fallbackUrl],
         async initialize(_, { moduleSelection }) {
             assert.deepEqual(selectionAt(storage), { modules: [], pending });
             assert.deepEqual(plain(await moduleSelection.getInstalledModules()), pending);
@@ -474,6 +479,10 @@ test("bootstrap composes user entries in selection order with exact versions and
         url: "/app/api/temp", order: ["xshell", "common", "required", "beta", "indirect", "alpha", "app"], owner: "app"
     });
     assert.equal(calls.filter(url => url.includes("/common/") && url.endsWith("manifest.json")).length, 1);
+    for (const id of ["beta", "alpha", "indirect"]) {
+        const request = requests.find(({url}) => url === config.modules[id].configUrl);
+        assert.deepEqual({ ...request.options }, { signal: undefined, integrity: manifestIntegrity });
+    }
     assert.deepEqual(worker.message.payload.rules.map(rule => rule.name), ["xshell", ...Object.keys(config.modules)]);
     assert.deepEqual(selectionAt(storage), { modules: pending });
     assert.ok(Object.isFrozen(config.app.installedModules) && Object.isFrozen(config.app.requiredModules));
@@ -731,6 +740,35 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
     development.get(repositoryUrl).modules.app.versions["1.0.0"].integrity = manifestIntegrity;
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
+});
+
+test("manifest Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
+    const secondary = "https://development.test/index.json";
+    const development = repository({ addon: { "1.0.0": entry("addon", "1.0.0", { hash: "dev" }) } }, secondary);
+    const docs = new Map([...application({ dependencies: { addon: "module:addon:latest" } }), ...development]);
+    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const frameworkUrl = new URL("xshell/0.9.0/manifest.json", repositoryUrl).href;
+    const addonUrl = new URL("addon/1.0.0/manifest.json", secondary).href;
+    const rootEntry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
+    rootEntry.integrity = "sha256-" + Buffer.alloc(32, 3).toString("base64");
+    const repositories = [repositoryUrl, secondary];
+    const startup = await start(docs, { repositories });
+    const options = url => ({ ...startup.requests.find(request => request.url === url).options });
+    assert.deepEqual(startup.errors, []);
+    assert.deepEqual(options(rootUrl), { signal: undefined, integrity: rootEntry.integrity });
+    assert.deepEqual(options(frameworkUrl), { signal: undefined, integrity: manifestIntegrity });
+    assert.deepEqual(options(addonUrl), { signal: undefined });
+    assert.deepEqual(options(repositoryUrl), { signal: undefined });
+
+    // Simulate a native Fetch rejection and assert startup never consumes that response.
+    const failure = new TypeError("Failed to fetch");
+    const rejected = await start(docs, { repositories, fetchFailure(url) { if (url === rootUrl) throw failure; } });
+    assert.equal(rejected.imported, undefined);
+    assert.equal(rejected.worker.message, undefined);
+    assert.equal(rejected.errors[0].message, `Cannot fetch manifest: app@1.0.0 (${rootUrl})`);
+    assert.equal(rejected.errors[0].cause, failure);
+    assert.deepEqual(rejected.requests.filter(request => request.url === rootUrl).map(request => ({ ...request.options })),
+        [{ signal: undefined, integrity: rootEntry.integrity }]);
 });
 
 test("bootstrap reports malformed roots, invalid assets and unresolved dependencies before starting XShell", async () => {

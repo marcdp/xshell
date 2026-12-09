@@ -26,7 +26,7 @@ The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 Each repository index contains the available modules and versions. Each version entry locates a manifest and declares the selected generation
 hash and direct dependencies.
 Bootstrap recursively resolves those dependencies and selects the highest compatible stable generation from the first suitable repository.
-It registers one generation per module ID, rejecting a conflict in version or manifest URL as soon as the second reference resolves.
+It registers one generation per module ID, rejecting a conflict in version, manifest URL, generation hash, or expected digest as soon as the second reference resolves.
 Graph traversal rejects cycles and orders the selected manifests for the separate configuration merge with the root last.
 
 The selected root module is the host's entry point for dependency resolution. [ADR-0008](0008-user-installed-modules.md) adds explicit browser-local
@@ -61,8 +61,11 @@ application startup files.
 
 Production generation identities use the full SHA-256 digest of canonical package content in lowercase hexadecimal. The production catalog records
 separate SHA-256 integrity for each selected published manifest. The external manifest carries the digest of its ZIP.
-The canonical manifest embedded in the ZIP omits publication integrity, preserving the existing generation hashing algorithm. Bootstrap performs
-structural checks and retains ZIP integrity in effective configuration. Runtime verification of the bytes is deferred.
+The canonical manifest embedded in the ZIP omits publication integrity, preserving the existing generation hashing algorithm. The initial
+implementation performed structural checks and retained ZIP integrity in effective configuration. Phase 3.2 supersedes the earlier deferral of
+manifest byte verification. Bootstrap and module inspection now use native Fetch to verify production manifest bytes against the selected trusted
+repository index before parsing. Existing semantic checks follow. Development manifests omit artifact integrity. ZIP byte verification remains
+deferred to Phase 3.3. See [Artifact integrity](../10-architecture/50-packaging.md#artifact-integrity).
 
 After publication, Pack uses the committed selections to prune superseded directories for the exact module and version pairs in the batch.
 It performs cleanup under the publication lock and preserves those directories when invoked with `--keep-generations`.

@@ -89,8 +89,9 @@ In particular:
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
   entries digest the external manifest, whose `assets.integrity` digests the ZIP. Both use full SHA-256 and canonical padded Base64. Development
-  descriptors omit these digests.
-  The Chromium integration test verifies production Cookbook startup from ZIPs using the existing host bootstrap.
+  descriptors omit these digests. Bootstrap and module inspection must use the selected production entry's digest as native Fetch `integrity`
+  before parsing the manifest. Development manifest requests omit the option. Keep ZIP byte verification deferred to Phase 3.3.
+  The Chromium integration test verifies manifest integrity and production Cookbook startup from ZIPs using the existing host bootstrap.
 
 ## Components, Pages, and contracts
 

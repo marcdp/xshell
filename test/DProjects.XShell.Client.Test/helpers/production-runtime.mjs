@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { cp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -28,6 +28,8 @@ const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
 let filesystemFixtureFile = "";
 let site = {name: "root", prefix: ""};
+let cacheableManifest;
+let developmentOrigin;
 
 function staticServer(repositoryOnly) {
     // The test host serves only generated startup files and repository documents and ZIPs.
@@ -84,7 +86,8 @@ function staticServer(repositoryOnly) {
             if (!file) return finish(404);
             const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
             const headers = {"Content-Type": types[extname(file)], "Cache-Control": "no-store"};
-            if (repositoryOnly) headers["Access-Control-Allow-Origin"] = localhostOrigin(appServer);
+            if (file === cacheableManifest) headers["Cache-Control"] = "public, max-age=3600, immutable";
+            if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
             finish(200, headers, await readFile(file));
         } catch (error) {
             finish(error.code === "ENOENT" ? 404 : 500);
@@ -631,6 +634,7 @@ async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
             const services = this.find(instance => instance._servicesInitialized)._services;
             globalThis.phase6 = {
                 identities:services.resolve("identities"), vault:services.resolve("vault"),
+                get modules() { return services.resolve("modules"); },
                 ...(${withFilesystems} && {filesystems:services.resolve("filesystems"), navigation:services.resolve("navigation")})
             };
             return true;
@@ -1482,14 +1486,23 @@ async function verifyConnectionPreferences(page) {
 async function runDevelopment() {
     // Serve live sources using the real Development middleware, bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
+    const mixed = scenario === "manifest-integrity";
+    const directory = mixed ? join(workspace, "development-resources") : resources;
+    const repositories = ["/repository/index.json"];
+    const productionOrigin = mixed ? origin(repoServer) : localhostOrigin(repoServer);
+    if (mixed) {
+        // Force one Cookbook dependency to resolve from the packed catalog alongside the dev generations.
+        await cp(resources, directory, {recursive: true, filter: path => path !== join(resources, "x-chart")});
+        repositories.push(productionOrigin + "/repository/index.json");
+    }
     const chartApp = {handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
-        options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories:["/repository/index.json"],
+        options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
-                "connect-src 'self' " + localhostOrigin(repoServer) + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
+                "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
         server:{environment:"Development"},
         middlewares:[
-            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory:resources}},
+            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory}},
             {path:"/temp", handler:"DProjects.XShell.Middlewares.TempMiddleware", options:{directory:"./temp"}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
             {path:"/", ...chartApp}
@@ -1508,6 +1521,7 @@ async function runDevelopment() {
             address = output.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
         }
         assert.ok(address, output);
+        if (mixed) developmentOrigin = address;
         await withChromiumPage(join(workspace, "profile-development"), async page => {
             await page.send("Page.navigate", {url:address + "/"});
             await waitForPage(page, home);
@@ -1516,6 +1530,28 @@ async function runDevelopment() {
             assert.match(config.xshell.assets.path, /\.dev$/);
             assert.equal(config.xshell.assets.integrity, undefined);
             assert.equal(config.modules["x-demo"].assets.integrity, undefined);
+            if (mixed) {
+                // Edit the dev root in place and verify that an ordinary reload sees the new manifest.
+                const root = config.modules["x-demo"], chart = config.modules["x-chart"];
+                assert.match(root.assets.path, /\.dev$/);
+                assert.equal(new URL(chart.configUrl).origin, productionOrigin);
+                assert.match(chart.hash, /^[0-9a-f]{64}$/);
+                assert.match(chart.assets.integrity, /^sha256-/);
+                const manifestPath = join(directory, "x-demo", "manifest.jsonc");
+                const authored = await readFile(manifestPath, "utf8");
+                const label = "Reloaded Development Cookbook";
+                assert.ok(authored.includes(JSON.stringify(root.label)));
+                await writeFile(manifestPath, authored.replace(JSON.stringify(root.label), JSON.stringify(label)));
+                await page.evaluate("window.beforeManifestReload = true");
+                await page.send("Page.reload");
+                await waitFor(page, `!window.beforeManifestReload && (${domMatches})("p", ${JSON.stringify(home)}) && document.querySelector("x-page")?.layout === "main"`,
+                    "The Development application did not reload");
+                const reloaded = await effectiveConfig(page);
+                assert.equal(reloaded.modules["x-demo"].label, label);
+                assert.equal(reloaded.modules["x-demo"].configUrl, root.configUrl);
+                assert.equal(reloaded.modules["x-chart"].configUrl, chart.configUrl);
+                return;
+            }
             if (scenario === "charts") {
                 await verifyDevelopmentCharts(page, address, config, "");
                 assertBrowserHealthy(page);
@@ -1544,10 +1580,12 @@ async function runDevelopment() {
             });
         }
     } finally {
+        developmentOrigin = undefined;
         if (host.exitCode === null) host.kill();
         await stopped;
     }
-    if (scenario !== "charts") console.log("Verified development browser hosting with Vault SharedWorker");
+    if (mixed) console.log("Verified manifest integrity with mixed Production and Development repositories");
+    else if (scenario !== "charts") console.log("Verified development browser hosting with Vault SharedWorker");
 }
 
 async function observeChartCsp(page) {
@@ -2192,6 +2230,108 @@ async function verifyDashboardInteractions(page) {
         [["legendchange", {plot: "sales", series: "software", visible: false}]]);
 }
 
+async function verifyManifestIntegrity(packages) {
+    // Exercise native Fetch with generated manifests and the real bootstrap at a prefixed mount.
+    site = {name: "prefix", prefix: "/apps/demo"};
+    const app = localhostOrigin(appServer), base = app + site.prefix;
+    const catalogPath = join(repository, "index.json");
+    const originalCatalog = await readFile(catalogPath);
+    const updateDigest = (id, digest) => {
+        const catalog = JSON.parse(originalCatalog);
+        catalog.modules[id].versions[packages.get(id).version].integrity = digest;
+        return writeFile(catalogPath, JSON.stringify(catalog));
+    };
+    const wrongDigest = sri("different manifest bytes");
+    const optionalId = "x-test", optional = packages.get(optionalId);
+    const optionalUrl = `/repository/${optional.entry.url}`;
+    const alternatePath = join(repository, optionalId, "index.json");
+    const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ modules: { [optionalId]: { versions: {
+        [optional.version]: { ...optional.entry, url: optionalUrl, integrity }
+    } } } }));
+    const htmlPath = join(workspace, "prefix", "index.html"), html = await readFile(htmlPath, "utf8");
+    try {
+        // Advertise the same immutable URL from two catalogs with independently selected digests.
+        await writeAlternate(wrongDigest);
+        await writeFile(htmlPath, html.replace("</head>", `<meta name="xshell:app.repository" content="/repository/${optionalId}/index.json"></head>`));
+        cacheableManifest = optional.manifestPath;
+        await withChromiumPage(join(workspace, "profile-manifest-inspection"), async page => {
+            await page.send("Page.navigate", {url: base + "/"});
+            await waitForPage(page, home);
+            const config = await effectiveConfig(page);
+            assert.equal(config.app.basePath, site.prefix);
+            assert.equal(config.app.repositories.length, 2);
+            await installPhase6Services(page, base + config.xshell.assets.path + "/xshell.js");
+            const inspect = options => `phase6.modules.getRepositoryModule(${JSON.stringify(optionalId)}, ${JSON.stringify(options)})`;
+            const version = optional.version;
+            const before = countDownloads(app + optionalUrl);
+            assert.equal(await page.evaluate(`${inspect({})}.then(result => result.repositoryPosition)`), 0);
+            assert.equal(await page.evaluate(`${inspect({version, repositoryPosition: 0})}.then(result => result.definition.version)`), version);
+            assert.equal(countDownloads(app + optionalUrl), before + 1, "Inspection did not reuse the fresh HTTP cache entry");
+            const rejected = options => page.evaluate(`${inspect(options)}.then(
+                result => ({definition:result.definition}), error => ({message:error.message, cause:error.cause?.name}))`);
+            const failure = {message: `Cannot fetch manifest: ${optionalId}@${version} (${app + optionalUrl})`, cause: "TypeError"};
+            assert.deepEqual(await rejected({version, repositoryPosition: 1}), failure);
+            assert.equal(countDownloads(app + optionalUrl), before + 1, "The mismatched digest should be checked against the cached response");
+
+            // Change the preferred catalog's digest while leaving a valid alternative available.
+            await updateDigest(optionalId, wrongDigest);
+            await writeAlternate(optional.entry.integrity);
+            assert.deepEqual(await rejected({version}), failure);
+            assert.equal(await page.evaluate(`${inspect({version, repositoryPosition: 1})}.then(result => result.definition.version)`), version);
+            assert.equal(countDownloads(app + optionalUrl), before + 1);
+        });
+    } finally {
+        cacheableManifest = undefined;
+        await writeFile(catalogPath, originalCatalog);
+        await writeFile(htmlPath, html);
+        await rm(alternatePath, {force: true});
+    }
+
+    // Restore each generated artifact before the next request and keep the catalog digest well formed.
+    await withChromiumPage(join(workspace, "profile-manifest-failures"), async page => {
+        for (const [name, id, cross] of [
+            ["content", "x-demo", false], ["whitespace", "xshell", false], ["digest", "x-chart", true], ["semantic", "x-demo", false]
+        ]) {
+            site = cross ? {name: "cross", prefix: ""} : {name: "prefix", prefix: "/apps/demo"};
+            const {entry, manifestPath, version} = packages.get(id);
+            const original = await readFile(manifestPath);
+            const manifestUrl = `${cross ? origin(repoServer) : app}/repository/${entry.url}`;
+            const navigation = app + site.prefix + `/?integrity-test=${name}`;
+            const downloads = countDownloads(manifestUrl);
+            const events = page.events.length;
+            try {
+                if (name === "whitespace") await writeFile(manifestPath, Buffer.concat([original, Buffer.from("\n ")]));
+                else if (name === "digest") await updateDigest(id, wrongDigest);
+                else {
+                    const manifest = JSON.parse(original);
+                    if (name === "semantic") manifest.modules[id].version = "99.0.0";
+                    else manifest.modules[id].label += " (changed)";
+                    const bytes = JSON.stringify(manifest);
+                    await writeFile(manifestPath, bytes);
+                    if (name === "semantic") await updateDigest(id, sri(bytes));
+                }
+                await page.send("Page.navigate", {url: navigation});
+                await waitFor(page, `location.href === ${JSON.stringify(navigation)} &&
+                    document.querySelector("main h1")?.textContent === "Application failed to start"`, `Bootstrap accepted ${name} fixture`);
+                const message = name === "semantic" ? `Invalid manifest: ${manifestUrl}` : `Cannot fetch manifest: ${id}@${version} (${manifestUrl})`;
+                assert.equal(await page.evaluate('document.querySelector("main pre").textContent'), message);
+                assert.equal(countDownloads(manifestUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
+                assert.ok(!page.events.slice(events).some(({method, params}) =>
+                    method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init"));
+            } finally {
+                await writeFile(manifestPath, original);
+                await writeFile(catalogPath, originalCatalog);
+            }
+        }
+        // Confirm the same cross-origin host accepts the restored digest under ordinary CORS and CSP.
+        site = {name: "cross", prefix: ""};
+        await page.send("Page.navigate", {url: app + "/"});
+        await waitForPage(page, home);
+        assert.equal(new URL((await effectiveConfig(page)).modules["x-chart"].configUrl).origin, origin(repoServer));
+    });
+    console.log("Verified native manifest integrity for startup and inspection, including cached and cross-origin responses");
+}
+
 async function runSite(packages, name, prefix) {
     site = {name, prefix};
     requests.length = 0;
@@ -2372,7 +2512,10 @@ try {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
-    if (scenario === "charts") {
+    if (scenario === "manifest-integrity") {
+        await verifyManifestIntegrity(packages);
+        await runDevelopment();
+    } else if (scenario === "charts") {
         await verifyPackedCharts(packages, "root", "");
         await verifyPackedCharts(packages, "prefix", "/apps/demo");
         await runDevelopment();

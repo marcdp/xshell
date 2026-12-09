@@ -310,7 +310,7 @@ export default {
         :host .input.radios div {}
         :host .input.radios x-icon {margin-right:.25em;}
         :host .input.radios label {cursor:pointer;}
-        :host .input.radios .description {display:block; font-size:var(--x-font-size-small); color:var(--x-color-text-xx-gray);}
+        :host .input.radios .description {display:block; font-size:var(--x-font-size-small); color:var(--x-color-text-xx-gray); margin:0; margin-top:-.25em;}
 
         ::slotted(p) {
             color:var(--x-color-text)!important; 

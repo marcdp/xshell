@@ -175,7 +175,7 @@ const generationHashPattern = /^[0-9a-f]{64}$/;
 const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 
 function validateArtifactIntegrity(descriptor, hash, context) {
-    // Validate the canonical encoding without hashing the fetched artifact.
+    // Validate the canonical encoding required for each published artifact digest.
     if (hash === "dev") {
         if (Object.hasOwn(descriptor, "integrity")) throw new Error(`Development artifacts must omit integrity: ${context}`);
     } else if (typeof descriptor.integrity !== "string" || !artifactIntegrityPattern.test(descriptor.integrity)) {
@@ -526,9 +526,20 @@ function createModuleSelection({ app, modules }, profileId) {
 
 // module manifests
 async function loadModuleManifest(module, signal) {
+    // Let Fetch verify the exact production response bytes using the selected catalog digest.
+    const options = { signal };
+    if (module.hash !== "dev") options.integrity = module.integrity;
+    const context = `${module.name}@${module.version} (${module.manifestUrl})`;
+    let response;
+    try {
+        response = await fetch(module.manifestUrl, options);
+    } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") throw error;
+        throw new Error(`Cannot fetch manifest: ${context}`, { cause: error });
+    }
+    if (!response.ok) throw new Error(`Cannot load manifest: ${context} (HTTP ${response.status})`);
+
     // Validate the selected descriptor and resolve its physical assets address.
-    const response = await fetch(module.manifestUrl, { signal });
-    if (!response.ok) throw new Error(`Cannot load manifest: ${module.manifestUrl}`);
     const manifest = await response.json();
     const definition = module.name === "xshell" ? manifest.xshell : manifest.modules?.[module.name];
     if (!definition || definition.version !== module.version) throw new Error(`Invalid manifest: ${module.manifestUrl}`);
@@ -551,7 +562,8 @@ async function resolveModuleGraph(rootReference, installedReferences, resolveVer
         const module = await resolveVersion(reference);
         const existing = selectedModules.get(module.name);
         if (existing) {
-            if (existing.version !== module.version || existing.manifestUrl !== module.manifestUrl) {
+            if (existing.version !== module.version || existing.manifestUrl !== module.manifestUrl ||
+                existing.hash !== module.hash || existing.integrity !== module.integrity) {
                 throw new Error(`Conflicting module generations: ${module.name}`);
             }
             return existing;

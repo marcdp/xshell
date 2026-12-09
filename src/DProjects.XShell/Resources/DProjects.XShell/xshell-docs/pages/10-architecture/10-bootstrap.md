@@ -115,7 +115,7 @@ repository metadata. This example shows the same catalog shape used by Developme
 ```
 
 Bootstrap fetches each distinct repository URL once per startup. Module-resolution requests are deduplicated by the complete reference string.
-The selected-module map uses the module ID as its key. Each resolution checks the selected version and manifest URL against that map before
+The selected-module map uses the module ID as its key. Each resolution checks the selected version, manifest URL, generation hash, and expected digest against that map before
 reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
 
 The same repository loader serves Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
@@ -133,9 +133,16 @@ The catalog can publish full semantic versions, including prerelease and build m
 Bootstrap resolves the selected version entry's `url` against the repository index URL. The result must be an HTTP(S) URL whose path ends in `/manifest.json` and has no query or fragment. The downloaded
 document must contain `xshell` for the framework or `modules.<selected-id>` for a normal module, with a version equal to the selected index version.
 
-For production generations, Bootstrap checks the syntax of the catalog entry's manifest digest and the published manifest's ZIP digest.
-Both use canonical padded SHA-256 integrity strings. Development entries and manifests omit these fields. Bootstrap does not compare the
-digests with fetched bytes in this phase. See [Artifact integrity](50-packaging.md#artifact-integrity).
+Bootstrap validates the selected generation hash and integrity metadata before requesting the manifest. For a production generation it passes the
+selected entry's canonical padded SHA-256 digest as the native Fetch `integrity` option. The browser verifies the exact response bytes, including
+bytes served from the HTTP cache. For a `dev` generation, the index and manifest omit their artifact digests and the request omits `integrity`.
+The selected generation determines this policy even when the application uses both kinds of repository.
+
+After Fetch succeeds, Bootstrap checks the HTTP status, parses the manifest, and performs the existing semantic checks before using its configuration,
+resource inventory, or asset metadata. A required manifest failure stops startup. Module inspection uses the same loader and propagates failures to
+its caller. Fetch rejection includes the module, version, URL, and original cause. Browser failures can arise from integrity, the network, or CORS.
+Inspection keeps its cancellation signal and original cancellation error. A rejected request never triggers an unverified retry or a repository fallback.
+See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-hosting.md#static-production-hosting).
 
 For each selected generation, bootstrap adds effective metadata:
 

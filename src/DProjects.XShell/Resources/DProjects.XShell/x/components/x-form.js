@@ -152,7 +152,7 @@ export default {
             border-bottom: var(--x-form-border);
         }
 
-        .footer {display:flex; align-items:end; margin-top:1em; justify-content:flex-end;}
+        .footer {display:flex; align-items:end; margin-top:1em; justify-content:flex-end; margin-bottom:1em;}
         .footer x-button {min-width: var(--x-button-width-wide); }
         .footer > div.footer-cancel {flex:1; }
         .footer > div {display:flex; justify-content:flex-end; gap:.25em; margin-left:.25em; padding-top:1em; }

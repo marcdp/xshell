@@ -232,12 +232,14 @@ test("Modules inspects the chosen repository generation without fallback and kee
     const second = { id: "duplicate", url: "https://second.test/index.json", label: "Secondary at bootstrap" };
     const firstManifest = new URL("addon/2.0.0/manifest.json", first.url).href;
     const secondManifest = new URL("addon/1.0.0/manifest.json", second.url).href;
+    const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+    const production = { ...generation("addon/1.0.0"), hash, integrity };
     const responses = new Map([
         [first.url, { modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
             missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],
-        [second.url, { id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": generation("addon/1.0.0") } } } }],
+        [second.url, { id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
         [firstManifest, { modules: { addon: { version: "2.0.0" } } }],
-        [secondManifest, { modules: { addon: { version: "1.0.0", label: "Alternate add-on" } } }]
+        [secondManifest, { modules: { addon: { version: "1.0.0", hash, label: "Alternate add-on", assets: { integrity } } } }]
     ]);
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.ok(responses.has(url), `Unexpected request: ${url}`);
@@ -252,6 +254,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
     assert.equal(preferred.repositoryPosition, 0);
     assert.strictEqual(preferred.repository, first);
     assert.deepEqual(paths(), [first.url, second.url, firstManifest]);
+    assert.deepEqual(fetch.mock.calls.at(-1).arguments[1], { signal: undefined });
     fetch.mock.resetCalls();
 
     const request = new AbortController();
@@ -261,7 +264,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
     assert.deepEqual(alternate.repository, { ...second, label: "Secondary now", tags: [] });
     assert.equal(alternate.configUrl, secondManifest);
     assert.deepEqual(paths(), [second.url, secondManifest]);
-    assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[1]), [{ signal: request.signal }, { signal: request.signal, integrity }]);
     fetch.mock.resetCalls();
 
     await assert.rejects(modules.getRepositoryModule("addon", { repositoryPosition: 1, version: "2.0.0" }), /Cannot resolve module/);
@@ -273,6 +276,17 @@ test("Modules inspects the chosen repository generation without fallback and kee
     const restrictedToFirst = await modules.getRepositoryModule("addon", { repositoryPosition: 0 });
     assert.equal(restrictedToFirst.repositoryPosition, 0);
     assert.deepEqual(paths(), [first.url, firstManifest]);
+
+    // Keep an aborted manifest request's original reason after the catalog has been read.
+    fetch.mock.resetCalls();
+    const reason = new Error("Inspection cancelled");
+    fetch.mock.mockImplementation(async (url, { signal }) => {
+        if (url !== secondManifest) return Response.json(responses.get(url));
+        request.abort(reason);
+        signal.throwIfAborted();
+    });
+    await assert.rejects(modules.getRepositoryModule("addon", { repositoryPosition: 1, signal: request.signal }), error => error === reason);
+    assert.deepEqual(paths(), [second.url, secondManifest]);
 });
 
 function createServices(options, moduleSelection = null) {

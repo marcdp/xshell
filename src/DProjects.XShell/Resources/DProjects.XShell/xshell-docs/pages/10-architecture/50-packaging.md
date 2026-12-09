@@ -105,8 +105,11 @@ For example, the published asset fields for the demo package shown in the catalo
 ```
 
 Both integrity fields use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
-a trusted catalog to the published manifest and then to the ZIP. Establish catalog authenticity and publisher identity separately. Bootstrap checks
-integrity field presence and syntax. Verification of fetched manifest and ZIP bytes in the browser is deferred.
+a trusted catalog to the published manifest and then to the ZIP. Bootstrap checks integrity field presence and syntax. Native Fetch verifies the
+external production manifest against the selected repository digest before Bootstrap
+parses it. The repository index is the trust anchor for this check. A match establishes consistency with that index and provides no independent
+authentication of the index, repository operator, or package publisher. Effective configuration carries the selected ZIP URL and its expected digest.
+Browser verification of ZIP bytes remains deferred to Phase 3.3.
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON

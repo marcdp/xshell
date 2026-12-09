@@ -255,7 +255,7 @@ export default {
                         message = `Remove ${id} ${row.selectedVersion} from this profile's saved selection?`;
                         if (row.required) message += " The application will continue loading this required module.";
                     }
-                    message += state.safeMode ? " The change will be applied when you exit safe mode." : " This tab will reload to apply the change.";
+                    message += "\n\n" + (state.safeMode ? "The change will be applied when you exit safe mode." : "This tab will reload to apply the change.");
                     state.operationMessage = "";
                     if (discovery.signal.aborted || await dialog.confirm({ title, message, variant: "yesno" }) !== "yes" || discovery.signal.aborted) return;
 

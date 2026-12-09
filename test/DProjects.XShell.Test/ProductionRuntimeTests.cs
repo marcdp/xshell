@@ -12,6 +12,9 @@ namespace DProjects.XShell.Test {
         public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() => RunProductionRuntimeAsync("cookbook");
 
         [Fact]
+        public Task PackedManifestsUseNativeFetchIntegrity() => RunProductionRuntimeAsync("manifest-integrity");
+
+        [Fact]
         public Task PackedChartsRenderInTheCookbook() => RunProductionRuntimeAsync("charts");
 
         [Fact]
@@ -95,6 +98,7 @@ namespace DProjects.XShell.Test {
                     await process.WaitForExitAsync(token);
                     Assert.True(process.ExitCode == 0, output + errors);
                     Assert.Contains(scenario switch {
+                        "manifest-integrity" => "Verified manifest integrity with mixed Production and Development repositories",
                         "charts" => "Verified packed Cookbook charts",
                         "identity-preferences" => "Verified packed Identity and Vault Preferences",
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",

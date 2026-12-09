@@ -61,7 +61,8 @@ discovers dependencies from version entries in repository indexes.
 
 ## Normalized effective module
 
-After selection, bootstrap merges the manifest and enriches the selected definition:
+Bootstrap verifies production manifest bytes with native Fetch using the selected repository entry's `integrity`. For `dev` generations it fetches
+the mutable manifest without that option. It validates the parsed manifest before merging it and enriching the selected definition:
 
 ```json
 {
@@ -111,7 +112,7 @@ Bootstrap also exposes the selected framework's repository ID at `config.xshell.
 The Modules Preferences Page lets the user select ordinary modules from configured repositories. Each explicit selection is an exact stable
 `module:<id>:<major>.<minor>.<patch>` reference. Selections belong to the browser's storage for the current origin, application base path and root
 ID. They supply additional entry points for the same repository resolution and manifest composition as authored dependencies. Resolution
-selects one generation per module ID and rejects a different version or manifest URL for an already selected ID.
+selects one generation per module ID and rejects a different version, manifest URL, generation hash, or expected digest for an already selected ID.
 
 Preferences checks that the confirmed exact reference still resolves to the same repository and manifest URL before staging it. A changed
 source requires fresh confirmation. The saved selection contains exact references, which subsequent bootstraps resolve through the configured
@@ -135,8 +136,8 @@ metadata without changing effective configuration.
 The published list uses only the repository index and shows the latest stable version advertised for each module. The Manifest column links to
 that version's `manifest.json` when the index supplies a valid URL. A dash marks an unavailable version or manifest link.
 The list marks a module Active when its ID is loaded in the current application. Opening a published module inspects its descriptor in that
-repository, even if another generation of the same ID is active. The lookup cannot fall back to another repository and does not change
-installation selection or precedence.
+repository, even if another generation of the same ID is active. Inspection verifies production manifests with that repository's selected version
+digest and reports retrieval failures for that choice. Inspection leaves installation selection and repository precedence intact.
 
 See [application metadata](application.md#effective-configapp), [Modules Service selection API](../10-architecture/100-services.md#module-selections),
 and [ADR-0008](../60-adr/0008-user-installed-modules.md).

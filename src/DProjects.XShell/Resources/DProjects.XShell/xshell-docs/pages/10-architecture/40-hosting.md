@@ -76,7 +76,7 @@ cp src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/{index.js,sw.js,fav
 
 Use `BootstrapFilesBuilder` from the existing host integration to supply the startup values. For a minimal static setup, edit the copied
 `index.html` template with the same values. Replace `{description}` with the application description and `{basePath}` and `{params}` with empty strings.
-Use `module:x-demo:<version>` for `{module}` using the version in `www/repository/x-demo/index.json`, and use `Production` for `{environment}`.
+Use `module:x-demo:<version>` for `{module}` using the version under `modules.x-demo.versions` in `www/repository/index.json`, and use `Production` for `{environment}`.
 Replace `{repositories}` with the repository index URL metadata below and `{client}` with client settings such as the Temp URL if you host that endpoint.
 
 ```html
@@ -103,7 +103,10 @@ outside the application base path. Set the repository index URL to its actual lo
 For a separate repository origin, use its absolute catalog URL, allow that origin in the application's CSP `connect-src`, and serve the
 catalog, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
 and its worker script stay on the application origin. If the worker script has its own CSP response header, its `connect-src` must also allow
-the repository. Revalidate mutable indexes so reloads can see new selections. Immutable package URLs can be cached by generation.
+the repository. If a manifest URL points to a different origin from its catalog, that manifest origin needs the same CSP and CORS allowances.
+Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
+Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests and ZIPs can use standard immutable HTTP caching.
+The browser verifies cached production manifest bytes against the digest from the currently selected catalog entry.
 
 The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
 separate endpoints for backend-dependent features such as Temp uploads and hosted filesystems.

@@ -28,6 +28,7 @@ export default {
     },
     style:`        
         P {white-space: break-spaces;}
+        P:first-child {margin-top: 0;}
     `,
     template: `
         <x-form>
