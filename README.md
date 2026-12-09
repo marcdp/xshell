@@ -59,6 +59,11 @@ Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `
 See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
 for configuration fields, defaults, and migration from earlier server commands.
 
+## Run the server security demo
+
+The [security demo configuration](config/server.security-demo.jsonc) hosts the Cookbook over HTTPS and protects a sample document with API key,
+JWT Bearer, or HTTP Message Signature authentication. Follow the [setup and Vault Connection examples](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
+
 ## Pack and run the production Cookbook
 
 From the `xshell` repository root:

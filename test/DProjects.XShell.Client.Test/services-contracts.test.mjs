@@ -495,16 +495,13 @@ test("configured AuthenticatedFetch resolves lazily and injects one transparent 
     assert.equal(invalid.has("authenticatedFetch"), false);
 });
 
-test("service options require a valid static JSON Schema object", async () => {
+test("service options require a static JSON Schema object the validator can use", async () => {
     const invalidImplementations = [
         [class MissingSchema {}, /must define a static optionsSchema object/],
         [class NullSchema { static optionsSchema = null; }, /expected a JSON Schema object/],
         [class ArraySchema { static optionsSchema = []; }, /expected a JSON Schema object/],
         [class MalformedSchema {
             static optionsSchema = { type: "object", patternProperties: { "[": { type: "string" } } };
-        }, /invalid static optionsSchema/],
-        [class MalformedUnusedPropertySchema {
-            static optionsSchema = { type: "object", properties: { optional: { type: "invalid" } } };
         }, /invalid static optionsSchema/]
     ];
 

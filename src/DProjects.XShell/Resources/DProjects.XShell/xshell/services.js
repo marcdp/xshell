@@ -1,6 +1,5 @@
 
 import JsonValidator from "./services/json-validator.js";
-import optionsMetaSchema from "./schemas/service-options-meta-schema.js";
 import { deepFreeze } from "./utils/object.js";
 
 // consts
@@ -527,19 +526,14 @@ export default class Services {
             throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: expected a JSON Schema object.`);
         }
 
-        let snapshot;
         try {
-            snapshot = deepFreeze(structuredClone(schema));
+            const snapshot = deepFreeze(structuredClone(schema));
             const prototype = Object.getPrototypeOf(snapshot);
             if (prototype !== Object.prototype && prototype !== null) throw new TypeError("Expected a JSON Schema object.");
-            const result = this.#jsonValidator.validate(snapshot, optionsMetaSchema);
-            if (!result.valid) {
-                throw new Error(`Invalid JSON Schema${this.#formatValidationFailure(result.errors)}.`, { cause: result.errors });
-            }
+            return snapshot;
         } catch (cause) {
             throw new Error(`Service '${serviceName}' has an invalid static optionsSchema: ${cause.message}`, { cause });
         }
-        return snapshot;
     }
     #validateOptions(serviceName, options, schema) {
         // Validate instance data using the same Draft 2020-12 validator as other runtime configuration.

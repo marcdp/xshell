@@ -200,8 +200,9 @@ xshell server --config config/server.demo.jsonc
 The demo serves the application at `/`, the development repository at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
 filesystem at `/api/filesystems/documents`. Temp middleware publishes its configured URL to the browser.
 
-The server configuration has two optional sections. `server` contains the host `environment`. `middlewares` lists handlers in declaration
-order and defaults to empty. Include `XShellWebMiddleware` only when the server hosts an application.
+The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order
+and defaults to empty. Include `XShellWebMiddleware` when the server hosts a browser application. Optional `authentication`,
+`authorization`, and `cors` sections configure [server authentication and access policies](../30-subsystems/65-server-authentication.md).
 
 ```jsonc
 {
@@ -263,6 +264,9 @@ Store the configuration outside directories exposed by resources, hosted filesys
 
 The host resolves and binds all declarations before starting the HTTP pipeline. It registers them in array order, including any application handlers. Each registration binds its own options, so the same middleware type can appear multiple times. Middleware
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
+
+Set `authorization` on a declaration to enforce a [named policy](../30-subsystems/65-server-authentication.md#protecting-http-resources)
+on requests to its mount before functional middleware runs.
 
 Set the optional `path` to an HTTP mount such as `/uploads` or `/filesystems/documents`. Omit it or use `""` for global middleware.
 A root mount (`"/"`) also leaves the request path intact. Other mounts match complete segments, so `/uploads` matches `/uploads/file.txt`
@@ -336,6 +340,8 @@ Each mount binds its own options. `filesystemUrl` is a required provider referen
 `filesystemPath` is a rooted path within the provider and defaults to `/`. The mode names are `readOnly` (the default), `readWrite`, and
 `writeOnly`. The current dependency blocks mutations in `readOnly` and permits reads in all three modes. `allowAnonymous` defaults to `false`.
 When authentication is required, `authorizationPolicy` names a policy registered by the host and defaults to empty.
+Declare a policy with explicit authentication schemes in the middleware declaration’s `authorization` field so ASP.NET Core authenticates
+the request using those schemes before it reaches the filesystem handler.
 `allowIfNotModifiedHeader` defaults to `true` and `allowDefaultDocument` defaults to `false`.
 
 The server already registers filesystem factories through native DI. Hosted filesystems publish no client configuration. Keep the private config outside

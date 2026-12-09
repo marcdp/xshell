@@ -8,6 +8,7 @@ Implemented V0 runtime capabilities:
 - [i18n](40-i18n.md) — Language configuration, translations, and date/time formatting.
 - [Temp](50-temp.md) — Upload/download identifiers and server cleanup.
 - [Authentication](60-authentication.md) — Explicit Fetch request preparation with HTTP Basic, HTTP Bearer, or HTTP Message Signatures.
+- [Server authentication and authorization](65-server-authentication.md) — HTTP credentials and policies for hosted resources.
 - [Identity](70-identity.md) — Independent principal metadata and the current Vault authentication model.
 - [Tasks](80-tasks.md) — Asynchronous execution, reporting, cancellation, ownership, and global visibility.
 - [Commands](90-commands.md) — Command resolution, argument validation, and Task-backed execution.

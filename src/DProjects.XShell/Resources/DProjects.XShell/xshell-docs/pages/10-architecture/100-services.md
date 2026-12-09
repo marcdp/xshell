@@ -26,8 +26,8 @@ These are three separate objects:
 
 During startup, XShell discovers and validates contracts, registers its core/runtime service instances, and calls `Services.init()`. That method
 validates configured contract references and loads implementations concurrently. As each load completes, it checks that the export is
-constructible, validates its mandatory static `optionsSchema` and the effective configured options, and then registers it without constructing
-an instance. An invalid configured service fails startup even if no startup code would have resolved it.
+constructible, validates the effective configured options against its required static `optionsSchema` object, and then registers it without
+constructing an instance. An invalid configured service fails startup even if no startup code would have resolved it.
 
 After registry initialization, XShell explicitly initializes [Profiles](../30-subsystems/170-profiles.md) to establish storage admission,
 resolves Identities when registered to set up notifications, then initializes [Logger](../30-subsystems/150-logging.md) before module controllers run.
@@ -328,8 +328,8 @@ implementation configuration, and the public contract remain distinct: dependenc
 `Services.init()` validates the effective options against a private snapshot of the implementation schema. Omitted options are validated as
 an empty object. Validation does not mutate authored options or the static schema. Deeply immutable configured options are validated once;
 if Services is used directly with mutable options, those options are checked again against the registered schema before each construction.
-Programmatically registered implementations that were not validated during configured registration still validate their schema and options
-at construction. Preconstructed instances need no options schema. Options are not included in registry or service information snapshots.
+Programmatically registered implementations validate their options against their static schema at construction. Preconstructed instances need no
+options schema. Options are not included in registry or service information snapshots.
 
 `Services` owns its mutable runtime service records internally. `services.registry` returns a read-only snapshot of application registration metadata:
 each entry has `id`, `lifetime`, construction `state`, `initializationState`, `contractId`, `contractUrl`, `description`, `icon`, `moduleId`,

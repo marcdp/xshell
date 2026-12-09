@@ -1,0 +1,88 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DProjects.XShell.Services.Security {
+
+    internal static class MountAuthorization {
+
+        private static readonly object PrincipalsKey = new();
+
+        internal readonly record struct AuthenticationState(ClaimsPrincipal User, AuthenticateResult? Result) {
+            internal static AuthenticationState Capture(HttpContext context) => new(context.User,
+                context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+
+            internal void Restore(HttpContext context) {
+                // Changing HttpContext.User can clear the native default result and its ticket properties.
+                if (context.Features.Get<IAuthenticateResultFeature>() is { } feature &&
+                    !ReferenceEquals(feature.AuthenticateResult, Result)) feature.AuthenticateResult = Result;
+                if (!ReferenceEquals(context.User, User)) context.User = User;
+            }
+        }
+
+        internal static void Use(IApplicationBuilder app, MiddlewareRegistration[] registrations, AuthorizationPolicy?[] policies) {
+            // Guard protected URLs before any functional middleware, including earlier catch-alls or SPA fallback.
+            var mounts = registrations.Select((registration, index) => (Registration: registration, Policy: policies[index]))
+                .Where(mount => mount.Policy != null).ToArray();
+            if (mounts.Length == 0) return;
+            app.Use(next => async context => {
+                var matching = mounts.Where(mount => mount.Registration.Matches(context.Request.Path)).ToArray();
+                if (matching.Length == 0) {
+                    await next(context);
+                    return;
+                }
+
+                // Prevent a shared cache from serving an authenticated response without running the gate.
+                context.Response.OnStarting(() => {
+                    context.Response.Headers.CacheControl = "private, no-store";
+                    return Task.CompletedTask;
+                });
+
+                // Evaluate each policy independently against the incoming principal and full request target.
+                var evaluator = context.RequestServices.GetRequiredService<IPolicyEvaluator>();
+                var response = context.RequestServices.GetRequiredService<IAuthorizationMiddlewareResultHandler>();
+                var original = AuthenticationState.Capture(context);
+                var evaluated = new Dictionary<AuthorizationPolicy, AuthenticationState>();
+                var principals = new Dictionary<MiddlewareRegistration, AuthenticationState>();
+                foreach (var (registration, policy) in matching) {
+                    if (evaluated.TryGetValue(policy!, out var principal)) {
+                        principals.Add(registration, principal);
+                        continue;
+                    }
+                    try {
+                        var authentication = await evaluator.AuthenticateAsync(policy!, context);
+                        var result = await evaluator.AuthorizeAsync(policy!, authentication, context, context);
+                        if (!result.Succeeded) {
+                            await response.HandleAsync(_ => Task.CompletedTask, context, policy!, result);
+                            return;
+                        }
+                        var authorized = new AuthenticationState(context.User, authentication.Succeeded ? authentication : null);
+                        evaluated.Add(policy!, authorized);
+                        principals.Add(registration, authorized);
+                    } finally {
+                        original.Restore(context);
+                    }
+                }
+                context.Items[PrincipalsKey] = principals;
+                try {
+                    await next(context);
+                } finally {
+                    context.Items.Remove(PrincipalsKey);
+                }
+            });
+        }
+
+        internal static bool TryGetAuthentication(HttpContext context, MiddlewareRegistration registration, out AuthenticationState state) {
+            // If a request path was rewritten after the gate, an unevaluated protected branch stays closed.
+            state = default;
+            if (context.Items.TryGetValue(PrincipalsKey, out var item) &&
+                ((Dictionary<MiddlewareRegistration, AuthenticationState>)item!).TryGetValue(registration, out state)) return true;
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return false;
+        }
+    }
+}

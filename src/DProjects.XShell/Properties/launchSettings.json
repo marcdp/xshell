@@ -1,16 +1,21 @@
 {
     "profiles": {
-        "DProjects.XShell x-demo": {
+        "DProjects.XShell server --config ../../config/server.demo.jsonc": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.demo.jsonc"
         },
-        "DProjects.XShell x-demo Production": {
+        "DProjects.XShell server --config ../../config/server.demo-prod.json": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.demo-prod.json"
         },
-        "DProjects.XShell x-test": {
+        "DProjects.XShell server --config ../../config/server.security-demo.jsonc": {
+            "commandName": "Project",
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "server --config ../../config/server.security-demo.jsonc"
+        },
+        "DProjects.XShell server --config ../../config/server.test.jsonc": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.test.jsonc"

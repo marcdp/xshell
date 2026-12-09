@@ -1,0 +1,108 @@
+{
+    "server": {
+        "environment": "Development"
+    },
+    "authentication": {
+        "schemes": {
+            "api-key": {
+                "implementation": "api-key",
+                "options": {
+                    "headerName": "X-API-Key",
+                    "credentials": {
+                        "demo-api-key": {
+                            // Vault sends the original API key. The server stores its SHA-256 verifier.
+                            "secretHash": "${env:XSHELL_DEMO_API_KEY_HASH}",
+                            "claims": [{ "type": "name", "value": "Demo API key" }]
+                        }
+                    }
+                }
+            },
+            "jwt": {
+                "implementation": "jwt-bearer",
+                "options": {
+                    // Use the HTTPS discovery authority and audience for your externally issued access token.
+                    "authority": "${env:XSHELL_DEMO_JWT_AUTHORITY}",
+                    "audience": "${env:XSHELL_DEMO_JWT_AUDIENCE}"
+                }
+            },
+            "signature": {
+                "implementation": "http-signature",
+                "options": {
+                    "origin": "${env:XSHELL_DEMO_ORIGIN}",
+                    "credentials": {
+                        "demo-p256": {
+                            "algorithm": "ecdsa-p256-sha256",
+                            "key": "${env:XSHELL_DEMO_P256_PUBLIC_KEY}",
+                            "claims": [{ "type": "name", "value": "Demo P-256 signer" }]
+                        },
+                        "demo-hmac": {
+                            "algorithm": "hmac-sha256",
+                            "key": "${env:XSHELL_DEMO_HMAC_KEY}",
+                            "claims": [{ "type": "name", "value": "Demo HMAC signer" }]
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "authorization": {
+        "policies": {
+            "security-demo": {
+                // Each provider can authenticate to the same protected document.
+                "schemes": ["api-key", "jwt", "signature"],
+                "requireAuthenticatedUser": true
+            }
+        }
+    },
+    "middlewares": [
+        {
+            "path": "/api/security-demo/api-key",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "security-demo",
+            "options": {
+                "directory": "./security-demo"
+            }
+        },
+        {
+            "path": "/api/security-demo/bearer",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "security-demo",
+            "options": {
+                "directory": "./security-demo"
+            }
+        },
+        {
+            "path": "/api/security-demo/p256",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "security-demo",
+            "options": {
+                "directory": "./security-demo"
+            }
+        },
+        {
+            "path": "/api/security-demo/hmac",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "security-demo",
+            "options": {
+                "directory": "./security-demo"
+            }
+        },
+        {
+            "path": "/_resources/DProjects.XShell",
+            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            "options": {
+                "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
+                "id": "xshell-security-demo",
+                "label": "XShell Security Demo"
+            }
+        },
+        {
+            "path": "/",
+            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "options": {
+                "module": "module:x-demo:0.9.0",
+                "repositories": ["/_resources/DProjects.XShell/index.json"]
+            }
+        }
+    ]
+}

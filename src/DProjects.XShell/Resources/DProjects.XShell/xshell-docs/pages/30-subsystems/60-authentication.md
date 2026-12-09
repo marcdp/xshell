@@ -129,6 +129,7 @@ Disposal prevents resume. If a commit or dispatch outcome is uncertain, the prox
 
 ## Related documentation
 
+- [Server authentication and authorization](65-server-authentication.md)
 - [Identity](70-identity.md)
 - [Vault](100-vault.md)
 - [Subsystems](index.md)

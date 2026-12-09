@@ -1,0 +1,463 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using DProjects.XShell.Middlewares;
+using DProjects.XShell.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace DProjects.XShell.Test {
+
+    public sealed class ServerSecurityTests {
+
+        private const string Issuer = "https://issuer.example";
+        private const string Audience = "xshell-tests";
+        private const string WriterKey = "test-writer-credential";
+        private const string ReaderKey = "test-reader-credential";
+        private const string Origin = "https://application.example";
+
+        [Fact]
+        public async Task NamedSchemes_EnforceRolesClaimsAndNativeDefaultsBeforeMiddleware() {
+            using var rsa = RSA.Create(2048);
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() {
+                    DefaultAuthenticateScheme = "first",
+                    DefaultChallengeScheme = "jwt",
+                    Schemes = new() {
+                        ["first"] = ApiScheme(),
+                        ["second"] = ApiScheme("X-Backup-Key"),
+                        ["jwt"] = JwtScheme()
+                    }
+                },
+                Authorization = new() { Policies = new() {
+                    ["write"] = new() {
+                        Schemes = ["second"], Roles = ["owner", "writer"], Claims = [new() { Type = "scope", Values = ["write"] }]
+                    },
+                    ["default"] = new()
+                } },
+                Middlewares = [
+                    Mount("/write", null), // An earlier public declaration cannot handle the protected URL anonymously.
+                    Mount("/write", "write"), Mount("/default", "default"), Mount("/public", null), Mount("/second", "write")
+                ]
+            });
+            UseIssuer(builder, rsa);
+            await using var app = builder.Build();
+            app.UseXShell();
+            app.MapGet("/second/host-ticket", (HttpContext context) =>
+                context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme ?? "missing");
+            var cancellation = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellation);
+            using var client = Client(app);
+
+            var provider = app.Services.GetRequiredService<IAuthenticationSchemeProvider>();
+            Assert.Equal(3, (await provider.GetAllSchemesAsync()).Count());
+            Assert.Equal("first", (await provider.GetDefaultAuthenticateSchemeAsync())!.Name);
+            Assert.Equal("jwt", (await provider.GetDefaultChallengeSchemeAsync())!.Name);
+            using var missing = await Send(client, "/default");
+            Assert.Equal(HttpStatusCode.Unauthorized, missing.StatusCode);
+            Assert.Equal("Bearer", Assert.Single(missing.Headers.WwwAuthenticate).Scheme);
+            using var publicResponse = await Send(client, "/public");
+            Assert.Equal(HttpStatusCode.OK, publicResponse.StatusCode);
+            using var earlier = await Send(client, "/write", "X-API-Key", WriterKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, earlier.StatusCode);
+            using var denied = await Send(client, "/second", "X-Backup-Key", ReaderKey);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+            using var valid = await Send(client, "/second", "X-Backup-Key", WriterKey);
+            Assert.Equal("writer|writer|other,write|", await valid.Content.ReadAsStringAsync(cancellation));
+            Assert.True(valid.Headers.CacheControl is { Private: true, NoStore: true });
+            using var invalid = await Send(client, "/second", "X-Backup-Key", "unknown");
+            Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
+            using var combined = await Send(client, "/second", "X-Backup-Key", $"{WriterKey}, {ReaderKey}");
+            Assert.Equal(HttpStatusCode.Unauthorized, combined.StatusCode);
+            using var defaultIdentity = await Send(client, "/default", "X-API-Key", ReaderKey);
+            Assert.Equal("reader|reader||", await defaultIdentity.Content.ReadAsStringAsync(cancellation));
+            using var routed = new HttpRequestMessage(HttpMethod.Get, "/second/host-ticket");
+            routed.Headers.Add("X-API-Key", ReaderKey);
+            routed.Headers.Add("X-Backup-Key", WriterKey);
+            using var routedResponse = await client.SendAsync(routed, cancellation);
+            Assert.Equal("first", await routedResponse.Content.ReadAsStringAsync(cancellation));
+            using var plaintext = await Send(client, "http://localhost/default", "X-API-Key", WriterKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, plaintext.StatusCode);
+        }
+
+        [Fact]
+        public async Task Jwt_UsesNativeSignatureIssuerAudienceAndLifetimeValidation() {
+            using var rsa = RSA.Create(2048);
+            using var other = RSA.Create(2048);
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() { Schemes = new() { ["jwt"] = JwtScheme() } },
+                Authorization = new() { Policies = new() { ["token"] = new() { Roles = ["writer"] } } },
+                Middlewares = [Mount("/jwt", "token")]
+            });
+            UseIssuer(builder, rsa);
+            await using var app = builder.Build();
+            app.UseXShell();
+            var cancellation = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellation);
+            using var client = Client(app);
+
+            using var valid = await Send(client, "/jwt", "Authorization", "Bearer " + Token(rsa));
+            Assert.Equal("token-user|writer|write|", await valid.Content.ReadAsStringAsync(cancellation));
+            foreach (var invalid in new[] {
+                Token(other), Token(rsa, issuer: "https://different.example"), Token(rsa, audience: Audience + "/"),
+                Token(rsa, expires: DateTime.UtcNow.AddMinutes(-3)), Token(null)
+            }) {
+                using var response = await Send(client, "/jwt", "Authorization", "Bearer " + invalid);
+                Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+                Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).ToString());
+            }
+            using var denied = await Send(client, "/jwt", "Authorization", "Bearer " + Token(rsa, role: "reader"));
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        [Fact]
+        public async Task Cors_PreflightBypassesTheGateAndActualRequestsStillRequireAuthentication() {
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                Authorization = new() { Policies = new() { ["key"] = new() } },
+                Cors = new() { Origins = [Origin], Methods = ["POST"], Headers = ["X-API-Key", "Content-Type"] },
+                Middlewares = [Mount("/write", "key")]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            var cancellation = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellation);
+            using var client = Client(app);
+            foreach (var origin in new[] { Origin, "https://other.example" }) {
+                using var preflight = new HttpRequestMessage(HttpMethod.Options, "/write");
+                preflight.Headers.Add("Origin", origin);
+                preflight.Headers.Add("Access-Control-Request-Method", "POST");
+                preflight.Headers.Add("Access-Control-Request-Headers", "X-API-Key, Content-Type");
+                using var response = await client.SendAsync(preflight, cancellation);
+                Assert.Equal(origin == Origin, response.Headers.Contains("Access-Control-Allow-Origin"));
+                if (origin == Origin) {
+                    Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+                    Assert.Contains("X-API-Key", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Headers")));
+                }
+            }
+            using var actual = new HttpRequestMessage(HttpMethod.Post, "/write");
+            actual.Headers.Add("Origin", Origin);
+            using var denied = await client.SendAsync(actual, cancellation);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Equal(Origin, Assert.Single(denied.Headers.GetValues("Access-Control-Allow-Origin")));
+        }
+
+        [Fact]
+        public async Task OnlyAnExplicitlyTrustedProxyCanForwardHttps() {
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Server = new() { TrustedProxies = ["192.0.2.10"] },
+                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                Authorization = new() { Policies = new() { ["key"] = new() } },
+                Middlewares = [Mount("/write", "key")]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            var cancellation = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellation);
+            foreach (var address in new[] { "192.0.2.10", "192.0.2.11" }) {
+                // Simulate the immediate peer and the pair of forwarding headers from the TLS proxy.
+                var response = await app.GetTestServer().SendAsync(context => {
+                    context.Connection.RemoteIpAddress = IPAddress.Parse(address);
+                    context.Request.Scheme = "http";
+                    context.Request.Path = "/write";
+                    context.Request.Headers["X-API-Key"] = WriterKey;
+                    context.Request.Headers["X-Forwarded-For"] = "192.0.2.20";
+                    context.Request.Headers["X-Forwarded-Proto"] = "https";
+                }, cancellation);
+                Assert.Equal(address == "192.0.2.10" ? StatusCodes.Status200OK : StatusCodes.Status401Unauthorized, response.Response.StatusCode);
+            }
+        }
+
+        [Theory]
+        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"unknown","options":{}}}}}""", "Unsupported authentication implementation")]
+        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"api-key","options":{"password":"private-marker"}}}}}""", "invalid value")]
+        [InlineData("""{"authentication":{"defaultScheme":"absent"}}""", "unregistered scheme")]
+        [InlineData("""{"authorization":{"policies":{"one":{"schemes":["absent"]}}}}""", "unregistered scheme")]
+        [InlineData("""{"middlewares":[{"handler":"DProjects.XShell.Middlewares.StaticFilesMiddleware","authorization":"absent"}]}""", "not registered")]
+        [InlineData("""{"middlewares":[{"handler":"DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http","options":{"filesystemUrl":"mem:","authorizationPolicy":"absent"}}]}""", "unregistered authorization policy")]
+        [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
+        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"jwt-bearer","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}""", "HTTPS authority")]
+        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"http-signature","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
+        public void InvalidConfigurationFailsBeforeListening(string json, string expected) {
+            var configuration = (ServerConfiguration)ServerConfigurationLoader.Deserialize(JsonSerializer.Deserialize<JsonElement>(json), typeof(ServerConfiguration));
+            var error = Assert.Throws<ServerConfigurationException>(() => {
+                var builder = CreateBuilder();
+                builder.AddXShell(configuration);
+                using var app = builder.Build();
+                app.UseXShell();
+            });
+            Assert.Contains(expected, error.Message);
+            Assert.DoesNotContain("private-marker", error.Message);
+        }
+
+        [Fact]
+        public async Task MultipleSchemesRequireExplicitPolicySchemesOrNativeDefaults() {
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() { Schemes = new() { ["first"] = ApiScheme(), ["second"] = ApiScheme() } },
+                Authorization = new() { Policies = new() { ["ambiguous"] = new() } }
+            });
+            await using var app = builder.Build();
+            Assert.Contains("unambiguous", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
+        }
+
+        [Fact]
+        public async Task ExistingNativePolicyAndSchemeCanProtectAnXShellMount() {
+            var builder = CreateBuilder();
+            builder.Services.AddAuthentication("host").AddScheme<AuthenticationSchemeOptions, HostHandler>("host", _ => { });
+            builder.Services.AddAuthorization(options => {
+                options.AddPolicy("host-only", policy => policy.RequireAuthenticatedUser());
+                options.FallbackPolicy = new AuthorizationPolicyBuilder("host").RequireAuthenticatedUser().Build();
+            });
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                Middlewares = [Mount("/host", "host-only"), Mount("/fallback", null)]
+            });
+            await using var app = builder.Build();
+            app.UseRouting();
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseXShell();
+            app.MapGet("/endpoint", () => "ok").RequireAuthorization("host-only");
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            using var client = Client(app);
+            foreach (var path in new[] { "/host", "/fallback", "/endpoint" }) {
+                using var anonymous = await Send(client, path);
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+                using var authenticated = await Send(client, path, "X-Test-Host", "yes");
+                Assert.Equal(HttpStatusCode.OK, authenticated.StatusCode);
+            }
+        }
+
+        [Fact]
+        public async Task PrivateConfigurationAndProtectedFileAliasesAreNotServed() {
+            var workspace = Directory.CreateTempSubdirectory("xshell-server-security-");
+            try {
+                var cancellation = TestContext.Current.CancellationToken;
+                var path = Path.Combine(workspace.FullName, "server.jsonc");
+                var hash = Hash(WriterKey);
+                await File.WriteAllTextAsync(path, """
+                    {
+                        "authentication": {"schemes":{"key":{"implementation":"api-key","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}},
+                        "middlewares":[{"handler":"DProjects.XShell.Middlewares.XShellWebMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
+                    }
+                    """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
+                var (config, configuration) = await ServerConfigurationLoader.LoadAsync(path, cancellation);
+                var builder = CreateBuilder();
+                builder.Services.AddSingleton(configuration);
+                builder.AddXShell(config);
+                await using var app = builder.Build();
+                app.UseXShell();
+                await app.StartAsync(cancellation);
+                using var client = Client(app);
+                var bootstrap = await client.GetStringAsync("/", cancellation);
+                Assert.Contains("module:x-demo:0.9.0", bootstrap);
+                Assert.DoesNotContain(hash, bootstrap);
+                Assert.DoesNotContain("secretHash", bootstrap);
+
+                builder = CreateBuilder();
+                builder.Services.AddSingleton(configuration);
+                builder.AddXShell(new ServerConfiguration {
+                    Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                    Authorization = new() { Policies = new() { ["private"] = new() } },
+                    Middlewares = [Files("/protected", "private", workspace.FullName), Files("/alias", null, workspace.FullName)]
+                });
+                await using var alias = builder.Build();
+                Assert.Contains("Overlapping middleware resource directories", Assert.Throws<ServerConfigurationException>(alias.UseXShell).Message);
+
+                builder = CreateBuilder();
+                builder.Services.AddSingleton(configuration);
+                builder.AddXShell(new ServerConfiguration {
+                    Middlewares = [new ServerConfiguration.Middleware {
+                        Path = "/hosted", Handler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+                        Options = JsonSerializer.SerializeToElement(new { filesystemUrl = new Uri(workspace.FullName).AbsoluteUri, allowAnonymous = true })
+                    }]
+                });
+                await using var hosted = builder.Build();
+                Assert.Contains("private server configuration file", Assert.Throws<ServerConfigurationException>(hosted.UseXShell).Message);
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task VaultAuthenticatedFetch_InteroperatesOverHttps() {
+            // Start the real XShell pipeline over loopback TLS and invoke the unchanged Vault providers in Node.
+            var cancellation = TestContext.Current.CancellationToken;
+            using var portProbe = new TcpListener(IPAddress.Loopback, 0);
+            portProbe.Start();
+            var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+            portProbe.Stop();
+            var origin = $"https://127.0.0.1:{port}";
+            using var certificate = CreateCertificate();
+            using var rsa = RSA.Create(2048);
+            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var hmac = RandomNumberGenerator.GetBytes(32);
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port, listener => listener.UseHttps(certificate)));
+            builder.AddXShell(new ServerConfiguration {
+                Authentication = new() { Schemes = new() {
+                    ["api"] = ApiScheme(), ["jwt"] = JwtScheme(),
+                    ["signature"] = Scheme("http-signature", new {
+                        origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
+                        credentials = new Dictionary<string, object> {
+                            ["hmac"] = new { algorithm = "hmac-sha256", key = Convert.ToBase64String(hmac), claims = Claims("hmac", "writer", "write") },
+                            ["ECDSA \"\\"] = new { algorithm = "ecdsa-p256-sha256", key = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
+                                claims = Claims("ecdsa", "writer", "write") }
+                        }
+                    })
+                } },
+                Authorization = new() { Policies = new() {
+                    ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] }
+                } },
+                Middlewares = [Mount("/api-key", "api"), Mount("/bearer", "jwt"), Mount("/signed", "signature")]
+            });
+            UseIssuer(builder, rsa);
+            await using var app = builder.Build();
+            app.UseXShell();
+            await app.StartAsync(cancellation);
+            var project = typeof(Extensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
+            var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "server-security.mjs"));
+            var trustFile = Path.GetTempFileName();
+            try {
+                // Trust the ephemeral server certificate in the child process and pass credentials through stdin.
+                await File.WriteAllTextAsync(trustFile, certificate.ExportCertificatePem(), cancellation);
+                using var process = NodeTestRuntime.Start(harness, [origin], redirectInput: true,
+                    environment: new Dictionary<string, string> { ["NODE_EXTRA_CA_CERTS"] = trustFile });
+                var output = process.StandardOutput.ReadToEndAsync(cancellation);
+                var errors = process.StandardError.ReadToEndAsync(cancellation);
+                try {
+                    await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new {
+                        apiKey = WriterKey, token = Token(rsa), hmac = Convert.ToBase64String(hmac),
+                        ecdsa = Convert.ToBase64String(ecdsa.ExportPkcs8PrivateKey())
+                    }));
+                    process.StandardInput.Close();
+                    await process.WaitForExitAsync(cancellation);
+                    Assert.True(process.ExitCode == 0, (await output) + (await errors));
+                } finally {
+                    if (!process.HasExited) {
+                        process.Kill(entireProcessTree: true);
+                        await process.WaitForExitAsync(CancellationToken.None);
+                    }
+                }
+            } finally {
+                File.Delete(trustFile);
+            }
+        }
+
+        // methods (private)
+        private static WebApplicationBuilder CreateBuilder() {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            return builder;
+        }
+
+        private static HttpClient Client(WebApplication app) {
+            var client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost");
+            return client;
+        }
+
+        private static async Task<HttpResponseMessage> Send(HttpClient client, string path, string? header = null, string? value = null) {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (header != null) request.Headers.TryAddWithoutValidation(header, value);
+            return await client.SendAsync(request, TestContext.Current.CancellationToken);
+        }
+
+        private static ServerConfiguration.Middleware Mount(string path, string? policy) => new() {
+            Path = path, Handler = typeof(EchoMiddleware).AssemblyQualifiedName!, Authorization = policy
+        };
+
+        private static ServerConfiguration.Middleware Files(string path, string? policy, string directory) => new() {
+            Path = path, Handler = typeof(StaticFilesMiddleware).FullName!, Authorization = policy,
+            Options = JsonSerializer.SerializeToElement(new { directory })
+        };
+
+        private static object[] Claims(string name, string role, params string[] scopes) =>
+            [new { type = "name", value = name }, new { type = "role", value = role },
+                .. scopes.Select(scope => new { type = "scope", value = scope })];
+
+        private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
+
+        private static ServerConfiguration.AuthenticationScheme Scheme(string implementation, object options) => new() {
+            Implementation = implementation, Options = JsonSerializer.SerializeToElement(options)
+        };
+
+        private static ServerConfiguration.AuthenticationScheme ApiScheme(string headerName = "X-API-Key") => Scheme("api-key", new {
+            headerName, credentials = new {
+                writer = new { secretHash = Hash(WriterKey), claims = Claims("writer", "writer", "other", "write") },
+                reader = new { secretHash = Hash(ReaderKey), claims = Claims("reader", "reader") }
+            }
+        });
+
+        private static ServerConfiguration.AuthenticationScheme JwtScheme() => Scheme("jwt-bearer", new { authority = Issuer, audience = Audience });
+
+        private static void UseIssuer(WebApplicationBuilder builder, RSA rsa) {
+            // Supply a local discovery document while leaving native token validation enabled.
+            var metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
+            metadata.SigningKeys.Add(new RsaSecurityKey(rsa));
+            builder.Services.Configure<JwtBearerOptions>("jwt", options => options.Configuration = metadata);
+        }
+
+        private static string Token(RSA? rsa, string issuer = Issuer, string audience = Audience, DateTime? expires = null, string role = "writer") {
+            var token = new JwtSecurityToken(issuer, audience, [new Claim("name", "token-user"), new Claim("role", role), new Claim("scope", "write")],
+                DateTime.UtcNow.AddMinutes(-5), expires ?? DateTime.UtcNow.AddMinutes(5),
+                rsa == null ? null : new SigningCredentials(new RsaSecurityKey(rsa), SecurityAlgorithms.RsaSha256));
+            return new JwtSecurityTokenHandler().WriteToken(token);
+        }
+
+        private static X509Certificate2 CreateCertificate() {
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddIpAddress(IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            // Import the key through the platform store so Windows Schannel can use it for the listener.
+            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.DefaultKeySet);
+        }
+
+        public sealed class EchoMiddleware(RequestDelegate next) {
+            public async Task InvokeAsync(HttpContext context) {
+                if (context.GetEndpoint() != null) {
+                    await next(context);
+                    return;
+                }
+                using var reader = new StreamReader(context.Request.Body, leaveOpen: true);
+                var body = await reader.ReadToEndAsync(context.RequestAborted);
+                await context.Response.WriteAsync($"{context.User.Identity?.Name}|{context.User.FindFirst("role")?.Value}|" +
+                    $"{string.Join(',', context.User.FindAll("scope").Select(claim => claim.Value))}|{body}");
+            }
+        }
+
+        public sealed class HostHandler(Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
+            Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder) :
+            AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
+
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+                var result = !Request.Headers.ContainsKey("X-Test-Host") ? AuthenticateResult.NoResult() :
+                    AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([], Scheme.Name)), Scheme.Name));
+                return Task.FromResult(result);
+            }
+        }
+    }
+}

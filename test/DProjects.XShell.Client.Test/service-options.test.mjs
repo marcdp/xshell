@@ -180,14 +180,15 @@ test("immutable configured options use one validation and a private Draft 2020-1
     const { services } = createServices(Example, options, "example", "transient");
 
     await services.init();
-    assert.equal(validate.mock.calls.filter(call => call.arguments[0] === options).length, 1);
+    assert.equal(validate.mock.calls.length, 1);
+    assert.strictEqual(validate.mock.calls[0].arguments[0], options);
     schema.properties.timeouts.prefixItems[0].type = "boolean";
     const first = services.resolve("example");
     const second = services.resolve("example");
     assert.notStrictEqual(first, second);
     assert.strictEqual(first.options, options);
     assert.strictEqual(second.options, options);
-    assert.equal(validate.mock.calls.filter(call => call.arguments[0] === options).length, 1);
+    assert.equal(validate.mock.calls.length, 1);
 });
 
 test("programmatic implementations validate options lazily on each construction attempt", async () => {

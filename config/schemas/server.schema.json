@@ -1,0 +1,202 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "XShell private server configuration",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "server": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "environment": { "type": ["string", "null"] },
+                "trustedProxies": { "$ref": "#/$defs/stringList", "description": "Exact trusted proxy IP addresses." }
+            }
+        },
+        "middlewares": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["handler"],
+                "properties": {
+                    "path": { "type": "string", "default": "" },
+                    "handler": { "$ref": "#/$defs/nonempty" },
+                    "options": { "type": "object", "default": {} },
+                    "authorization": { "$ref": "#/$defs/optionalName" }
+                }
+            }
+        },
+        "authentication": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "defaultScheme": { "$ref": "#/$defs/optionalName" },
+                "defaultAuthenticateScheme": { "$ref": "#/$defs/optionalName" },
+                "defaultChallengeScheme": { "$ref": "#/$defs/optionalName" },
+                "defaultForbidScheme": { "$ref": "#/$defs/optionalName" },
+                "schemes": {
+                    "type": "object",
+                    "propertyNames": { "$ref": "#/$defs/name" },
+                    "additionalProperties": { "$ref": "#/$defs/scheme" }
+                }
+            }
+        },
+        "authorization": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "policies": {
+                    "type": "object",
+                    "propertyNames": { "$ref": "#/$defs/name" },
+                    "additionalProperties": { "$ref": "#/$defs/policy" }
+                }
+            }
+        },
+        "cors": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["origins", "methods"],
+            "properties": {
+                "origins": { "$ref": "#/$defs/stringList", "minItems": 1 },
+                "methods": { "$ref": "#/$defs/stringList", "minItems": 1 },
+                "headers": { "$ref": "#/$defs/stringList" }
+            }
+        }
+    },
+    "$defs": {
+        "nonempty": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
+        "optionalName": { "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }] },
+        "stringList": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [] },
+        "claims": {
+            "type": "array",
+            "default": [],
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "value"],
+                "properties": { "type": { "$ref": "#/$defs/nonempty" }, "value": { "type": "string" } }
+            }
+        },
+        "scheme": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["implementation", "options"],
+            "properties": {
+                "implementation": { "enum": ["api-key", "http-signature", "jwt-bearer"] },
+                "options": { "type": "object" }
+            },
+            "allOf": [
+                {
+                    "if": { "properties": { "implementation": { "const": "api-key" } } },
+                    "then": { "properties": { "options": { "$ref": "#/$defs/apiKey" } } }
+                },
+                {
+                    "if": { "properties": { "implementation": { "const": "http-signature" } } },
+                    "then": { "properties": { "options": { "$ref": "#/$defs/httpSignature" } } }
+                },
+                {
+                    "if": { "properties": { "implementation": { "const": "jwt-bearer" } } },
+                    "then": { "properties": { "options": { "$ref": "#/$defs/jwtBearer" } } }
+                }
+            ]
+        },
+        "apiKey": {
+            "type": "object",
+            "required": ["credentials"],
+            "additionalProperties": false,
+            "properties": {
+                "headerName": { "$ref": "#/$defs/nonempty", "default": "X-API-Key" },
+                "credentials": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1024,
+                    "propertyNames": { "$ref": "#/$defs/name" },
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["secretHash"],
+                        "properties": {
+                            "secretHash": {
+                                "$ref": "#/$defs/nonempty",
+                                "description": "Canonical standard Base64 of the SHA-256 digest of the API key.",
+                                "writeOnly": true
+                            },
+                            "claims": { "$ref": "#/$defs/claims" }
+                        }
+                    }
+                }
+            }
+        },
+        "httpSignature": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["origin", "credentials"],
+            "properties": {
+                "origin": { "$ref": "#/$defs/nonempty", "description": "Canonical public HTTPS origin with no path or trailing slash." },
+                "maxBodyBytes": { "type": "integer", "minimum": 0, "maximum": 8388608, "default": 8388608 },
+                "requiredHeaders": { "$ref": "#/$defs/stringList", "description": "Lowercase coverable request header names." },
+                "credentials": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "propertyNames": { "pattern": "^[ -~]{1,256}$" },
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["algorithm", "key"],
+                        "properties": {
+                            "algorithm": { "enum": ["ecdsa-p256-sha256", "hmac-sha256"] },
+                            "key": {
+                                "$ref": "#/$defs/nonempty",
+                                "description": "Canonical standard Base64 of the P-256 SPKI DER public key or HMAC shared secret.",
+                                "writeOnly": true
+                            },
+                            "claims": { "$ref": "#/$defs/claims" }
+                        }
+                    }
+                }
+            }
+        },
+        "jwtBearer": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["authority", "audience"],
+            "properties": {
+                "authority": { "$ref": "#/$defs/nonempty", "description": "HTTPS base URL for issuer metadata and key discovery." },
+                "audience": { "$ref": "#/$defs/nonempty" }
+            }
+        },
+        "policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "schemes": { "$ref": "#/$defs/stringList", "items": { "$ref": "#/$defs/name" } },
+                "requireAuthenticatedUser": { "type": "boolean", "default": true },
+                "roles": { "$ref": "#/$defs/stringList", "items": { "$ref": "#/$defs/nonempty" } },
+                "claims": {
+                    "type": "array",
+                    "default": [],
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["type"],
+                        "properties": {
+                            "type": { "$ref": "#/$defs/nonempty" },
+                            "values": { "$ref": "#/$defs/stringList" }
+                        }
+                    }
+                }
+            },
+            "if": {
+                "required": ["requireAuthenticatedUser"],
+                "properties": { "requireAuthenticatedUser": { "const": false } }
+            },
+            "then": {
+                "anyOf": [
+                    { "required": ["roles"], "properties": { "roles": { "minItems": 1 } } },
+                    { "required": ["claims"], "properties": { "claims": { "minItems": 1 } } }
+                ]
+            }
+        }
+    }
+}

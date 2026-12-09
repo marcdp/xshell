@@ -7,7 +7,8 @@ namespace DProjects.XShell.Test;
 internal static class NodeTestRuntime {
 
     // methods
-    public static Process Start(string modulePath, string[]? arguments = null, bool redirectInput = false) {
+    public static Process Start(string modulePath, string[]? arguments = null, bool redirectInput = false,
+        IReadOnlyDictionary<string, string>? environment = null) {
         var configuredExecutable = Environment.GetEnvironmentVariable("XSHELL_NODE_EXE");
         var executable = string.IsNullOrWhiteSpace(configuredExecutable) ? "node" : configuredExecutable;
         var startInfo = new ProcessStartInfo(executable) {
@@ -20,6 +21,9 @@ internal static class NodeTestRuntime {
         };
         startInfo.ArgumentList.Add(modulePath);
         foreach (var argument in arguments ?? []) startInfo.ArgumentList.Add(argument);
+        if (environment != null) {
+            foreach (var (name, value) in environment) startInfo.Environment[name] = value;
+        }
         try {
             return Process.Start(startInfo) ?? throw new InvalidOperationException($"Node.js process '{executable}' did not start.");
         } catch (Win32Exception exception) {
