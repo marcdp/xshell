@@ -198,17 +198,19 @@ test("Secret editor clears the decrypted value on Cancel or unload", async () =>
     }
 });
 
-test.skip("secret editor does not write when cancelled during owner revalidation", async () => {
+test("A fixed-owner Secret editor does not write when cancelled during owner revalidation", async () => {
     const identityId = "88dba6ef-00bd-4b54-86a2-bcbb29d437bf";
+    const identity = {id:identityId, name:"owner", label:"Owner"};
     const lookup = Promise.withResolvers();
-    const {state, calls, controller} = createPage({identityId, identities:{
-        async list() { return [{id:identityId, name:"owner", label:"Owner"}]; }, has:() => lookup.promise
-    }});
+    const identities = {async getInfo() { return identity; }};
+    const {state, calls, controller} = createPage({identityId, identities});
+    state.fixedOwner = true;
     await controller.load();
+    identities.getInfo = () => lookup.promise;
     Object.assign(state, {name:"new-secret", editorValue:"secret value"});
     const save = controller.save();
     await controller.cancel();
-    lookup.resolve(true);
+    lookup.resolve(identity);
     await save;
     assert.deepEqual(calls.set, []);
     assert.deepEqual(calls.close, [undefined]);
@@ -223,4 +225,31 @@ test.skip("a Secret editor refuses a changed selected record before reading a va
     assert.match(state.error, /removed or changed/u);
     assert.deepEqual(calls.get, []);
     assert.deepEqual(calls.set, []);
+});
+
+
+test("Fixed-owner secret creation uses only the route Identity and revalidates it before writing", async () => {
+    const owner = "6a3b965f-7c11-4dcc-aec8-ad4c41bb3524";
+    let exists = true;
+    const identities = {
+        async list() { assert.fail("Fixed-owner mode should use the UUID directly"); },
+        async getInfo(id) { return id === owner && exists ? {id, name:"owner", label:"Owner"} : undefined; }
+    };
+    const f = createPage({identities});
+    Object.assign(f.state, {fixedOwner:true, identityId:owner});
+    await f.controller.load();
+    assert.equal(SecretPage.contract.properties.fixedOwner.default, false);
+    assert.equal(f.state.ownerFixed, true);
+    assert.deepEqual(f.state.identityOptions, []);
+    assert.match(f.state.identityDisplay, /Owner/u);
+    Object.assign(f.state, {name:"owned", editorValue:"synthetic"});
+    f.state.identitySelection = "unassociated";
+    f.state.identityId = "aa2e4e63-181d-4abe-8751-fe8887863b75";
+    exists = false;
+    await f.controller.save();
+    assert.match(f.state.error, /Identity no longer exists/u);
+    assert.deepEqual(f.calls.set.map(call => call[2].identityId), []);
+    exists = true;
+    await f.controller.save();
+    assert.deepEqual(f.calls.set.map(call => call[2].identityId), [owner]);
 });

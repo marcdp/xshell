@@ -207,13 +207,18 @@ Metadata and informational claims are available even when Vault is locked, unini
 and empty string values. Issuer and subject are informational strings, not validated URLs. Keep credentials and other confidential material out of these
 unencrypted fields. Last used is approximate operational usage, not proof of successful external authentication.
 
-To manage an Identity's Secrets, Keys, Certificates, and Connections, use [Preferences → Vault](100-vault.md#vault-pages)
-and select the entry in the **Identity** filter.
+The detail Page lists the selected Identity's **Connections**, **Secrets**, **Keys**, and **Certificates**. The first save creates the Identity and
+keeps its detail open so you can manage resources immediately. Resource creation from this Page fixes the owner to the saved Identity UUID.
+Existing resources keep their owner when edited.
+
+Resource inventories require an unlocked Vault. Use **Unlock vault** or **Create vault** from the detail Page when prompted by its status.
+Locking Vault hides the resource inventories and preserves the metadata and claims draft.
+[Preferences → Vault](100-vault.md#vault-pages) still provides resource management across Identities, including unassociated resources.
 
 Removal requires confirmation. Select **Remove all associated Vault resources** to authorize cascade deletion. The checkbox starts unchecked.
 If Vault is locked, unlock it in Vault Preferences before retrying removal.
 
-The inventory refreshes after committed changes from another tab. The detail Page loads metadata on open and closes after a successful save.
+The inventory refreshes after committed changes from another tab. The detail Page loads metadata on open and closes after a successful save of an existing Identity.
 Saving a draft based on an older revision or a missing record reports an error and keeps the draft. Reopen the detail Page to load the current version.
 Locking or resetting Vault does not discard public drafts or delete independent Identities. Operations in an obsolete Identity generation
 report errors through the usual inventory or editor notice. Reload the browser tab to start a new generation.

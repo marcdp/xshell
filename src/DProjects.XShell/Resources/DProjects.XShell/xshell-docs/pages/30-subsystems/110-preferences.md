@@ -1,6 +1,7 @@
 # Preferences
 
-Manage [Identities and their Connections](70-identity.md#identities-in-preferences) under **Preferences → Vault → Identities**.
+Use [Preferences → Identities](70-identity.md#identities-in-preferences) for Identity metadata, claims, and resources owned by an individual Identity.
+Use [Preferences → Vault](100-vault.md#vault-pages) to manage resources across owners and configure Vault authentication.
 
 Preferences is the Core browser-local key/value service for non-secret application settings. Its implementation is
 `xshell/services/preferences/preferences.js`, its contract is `xshell/contracts/preferences.json`, and XShell registers it as `xshell.services.preferences`.

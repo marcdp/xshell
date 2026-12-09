@@ -11,7 +11,7 @@ const key = {
 
 const recordExpected = {identityId:null, expectedId:key.id, expectedRevision:key.revision};
 
-function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
+function createPage({keyName = "", status = "unlocked", keyInfo = key, identities = {async list() { return []; }}} = {}) {
     // Capture service and navigation calls and simulate vault status changes.
     const state = {...structuredClone(KeyPage.state), keyId:keyName ? key.id : null};
     const calls = {get:[], create:[], update:[], close:[]};
@@ -27,7 +27,7 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key} = {}) {
     let onStatusChanged;
     const controller = KeyPage.controller({
         state, vault, bus:{},
-        identities:{async list() { return []; }},
+        identities,
         page:{context:keyName ? {resource:{...key, name:keyName}} : {}, async close(...args) { calls.close.push(args); }},
         events:{on(target, event, listener) {
             if (event !== "vault:status-changed") return;
@@ -279,4 +279,31 @@ test.skip("Key editor discards an in-flight create result after unload and permi
     assert.equal(state.ready, false);
     assert.equal(state.name, "");
     assert.deepEqual([state.algorithm, state.namedCurve, state.modulusLength, state.hash], ["", "", null, ""]);
+});
+
+
+test("Fixed-owner key creation uses only the route Identity and revalidates it before writing", async () => {
+    const owner = "6a3b965f-7c11-4dcc-aec8-ad4c41bb3524";
+    let exists = true;
+    const identities = {
+        async list() { assert.fail("Fixed-owner mode should use the UUID directly"); },
+        async getInfo(id) { return id === owner && exists ? {id, name:"owner", label:"Owner"} : undefined; }
+    };
+    const f = createPage({identities});
+    Object.assign(f.state, {fixedOwner:true, identityId:owner});
+    await f.controller.load();
+    assert.equal(KeyPage.contract.properties.fixedOwner.default, false);
+    assert.equal(f.state.ownerFixed, true);
+    assert.deepEqual(f.state.identityOptions, []);
+    assert.match(f.state.identityDisplay, /Owner/u);
+    f.state.name = "owned";
+    f.state.identitySelection = "unassociated";
+    f.state.identityId = "aa2e4e63-181d-4abe-8751-fe8887863b75";
+    exists = false;
+    await f.controller.save();
+    assert.match(f.state.error, /Identity no longer exists/u);
+    assert.deepEqual(f.calls.create.map(call => call[1].identityId), []);
+    exists = true;
+    await f.controller.save();
+    assert.deepEqual(f.calls.create.map(call => call[1].identityId), [owner]);
 });

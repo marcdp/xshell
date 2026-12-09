@@ -10,7 +10,7 @@ const original = {
 
 const expected = {identityId:null, expectedId:original.id, expectedRevision:original.revision};
 
-function createEditor(certificateName = "") {
+function createEditor(certificateName = "", identities = {async list() { return []; }}) {
     // Record calls at the local file, Vault, and Page boundaries.
     const state = {...structuredClone(CertificatePage.state), certificateId:certificateName ? original.id : null};
     const calls = {getInfo:[], import:[], update:[], close:0};
@@ -26,7 +26,7 @@ function createEditor(certificateName = "") {
     };
     let onStatusChanged;
     const controller = CertificatePage.controller({
-        state, vault, identities:{async list() { return []; }}, page:{context:certificateName ? {resource:original} : {}, async close() { calls.close++; }},
+        state, vault, identities, page:{context:certificateName ? {resource:original} : {}, async close() { calls.close++; }},
         events:{on(bus, name, listener) {
             if (name !== "vault:status-changed") return;
             onStatusChanged = listener;
@@ -158,3 +158,31 @@ for (const interruption of ["lock", "unload"]) {
         assert.equal(state.ready, false);
         });
 }
+
+
+test("Fixed-owner certificate creation uses only the route Identity and revalidates it before writing", async () => {
+    const owner = "6a3b965f-7c11-4dcc-aec8-ad4c41bb3524";
+    let exists = true;
+    const identities = {
+        async list() { assert.fail("Fixed-owner mode should use the UUID directly"); },
+        async getInfo(id) { return id === owner && exists ? {id, name:"owner", label:"Owner"} : undefined; }
+    };
+    const f = createEditor("", identities);
+    Object.assign(f.state, {fixedOwner:true, identityId:owner});
+    await f.controller.load();
+    assert.equal(CertificatePage.contract.properties.fixedOwner.default, false);
+    assert.equal(f.state.ownerFixed, true);
+    assert.deepEqual(f.state.identityOptions, []);
+    assert.match(f.state.identityDisplay, /Owner/u);
+    f.state.name = "owned";
+    pickFile(f.controller, new File([Uint8Array.of(48, 1, 0)], "test.pem"));
+    f.state.identitySelection = "unassociated";
+    f.state.identityId = "aa2e4e63-181d-4abe-8751-fe8887863b75";
+    exists = false;
+    await f.controller.save();
+    assert.match(f.state.error, /Identity no longer exists/u);
+    assert.deepEqual(f.calls.import.map(call => call.options.identityId), []);
+    exists = true;
+    await f.controller.save();
+    assert.deepEqual(f.calls.import.map(call => call.options.identityId), [owner]);
+});

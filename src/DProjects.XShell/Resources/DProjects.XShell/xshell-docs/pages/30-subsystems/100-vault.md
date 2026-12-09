@@ -804,7 +804,8 @@ side effects.
 ## Vault Pages
 
 **Preferences → Vault** shows the Session and resource tables for Secrets, Keys, Certificates, and Connections.
-**Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Public Identity metadata is managed separately in [Preferences → Identities](70-identity.md#identities-in-preferences).
+**Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and the Vault resources of a single Identity.
+Resource editors opened from an Identity detail show its owner read-only and use that UUID for creation. The Vault Page still offers its usual owner selection.
 The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Names and passkey IDs are programmatic identifiers.
 Resource tables show the identifier as the primary text and a distinct, nonempty label as secondary text. Labels do not affect lookup, ownership,
 authentication, or routing. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.

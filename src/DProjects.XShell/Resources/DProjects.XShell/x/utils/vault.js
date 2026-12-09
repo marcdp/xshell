@@ -1,4 +1,4 @@
-import {ownerLabel} from "./identity.js";
+import {isPreferenceUuid, ownerLabel} from "./identity.js";
 
 // Mirror the worker policy without importing across independently versioned modules.
 export const MIN_PASSWORD_LENGTH = 12;
@@ -27,6 +27,16 @@ export async function vaultIdentityOptions(identities, required = false) {
     const items = await identities.list();
     return [...(required ? [] : [{value:"unassociated", label:"Unassociated"}]),
         ...items.map(item => ({value:item.id, label:ownerLabel(item), icon:"x-profile", description:item.description}))];
+}
+
+export async function requireVaultIdentity(identities, id, signal) {
+    // A fixed-owner route must resolve to a live Identity in its original generation.
+    signal?.throwIfAborted();
+    if (!isPreferenceUuid(id)) throw new Error("A valid Identity UUID is required.");
+    const identity = await identities.getInfo(id);
+    signal?.throwIfAborted();
+    if (!identity) throw new Error("This Identity no longer exists.");
+    return identity;
 }
 
 export async function vaultIdentityName(identities, id) {

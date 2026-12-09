@@ -1,11 +1,12 @@
-import {displayDate} from "../../utils/identity.js";
-import {readVaultResource, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
+import {displayDate, ownerLabel} from "../../utils/identity.js";
+import {readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
 
 export default {
     contract: {
         description: "Create a signing key or edit its descriptive metadata.",
         properties: {
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
+            fixedOwner:{type:"boolean", default:false, state:true, query:true, description:"Require the Identity UUID as the read-only resource owner."},
             keyId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."}
         }
     },
@@ -23,7 +24,7 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
+                <x-datafield x-if="!state.editing && !state.ownerFixed" type="select" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" columns="2" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly columns="2" x-prop:value="state.identityDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy"></x-datafield>
@@ -55,7 +56,7 @@ export default {
     `,
 
     state: {
-        identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
+        ownerFixed:false, identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
         ready: false,
         busy: false,
         editing: false,
@@ -85,7 +86,8 @@ export default {
     },
 
     controller({state, page, vault, identities}) {
-        let original;
+        let original, fixedIdentity, ownerSignal;
+        const lifetime = new AbortController();
 
         return {
             async load() {
@@ -96,18 +98,29 @@ export default {
                     const id = state.keyId ?? null;
                     const identityId = state.identityId ?? null;
                     state.editing = id !== null;
+                    if (state.fixedOwner === true) {
+                        ownerSignal = AbortSignal.any([lifetime.signal, identities.generationSignal, vault.generationSignal, vault.sessionSignal].filter(Boolean));
+                        fixedIdentity = await requireVaultIdentity(identities, identityId, ownerSignal);
+                        state.ownerFixed = true;
+                    }
                     if (state.editing) {
                         original = await readVaultResource(vault.keys, id, identityId);
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDate(createdAt), modifiedDisplay:displayDate(modifiedAt), lastUsedDisplay:displayDate(lastUsedAt),
-                            identityDisplay:await vaultIdentityName(identities, identityId), identitySelection:identityId});
+                            identityDisplay:fixedIdentity ? ownerLabel(fixedIdentity) : await vaultIdentityName(identities, identityId), identitySelection:identityId});
                         const {algorithm, namedCurve, modulusLength, hash, publicKey, fingerprint} = original;
                         Object.assign(state, {algorithm, namedCurve:namedCurve ?? "", modulusLength:modulusLength ?? null, hash:hash ?? "", publicKey, fingerprint});
                     } else {
-                        state.identityOptions = await vaultIdentityOptions(identities);
-                        state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "unassociated";
+                        if (fixedIdentity) {
+                            state.identityDisplay = ownerLabel(fixedIdentity);
+                            state.identitySelection = fixedIdentity.id;
+                        } else {
+                            state.identityOptions = await vaultIdentityOptions(identities);
+                            state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "unassociated";
+                        }
                     }
+                    ownerSignal?.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
                     state.error = error?.message || "Unable to load the key.";
@@ -133,11 +146,14 @@ export default {
                 if (!state.ready || state.busy) return;
                 const {name, label, description, identitySelection} = state;
                 if (!original && !name.trim()) return void (state.error = "Enter a key name.");
-                const identityId = original ? original.identityId : identitySelection === "unassociated" ? null : identitySelection;
+                const identityId = original ? original.identityId : fixedIdentity?.id ?? (identitySelection === "unassociated" ? null : identitySelection);
                 state.error = "";
                 state.busy = true;
                 try {
+                    ownerSignal?.throwIfAborted();
                     if (!original) {
+                        if (fixedIdentity) await requireVaultIdentity(identities, identityId, ownerSignal);
+                        ownerSignal?.throwIfAborted();
                         await vault.keys.create(name, {identityId, label, description, ...this.creationParameters()});
                     } else {
                         const metadata = {};
@@ -153,7 +169,12 @@ export default {
                 }
             },
 
+            unload() {
+                lifetime.abort();
+            },
+
             cancel() {
+                this.unload();
                 return page.close();
             }
         };

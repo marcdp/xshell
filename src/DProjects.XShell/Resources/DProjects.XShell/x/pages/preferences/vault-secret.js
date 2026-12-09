@@ -1,11 +1,12 @@
-import {displayDate} from "../../utils/identity.js";
-import {readVaultResource, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
+import {displayDate, ownerLabel} from "../../utils/identity.js";
+import {readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
 
 export default {
     contract: {
         description: "Add or edit an individual secret.",
         properties: {
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
+            fixedOwner:{type:"boolean", default:false, state:true, query:true, description:"Require the Identity UUID as the read-only resource owner."},
             secretId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."}
         }
     },
@@ -23,7 +24,7 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields>
                 <x-datafield type="slug" label="Name" required x-model="state.name" autofocus x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
+                <x-datafield x-if="!state.editing && !state.ownerFixed" type="select" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly x-prop:value="state.identityDisplay"></x-datafield>
                 <x-datafield type="select" label="Type" x-prop:domain="state.valueTypes" x-model="state.valueType" required x-attr:disabled="state.busy"></x-datafield>
@@ -48,7 +49,7 @@ export default {
     `,
 
     state: {
-        identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
+        ownerFixed:false, identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
         ready: false,
         busy: false,
         editing: false,
@@ -66,7 +67,8 @@ export default {
     },
 
     controller({state, page, vault, identities}) {
-        let original;
+        let original, fixedIdentity, ownerSignal;
+        const lifetime = new AbortController();
         let originalValue, originalType;
 
         return {
@@ -78,14 +80,20 @@ export default {
                     const id = state.secretId ?? null;
                     const identityId = state.identityId ?? null;
                     state.editing = id !== null;
+                    if (state.fixedOwner === true) {
+                        ownerSignal = AbortSignal.any([lifetime.signal, identities.generationSignal, vault.generationSignal, vault.sessionSignal].filter(Boolean));
+                        fixedIdentity = await requireVaultIdentity(identities, identityId, ownerSignal);
+                        state.ownerFixed = true;
+                    }
                     if (state.editing) {
                         original = await readVaultResource(vault.secrets, id, identityId);
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDate(createdAt), modifiedDisplay:displayDate(modifiedAt), lastUsedDisplay:displayDate(lastUsedAt),
-                            identityDisplay:await vaultIdentityName(identities, identityId), identitySelection:identityId});
+                            identityDisplay:fixedIdentity ? ownerLabel(fixedIdentity) : await vaultIdentityName(identities, identityId), identitySelection:identityId});
                         const info = original;
                         const value = await vault.secrets.get(info.name, {...vaultResourceOptions(info), interactive:false});
+                        ownerSignal?.throwIfAborted();
                         if (value === undefined) throw new Error("Secret not found.");
                         const valueType = typeof value === "string" ? "text" : "json";
                         state.valueType = valueType;
@@ -93,9 +101,15 @@ export default {
                         originalValue = state.editorValue;
                         originalType = valueType;
                     } else {
-                        state.identityOptions = await vaultIdentityOptions(identities);
-                        state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "unassociated";
+                        if (fixedIdentity) {
+                            state.identityDisplay = ownerLabel(fixedIdentity);
+                            state.identitySelection = fixedIdentity.id;
+                        } else {
+                            state.identityOptions = await vaultIdentityOptions(identities);
+                            state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "unassociated";
+                        }
                     }
+                    ownerSignal?.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
                     state.error = error?.message || "Unable to load the secret.";
@@ -103,7 +117,8 @@ export default {
             },
 
             unload() {
-                // Release the decrypted value when leaving the editor.
+                // Release the decrypted value and cancel pending fixed-owner validation.
+                lifetime.abort();
                 state.editorValue = "";
                 originalValue = undefined;
             },
@@ -113,10 +128,11 @@ export default {
                 if (!state.ready || state.busy) return;
                 const {name, label, description, identitySelection} = state;
                 if (!original && !name.trim()) return void (state.error = "Enter a secret name.");
-                const identityId = original ? original.identityId : identitySelection === "unassociated" ? null : identitySelection;
+                const identityId = original ? original.identityId : fixedIdentity?.id ?? (identitySelection === "unassociated" ? null : identitySelection);
                 state.error = "";
                 state.busy = true;
                 try {
+                    ownerSignal?.throwIfAborted();
                     const {valueType, editorValue} = state;
                     let value = editorValue;
                     if (valueType === "json") {
@@ -125,6 +141,8 @@ export default {
                     } else if (!value && originalValue !== "") throw new Error("Enter a secret value.");
 
                     if (!original) {
+                        if (fixedIdentity) await requireVaultIdentity(identities, identityId, ownerSignal);
+                        ownerSignal?.throwIfAborted();
                         await vault.secrets.set(name, value, {identityId, createOnly:true, label, description});
                     } else if (editorValue !== originalValue || valueType !== originalType || label !== original.label || description !== original.description) {
                         await vault.secrets.set(original.name, value, {...vaultResourceOptions(original), label, description});

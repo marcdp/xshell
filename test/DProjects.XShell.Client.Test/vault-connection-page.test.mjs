@@ -133,3 +133,29 @@ test("x-schema renders a required Basic password field and rejects an empty stri
     state.value.password = "synthetic password";
     assert.deepEqual(component.validate(true), []);
 });
+
+
+test("Fixed-owner connection creation uses only the route Identity and revalidates it before writing", async () => {
+    const owner = info.identityId;
+    let exists = true;
+    const f = fixture();
+    f.identities.list = () => assert.fail("Fixed-owner mode should use the UUID directly");
+    f.identities.has = async id => exists && id === owner;
+    Object.assign(f.state, {fixedOwner:true, identityId:owner});
+    await f.controller.load();
+    assert.equal(Page.contract.properties.fixedOwner.default, false);
+    assert.equal(f.state.ownerFixed, true);
+    assert.deepEqual(f.state.identityOptions, []);
+    assert.match(f.state.identityDisplay, /Owner/u);
+    await f.render({newSecret:"synthetic"});
+    Object.assign(f.state, {name:"owned", type:"testProvider", realm:"https://example.test/"});
+    f.state.identitySelection = "unassociated";
+    f.state.identityId = "aa2e4e63-181d-4abe-8751-fe8887863b75";
+    exists = false;
+    await f.controller.save();
+    assert.match(f.state.error, /Identity no longer exists/u);
+    assert.deepEqual(f.calls.filter(call => call[0] === "create").map(call => call[2].identityId), []);
+    exists = true;
+    await f.controller.save();
+    assert.deepEqual(f.calls.filter(call => call[0] === "create").map(call => call[2].identityId), [owner]);
+});

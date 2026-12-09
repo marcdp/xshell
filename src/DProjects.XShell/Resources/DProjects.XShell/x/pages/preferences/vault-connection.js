@@ -1,11 +1,12 @@
-import {displayDate} from "../../utils/identity.js";
-import {readVaultResource, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
+import {displayDate, ownerLabel} from "../../utils/identity.js";
+import {readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
 
 export default {
     contract: {
         description:"Create or edit a Vault Connection without retrieving its saved provider configuration.",
         properties:{
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
+            fixedOwner:{type:"boolean", default:false, state:true, query:true, description:"Require the Identity UUID as the read-only resource owner."},
             connectionId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."},
             initialName:{type:"string", default:"", state:true, query:true, description:"Suggested name for a new Connection."},
             initialRealm:{type:"string", default:"", state:true, query:true, description:"Suggested realm for a new Connection."}
@@ -26,11 +27,11 @@ export default {
         <x-notice x-if="state.error" type="error" label="Connection editor" x-attr:message="state.error"></x-notice>
         <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
         <x-form x-if="state.ready" command="save">
-            <x-notice x-if="!state.editing && !state.identityOptions.length" type="info" label="Create an Identity before adding a Connection."></x-notice>
+            <x-notice x-if="!state.editing && !state.ownerFixed && !state.identityOptions.length" type="info" label="Create an Identity before adding a Connection."></x-notice>
             <x-datafields>
                 <x-datafield x-if="!state.editing" type="slug" label="Name" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="Name" readonly x-prop:value="state.name"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Identity" required x-model="state.identitySelection"
+                <x-datafield x-if="!state.editing && !state.ownerFixed" type="select" class="rich-options" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly x-prop:value="state.identityDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Provider" placeholder="Select a provider" required
@@ -72,7 +73,7 @@ export default {
     `,
 
     state: {
-        identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
+        ownerFixed:false, identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
         ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"", realm:"", type:"",
         createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null,
         providerDomain:[], providerLabel:"", configMode:"keep", configurationProviders:[], testUrl:"", testing:false, testResult:null,
@@ -80,7 +81,8 @@ export default {
     },
 
     controller({state, page, vault, identities}) {
-        let original;
+        let original, fixedIdentity, ownerSignal;
+        const lifetime = new AbortController();
         const {connections} = vault;
         let providers = [];
 
@@ -93,6 +95,11 @@ export default {
                     const id = state.connectionId ?? null;
                     const identityId = state.identityId ?? null;
                     state.editing = id !== null;
+                    if (state.fixedOwner === true) {
+                        ownerSignal = AbortSignal.any([lifetime.signal, identities.generationSignal, vault.generationSignal, vault.sessionSignal].filter(Boolean));
+                        fixedIdentity = await requireVaultIdentity(identities, identityId, ownerSignal);
+                        state.ownerFixed = true;
+                    }
                     providers = await connections.listProviders();
                     state.providerDomain = providers.map(({id, label, icon, description}) => ({value:id, label, icon, description}));
                     if (state.editing) {
@@ -100,16 +107,22 @@ export default {
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDate(createdAt), modifiedDisplay:displayDate(modifiedAt), lastUsedDisplay:displayDate(lastUsedAt),
-                            identityDisplay:await vaultIdentityName(identities, identityId), identitySelection:identityId});
+                            identityDisplay:fixedIdentity ? ownerLabel(fixedIdentity) : await vaultIdentityName(identities, identityId), identitySelection:identityId});
                         state.type = original.authType;
                         state.realm = original.realm;
                         state.providerLabel = providers.find(provider => provider.id === original.authType)?.label ?? original.authType;
                     } else {
                         state.name = state.initialName || "";
                         state.realm = state.initialRealm || "";
-                        state.identityOptions = await vaultIdentityOptions(identities, true);
-                        state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "";
+                        if (fixedIdentity) {
+                            state.identityDisplay = ownerLabel(fixedIdentity);
+                            state.identitySelection = fixedIdentity.id;
+                        } else {
+                            state.identityOptions = await vaultIdentityOptions(identities, true);
+                            state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "";
+                        }
                     }
+                    ownerSignal?.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
                     state.error = error?.message || "Unable to load the connection.";
@@ -145,7 +158,9 @@ export default {
                 state.testing = true;
                 this.clearTest();
                 try {
-                    const identityId = original?.identityId ?? state.identitySelection;
+                    const identityId = original?.identityId ?? fixedIdentity?.id ?? state.identitySelection;
+                    if (fixedIdentity) await requireVaultIdentity(identities, identityId, ownerSignal);
+                    ownerSignal?.throwIfAborted();
                     if (!identityId || !state.realm || !state.type) throw new Error("Select an Identity and provider and enter a realm URL.");
                     const options = original && state.configMode === "keep"
                         ? {name:original.name, ...vaultResourceOptions(original)}
@@ -158,7 +173,7 @@ export default {
                     const message = error?.message;
                     const visible = ["Select an Identity and provider and enter a realm URL.", "Check the provider configuration.",
                         "Test URL must be within the Connection's realm.", "Connection test timed out.",
-                        "This Connection provider requires an HTTPS realm."];
+                        "This Connection provider requires an HTTPS realm.", "This Identity no longer exists."];
                     state.testResult = {type:"error", message:visible.includes(message) ? message
                         : "The connection test failed. Check the URL, provider configuration, and server CORS settings."};
                 } finally {
@@ -171,10 +186,11 @@ export default {
                 if (!state.ready || state.busy || state.testing) return;
                 const {name, label, description, identitySelection} = state;
                 if (!name.trim()) return void (state.error = "Enter a connection name.");
-                const identityId = original ? original.identityId : identitySelection === "unassociated" ? null : identitySelection;
+                const identityId = original ? original.identityId : fixedIdentity?.id ?? (identitySelection === "unassociated" ? null : identitySelection);
                 state.error = "";
                 state.busy = true;
                 try {
+                    ownerSignal?.throwIfAborted();
                     if (!identityId) throw new Error("Select an Identity.");
                     if (!state.type || !state.realm) throw new Error("Select a provider and enter a realm URL.");
                     const options = {};
@@ -184,6 +200,8 @@ export default {
                     if (original) {
                         if (Object.keys(options).length) await connections.update(original.name, options, vaultResourceOptions(original));
                     } else {
+                        if (fixedIdentity) await requireVaultIdentity(identities, identityId, ownerSignal);
+                        ownerSignal?.throwIfAborted();
                         await connections.create(name, {...options, identityId, realm:state.realm, authType:state.type});
                     }
                     await this.cancel();
@@ -194,7 +212,12 @@ export default {
                 }
             },
 
+            unload() {
+                lifetime.abort();
+            },
+
             cancel() {
+                this.unload();
                 return page.close();
             }
         };

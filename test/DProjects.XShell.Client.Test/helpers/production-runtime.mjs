@@ -876,15 +876,17 @@ async function verifyPackedIdentityPreferences(packages) {
         await fillIdentityClaims(detail);
         await click("Save", detail);
         await timeout('phase6.identities.list().then(items => items.length === 1)', "Identity was not saved while Vault was locked");
-        await timeout(`!${match('x-page[src*="/preferences/identities-detail.js"]')}`, "The Identity editor did not close after creation");
+        await timeout(nameInput + "?.disabled", "The Identity editor did not transition to a persisted detail");
+        await timeout(button("Unlock vault", detail), "Identity detail did not display the locked Vault state");
+        assert.equal(await page.evaluate(`!${field("Master password", editor("unlock"))}`), true);
         const identity = await page.evaluate("phase6.identities.list().then(items => items[0])");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
         assert.equal(identity.name, "primary-principal");
         assert.equal(identity.label, "");
         await timeout(match('x-listview-item[label="primary-principal"][description=""]', list), "Identity inventory did not show the name without an empty label");
-        await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
-        await timeout(nameInput + "?.disabled || " + nameInput + "?.readOnly", "Saved Identity name was editable");
+        await timeout(`${match('x-page[src*="/preferences/identities-detail.js"]')}?.src.includes("identity-id=${identity.id}")`,
+            "The stack route did not reflect the committed Identity UUID");
         assert.equal(await page.evaluate("phase6.vault.status"), "locked");
 
         // A real second tab changes public metadata without replacing the open draft.
@@ -906,19 +908,16 @@ async function verifyPackedIdentityPreferences(packages) {
             phase6.vault.secrets.set("token","other scoped secret",{identityId:${JSON.stringify(other)}})).then(() => phase6.vault.lock())`);
         await timeout('phase6.vault.status === "locked"', "Peer lock did not propagate");
 
-        assert.equal(await page.evaluate(`!${match('x-details[label="Vault resources"]', detail)}`), true);
-        await close("identities-detail");
-        await openMenu("Vault");
-        await click("Unlock vault", vaultPage);
+        await click("Unlock vault", detail);
         await set("Master password", password, editor("unlock"));
         await click("Unlock", editor("unlock"));
-        await timeout('phase6.vault.status === "unlocked"', "The real Vault unlock Page did not authenticate");
-        await selectVaultIdentity(identity.id);
+        await timeout('phase6.vault.status === "unlocked"', "Identity detail did not use the real Vault unlock Page");
 
         for (const [kind, name] of [["secret","token"], ["key","signature"], ["certificate","original"], ["connection","endpoint"]]) {
-            await click("Add " + kind, vaultPage, 'x-button[tooltip="Add ' + kind + '"]');
-            const scope = editor(kind);
-            await timeout(`${field("Identity", scope)}?.shadowRoot?.querySelector("select")?.value === ${id}`, "The Vault did not preselect the owner in " + kind);
+            await click("Add " + kind, detail, 'x-button[tooltip="Add ' + kind + '"]');
+            const scope = editor(kind), owner = field("Identity", scope);
+            await timeout(`${owner}?.value === "primary-principal" && !${owner}?.shadowRoot?.querySelector("select")`,
+                "Identity detail did not fix the owner in " + kind);
             await set("Name", name, scope);
             if (kind === "secret") await set("Secret", "synthetic secret", scope);
             if (kind === "certificate") {
@@ -947,7 +946,26 @@ async function verifyPackedIdentityPreferences(packages) {
             await timeout(`phase6.vault.${collection}.list({identityId:${id}}).then(items => items.some(item => item.name === "${name}"))`,
                 "Wrong scope for saved " + kind);
         }
-        await page.evaluate("phase6.vault.lock()");
+        const secretList = match('x-listview[aria-label="Secrets"]', detail);
+        await timeout(`${secretList}?.querySelectorAll('x-listview-item[label="token"]').length === 1`,
+            "Identity detail did not isolate the same-name Secret");
+        const selected = await page.evaluate(`phase6.vault.secrets.getInfo("token",{identityId:${id}}).then(info => info.id)`);
+        await click("Edit scoped Secret", detail, `x-button[icon="x-edit"][data-id="${selected}"]`);
+        await timeout(`${field("Secret", editor("secret"))}?.value === "synthetic secret"`, "Identity detail opened the wrong Secret");
+        await click("Cancel", editor("secret"));
+
+        // Exercise cross-tab refresh and confirmed removal while the metadata draft stays open.
+        await peer.evaluate(`phase6.vault.secrets.set("peer-change","synthetic peer secret",{identityId:${id}})`);
+        const changed = await page.evaluate(`phase6.vault.secrets.getInfo("peer-change",{identityId:${id}}).then(info => info.id)`);
+        const changedRow = `${secretList}?.querySelector('x-listview-item[label="peer-change"]')`;
+        await timeout(changedRow, "Identity detail did not reflect a committed cross-tab resource");
+        await click("Remove scoped Secret", detail, `x-button[icon="x-close"][data-id="${changed}"]`);
+        await click("Yes");
+        await timeout("!(" + changedRow + ")", "Identity detail did not refresh after confirmed removal");
+        await peer.evaluate("phase6.vault.lock()");
+        await timeout(`!${secretList} && ${button("Unlock vault", detail)}`, "Lock did not clear the Identity resource inventories");
+        assert.equal(await page.evaluate(`${field("Description", detail)}.value`), "Local draft");
+        await close("identities-detail");
         await openMenu("Identities");
         await click("Remove owned Identity", list, `x-button[icon="x-close"][data-id="${identity.id}"]`);
         await timeout(cascade + "?.checked === false", "Cascade should start unchecked");
@@ -1057,7 +1075,7 @@ async function verifyPackedIdentityPreferences(packages) {
 
         // Reset from Advanced while locked and confirm that the independent registry survives.
         await page.evaluate("phase6.vault.lock()");
-        await timeout(field("Session", vaultPage) + '?.textContent.includes("Locked")', "The Vault did not lock");
+        await timeout(field("Status", vaultPage) + '?.textContent.includes("Locked")', "The Vault did not lock");
         await expand("Advanced", vaultPage);
         await click("Reset vault", vaultPage);
         await click("Yes");
@@ -1134,8 +1152,8 @@ async function verifyFirefoxIdentityPreferences(packages) {
         const id = JSON.stringify(identity.id);
         assert.equal(identity.name, "firefox-identity");
         assert.equal(identity.label, "");
-        await timeout(`!${match('x-page[src*="/preferences/identities-detail.js"]')}`, "Firefox did not close the editor after creation");
-        await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
+        await timeout(button("Unlock vault", detail), "Firefox did not transition to the persisted Identity detail");
+        assert.equal(await page.evaluate(`!${field("Master password", editor("unlock"))}`), true);
         await expand("Advanced", detail);
         await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
         const nameInput = field("Name", detail) + '?.shadowRoot?.querySelector("input")';

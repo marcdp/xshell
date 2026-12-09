@@ -119,8 +119,8 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
     for (const [definition, properties] of [
-        [VaultPage, []], [PasswordPage, []], [SecretPage, ["identityId", "secretId"]], [PasskeyPage, ["passkeyId"]],
-        [KeyPage, ["identityId", "keyId"]], [CertificatePage, ["identityId", "certificateId"]], [ConnectionPage, ["identityId", "connectionId"]]
+        [VaultPage, []], [PasswordPage, []], [SecretPage, ["identityId", "fixedOwner", "secretId"]], [PasskeyPage, ["passkeyId"]],
+        [KeyPage, ["identityId", "fixedOwner", "keyId"]], [CertificatePage, ["identityId", "fixedOwner", "certificateId"]], [ConnectionPage, ["identityId", "fixedOwner", "connectionId", "initialName", "initialRealm"]]
     ]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
