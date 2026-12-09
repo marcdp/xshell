@@ -17,7 +17,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public void Catalog_PreservesTagOrder() {
             var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework", "utility-2"] };
-            using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(["demo"], metadata));
+            using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(new(metadata, [])));
 
             Assert.Equal(metadata.Tags, index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
         }
@@ -36,7 +36,7 @@ namespace DProjects.XShell.Test {
         public void Catalog_RejectsInvalidOrDuplicateTags(string? tag, string error) {
             var metadata = default(RepositoryMetadata) with { Tags = ["framework", tag!] };
 
-            var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.CreateJson(["demo"], metadata));
+            var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.CreateJson(new(metadata, [])));
 
             Assert.Contains($"Repository metadata 'tags' contains {error} tag", exception.Message);
         }
@@ -51,10 +51,13 @@ namespace DProjects.XShell.Test {
             var modules = index.RootElement.GetProperty("modules");
 
             Assert.Equal(["x-demo", "x-filesystem", "xshell"], modules.EnumerateObject().Select(item => item.Name));
-            Assert.Equal("x-demo/index.json", modules.GetProperty("x-demo").GetProperty("url").GetString());
-            Assert.Equal("x-filesystem/index.json", modules.GetProperty("x-filesystem").GetProperty("url").GetString());
-            Assert.Equal("xshell/index.json", modules.GetProperty("xshell").GetProperty("url").GetString());
-            Assert.All(modules.EnumerateObject(), module => Assert.Equal("url", Assert.Single(module.Value.EnumerateObject()).Name));
+            foreach (var (id, version) in new[] { ("x-demo", "1.2.3"), ("x-filesystem", "2.1.0"), ("xshell", "0.9.0") }) {
+                var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateObject());
+                Assert.Equal(version, generation.Name);
+                Assert.Equal($"{id}/{version}.dev/manifest.json", generation.Value.GetProperty("url").GetString());
+                Assert.Equal("dev", generation.Value.GetProperty("hash").GetString());
+                Assert.Empty(generation.Value.GetProperty("dependencies").EnumerateObject());
+            }
         }
         [Fact]
         public async Task Builder_AdvertisesModuleWithPrereleaseVersion() {
@@ -64,8 +67,9 @@ namespace DProjects.XShell.Test {
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var demo = index.RootElement.GetProperty("modules").GetProperty("demo");
 
-            Assert.Equal("demo/index.json", demo.GetProperty("url").GetString());
-            Assert.Equal("url", Assert.Single(demo.EnumerateObject()).Name);
+            var generation = Assert.Single(demo.GetProperty("versions").EnumerateObject());
+            Assert.Equal("1.0.0-rc.1", generation.Name);
+            Assert.Equal("demo/1.0.0-rc.1.dev/manifest.json", generation.Value.GetProperty("url").GetString());
         }
         [Fact]
         public async Task Builder_IgnoresDirectoriesWithoutManifestOrValidId() {
@@ -81,6 +85,8 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("{ invalid", "invalid JSON")]
         [InlineData("{ \"modules\": { \"wrong\": { \"version\": \"1.0.0\" } } }", "directory name")]
+        [InlineData("""{ "modules": { "demo": { "version": "bad" } } }""", "semantic version")]
+        [InlineData("""{ "modules": { "demo": { "version": "1.0.0", "dependencies": [] } } }""", "dependencies")]
         public async Task Builder_RejectsMalformedManifest(string manifest, string message) {
             using var files = new Files();
             files.Write("demo/manifest.jsonc", manifest);
@@ -101,22 +107,6 @@ namespace DProjects.XShell.Test {
                 new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
-        }
-
-        [Fact]
-        public void CatalogUsesOnlySortedModuleIndexUrls() {
-            var modules = new[] { "xshell", "shared", "my-app" };
-            var json = RepositoryIndexBuilder.CreateJson(modules);
-
-            Assert.Equal(json, RepositoryIndexBuilder.CreateJson(modules.Reverse()));
-            using var index = JsonDocument.Parse(json);
-            var entries = index.RootElement.GetProperty("modules");
-            Assert.Equal(["my-app", "shared", "xshell"], entries.EnumerateObject().Select(item => item.Name));
-            foreach (var entry in entries.EnumerateObject()) {
-                var url = Assert.Single(entry.Value.EnumerateObject());
-                Assert.Equal("url", url.Name);
-                Assert.Equal($"{entry.Name}/index.json", url.Value.GetString());
-            }
         }
 
         private sealed class Files : IDisposable {

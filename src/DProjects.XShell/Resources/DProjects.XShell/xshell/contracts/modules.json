@@ -67,15 +67,15 @@
     "getAvailableModules": {
       "description": "Discovers available modules from configured repository catalogs in precedence order.",
       "parameters": [{"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}],
-      "returns": {"type": "any", "description": "Promise resolving to an object containing modules sorted by ID (each with id, repository and url), and the loadedRepositories and failedRepositories counts."}
+      "returns": {"type": "any", "description": "Promise resolving to an object containing modules sorted by ID (each with id, repository and the catalog url), and the loadedRepositories and failedRepositories counts."}
     },
     "getRepository": {
-      "description": "Reads one configured repository index without fetching any module indexes or manifests.",
+      "description": "Reads the catalog at one configured repository position.",
       "parameters": [
         {"name": "position", "type": "integer", "required": true, "description": "Zero-based position in config.app.repositories."},
         {"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}
       ],
-      "returns": {"type": "any", "description": "Promise resolving to an object with the configured id and position, normalized url, current metadata and valid advertised modules (each with id and url)."}
+      "returns": {"type": "any", "description": "Promise resolving to an object with the configured id and position, normalized url, current metadata and valid advertised modules (each with id and the catalog url)."}
     },
     "getRepositoryModule": {
       "description": "Reads the selected descriptor for a module from the configured repositories.",

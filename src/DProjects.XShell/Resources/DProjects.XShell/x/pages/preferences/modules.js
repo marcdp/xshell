@@ -101,7 +101,7 @@ export default {
                             <span x-text="module.repository"></span>
                             <span style="text-align:right; gap:1em;">
                                 <x-button class="round light small" tooltip="Install module" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="install" x-if="!state.safeMode" icon="x-add"></x-button>
-                                <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open module index in a new tab" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
+                                <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open repository index in a new tab" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
                             </span>
                         </x-listview-item>
                     </x-listview-body>

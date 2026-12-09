@@ -24,7 +24,6 @@ namespace DProjects.XShell.Middlewares {
         private readonly Func<HttpContext, PathString, Task> mServePhysicalFiles;
         private readonly PhysicalFilePipeline mFiles;
         private readonly Options mOptions;
-        private readonly Services.ModuleIndexBuilder mIndexBuilder = new();
         private readonly Services.RepositoryIndexBuilder mRepositoryIndexBuilder = new();
 
 
@@ -38,14 +37,13 @@ namespace DProjects.XShell.Middlewares {
 
         // methods
         public async Task InvokeAsync(HttpContext context) {
-            // Validate the public path and handle indexes before resolving generation URLs.
+            // Validate the public path and handle the catalog before resolving generation URLs.
             var requestPath = context.Request.Path;
             if (!mFiles.CheckPath(context, requestPath)) return;
             var relativePath = requestPath.Value ?? "";
             var canGenerate = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method);
             if (canGenerate && await TryServeRepositoryIndexAsync(context, relativePath)) return;
             var parts = relativePath.Split('/', StringSplitOptions.None);
-            if (canGenerate && await TryServeModuleIndexAsync(context, parts)) return;
 
             // Process authored resources using the resolved path. The static pipeline owns any request rewrite.
             var resourcePath = await ResolveResourcePathAsync(context, relativePath, parts);
@@ -67,7 +65,7 @@ namespace DProjects.XShell.Middlewares {
             // Require a valid module, a version matching its descriptor, and a contained target.
             var moduleId = parts[1];
             var version = parts[2][..^4];
-            if (!Services.ModuleIndexBuilder.IsValidVersion(version) ||
+            if (!Services.ModuleManifest.IsValidVersion(version) ||
                 parts.Skip(3).SkipLast(parts[^1] == "" ? 1 : 0).Any(part => part is "" or "." or ".." || part.Contains('\\')) ||
                 !TryGetModuleDirectory(moduleId, out var moduleDirectory)) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -75,7 +73,7 @@ namespace DProjects.XShell.Middlewares {
             }
             try {
                 var manifest = FindDescriptor(moduleDirectory);
-                if (manifest == null || (await Services.ModuleIndexBuilder.ReadManifestAsync(manifest, context.RequestAborted)).Version != version) {
+                if (manifest == null || (await Services.ModuleManifest.ReadManifestAsync(manifest, context.RequestAborted)).Version != version) {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return null;
                 }
@@ -160,29 +158,10 @@ namespace DProjects.XShell.Middlewares {
             await WriteGeneratedResponseAsync(context, compiled.Content, compiled.ContentType);
             return true;
         }
-        private async Task<bool> TryServeModuleIndexAsync(HttpContext context, string[] parts) {
-            if (parts.Length != 3 || parts[0] != "" || parts[2] != "index.json") return false;
-            if (!TryGetModuleDirectory(parts[1], out var moduleDirectory)) {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return true;
-            }
-            try {
-                var manifest = FindDescriptor(moduleDirectory);
-                if (manifest == null) {
-                    context.Response.StatusCode = StatusCodes.Status404NotFound;
-                    return true;
-                }
-                var json = await mIndexBuilder.BuildAsync(manifest, context.RequestAborted);
-                await WriteGeneratedResponseAsync(context, json, "application/json");
-            } catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException) {
-                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-            }
-            return true;
-        }
         private async Task<bool> TryServeRepositoryIndexAsync(HttpContext context, string relativePath) {
             if (relativePath != "/index.json") return false;
             try {
-                // generate the repository module catalog on demand
+                // generate the repository catalog on demand
                 var metadata = new Services.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website,
                     mOptions.Icon, mOptions.Tags);
                 var json = await mRepositoryIndexBuilder.BuildAsync(mFiles.DirectoryPath, context.RequestAborted, mFiles.Contains, metadata);
@@ -201,7 +180,7 @@ namespace DProjects.XShell.Middlewares {
             return true;
         }
         private string? FindDescriptor(string directory) {
-            var descriptor = Services.ModuleIndexBuilder.FindManifest(directory);
+            var descriptor = Services.ModuleManifest.FindManifest(directory);
             return descriptor != null && mFiles.Contains(descriptor) ? descriptor : null;
         }
         private static async Task WriteGeneratedResponseAsync(HttpContext context, string content, string contentType) {

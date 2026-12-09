@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -113,7 +113,11 @@ async function verifyRepository() {
     // Read every advertised package with the same ZIP parser and extractor used by the Service Worker.
     const catalogPath = join(repository, "index.json");
     const catalog = await readJson(catalogPath);
-    assert.deepEqual(catalog, developmentCatalog);
+    const { modules: productionModules, ...metadata } = catalog;
+    const { modules: developmentModules, ...developmentMetadata } = developmentCatalog;
+    assert.deepEqual(metadata, developmentMetadata);
+    assert.deepEqual(Object.keys(productionModules), Object.keys(developmentModules));
+    assert.deepEqual((await readdir(repository, { recursive: true })).filter(path => basename(path) === "index.json"), ["index.json"]);
     assert.deepEqual(Object.keys(catalog.modules), [...expected.keys()].sort());
     assert.ok(catalog.modules.xshell);
     assert.equal(catalog.modules.bootstrap, undefined);
@@ -121,28 +125,29 @@ async function verifyRepository() {
     if (scenario === "charts") {
         // Check the canonical identity in the development catalog and clean production publication.
         const previousId = "x-charts";
-        assert.deepEqual(catalog.modules["x-chart"], {url: "x-chart/index.json"});
+        assert.ok(catalog.modules["x-chart"]);
         assert.ok(!Object.hasOwn(catalog.modules, previousId));
         assert.ok(!(await readdir(repository)).includes(previousId));
     }
     const files = [catalogPath];
     const packages = new Map();
     for (const [id, module] of expected) {
-        assert.deepEqual(catalog.modules[id], {url: id + "/index.json"});
-        const indexPath = join(repository, catalog.modules[id].url);
-        const index = await readJson(indexPath);
-        assert.equal(index.module, id);
-        assert.deepEqual(Object.keys(index.versions), [module.Version]);
-        const entry = index.versions[module.Version];
+        const { versions } = productionModules[id];
+        const dev = developmentModules[id].versions;
+        assert.deepEqual(Object.keys(versions), [module.Version]);
+        assert.deepEqual(Object.keys(versions), Object.keys(dev));
+        const entry = versions[module.Version];
         assert.match(entry.hash, /^[0-9a-f]{16}$/);
-        assert.equal(entry.url, `${module.Version}.${entry.hash}/manifest.json`);
+        assert.equal(entry.url, `${id}/${module.Version}.${entry.hash}/manifest.json`);
         const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
         assert.deepEqual(Object.entries(entry.dependencies), dependencies);
+        assert.deepEqual(dev[module.Version], { url: `${id}/${module.Version}.dev/manifest.json`, hash: "dev", dependencies: entry.dependencies });
+        assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${entry.hash}`);
         assert.deepEqual((await readdir(directory)).sort(), ["manifest.json", "module.zip"]);
         const manifestPath = join(directory, "manifest.json");
         const archivePath = join(directory, "module.zip");
-        files.push(indexPath, manifestPath, archivePath);
+        files.push(manifestPath, archivePath);
         const manifest = await readJson(manifestPath);
         const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
         assert.equal(owner.version, module.Version);
@@ -2227,9 +2232,9 @@ async function runSite(packages, name, prefix) {
             const definition = id === "xshell" ? config.xshell : config.modules[id];
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
             assert.equal(definition.assets.url, zipUrl(id, info));
-            assert.equal(definition.configUrl, `${packageOrigin}/repository/${id}/${info.entry.url}`);
+            assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.url}`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
-            assert.ok(countDownloads(`${packageOrigin}/repository/${id}/index.json`), id);
+            assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);
             const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
             assert.equal(mapping.src, app + assets(id, info));
             assert.equal(mapping.dst, zipUrl(id, info));
@@ -2275,15 +2280,6 @@ async function runSite(packages, name, prefix) {
         await waitFor(page, `(${clickHtmlPageLink})()`, "The Basic Page's HTML Page link did not render");
         await waitForPage(page, htmlPage);
         assert.ok(virtualRequests().some(response => response.url.endsWith("/02-html-page.js") && response.fromServiceWorker));
-        if (name === "root") {
-            await verifyDatasets(page, base);
-            for (const path of ["/schemas/dataset-options.schema.json", "/datasets/status-explorer.json"]) {
-                assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
-            }
-            console.log("Verified DataSet processing from production ZIPs");
-            await verifyDomainPicker(page, base);
-            console.log("Verified searchable picker from production ZIPs");
-        }
         assert.equal(countDownloads(firstZip), 1);
         assertBrowserHealthy(page);
 
@@ -2294,17 +2290,18 @@ async function runSite(packages, name, prefix) {
             await cp(join(resources, "x-demo"), copy, {recursive: true});
             const file = join(copy, "pages", "index.js");
             await writeFile(file, (await readFile(file, "utf8")).replaceAll(home, changedHome));
-            await writeFile(join(copy, "maÃ±ana.txt"), "UTF-8 package resource");
+            const unicodeFile = "ma\u00f1ana.txt";
+            await writeFile(join(copy, unicodeFile), "UTF-8 package resource");
             await writeFile(join(copy, "empty.txt"), "");
             await pack(copy);
-            const updated = (await readJson(join(repository, "x-demo", "index.json"))).versions[first.version];
+            const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
             assert.notEqual(updated.hash, first.entry.hash);
             assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
             const next = {...first, entry: updated};
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, changedHome);
             assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", next));
-            const probe = await page.evaluate(`Promise.all(${JSON.stringify([assets("x-demo", next) + "/ma%C3%B1ana.txt", assets("x-demo", next) + "/empty.txt"])}
+            const probe = await page.evaluate(`Promise.all(${JSON.stringify([assets("x-demo", next) + "/" + encodeURIComponent(unicodeFile), assets("x-demo", next) + "/empty.txt"])}
                 .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status); return response.text(); }))`);
             assert.deepEqual(probe, ["UTF-8 package resource", ""]);
             const nextZip = zipUrl("x-demo", next);
@@ -2324,9 +2321,19 @@ async function runSite(packages, name, prefix) {
             assert.equal(countDownloads(firstZip), 1);
             assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
             assertBrowserHealthy(page);
+            console.log("Verified catalog replacement, historical generation reuse and reload from ZIPs");
         }
         assert.ok(countDownloads(packageOrigin + "/repository/index.json"));
         assert.equal(requests.some(request => /\/_assets\//.test(request.url)), false, "Virtual assets must be served by the Service Worker");
+        if (name === "root") {
+            await verifyDatasets(page, base);
+            for (const path of ["/schemas/dataset-options.schema.json", "/datasets/status-explorer.json"]) {
+                assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
+            }
+            console.log("Verified DataSet processing from production ZIPs");
+            await verifyDomainPicker(page, base);
+            console.log("Verified searchable picker from production ZIPs");
+        }
     });
     if (name === "root") {
         // Restart Chromium in the same profile to exercise persistent Cache Storage without the previous worker's memory.
@@ -2370,9 +2377,9 @@ try {
         await verifyConcurrentProfiles(packages);
     } else {
         // Exercise packaged startup before the separate development hosting checks.
-        await runSite(packages, "root", "");
         await runSite(packages, "prefix", "/apps/demo");
         await runSite(packages, "cross", "");
+        await runSite(packages, "root", "");
         await runDevelopment();
         console.log("Verified production browser scenarios");
     }
@@ -2451,7 +2458,7 @@ async function verifyConcurrentProfiles(packages) {
         await start(development);
         // Exercise the packed Preferences UI against Default before composing the other profiles.
         const version = packages.get("x-demo").version;
-        const {versions} = await readJson(join(repository, "x-demo", "index.json"));
+        const {versions} = (await readJson(join(repository, "index.json"))).modules["x-demo"];
         await verifyProfilesPreferences(development, `${base}/repository/x-demo/${version}.${versions[version].hash}/module.zip`);
         assertBrowserHealthy(development);
         await bindServices(development);

@@ -1,15 +1,14 @@
 # Packaging
 
-A **Module Repository** makes modules and their versions available through a repository index and per-module indexes. Pack builds reusable module
-packages from authored source files and incrementally publishes them with their indexes to a local production repository. The developer hosts or
+A **Module Repository** makes modules and their versions available through one repository index. Pack builds reusable module
+packages from authored source files and incrementally publishes them with their catalog to a local production repository. The developer hosts or
 uploads the resulting repository. Host-owned application startup is a separate step.
 
 ## Implemented development representation
 
 `DevelopmentMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
-- a repository index at `index.json` relative to the configured mount;
-- one module index at `/<module-id>/index.json`;
+- one repository index at `index.json` relative to the configured mount, with versions and dependencies for each discoverable module;
 - generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and
 - strict-JSON descriptors with generated physical file inventories.
 
@@ -47,13 +46,12 @@ sources. A manifest in a directory named `xshell` is classified as the framework
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
 It enriches the owning descriptor's inventory and derives a 16-character content hash from the sorted canonical paths and bytes. The deterministic
-archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The root and each module have their own index.
+archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The repository root holds the discovery index.
 
 ```text
 repository/
 ├── index.json
 └── <id>/
-    ├── index.json
     └── <version>.<hash>/
         ├── manifest.json
         └── module.zip
@@ -62,89 +60,91 @@ repository/
 The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
 and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
 staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
-publisher installs packages and indexes.
+publisher installs packages and commits the catalog.
 
-Development module indexes emit dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
+Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
 for the same authored source. The earlier generation stays in the repository.
 
 ## Production index documents
 
-The [repository index schemas](../50-specifications/index.md#repository-index-schemas) describe the shared Development and Production formats.
-At the repository root, `index.json` maps module IDs to module index URLs.
-Generated repository indexes always include `id`, `label`, `description`, `author`, `website`, and `icon` strings, defaulting to empty strings.
-`tags` is an ordered array of unique lowercase kebab-case identifiers using the [shared tag rules](../20-components/10-manifest.md#shared-contract-model).
-It defaults to `[]`. Bootstrap accepts older indexes that omit metadata fields. Tags describe the repository and have no effect on identity,
-precedence, or resolution.
+The [repository index schema](../50-specifications/index.md#repository-index-schemas) describes the shared Development and Production format.
+The root `index.json` maps module IDs to `versions` objects. Each semantic version selects one generation with a manifest URL, hash, and direct
+dependency map.
 
 ```json
 {
     "id": "xshell-official",
     "label": "XShell Official",
-    "description": "Official XShell modules.",
-    "author": "XShell Team",
-    "website": "https://example.test",
-    "icon": "x-module",
     "tags": ["framework", "ui", "utilities"],
     "modules": {
-        "x": { "url": "x/index.json" }
-    }
-}
-```
-
-Each module, including XShell, has an `index.json` that selects one manifest per published semantic version. Relative module index URLs
-resolve against the repository index, and relative manifest URLs resolve against the module index. Both links can also use absolute URLs.
-Pack writes relative manifest URLs such as `0.9.0.b72e491ac91f283b/manifest.json` alongside immutable generations.
-Development writes URLs such as `0.9.0.dev/manifest.json` and omits the package hash.
-
-```json
-{
-    "module": "x",
-    "versions": {
-        "0.9.0": {
-            "url": "0.9.0.b72e491ac91f283b/manifest.json",
-            "hash": "b72e491ac91f283b",
-            "dependencies": { "xshell": "module:xshell:latest" }
+        "x": {
+            "versions": {
+                "0.9.0": {
+                    "url": "x/0.9.0.b72e491ac91f283b/manifest.json",
+                    "hash": "b72e491ac91f283b",
+                    "dependencies": { "xshell": "module:xshell:latest" }
+                }
+            }
+        },
+        "xshell": {
+            "versions": {
+                "0.9.0": {
+                    "url": "xshell/0.9.0.1a2b3c4d5e6f7890/manifest.json",
+                    "hash": "1a2b3c4d5e6f7890",
+                    "dependencies": {}
+                }
+            }
         }
     }
 }
 ```
 
-`ModuleIndexBuilder` generates version entries directly from built package metadata and can parse and merge strict local production indexes in memory.
-An identical version and hash keep their selection when the metadata matches. A new hash replaces that version's selection, and other versions
-keep their existing entries. Ambiguous selections and conflicting metadata are rejected. The merge leaves historical generation directories intact.
+Bootstrap accepts relative manifest URLs resolved against the root index and absolute HTTP(S) URLs. Pack writes and validates the canonical
+local URL `<module-id>/<version>.<hash>/manifest.json`, with a 16-character lowercase hexadecimal hash. Development uses
+`<module-id>/<version>.dev/manifest.json` and the hash value `dev`. Each entry includes a dependency map, including an empty object when the
+owning definition declares no dependencies.
 
-`RepositoryIndexBuilder` derives the catalog from the complete set of module indexes. Each catalog entry contains only `url`. Module and version
-keys serialize in ordinal order, and dependencies retain their declaration order for bootstrap composition.
+Generated indexes include the `id`, `label`, `description`, `author`, `website`, and `icon` strings, which default to empty strings.
+The optional `tags` field defaults to `[]` and preserves the order of unique lowercase kebab-case identifiers. It follows the
+[shared tag rules](../20-components/10-manifest.md#shared-contract-model) and has no effect on resolution.
+
+`RepositoryIndexBuilder` generates the Development catalog from authored descriptors and merges built package metadata into the Production
+catalog. It serializes module and version keys in ordinal order and preserves dependency declaration order for bootstrap composition.
 
 Published version keys support full SemVer, including prerelease and build metadata. Browser bootstrap selects plain `major.minor.patch`
 versions and supports exact versions, `latest`, and caret and tilde requirements with a full plain version. The schema checks the
-`module:<id>:<requirement>` shape and leaves requirement matching to bootstrap. An omitted `dependencies` field defaults to an empty map there.
-
-The schemas describe document structure for tooling. Bootstrap uses its own checks, preserves repository precedence, and can skip malformed
-catalog links while using the rest of the catalog. It checks dependency keys against their references during graph resolution and verifies
-resolved URL restrictions and Production hash presence. Pack validates its local layout, requires a 16-character lowercase hexadecimal hash
-and an explicit dependency map, and checks generation conflicts. The interchange schema allows other nonempty hash strings.
+`module:<id>:<requirement>` shape and bootstrap checks that dependency IDs match their references when traversing the graph.
 
 ## Incremental publication and recovery
 
-Immutable directories are authoritative for package content. Module indexes select the generation for each version, and the repository index is
-derived from those indexes. Pack preserves unrelated indexes and historical packages. Package directories from an older repository without module
-indexes stay unadvertised until their sources are explicitly packed. A later successful Pack can reconstruct a missing or stale repository index.
-Legacy files such as `release.json` stay in place.
+The root index is authoritative for the last successfully published generation of each module and semantic version. Pack adds new modules and
+versions and replaces the selection when a published version gets a new hash. Repacking identical content preserves the selection and skips
+the catalog write when the serialized contents match. Pack rejects duplicate incoming selections and conflicting metadata for an identical hash.
+Unrelated selections and superseded generation directories are retained.
 
-Pack exclusively opens a stable sibling file such as `.repository.pack.lock` for the complete read-modify-write operation. Concurrent writers
-either acquire that lock or receive a publication-lock error. The lock file stays outside the deployable repository.
+Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through commit. It parses and validates the
+existing index, builds the incoming packages, and prepares the merged catalog in memory. Before installation it validates the previously
+selected manifests and archive files. When reusing an existing incoming generation, it verifies the archive contents and the published
+manifest against the staged package.
 
-Before installing packages, the publisher validates existing module indexes and their selected manifests and archive files. When reusing an incoming
-generation, it also verifies the archive contents and the published manifest against the staged package. A repeated pack of identical content keeps
-the original package files and skips index writes when the serialized contents match.
+After installing every required generation directory, Pack writes the new catalog to a temporary file beside the old catalog and atomically
+renames it to `index.json`. A failure before that rename preserves the previous catalog. Installed but unindexed generations remain on disk and
+can be validated and reused by retrying the same Pack command. Restore a lost catalog from backup to recover its selections. Generation directory
+names alone cannot identify which hash was last published.
 
-The publisher installs immutable generations first. It writes each changed module index through a same-directory temporary file and atomic rename,
-then updates the repository index last. Each index replacement is atomic. Readers can observe a mixture of completed module updates during publication.
-If the operation fails or is cancelled, completed updates and unreferenced packages may remain. Run Pack again after resolving the error to finish
-publication.
+### Migrating an existing repository
+
+The single-index format is a breaking change. Upgrade the host bootstrap and publish the converted repository together. Pack rejects legacy or
+malformed catalogs before writing packages. Existing generation directories and ZIPs use the same format.
+
+- **Regenerate** into a new directory when the sources for all required module versions are available. Pack each required semantic version and
+  verify the new catalog before switching the host to it.
+- **Migrate in place** during a publication pause. Back up the root catalog and all per-module indexes. Copy each module's complete `versions`
+  map from its old index into `modules.<id>.versions` in the new root catalog. Rebase each manifest URL against the root by prefixing
+  `<id>/` for standard Pack output. Keep the selected hashes, dependency order, and root metadata. Check that each entry points to its
+  existing manifest and ZIP. Publish the new root index atomically, then remove the obsolete per-module index files from the served repository.
 
 ## Production startup validation
 

@@ -25,19 +25,16 @@ const readManifest = id => JSON.parse(readFileSync(new URL(id + "/manifest.jsonc
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
 
 function repository(modules, repositoryIndexUrl = repositoryUrl) {
-    // Serve the same three documents emitted by the repository publisher.
+    // Publish one catalog plus the selected manifests.
     const catalog = { modules: {} };
     const documents = new Map([[repositoryIndexUrl, catalog]]);
     for (const [id, versions] of Object.entries(modules)) {
-        const index = { module: id, versions: {} };
-        const indexPath = id + "/index.json";
-        catalog.modules[id] = { url: indexPath };
-        const indexUrl = new URL(indexPath, repositoryIndexUrl);
-        documents.set(indexUrl.href, index);
+        const entries = {};
+        catalog.modules[id] = { versions: entries };
         for (const [version, { manifest, hash, dependencies = {} }] of Object.entries(versions)) {
-            const url = version + "/manifest.json";
-            index.versions[version] = { url, hash, dependencies };
-            documents.set(new URL(url, indexUrl).href, manifest);
+            const url = id + "/" + version + "/manifest.json";
+            entries[version] = { url, hash, dependencies };
+            documents.set(new URL(url, repositoryIndexUrl).href, manifest);
         }
     }
     return documents;
@@ -170,7 +167,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.deepEqual(Object.keys(config.modules), ["shared", "left", "right", "app"]);
     assert.equal(config.modules.left.version, "1.2.0");
     assert.equal(config.modules.right.version, "2.0.1");
-    assert.equal(calls.filter(url => url.includes("/shared/")).length, 2);
+    assert.equal(calls.filter(url => url.includes("/shared/")).length, 1);
     assert.equal(calls.includes("https://unused.test/manifest.jsonc"), false);
     assert.equal(config.xshell.assets.basePath, "/_assets");
     assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
@@ -302,13 +299,12 @@ test("bootstrap completes defaults owned by each selected Module generation", as
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {
     const fallbackUrl = "https://fallback.test/index.json";
-    const externalIndexUrl = "https://packages.test/app/index.json";
+    const externalManifestUrl = "https://packages.test/app/2.0.0/manifest.json";
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
     // Let the fallback repository advertise a module whose artifacts are hosted elsewhere.
-    docs.get(fallbackUrl).modules.app.url = externalIndexUrl;
-    docs.set(externalIndexUrl, docs.get("https://fallback.test/app/index.json"));
-    docs.set("https://packages.test/app/2.0.0/manifest.json", docs.get("https://fallback.test/app/2.0.0/manifest.json"));
+    docs.get(fallbackUrl).modules.app.versions["2.0.0"].url = externalManifestUrl;
+    docs.set(externalManifestUrl, docs.get("https://fallback.test/app/2.0.0/manifest.json"));
     const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
         website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
@@ -325,7 +321,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
         { id: fallbackUrl, url: fallbackUrl, description: "Alternate repository.", tags: [] },
         { url: repositoryUrl, ...metadata }
     ]);
-    assert.deepEqual(first.calls.filter(url => first.config.app.repositories.some(repository => repository.url === url)),
+    assert.deepEqual(first.calls.filter(url => url.endsWith("/index.json")),
         [unavailable, repositoryUrl, fallbackUrl]);
 
     // The Repositories section keeps unavailable and duplicate entries in their configured positions.
@@ -370,8 +366,8 @@ const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]])
 test("malformed catalog entries do not hide valid modules in the same repository", async () => {
     const docs = application();
     Object.assign(docs.get(repositoryUrl).modules, {
-        "invalid_id": { url: "invalid/index.json" }, broken: { url: "https://[" },
-        unsupported: { url: "file:///index.json" }, missing: {}
+        "invalid_id": { versions: {} }, broken: { versions: [] },
+        legacy: { url: "legacy/index.json" }, missing: {}
     });
     const invalidRepository = "https://invalid.test/index.json";
     docs.set(invalidRepository, { modules: [] });
@@ -379,8 +375,8 @@ test("malformed catalog entries do not hide valid modules in the same repository
     const { config, errors, warnings } = await start(docs, { repositories });
     assert.deepEqual(errors, []);
     assert.equal(config.app.id, "app");
-    for (const id of ["invalid_id", "broken", "unsupported", "missing"]) {
-        assert.ok(warnings.some(warning => warning.includes(`Skipping module '${id}'`)));
+    for (const id of ["invalid_id", "broken", "legacy", "missing"]) {
+        assert.ok(warnings.some(warning => warning.includes(`Skipping invalid module '${id}'`)));
     }
     assert.ok(warnings.includes(`Repository unavailable: ${invalidRepository}`));
     const unresolved = await start(docs, { repositories, root: "module:broken:latest" });
@@ -513,7 +509,7 @@ test("invalid installed graphs roll back once before initializing XShell", async
             cycle: { "1.0.0": entry("cycle", "1.0.0", { dependencies: { addon: "module:addon:1.0.0" } }) },
             transit: { "1.0.0": entry("transit", "1.0.0", { dependencies: { app: "module:app:1.0.0" } }) }
         });
-        docs.get(new URL("app/index.json", repositoryUrl).href).versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
+        docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
         if (name === "unavailable manifest") docs.delete(new URL("addon/1.0.0/manifest.json", repositoryUrl).href);
         const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
         const failed = await start(docs, { storage });

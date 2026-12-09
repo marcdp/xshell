@@ -28,14 +28,12 @@ See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60
 
 ## Repository index schemas
 
-`xshell/schemas/repository-index.schema.json` describes the repository's root `index.json`. Its `modules` map points to the indexes of
-individual Modules, including the XShell framework. Repository metadata is optional.
+`xshell/schemas/repository-index.schema.json` describes the root `index.json` shared by Development and Production. The `modules` map contains
+a `versions` map for each Module and the XShell framework. Every version entry carries a manifest URL, the selected generation hash, and direct
+dependency references in declaration order. Manifest URLs can be relative to the catalog or absolute HTTP(S) URLs. Repository metadata is optional.
 
-`xshell/schemas/module-index.schema.json` describes a Module's `index.json`. Its `versions` map points to the manifest for each published
-version and can carry that version's dependency references and package hash. Both indexes allow relative and absolute URL references.
-
-The schemas describe the shared Development and Production structure. Bootstrap and the C# builders retain their operational checks.
-See [Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the validation boundaries.
+Bootstrap and Pack apply operational checks in addition to the interchange schema. See
+[Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the local Pack layout.
 
 ## Public contract schemas
 

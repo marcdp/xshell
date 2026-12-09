@@ -101,7 +101,7 @@ startup script URL, favicon URL, and application fallback. Bootstrap registers `
 outside the application base path. Set the repository index URL to its actual location.
 
 For a separate repository origin, use its absolute catalog URL, allow that origin in the application's CSP `connect-src`, and serve the
-catalog, module indexes, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
+catalog, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
 and its worker script stay on the application origin. If the worker script has its own CSP response header, its `connect-src` must also allow
 the repository. Revalidate mutable indexes so reloads can see new selections. Immutable package URLs can be cached by generation.
 
@@ -141,13 +141,11 @@ The optional `tags` array uses the same validation as Pack. Tags retain their co
 The dynamic handler generates:
 
 - the repository index at `index.json` relative to the mount;
-- each module index at `<module-id>/index.json`;
 - strict-JSON `manifest.json` or `manifest.jsonc` responses enriched with generated file inventories; and
 - versioned resource URLs under `<module-id>/<version>.dev/...`, translated to the current physical module directory.
 
-The repository index contains relative URLs to module indexes. A development module index contains the local manifest version, a relative
-`<version>.dev/manifest.json` URL, and direct dependencies copied from the local definition. The browser always requests selected manifest URLs
-ending in `/manifest.json`; middleware may generate that response from an authored JSONC file.
+The repository index lists each discoverable module's authored version and direct dependencies. Its version entry uses the hash value
+`dev` and the relative URL `<module-id>/<version>.dev/manifest.json`. Middleware can generate that strict JSON response from an authored JSONC file.
 
 Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
 resource root. `DevelopmentMiddleware` delegates ordinary files internally to the shared ASP.NET Core static file pipeline and applies no-cache

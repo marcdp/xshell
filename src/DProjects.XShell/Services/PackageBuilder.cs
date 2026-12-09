@@ -33,8 +33,8 @@ namespace DProjects.XShell.Services {
 
             // use the authored identity and validate descriptor ownership before staging
             var kind = DescriptorClassifier.GetKind(descriptorPath);
-            var document = await ModuleIndexBuilder.ReadManifestDocumentAsync(descriptorPath, cancellationToken);
-            var info = ModuleIndexBuilder.ReadManifest(document, descriptorPath, kind, requireMatchingDirectoryName: false);
+            var document = await ModuleManifest.ReadManifestDocumentAsync(descriptorPath, cancellationToken);
+            var info = ModuleManifest.ReadManifest(document, descriptorPath, kind, requireMatchingDirectoryName: false);
             var root = JsonObject.Create(document)!;
             if (root.ContainsKey("app")) throw new InvalidOperationException($"Authored configuration '{descriptorPath}' must not define top-level app.");
             if (kind == DescriptorKind.XShell) ValidateFrameworkDescriptor(root);
@@ -114,13 +114,13 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        internal async Task ValidateSelectedPackageAsync(string target, string id, string version, ProductionVersionEntry entry, CancellationToken cancellationToken) {
+        internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // validate indexed identity without rehashing an unrelated archive
             var (_, owner) = await ReadPublishedPackageAsync(target, id, cancellationToken);
             if (!JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)entry.Hash) ||
                 !JsonNode.DeepEquals((owner["assets"] as JsonObject)?["url"], (JsonNode?)$"url:./{ArchiveName}") ||
                 !MatchesDependencies(owner, entry.Dependencies)) {
-                throw new InvalidOperationException($"Selected immutable package metadata does not match the module index: {target}");
+                throw new InvalidOperationException($"Selected immutable package metadata does not match the repository index: {target}");
             }
         }
 

@@ -320,11 +320,10 @@ test("x-logs providers are selected, configured or disabled by the application",
     // Resolve the dependency with the production bootstrap and the standard development index response shape.
     const catalogUrl = appBaseUrl + "index.json";
     const fetch = t.mock.method(globalThis, "fetch", async url => {
-        if (url === catalogUrl) return Response.json({ modules: { "x-logs": { url: "x-logs/index.json" } } });
-        assert.equal(url, appBaseUrl + "x-logs/index.json");
-        return Response.json({ module: "x-logs", versions: { [module.version]: {
-            url: `${module.version}.dev/manifest.json`, dependencies: module.dependencies
-        } } });
+        assert.equal(url, catalogUrl);
+        return Response.json({ modules: { "x-logs": { versions: { [module.version]: {
+            url: `x-logs/${module.version}.dev/manifest.json`, hash: "dev", dependencies: module.dependencies
+        } } } } });
     });
     const { resolveVersion } = await loadRepositories([catalogUrl], appBaseUrl);
     const discovered = await resolveVersion(reference);
@@ -335,7 +334,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         {name: "x", assetsPath: "/_assets/x/1.dev", manifest: {modules: {x: {files: []}}}},
         {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {xshell: {resolver: manifest.xshell.resolver,
             services: {logger: registration, menus: manifest.xshell.services.menus}}}},
-        {...discovered, assetsPath, assetsUrl: discovered.baseUrl, manifest: loggerManifest}
+        {...discovered, assetsPath, assetsUrl: new URL(".", discovered.manifestUrl).href, manifest: loggerManifest}
     ];
     const defaults = {maxEntries: 10000, retentionDays: 7};
     assert.deepEqual(authored.xshell.services.logger, {options: {providers: {

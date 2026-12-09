@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace DProjects.XShell.Services {
 
     internal sealed class RepositoryPublisher {
@@ -8,9 +6,10 @@ namespace DProjects.XShell.Services {
         private const string IndexName = "index.json";
 
         // methods
-        internal async Task PublishAsync(string repositoryPath, IEnumerable<BuiltPackage> packages, CancellationToken cancellationToken,
+        internal async Task<IReadOnlyList<BuiltPackage>> PublishAsync(string repositoryPath,
+            Func<CancellationToken, Task<IReadOnlyList<BuiltPackage>>> buildPackages, CancellationToken cancellationToken,
             RepositoryMetadata metadata = default) {
-            // retain the same lock file across publications and hold its exclusive handle through the final catalog update
+            // Hold the stable sibling lock from catalog read through the final replacement.
             cancellationToken.ThrowIfCancellationRequested();
             repositoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryPath));
             var parent = Path.GetDirectoryName(repositoryPath) ?? throw new InvalidOperationException("The repository directory must have a parent for its publication lock.");
@@ -19,79 +18,59 @@ namespace DProjects.XShell.Services {
             using var publicationLock = AcquireLock(lockPath);
             if (File.Exists(repositoryPath)) throw new IOException($"Cannot publish repository '{repositoryPath}': a file occupies its path.");
 
-            // load authoritative module indexes without reading selections from the root catalog or historical directories
-            var directories = Directory.Exists(repositoryPath) ? Directory.GetDirectories(repositoryPath) : [];
-            var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
-            var existing = new Dictionary<string, (ProductionModuleIndex Index, string Content)>(StringComparer.Ordinal);
-            foreach (var directory in directories.Order(StringComparer.Ordinal)) {
-                cancellationToken.ThrowIfCancellationRequested();
-                var id = Path.GetFileName(directory);
-                var indexPath = Path.Combine(directory, IndexName);
-                if (!ModuleIds.IsValid(id)) continue;
-                RequireFilePath(indexPath);
-                if (!File.Exists(indexPath)) continue;
-                var content = await File.ReadAllTextAsync(indexPath, cancellationToken);
-                existing.Add(id, (ModuleIndexBuilder.ParseProduction(content, id), content));
-            }
-
-            // prepare every affected index and validate any existing targets before installing packages
-            var builder = new PackageBuilder();
-            var moduleIds = existing.Keys.ToHashSet(StringComparer.Ordinal);
-            var indexUpdates = new List<(string Path, string Content)>();
-            var pendingPackages = new List<(string Source, string Target)>();
-            var validatedPackages = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var group in packages.GroupBy(package => package.Id, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)) {
-                cancellationToken.ThrowIfCancellationRequested();
-                var id = group.Key;
-                existing.TryGetValue(id, out var previous);
-                var merged = ModuleIndexBuilder.MergeProduction(previous.Index, group);
-                var modulePath = Path.Combine(repositoryPath, id);
-                if (File.Exists(modulePath) || (Directory.Exists(modulePath) && !directoryNames.Contains(id))) {
-                    throw new IOException($"Cannot publish module '{id}': its directory path '{modulePath}' is occupied by a conflicting entry.");
-                }
-                var indexPath = Path.Combine(modulePath, IndexName);
-                RequireFilePath(indexPath);
-                var content = ModuleIndexBuilder.CreateProductionJson(merged);
-                if (content != previous.Content) indexUpdates.Add((indexPath, content));
-                moduleIds.Add(id);
-
-                foreach (var package in group) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var target = Path.Combine(repositoryPath, package.RelativeDirectory);
-                    if (Directory.Exists(target)) {
-                        await builder.ValidateExistingPackageAsync(target, package, cancellationToken);
-                        validatedPackages.Add(package.RelativeDirectory);
-                        continue;
-                    }
-                    if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
-                    PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
-                    pendingPackages.Add((package.StagedDirectory, target));
-                }
-            }
-
-            // validate selected packages that were not already checked against a staged generation
-            foreach (var (index, _) in existing.Values) {
-                foreach (var (version, entry) in index.Versions) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var relativePath = Path.Combine(index.Module, $"{version}.{entry.Hash}");
-                    if (!validatedPackages.Contains(relativePath)) {
-                        await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), index.Module, version, entry, cancellationToken);
-                    }
-                }
-            }
-
-            // Retain omitted metadata from the old catalog and regenerate module entries from the selections.
+            // Read the root selection before building any packages. Legacy indexes require an explicit migration.
             var catalogPath = Path.Combine(repositoryPath, IndexName);
             RequireFilePath(catalogPath);
-            var existingCatalog = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
-            var previousMetadata = ReadMetadata(existingCatalog, readTags: metadata.Tags == null);
-            var catalog = RepositoryIndexBuilder.CreateJson(moduleIds, new RepositoryMetadata(
-                metadata.Id ?? previousMetadata.Id, metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
-                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon,
-                metadata.Tags ?? previousMetadata.Tags));
-            if (catalog != existingCatalog) indexUpdates.Add((catalogPath, catalog));
+            var previousContent = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
+            var previous = previousContent == null ? null : RepositoryIndexBuilder.ParseProduction(previousContent);
+            var directories = Directory.Exists(repositoryPath) ? Directory.GetDirectories(repositoryPath) : [];
+            if ((previous == null || previous.Modules.Count == 0) && directories.Any(directory => ModuleIds.IsValid(Path.GetFileName(directory))
+                && File.Exists(Path.Combine(directory, IndexName)))) {
+                throw new InvalidOperationException(RepositoryIndexBuilder.LegacyIndexError);
+            }
 
-            // each installed package and index is independently valid if a later operation fails
+            // Build every incoming package and prepare the complete catalog in memory.
+            var packages = await buildPackages(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var merged = RepositoryIndexBuilder.MergeProduction(previous, packages, metadata);
+            var catalog = RepositoryIndexBuilder.CreateJson(merged);
+
+            // Validate every incoming target before installing any generation.
+            var builder = new PackageBuilder();
+            var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
+            var pendingPackages = new List<(string Source, string Target)>();
+            var validatedPackages = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var package in packages) {
+                cancellationToken.ThrowIfCancellationRequested();
+                var modulePath = Path.Combine(repositoryPath, package.Id);
+                if (File.Exists(modulePath) || (Directory.Exists(modulePath) && !directoryNames.Contains(package.Id))) {
+                    throw new IOException($"Cannot publish module '{package.Id}': its directory path '{modulePath}' is occupied by a conflicting entry.");
+                }
+                var target = Path.Combine(repositoryPath, package.RelativeDirectory);
+                if (Directory.Exists(target)) {
+                    await builder.ValidateExistingPackageAsync(target, package, cancellationToken);
+                    validatedPackages.Add(package.RelativeDirectory);
+                    continue;
+                }
+                if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
+                PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
+                pendingPackages.Add((package.StagedDirectory, target));
+            }
+
+            // Validate previously indexed selections that were not already checked against a staged generation.
+            if (previous != null) {
+                foreach (var (id, versions) in previous.Modules) {
+                    foreach (var (version, entry) in versions) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var relativePath = Path.Combine(id, $"{version}.{entry.Hash}");
+                        if (!validatedPackages.Contains(relativePath)) {
+                            await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), id, version, entry, cancellationToken);
+                        }
+                    }
+                }
+            }
+
+            // Install all artifacts before the only catalog write. A retry can reuse already installed generations.
             cancellationToken.ThrowIfCancellationRequested();
             Directory.CreateDirectory(repositoryPath);
             foreach (var (source, target) in pendingPackages) {
@@ -99,38 +78,11 @@ namespace DProjects.XShell.Services {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 Directory.Move(source, target);
             }
-            foreach (var (path, content) in indexUpdates) {
-                cancellationToken.ThrowIfCancellationRequested();
-                await WriteIndexAsync(path, content, cancellationToken);
-            }
+            if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, cancellationToken);
+            return packages;
         }
 
         // private methods
-        private static RepositoryMetadata ReadMetadata(string? catalog, bool readTags) {
-            // An invalid root catalog can still be rebuilt from the authoritative module indexes.
-            if (catalog == null) return default;
-            try {
-                using var document = JsonDocument.Parse(catalog);
-                var root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object) return default;
-
-                // Read existing tags only when publication needs to preserve them.
-                string[]? tags = null;
-                if (readTags && root.TryGetProperty("tags", out var tagsElement)) {
-                    if (tagsElement.ValueKind != JsonValueKind.Array || tagsElement.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {
-                        throw new InvalidOperationException("Repository metadata 'tags' must be an array of strings.");
-                    }
-                    tags = tagsElement.EnumerateArray().Select(tag => tag.GetString()!).ToArray();
-                }
-
-                string? ReadString(string name) =>
-                    root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-                return new RepositoryMetadata(ReadString("id"), ReadString("label"), ReadString("description"),
-                    ReadString("author"), ReadString("website"), ReadString("icon"), tags);
-            } catch (JsonException) {
-                return default;
-            }
-        }
         private static FileStream AcquireLock(string lockPath) {
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

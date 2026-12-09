@@ -1,0 +1,168 @@
+using System.Text.Json;
+using DProjects.XShell.Services;
+
+namespace DProjects.XShell.Test {
+    public sealed class ProductionRepositoryIndexTests {
+        [Theory]
+        [InlineData("2.0.0-beta.1")]
+        [InlineData("2.0.0+build.1")]
+        public void Production_RetainsValidPrereleaseAndBuildMetadataVersions(string version) {
+            var index = RepositoryIndexBuilder.MergeProduction(null, [CreatePackage("demo", version, FirstHash)]);
+            var parsed = RepositoryIndexBuilder.ParseProduction(RepositoryIndexBuilder.CreateJson(index));
+            Assert.Equal(version, Assert.Single(parsed.Modules["demo"]).Key);
+        }
+        [Theory]
+        [InlineData("demo")]
+        [InlineData("xshell")]
+        public void Production_UsesTheSameRelativeEntryFormatForModulesAndFramework(string module) {
+            var package = CreatePackage(module, "0.9.0", FirstHash);
+            var index = RepositoryIndexBuilder.MergeProduction(null, [package]);
+            var json = RepositoryIndexBuilder.CreateJson(index);
+
+            using var document = JsonDocument.Parse(json);
+            var entry = Assert.Single(document.RootElement.GetProperty("modules").GetProperty(module).GetProperty("versions").EnumerateObject());
+            Assert.Equal("0.9.0", entry.Name);
+            Assert.Equal(["url", "hash", "dependencies"], entry.Value.EnumerateObject().Select(property => property.Name));
+            Assert.Equal($"{module}/0.9.0.{FirstHash}/manifest.json", entry.Value.GetProperty("url").GetString());
+            Assert.Equal(FirstHash, entry.Value.GetProperty("hash").GetString());
+            Assert.Empty(entry.Value.GetProperty("dependencies").EnumerateObject());
+            Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.ParseProduction(json)));
+        }
+
+        [Fact]
+        public void Production_MergesSelectionsAndPreservesOrderedDependencies() {
+            var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
+            var newest = CreatePackage("demo", "2.0.0", FirstHash);
+            var framework = CreatePackage("xshell", "1.0.0", SecondHash);
+            var existing = RepositoryIndexBuilder.MergeProduction(null, [framework, newest, original]);
+            var json = RepositoryIndexBuilder.CreateJson(existing);
+            var parsed = RepositoryIndexBuilder.ParseProduction(json);
+
+            // package enumeration order has no effect, and a repeated merge retains the existing entry
+            Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.MergeProduction(null, [original, newest, framework])));
+            Assert.Equal(["demo", "xshell"], parsed.Modules.Keys);
+            Assert.Equal(["1.0.0", "2.0.0"], parsed.Modules["demo"].Keys);
+            Assert.Equal(Dependencies, parsed.Modules["demo"]["1.0.0"].Dependencies);
+            var repeated = RepositoryIndexBuilder.MergeProduction(parsed, [original]);
+            Assert.Same(parsed.Modules["demo"]["1.0.0"], repeated.Modules["demo"]["1.0.0"]);
+            Assert.Equal(json, RepositoryIndexBuilder.CreateJson(repeated));
+
+            // a new hash selects the replacement and an older version adds a separate selection
+            var older = CreatePackage("demo", "0.9.0", FirstHash);
+            var replacement = CreatePackage("demo", "1.0.0", SecondHash, Dependencies.Reverse().ToArray());
+            var merged = RepositoryIndexBuilder.MergeProduction(parsed, [replacement, older]);
+            var roundTrip = RepositoryIndexBuilder.ParseProduction(RepositoryIndexBuilder.CreateJson(merged));
+            Assert.Equal(["0.9.0", "1.0.0", "2.0.0"], roundTrip.Modules["demo"].Keys);
+            Assert.Equal(SecondHash, roundTrip.Modules["demo"]["1.0.0"].Hash);
+            using var serialized = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(roundTrip));
+            Assert.Equal($"demo/1.0.0.{SecondHash}/manifest.json", serialized.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").GetProperty("1.0.0").GetProperty("url").GetString());
+            Assert.Equal(Dependencies.Reverse(), roundTrip.Modules["demo"]["1.0.0"].Dependencies);
+            Assert.Same(parsed.Modules["demo"]["2.0.0"], merged.Modules["demo"]["2.0.0"]);
+            Assert.Same(parsed.Modules["xshell"]["1.0.0"], merged.Modules["xshell"]["1.0.0"]);
+            Assert.Equal(json, RepositoryIndexBuilder.CreateJson(parsed));
+        }
+
+        [Fact]
+        public void Production_RejectsAmbiguousSelectionsAndConflictingMetadata() {
+            var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
+            var other = CreatePackage("demo", "1.0.0", SecondHash);
+
+            Assert.Contains("Competing package selections", Assert.Throws<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.MergeProduction(null, [original, other])).Message);
+            Assert.Contains("Competing package selections", Assert.Throws<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.MergeProduction(null, [original, original])).Message);
+
+            var existing = RepositoryIndexBuilder.MergeProduction(null, [original]);
+            foreach (var conflicting in new IReadOnlyList<KeyValuePair<string, string>>[] { Dependencies.Reverse().ToArray(), [] }) {
+                var exception = Assert.Throws<InvalidOperationException>(() =>
+                    RepositoryIndexBuilder.MergeProduction(existing, [original with { Dependencies = conflicting }]));
+                Assert.Contains("Conflicting metadata", exception.Message);
+            }
+            Assert.Equal(Dependencies, existing.Modules["demo"]["1.0.0"].Dependencies);
+        }
+
+        [Theory]
+        [InlineData("Demo", "1.0.0", FirstHash, "module id")]
+        [InlineData("demo\n", "1.0.0", FirstHash, "module id")]
+        [InlineData("demo", "01.0.0", FirstHash, "semantic version")]
+        [InlineData("demo", "1.0.0\n", FirstHash, "semantic version")]
+        [InlineData("demo", "1.0.0", "AAAAAAAAAAAAAAAA", "lowercase hexadecimal hash")]
+        [InlineData("demo", "1.0.0", "abc", "lowercase hexadecimal hash")]
+        public void Production_RejectsInvalidPackageIdentity(string module, string version, string hash, string message) {
+            var exception = Assert.Throws<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.MergeProduction(null, [CreatePackage(module, version, hash)]));
+
+            Assert.Contains(message, exception.Message);
+        }
+
+        [Fact]
+        public void Production_RejectsInconsistentPackageMetadata() {
+            var package = CreatePackage("demo", "1.0.0", FirstHash);
+            var invalid = new[] {
+                (package with { Dependencies = [Dependencies[0], Dependencies[0]] }, "repeats dependency"),
+                (package with { Dependencies = [new("Demo", "module:demo:latest")] }, "invalid dependency"),
+                (package with { Dependencies = [new("demo", " ")] }, "invalid dependency"),
+                (package with { Dependencies = [new("demo", "module:other:latest")] }, "invalid dependency")
+            };
+            foreach (var (candidate, message) in invalid) {
+                Assert.Contains(message, Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.MergeProduction(null, [candidate])).Message);
+            }
+        }
+
+        [Theory]
+        [InlineData("{}", "modules")]
+        [InlineData("[]", "contain an object")]
+        [InlineData("""{"modules":{"Demo":{"versions":{}}}}""", "module id")]
+        [InlineData("""{"modules":{"demo":{"url":"demo/index.json"}}}""", "Incompatible legacy repository index")]
+        [InlineData("""{"modules":{"demo":{"versions":[]}}}""", "versions")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "url")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","dependencies":{}}}}}}""", "hash")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa"}}}}}""", "dependencies")]
+        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"url":"demo/bad.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "semantic version")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.bad/manifest.json","hash":"bad","dependencies":{}}}}}}""", "hexadecimal hash")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":[]}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":"latest"}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
+        [InlineData("""{"modules":{},"modules":{}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"one","url":"two","hash":"aaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "invalid JSON")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaa","dependencies":{"x":"one","x":"two"}}}}}}""", "invalid JSON")]
+        [InlineData("""{"modules":{},}""", "invalid JSON")]
+        [InlineData("""{/* comment */"modules":{}}""", "invalid JSON")]
+        public void Production_RejectsMalformedIndexes(string json, string message) {
+            var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json));
+
+            Assert.Contains(message, exception.Message);
+        }
+
+        [Theory]
+        [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("/1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("../1.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("demo/1.0.0.aaaaaaaaaaaaaaaa/manifest.json?query=1")]
+        [InlineData("demo/2.0.0.aaaaaaaaaaaaaaaa/manifest.json")]
+        [InlineData("demo/1.0.0.bbbbbbbbbbbbbbbb/manifest.json")]
+        [InlineData("1.0.0.aaaaaaaaaaaaaaaa\\manifest.json")]
+        public void Production_RejectsManifestUrlsOutsideTheExactLocalLayout(string url) {
+            var json = $$"""
+                { "modules": { "demo": { "versions": {
+                    "1.0.0": { "url": {{JsonSerializer.Serialize(url)}}, "hash": "{{FirstHash}}", "dependencies": {} }
+                } } } }
+                """;
+
+            Assert.Contains("relative manifest URL", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+        }
+
+        // private members
+        private const string FirstHash = "aaaaaaaaaaaaaaaa";
+        private const string SecondHash = "bbbbbbbbbbbbbbbb";
+        private static readonly KeyValuePair<string, string>[] Dependencies = [
+            new("z-base", "module:z-base:latest"), new("a-override", "module:a-override:^1.0.0")
+        ];
+
+        private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging");
+        }
+
+    }
+}

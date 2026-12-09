@@ -52,8 +52,8 @@ Module specifications are normally authored as `manifest.jsonc`. A representativ
 }
 ```
 
-A module manifest may contribute its local module definition and other effective sections such as `xshell`. `ModuleIndexBuilder` copies the local
-definition's `dependencies` into the version entry in the module index. Browser discovery follows those dependencies; it does not scan
+A module manifest may contribute its local module definition and other effective sections such as `xshell`. `RepositoryIndexBuilder` copies the local
+definition's `dependencies` into the version entry in the repository index. Browser discovery follows those dependencies; it does not scan
 downloaded manifests for `configUrl` references.
 
 Modules contribute service configuration under `xshell.services.<service-name>.options`. Declare named application menus under
@@ -62,7 +62,7 @@ available throughout the application. Declare routes under `xshell.services.area
 Page target values before merging contributions to the same Area. The literal route keys follow [generic precedence](#merge-and-precedence),
 so a later value replaces the same key in place. See [Areas and Menus](../30-subsystems/10-areas.md#menus-and-home).
 
-The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the module index. Development middleware can generate that strict
+The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the repository index. Development middleware can generate that strict
 JSON response from either an authored `manifest.json` or `manifest.jsonc` file.
 
 ## Framework descriptor metadata
@@ -138,7 +138,7 @@ For example:
 }
 ```
 
-Development generation names are `<version>.dev`. Other environments require a `hash` from the module index and use `<version>.<hash>`. The active host
+Development generation names are `<version>.dev`. Other environments require a `hash` from the repository index and use `<version>.<hash>`. The active host
 sets `xshell.assets.basePath` to `/_assets` explicitly. The framework manifest still authors `app:/_assets`, but the current host does not use that
 value to select a different virtual namespace.
 

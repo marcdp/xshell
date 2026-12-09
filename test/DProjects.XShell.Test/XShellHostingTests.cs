@@ -171,23 +171,18 @@ namespace DProjects.XShell.Test {
             var configuredUrl = WebUtility.HtmlDecode(Regex.Match(body, "<meta name=\"xshell:app.repository\" content=\"(?<url>[^\"]+)\"").Groups["url"].Value);
             Assert.Equal(repositoryPath, configuredUrl);
 
-            // Follow the repository's module index URL to the development generation.
+            // Follow the repository's selected development generation.
             var repositoryUrl = new Uri(host.Client.BaseAddress!, configuredUrl);
             using var catalog = await host.Client.GetAsync(repositoryUrl, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, catalog.StatusCode);
             using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
-            var indexUrl = new Uri(repositoryUrl, repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("url").GetString()!);
-            using var index = await host.Client.GetAsync(indexUrl, cancellationToken);
-            Assert.Equal(HttpStatusCode.OK, index.StatusCode);
-            using var descriptor = JsonDocument.Parse(await index.Content.ReadAsStringAsync(cancellationToken));
-            Assert.Equal("xshell", descriptor.RootElement.GetProperty("module").GetString());
-            var generation = descriptor.RootElement.GetProperty("versions").GetProperty("0.9.0");
-            Assert.False(generation.TryGetProperty("hash", out _));
+            var generation = repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("versions").GetProperty("0.9.0");
+            Assert.Equal("dev", generation.GetProperty("hash").GetString());
             var manifestPath = generation.GetProperty("url").GetString()!;
-            Assert.Equal("0.9.0.dev/manifest.json", manifestPath);
+            Assert.Equal("xshell/0.9.0.dev/manifest.json", manifestPath);
 
             // Verify that the versioned development route serves the manifest and framework asset.
-            var manifestUrl = new Uri(indexUrl, manifestPath);
+            var manifestUrl = new Uri(repositoryUrl, manifestPath);
             using var manifest = await host.Client.GetAsync(manifestUrl, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, manifest.StatusCode);
             using var resource = await host.Client.GetAsync(new Uri(manifestUrl, "xshell.js"), cancellationToken);

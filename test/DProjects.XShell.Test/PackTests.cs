@@ -105,22 +105,13 @@ namespace DProjects.XShell.Test {
                 "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module", "--tags", "ui", "--tags=framework");
             AssertTags(AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module"), "ui", "framework");
 
-            // Replace the catalog's module entries to verify publication derives them from module indexes.
-            File.WriteAllText(catalogPath, """
-                {
-                    "id": "xshell-official", "label": "Official", "description": "Production modules.",
-                    "author": "XShell Team", "website": "https://example.test", "icon": "x-module",
-                    "tags": ["ui", "framework"],
-                    "modules": { "stale": { "url": "stale/index.json" } }
-                }
-                """);
+            var selected = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module")
+                .GetProperty("modules").GetProperty(ModuleId).GetRawText();
             await RunPackAsync(extra);
             var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
             AssertTags(catalog, "ui", "framework");
             Assert.Equal(["extra", ModuleId], catalog.GetProperty("modules").EnumerateObject().Select(item => item.Name));
 
-            var moduleIndexPath = Path.Combine(output, ModuleId, "index.json");
-            var moduleIndex = File.ReadAllText(moduleIndexPath);
             await RunPackAsync(source, "--label", "Stable", "--tags", "stable");
             AssertTags(AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module"), "stable");
             await RunPackAsync(source, "--description", "Stable modules.");
@@ -137,7 +128,8 @@ namespace DProjects.XShell.Test {
             AssertMetadata("xshell-stable", "", "");
             await RunPackAsync(source, "--id=", "--tags=");
             AssertTags(AssertMetadata("", "", ""));
-            Assert.Equal(moduleIndex, File.ReadAllText(moduleIndexPath));
+            Assert.Equal(selected, AssertMetadata("", "", "").GetProperty("modules").GetProperty(ModuleId).GetRawText());
+            Assert.False(File.Exists(Path.Combine(output, ModuleId, "index.json")));
 
             async Task RunPackAsync(string input, params string[] flags) {
                 Assert.Equal(0, await Program.Main(["pack", input, output, .. flags]));
@@ -353,7 +345,7 @@ namespace DProjects.XShell.Test {
             var source = await builder.ReadSourceAsync(sourcePath, cancellationToken);
             var output = workspace.PathFor("repository");
             var package = await builder.BuildAsync(source, workspace.PathFor("staging"), cancellationToken);
-            using var index = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(sourcePath, cancellationToken));
+            using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(workspace.PathFor(""), cancellationToken));
             using var canonical = JsonDocument.Parse(ReadZipFiles(Path.Combine(package.StagedDirectory, "module.zip"))["manifest.json"]);
             var published = ReadModuleDescriptor(package.StagedDirectory);
             var sourceOwner = kind == DescriptorKind.XShell ? source.Configuration["xshell"]! : source.Configuration["modules"]![id]!;
@@ -367,7 +359,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(expected, ReadDependencies(owner.GetProperty("dependencies")));
                 Assert.Equal(package.Version, owner.GetProperty("version").GetString());
             }
-            Assert.Equal(expected, ReadDependencies(index.RootElement.GetProperty("versions").GetProperty(package.Version).GetProperty("dependencies")));
+            Assert.Equal(expected, ReadDependencies(index.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("dependencies")));
             Assert.Equal(id, package.Id);
             Assert.Equal(kind, package.Kind);
             Assert.Equal("1.2.3", package.Version);
@@ -378,14 +370,14 @@ namespace DProjects.XShell.Test {
             var archiveBytes = File.ReadAllBytes(archivePath);
             var publishedManifest = Path.Combine(package.StagedDirectory, "manifest.json");
             var manifestBytes = File.ReadAllBytes(publishedManifest);
-            var production = ModuleIndexBuilder.MergeProduction(null, [package]);
-            var productionJson = ModuleIndexBuilder.CreateProductionJson(production);
-            var parsed = ModuleIndexBuilder.ParseProduction(productionJson, id);
-            var entry = parsed.Versions[package.Version];
+            var production = RepositoryIndexBuilder.MergeProduction(null, [package]);
+            var productionJson = RepositoryIndexBuilder.CreateJson(production);
+            var parsed = RepositoryIndexBuilder.ParseProduction(productionJson);
+            var entry = parsed.Modules[id][package.Version];
             using var productionDocument = JsonDocument.Parse(productionJson);
-            var url = productionDocument.RootElement.GetProperty("versions").GetProperty(package.Version).GetProperty("url").GetString()!;
-            var moduleDirectory = Path.GetDirectoryName(package.StagedDirectory)!;
-            var manifestUri = new Uri(new Uri(Path.Combine(moduleDirectory, "index.json")), url);
+            var url = productionDocument.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("url").GetString()!;
+            var repositoryDirectory = Path.GetDirectoryName(Path.GetDirectoryName(package.StagedDirectory))!;
+            var manifestUri = new Uri(new Uri(Path.Combine(repositoryDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);
             Assert.Equal(package.Hash, entry.Hash);
             Assert.Equal(expected, entry.Dependencies);

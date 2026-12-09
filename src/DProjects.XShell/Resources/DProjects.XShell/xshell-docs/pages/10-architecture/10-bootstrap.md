@@ -30,8 +30,7 @@ flowchart TD
     H[Host index.html and meta values] --> P[Resolve and admit profile]
     P --> S[Read that profile's explicit module selection]
     S --> R[Ordered repository indexes]
-    R --> V[Module indexes]
-    V --> G[Root and recursive dependency generations]
+    R --> G[Root and recursive dependency generations]
     G --> M[Selected manifests]
     M --> C[Normalized and merged config.app, config.modules, config.xshell]
     C --> E[Module engine defaults and generated resolver rules]
@@ -47,7 +46,7 @@ host index.html
     -> validate and admit the tab's profile using the application registry
     -> remember the admitted ID in sessionStorage and read its explicit module selection
     -> load available repository indexes and resolve the root and explicit references
-    -> load module indexes and schedule recursive dependencies
+    -> follow the dependency requirements in the selected version entries
     -> register one generation per module ID during resolution
     -> validate and order the dependency graph and identify the root's required modules
     -> download selected manifests
@@ -62,7 +61,7 @@ host index.html
 
 The implementation records a performance checkpoint after each major phase. It shows a delayed spinner while
 startup is running. A failure is logged, removes the spinner, and replaces the document body with an application-startup error. Individual
-repository and module index failures are warnings when another repository can satisfy the request. A manifest failure after selection is fatal.
+repository index failures are warnings when another repository can satisfy the request. A manifest failure after selection is fatal.
 
 ## Repository and version resolution
 
@@ -81,61 +80,57 @@ The browser supports:
 
 It does not implement `*`, shortened ranges such as `^1.2`, prerelease selection, build-metadata selection, or general npm SemVer expressions.
 For each reference, bootstrap examines repositories in configured order and selects the highest compatible stable version from the first repository
-with a valid module index and compatible entry.
-Bootstrap skips malformed module links with a warning and continues using valid links from the same catalog. An invalid catalog document
-excludes that repository from resolution.
+with a compatible version. Bootstrap warns about malformed module entries and uses the remaining entries in that catalog. An unavailable or
+invalid catalog is excluded from resolution.
 
-The repository index is the root `index.json` and contains repository metadata and available modules:
+The repository's root `index.json` contains module IDs, semantic versions, and the selected generation for each version, along with optional
+repository metadata. This example shows the same catalog shape used by Development and Production.
 
 ```json
 {
   "id": "xshell-dev",
   "label": "XShell Development",
-  "description": "Local development modules.",
-  "author": "",
-  "website": "",
-  "icon": "x-xshell",
   "tags": ["development", "local"],
   "modules": {
-    "xshell": { "url": "xshell/index.json" },
-    "x": { "url": "x/index.json" }
-  }
-}
-```
-
-The module index is the module-specific `index.json` and lists available versions:
-
-```json
-{
-  "module": "x",
-  "versions": {
-    "1.2.3": {
-      "url": "1.2.3.dev/manifest.json",
-      "dependencies": {
-        "xshell": "module:xshell:^1.0.0"
+    "x": {
+      "versions": {
+        "1.2.3": {
+          "url": "x/1.2.3.dev/manifest.json",
+          "hash": "dev",
+          "dependencies": { "xshell": "module:xshell:^1.0.0" }
+        }
+      }
+    },
+    "xshell": {
+      "versions": {
+        "1.0.0": {
+          "url": "xshell/1.0.0.dev/manifest.json",
+          "hash": "dev",
+          "dependencies": {}
+        }
       }
     }
   }
 }
 ```
 
-Repository index and module index requests are deduplicated by URL within each lookup. Module-resolution requests are deduplicated by the complete
-reference string. The selected-module map uses the module ID as its key. Each resolution checks the selected version and manifest URL against
-that map before reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
+Bootstrap fetches each distinct repository URL once per startup. Module-resolution requests are deduplicated by the complete reference string.
+The selected-module map uses the module ID as its key. Each resolution checks the selected version and manifest URL against that map before
+reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
 
 The same repository loader serves Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
-reports unavailable or malformed catalogs separately. It reads no module-specific indexes. Installation preview resolves the requested module
-against the configured repositories and identifies the repository supplying its selected stable version.
+reports unavailable or malformed catalogs separately. Installation preview looks up the requested module in the catalogs and identifies the
+repository supplying its selected stable version.
 
-The dependency information used for discovery comes from the selected version entry in the module index. Downloaded manifests contribute configuration, but the
-browser does not discover additional packages by following `modules.<id>.configUrl` values inside them.
+Discovery follows the dependency map in the selected version entry. Bootstrap downloads the selected manifests for configuration composition
+after resolving the graph. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
 
-`ModuleIndexBuilder` accepts full semantic versions, including prerelease and build metadata, when generating indexes. The browser selector is
-deliberately narrower and selects only plain stable `major.minor.patch` keys. Repository tooling and browser selectability are therefore distinct.
+The catalog can publish full semantic versions, including prerelease and build metadata. Bootstrap selects only plain stable
+`major.minor.patch` keys.
 
 ## Manifest normalization and merge
 
-The selected version entry's `url` must resolve to an HTTP(S) URL whose path ends in `/manifest.json` and has no query or fragment. The downloaded
+Bootstrap resolves the selected version entry's `url` against the repository index URL. The result must be an HTTP(S) URL whose path ends in `/manifest.json` and has no query or fragment. The downloaded
 document must contain `xshell` for the framework or `modules.<selected-id>` for a normal module, with a version equal to the selected index version.
 
 For each selected generation, bootstrap adds effective metadata:
@@ -146,7 +141,7 @@ For each selected generation, bootstrap adds effective metadata:
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
 The host currently fixes the effective virtual base to `/_assets`; it does not derive a selectable base from authored configuration. Production
-generations require the hash from the selected version entry in the module index.
+generations use the package hash from the selected version entry in the repository index.
 
 Manifest values are normalized recursively. `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL,
 absolute schemes remain unchanged, `/` starts at the owning generation's virtual root, and `./` or `../` resolve from the declaring logical path

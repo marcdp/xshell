@@ -24,7 +24,7 @@ Development generations are named `<version>.dev`; they do not require a package
 generations are immutable and named `<version>.<hash>`, where `hash` is the generated package-level identity. The runtime asset URL form is
 `/_assets/<module-id>/<generation>/...`, including `xshell` as a module id for framework assets.
 
-Bootstrap selects `.dev` only when `config.app.environment` is Development, ignoring any hash. Other environments require the selected module index
+Bootstrap selects `.dev` only when `config.app.environment` is Development, ignoring any hash. Other environments require the selected repository index
 entry's non-empty package hash. Service Worker rule sources use the resulting generation-qualified paths.
 
 The Service Worker owns one persistent application-scope registry. Registration is additive and serialized. Canonical `src` identifies an

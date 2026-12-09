@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://xshell.dev/schemas/repository-index.schema.json",
   "title": "XShell Repository Index",
-  "description": "Catalog of Module indexes published by an XShell repository.",
+  "description": "Catalog of modules and their selected versions in an XShell repository.",
   "type": "object",
   "required": ["modules"],
   "properties": {
@@ -15,8 +15,8 @@
     "tags": { "$ref": "./contract.schema.json#/$defs/tags", "description": "Ordered machine-readable repository classifications." },
     "modules": {
       "type": "object",
-      "description": "Module index links keyed by canonical Module ID.",
-      "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+      "description": "Version maps keyed by canonical Module ID.",
+      "propertyNames": { "$ref": "#/$defs/moduleId" },
       "additionalProperties": { "$ref": "#/$defs/moduleEntry" }
     }
   },
@@ -24,11 +24,42 @@
   "$defs": {
     "moduleEntry": {
       "type": "object",
-      "required": ["url"],
+      "required": ["versions"],
       "properties": {
-        "url": { "type": "string", "minLength": 1, "format": "uri-reference", "description": "Absolute Module index URL or reference relative to this repository index." }
+        "versions": {
+          "type": "object",
+          "description": "Generation selections keyed by full semantic version. Browser bootstrap selects plain major.minor.patch versions.",
+          "propertyNames": { "$ref": "#/$defs/semanticVersion" },
+          "additionalProperties": { "$ref": "#/$defs/versionEntry" }
+        }
       },
       "additionalProperties": false
+    },
+    "moduleId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+    "semanticVersion": {
+      "type": "string",
+      "description": "Published SemVer version, including optional prerelease identifiers and build metadata.",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "versionEntry": {
+      "type": "object",
+      "required": ["url", "hash", "dependencies"],
+      "properties": {
+        "url": { "type": "string", "minLength": 1, "format": "uri-reference", "description": "HTTP(S) manifest URL or reference relative to this repository index." },
+        "hash": { "type": "string", "minLength": 1, "description": "Selected generation hash. Development uses dev. Local Pack output uses 16 lowercase hexadecimal characters." },
+        "dependencies": {
+          "type": "object",
+          "description": "Authored Module references keyed by canonical Module ID in dependency declaration order.",
+          "propertyNames": { "$ref": "#/$defs/moduleId" },
+          "additionalProperties": { "$ref": "#/$defs/moduleReference" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "moduleReference": {
+      "type": "string",
+      "description": "Reference of the form module:<id>:<requirement>. Bootstrap supports exact major.minor.patch versions, latest, and caret (^) or tilde (~) followed by major.minor.patch. Index builders preserve authored requirements for later resolution.",
+      "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?=.*\\S).+$"
     }
   }
 }

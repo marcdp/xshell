@@ -48,7 +48,7 @@ For each engine, a definition-based resource's `meta.renderEngine` or `meta.stat
 takes precedence over the framework convention. Development and Pack compile with the same render engine precedence, so a consuming application
 cannot change the engine a resource was compiled for.
 
-`ModuleIndexBuilder` identifies the local definition, validates its version, and copies `dependencies` into the generated module index.
+`ModuleManifest` identifies the local definition and validates its version. The index builder copies `dependencies` into the generated repository index.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
 `module:<id>:<requirement>` reference.
 
@@ -57,7 +57,7 @@ version grammar for manifest versions, including prerelease and build metadata, 
 `major.minor.patch` version keys.
 
 Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location. The browser
-discovers dependencies from version entries in module indexes.
+discovers dependencies from version entries in repository indexes.
 
 ## Normalized effective module
 

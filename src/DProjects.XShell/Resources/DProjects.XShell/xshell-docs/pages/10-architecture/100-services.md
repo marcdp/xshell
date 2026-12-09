@@ -392,8 +392,8 @@ registry. Calls to the selection methods reject with a host-capability error.
 | Method | Result |
 | --- | --- |
 | `getInstalledModules()` | Frozen exact references from browser storage. Returns the pending selection when present. |
-| `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each available entry has `id`, `repository`, and `url` from its first catalog. Uses catalog indexes only and accepts `options.signal`. |
-| `getRepository(position, options?)` | Reads one catalog at a zero-based position in `config.app.repositories`. Returns the configured `id` and `position`, normalized index `url`, current metadata, and valid advertised `modules` (`id` and `url`). Does not fetch module indexes or manifests. Accepts `options.signal`. |
+| `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each available entry has `id`, `repository`, and the `url` of its first catalog. Uses catalog indexes only and accepts `options.signal`. |
+| `getRepository(position, options?)` | Reads one catalog at a zero-based position in `config.app.repositories`. Returns the configured `id` and `position`, normalized index `url`, current metadata, and valid advertised `modules` (each with its `id` and the catalog `url`). Reads only the catalog. Accepts `options.signal`. |
 | `getRepositoryModule(id, options?)` | Returns `{ definition, dependencies, repository, repositoryPosition, assetsUrl, configUrl }`. Accepts an exact stable `options.version` (defaults to latest) and `options.signal`. With a zero-based `options.repositoryPosition`, reads only that configured repository and does not fall back; otherwise uses normal precedence. |
 | `resolveInstallation(id, options?)` | Returns `{ id, reference, version, repository, configUrl }` for the highest stable version in the first configured repository that supplies one. Accepts `options.signal`. |
 | `install(reference, candidate?)` | Validates an exact reference and stages its addition. When given a confirmed candidate, requires the same repository and manifest URL. |

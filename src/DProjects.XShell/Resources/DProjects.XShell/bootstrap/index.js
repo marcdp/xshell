@@ -219,7 +219,7 @@ function readRepositoryMetadata(url, repositoryIndex) {
 }
 
 async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, signal } = {}) {
-    // Coalesce catalog and module index reads within this operation.
+    // Read each distinct catalog once while retaining every configured position.
     const requests = new Map(), repositoriesByPosition = new Map();
     function fetchIndex(url) {
         if (!requests.has(url)) requests.set(url, (async () => {
@@ -229,28 +229,24 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
         })());
         return requests.get(url);
     }
-    // Keep original positions when a lookup is restricted to a single configured catalog.
+    const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     const positions = repositoryPosition === undefined ? [...repositoryUrls.keys()] : [repositoryPosition];
     const results = await Promise.allSettled(positions.map(async position => {
         const url = normalizeRepositoryUrl(repositoryUrls[position], baseUrl);
         const repositoryIndex = await fetchIndex(url);
-        if (!repositoryIndex || !repositoryIndex.modules || typeof repositoryIndex.modules !== "object" || Array.isArray(repositoryIndex.modules)) {
-            throw new Error(`Invalid repository index: ${url}`);
-        }
-        // Keep usable index links even when another advertised module is malformed.
-        const moduleUrls = new Map();
+        if (!isRecord(repositoryIndex?.modules)) throw new Error(`Invalid repository index: ${url}`);
+
+        // A malformed module entry should leave the other catalog entries usable.
+        const modules = new Map();
         for (const [id, descriptor] of Object.entries(repositoryIndex.modules)) {
-            try {
-                if (!moduleIdPattern.test(id)) throw new Error(`Invalid module ID '${id}'`);
-                if (typeof descriptor?.url !== "string" || !descriptor.url.trim()) throw new Error("Missing module index URL");
-                const moduleUrl = new URL(descriptor.url, url);
-                if (!["http:", "https:"].includes(moduleUrl.protocol)) throw new Error(`Invalid module index URL: ${descriptor.url}`);
-                moduleUrls.set(id, moduleUrl.href);
-            } catch (error) {
-                console.warn(`Skipping module '${id}' in repository: ${url}`, error);
+            if (!moduleIdPattern.test(id) || !isRecord(descriptor?.versions) || Object.keys(descriptor).length !== 1) {
+                console.warn(`Skipping invalid module '${id}' in repository: ${url}`);
+                continue;
             }
+            modules.set(id, descriptor.versions);
         }
-        return { url, repositoryIndex, moduleUrls };
+        if (!modules.size && Object.keys(repositoryIndex.modules).length) throw new Error(`Invalid repository index: ${url}`);
+        return { url, repositoryIndex, modules };
     }));
     signal?.throwIfAborted();
     results.forEach((result, index) => {
@@ -259,33 +255,25 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
         else console.warn(`Repository unavailable: ${repositoryUrls[position]}`, result.reason);
     });
 
-    async function resolveVersion(reference) {
+    function resolveVersion(reference) {
         // Use the first repository with a compatible stable generation.
         const { id: name, version: requirement } = parseModuleReference(reference);
         for (const [repositoryPosition, repository] of repositoriesByPosition) {
-            const moduleIndexUrl = repository.moduleUrls.get(name);
-            if (!moduleIndexUrl) continue;
-            let moduleIndex;
-            try {
-                moduleIndex = await fetchIndex(moduleIndexUrl);
-            } catch (error) {
-                signal?.throwIfAborted();
-                console.warn(`Module index unavailable: ${moduleIndexUrl}`, error);
-                continue;
-            }
-            if (moduleIndex?.module !== name) continue;
-            const version = Object.keys(moduleIndex.versions ?? {}).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+            const versions = repository.modules.get(name);
+            if (!versions) continue;
+            const version = Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
             if (!version) continue;
 
-            // Validate the selected manifest location without downloading the manifest.
-            const entry = moduleIndex.versions[version];
-            if (!entry || typeof entry.url !== "string") throw new Error(`Missing manifest URL: ${name}@${version}`);
-            const manifestUrl = new URL(entry.url, moduleIndexUrl);
+            // Resolve and validate the selected entry before downloading its manifest.
+            const entry = versions[version];
+            if (typeof entry?.url !== "string" || !entry.url.trim()) throw new Error(`Missing manifest URL: ${name}@${version}`);
+            const manifestUrl = new URL(entry.url, repository.url);
             if (!["http:", "https:"].includes(manifestUrl.protocol) || !manifestUrl.pathname.endsWith("/manifest.json") || manifestUrl.search || manifestUrl.hash) {
                 throw new Error(`Invalid manifest URL: ${entry.url}`);
             }
-            return { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies ?? {},
-                manifestUrl: manifestUrl.href, baseUrl: new URL(".", manifestUrl).href };
+            if (typeof entry.hash !== "string" || !entry.hash.trim()) throw new Error(`Missing package hash: ${name}@${version}`);
+            if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${name}@${version}`);
+            return { name, hash: entry.hash, version, repositoryPosition, dependencies: entry.dependencies, manifestUrl: manifestUrl.href };
         }
         throw new Error(`Cannot resolve module: ${reference}`);
     }
@@ -403,7 +391,7 @@ function createModuleSelection({ app, modules }, profileId) {
         const catalog = repositoriesByPosition.get(position);
         if (!catalog) throw new Error(`Repository index is unavailable or invalid: ${repositoryUrls[position]}`);
         const repository = { ...readRepositoryMetadata(catalog.url, catalog.repositoryIndex), id: repositories[position].id };
-        return { repository, moduleUrls: catalog.moduleUrls, resolveVersion };
+        return { repository, modules: catalog.modules, resolveVersion };
     }
 
     return Object.freeze({
@@ -417,8 +405,8 @@ function createModuleSelection({ app, modules }, profileId) {
             // Return one entry per available module from the first catalog advertising it.
             const { repositoriesByPosition, failedRepositories } = await loadRepositories(repositoryUrls, baseUrl, { signal });
             const available = new Map();
-            for (const [position, { moduleUrls }] of repositoriesByPosition) {
-                for (const [id, url] of moduleUrls) {
+            for (const [position, { url, modules: catalogModules }] of repositoriesByPosition) {
+                for (const id of catalogModules.keys()) {
                     if (id === "xshell" || id === rootId || Object.hasOwn(modules, id) || available.has(id)) continue;
                     available.set(id, { id, url, repository: repositories[position].id });
                 }
@@ -428,9 +416,9 @@ function createModuleSelection({ app, modules }, profileId) {
         },
 
         async getRepository(position, { signal } = {}) {
-            // Return the catalog entries without opening any module indexes.
-            const { repository, moduleUrls } = await inspectRepository(position, signal);
-            return { ...repository, position, modules: Array.from(moduleUrls, ([id, url]) => ({ id, url })) };
+            // Return the module IDs and the URL of their shared catalog.
+            const { repository, modules } = await inspectRepository(position, signal);
+            return { ...repository, position, modules: Array.from(modules.keys(), id => ({ id, url: repository.url })) };
         },
 
         async getRepositoryModule(id, { version, repositoryPosition, signal } = {}) {
@@ -447,7 +435,7 @@ function createModuleSelection({ app, modules }, profileId) {
                 repository = repositories[module.repositoryPosition];
             } else {
                 const inspection = await inspectRepository(repositoryPosition, signal);
-                if (!inspection.moduleUrls.has(id)) throw new Error(`Module '${id}' is not advertised by this repository.`);
+                if (!inspection.modules.has(id)) throw new Error(`Module '${id}' is not advertised by this repository.`);
                 module = await inspection.resolveVersion(reference);
                 repository = inspection.repository;
             }
@@ -458,7 +446,7 @@ function createModuleSelection({ app, modules }, profileId) {
         },
 
         async resolveInstallation(id, { signal } = {}) {
-            // Resolve just the requested module index before showing the installation confirmation.
+            // Resolve the requested module from the catalogs before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
             const { version, repositoryPosition, manifestUrl } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
@@ -809,7 +797,7 @@ async function main() {
             const definition = module.name === "xshell" ? module.manifest.xshell : module.manifest.modules[module.name];
             if (Object.hasOwn(definition.assets ?? {}, "path")) throw new Error(`Module '${module.name}' must not define generated assets.path.`);
             const generation = environment?.toLowerCase() === "development" ? `${module.version}.dev` : `${module.version}.${module.hash}`;
-            if (environment?.toLowerCase() !== "development" && !module.hash) throw new Error(`Missing package hash: ${module.name}@${module.version}`);
+            if (environment?.toLowerCase() !== "development" && module.hash === "dev") throw new Error(`Development generation in Production: ${module.name}@${module.version}`);
             module.assetsPath = `${assetsBasePath}/${module.name}/${generation}`;
             module.manifest = normalizeManifest(module.manifest, module);
             const normalizedDefinition = module.name === "xshell" ? module.manifest.xshell : module.manifest.modules[module.name];

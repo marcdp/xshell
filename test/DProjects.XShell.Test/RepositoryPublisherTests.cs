@@ -12,28 +12,24 @@ namespace DProjects.XShell.Test {
         [InlineData("[1]", "must be an array of strings")]
         [InlineData("[\"UI\"]", "invalid tag")]
         [InlineData("[\"ui\", \"ui\"]", "duplicate tag")]
-        public async Task InvalidCatalogTags_CanBeReplacedExplicitly(string tags, string error) {
+        public async Task InvalidCatalogTags_RejectPublicationBeforeBuilding(string tags, string error) {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 // Preserve the catalog and staged package when omitted tags would retain invalid metadata.
                 var repository = Directory.CreateDirectory(Path.Combine(workspace.FullName, "repository")).FullName;
                 var catalogPath = Path.Combine(repository, "index.json");
-                var original = $$"""{ "label": "Existing", "tags": {{tags}} }""";
+                var original = $$"""{ "label": "Existing", "tags": {{tags}}, "modules": {} }""";
                 File.WriteAllText(catalogPath, original);
                 var package = await BuildAsync(workspace.FullName, "demo");
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
-                var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository, [package], token));
+                var metadata = default(RepositoryMetadata) with { Tags = ["ui"] };
+                var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository,
+                    _ => throw new InvalidOperationException("The build must not run for a malformed catalog."), token, metadata));
                 Assert.Contains(error, exception.Message);
                 Assert.Equal(original, File.ReadAllText(catalogPath));
                 Assert.False(Directory.Exists(Path.Combine(repository, "demo")));
-
-                // Explicit replacement repairs the tags while preserving other metadata.
-                var metadata = default(RepositoryMetadata) with { Tags = ["ui"] };
-                await publisher.PublishAsync(repository, [package], token, metadata);
-                using var catalog = JsonDocument.Parse(File.ReadAllText(catalogPath));
-                Assert.Equal("Existing", catalog.RootElement.GetProperty("label").GetString());
-                Assert.Equal("ui", Assert.Single(catalog.RootElement.GetProperty("tags").EnumerateArray()).GetString());
+                Assert.True(Directory.Exists(package.StagedDirectory));
             } finally {
                 workspace.Delete(recursive: true);
             }
@@ -51,26 +47,26 @@ namespace DProjects.XShell.Test {
 
                 // cancellation before publication leaves the destination and its lock untouched
                 cancelled.Cancel();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, [package], cancelled.Token));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), cancelled.Token));
                 Assert.False(File.Exists(lockPath));
                 Assert.False(Directory.Exists(repository));
 
                 // cancel while the publisher holds the lock and enumerates its incoming packages
                 using var interrupted = new CancellationTokenSource();
-                IEnumerable<BuiltPackage> Interrupt() {
+                Task<IReadOnlyList<BuiltPackage>> Interrupt(CancellationToken _) {
                     Assert.Throws<IOException>(() => {
                         using var competingLock = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                     });
                     interrupted.Cancel();
-                    yield return package;
+                    return Task.FromResult<IReadOnlyList<BuiltPackage>>([package]);
                 }
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, Interrupt(), interrupted.Token));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, Interrupt, interrupted.Token));
                 Assert.True(File.Exists(lockPath));
                 Assert.False(Directory.Exists(repository));
                 Assert.True(Directory.Exists(package.StagedDirectory));
 
                 // reuse the same lock and staged package on retry
-                await publisher.PublishAsync(repository, [package], TestContext.Current.CancellationToken);
+                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), TestContext.Current.CancellationToken);
                 Assert.True(File.Exists(Path.Combine(repository, "index.json")));
                 Assert.True(File.Exists(Path.Combine(repository, package.RelativeDirectory, "module.zip")));
             } finally {
@@ -90,13 +86,13 @@ namespace DProjects.XShell.Test {
 
                 // use the actual sibling lock to force contention independently of writer timing
                 using (var competingLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-                    var exception = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, [package], token));
+                    var exception = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token));
                     Assert.Contains("publication lock", exception.Message);
                     Assert.False(Directory.Exists(repository));
                 }
 
-                await publisher.PublishAsync(repository, [package], token);
-                Assert.True(File.Exists(Path.Combine(repository, "demo", "index.json")));
+                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token);
+                Assert.Equal("index.json", Path.GetFileName(Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.AllDirectories))));
                 Assert.True(File.Exists(lockPath));
             } finally {
                 workspace.Delete(recursive: true);
@@ -104,7 +100,7 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
-        public async Task BlockedCatalogReplacementLeavesValidModuleIndexAndCanBeRetried() {
+        public async Task BlockedCatalogReplacementPreservesOldSelectionsAndCanBeRetried() {
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block replacing an index while allowing it to be read.");
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
@@ -113,25 +109,30 @@ namespace DProjects.XShell.Test {
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
                 var original = await BuildAsync(workspace.FullName, "original");
-                await publisher.PublishAsync(repository, [original], token);
+                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var oldCatalog = File.ReadAllBytes(catalogPath);
                 var incoming = await BuildAsync(workspace.FullName, "incoming");
 
-                // keep the old catalog readable and block the atomic replacement after the module update
+                // keep the old catalog readable and block the atomic replacement after the generation is installed
                 using (var reader = new FileStream(catalogPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                    await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, [incoming], token));
+                    await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
                     Assert.Equal(oldCatalog, File.ReadAllBytes(catalogPath));
-                    using var index = JsonDocument.Parse(File.ReadAllText(Path.Combine(repository, "incoming", "index.json")));
-                    Assert.Equal(incoming.Hash, index.RootElement.GetProperty("versions").GetProperty(incoming.Version).GetProperty("hash").GetString());
+                    using var index = JsonDocument.Parse(File.ReadAllText(catalogPath));
+                    Assert.False(index.RootElement.GetProperty("modules").TryGetProperty("incoming", out _));
                     Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "manifest.json")));
                     Assert.Empty(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories));
                 }
 
-                // rebuild the staging tree and retry without rewriting the completed package or module index
+                // rebuild the staging tree and retry without rewriting the completed generation
+                var installedManifest = Path.Combine(repository, incoming.RelativeDirectory, "manifest.json");
+                var installedTime = File.GetLastWriteTimeUtc(installedManifest);
                 var retried = await BuildAsync(workspace.FullName, "incoming");
-                await publisher.PublishAsync(repository, [retried], token);
+                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([retried]), token);
                 using var catalog = JsonDocument.Parse(File.ReadAllText(catalogPath));
-                Assert.Equal(["incoming", "original"], catalog.RootElement.GetProperty("modules").EnumerateObject().Select(item => item.Name));
+                var modules = catalog.RootElement.GetProperty("modules");
+                Assert.Equal(["incoming", "original"], modules.EnumerateObject().Select(item => item.Name));
+                Assert.Equal(incoming.Hash, modules.GetProperty("incoming").GetProperty("versions").GetProperty(incoming.Version).GetProperty("hash").GetString());
+                Assert.Equal(installedTime, File.GetLastWriteTimeUtc(installedManifest));
             } finally {
                 workspace.Delete(recursive: true);
             }

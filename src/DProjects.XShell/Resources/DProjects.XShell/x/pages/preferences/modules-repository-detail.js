@@ -60,7 +60,7 @@ export default {
                     <x-listview-body>
                         <x-listview-item x-for="module in state.catalog.modules" x-attr:key="module.id" x-prop:value="module.id" x-attr:label="module.id" icon="x-module">
                             <span><x-chip x-attr:label="module.active ? 'Active' : 'Not loaded'"></x-chip></span>
-                            <x-anchor class="plain" x-attr:href="module.url" target="_blank" rel="noopener" tooltip="Open module index in a new tab"
+                            <x-anchor class="plain" x-attr:href="module.url" target="_blank" rel="noopener" tooltip="Open repository index in a new tab"
                                 x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation">
                                 <x-icon icon="x-open-in-new"></x-icon>
                             </x-anchor>

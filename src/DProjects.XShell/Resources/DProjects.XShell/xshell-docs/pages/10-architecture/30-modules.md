@@ -8,7 +8,7 @@ manifest contributor. The **application** includes the root, selected modules, t
 
 | Concept | Meaning |
 | --- | --- |
-| Module reference | `module:<id>:<requirement>` in host metadata or a dependency value in a module index. |
+| Module reference | `module:<id>:<requirement>` in host metadata or a dependency value in a repository index. |
 | Authored module definition | The local `modules.<id>` object in that module's `manifest.jsonc`. |
 | Explicit user selection | An exact module reference saved in this browser for this application mount and root ID. |
 | Resolved module definition | Final normalized `config.modules.<id>` selected through repository metadata. |
@@ -41,7 +41,7 @@ A module manifest contains its local definition under its canonical id:
 The key is the module identity. Valid ids match `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`; `xshell` is reserved for the framework. A normal module's id
 must also match its immediate directory name when the server builds its index.
 
-`ModuleIndexBuilder` copies the local definition's direct `dependencies` into the module index. Browser bootstrap recursively follows those
+`RepositoryIndexBuilder` copies the local definition's direct `dependencies` into the repository index. Browser bootstrap recursively follows those
 index entries. It does not discover packages from `configUrl` entries inside the downloaded manifest. Dependencies are resolved before dependents,
 cycles are rejected during merge, and selecting incompatible generations for one module id is an error.
 

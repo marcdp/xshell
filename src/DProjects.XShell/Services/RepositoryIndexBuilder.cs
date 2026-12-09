@@ -6,9 +6,13 @@ namespace DProjects.XShell.Services {
     internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
         IReadOnlyList<string>? Tags);
 
+    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
+    internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
+
     internal sealed class RepositoryIndexBuilder {
 
         // vars
+        internal const string LegacyIndexError = "Incompatible legacy repository index. Regenerate or migrate the repository before publishing.";
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
@@ -16,35 +20,122 @@ namespace DProjects.XShell.Services {
             RepositoryMetadata metadata = default) {
             ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
 
-            // discover modules with valid authored descriptors for the Development catalog
-            var modules = new List<string>();
+            // Discover the authored generation of every module in the Development repository.
+            var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
             foreach (var directory in Directory.EnumerateDirectories(repositoryPath)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ModuleIds.IsValid(Path.GetFileName(directory)) || isContained?.Invoke(directory) == false) continue;
 
-                var manifest = ModuleIndexBuilder.FindManifest(directory);
+                var manifest = ModuleManifest.FindManifest(directory);
                 if (manifest == null || isContained?.Invoke(manifest) == false) continue;
-                var info = await ModuleIndexBuilder.ReadManifestAsync(manifest, cancellationToken);
-                modules.Add(info.Module);
+                var info = await ModuleManifest.ReadManifestAsync(manifest, cancellationToken);
+                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies) });
             }
-
-            return CreateJson(modules, metadata);
+            return CreateJson(new(metadata, modules));
         }
 
-        internal static string CreateJson(IEnumerable<string> moduleIds, RepositoryMetadata metadata = default) {
-            ArgumentNullException.ThrowIfNull(moduleIds);
+        internal static RepositoryIndex ParseProduction(string json) {
+            // Read the authoritative catalog as strict JSON, with unique names in every object.
+            const string context = "Production repository index";
+            JsonDocument document;
+            try {
+                document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            } catch (JsonException exception) {
+                throw new InvalidOperationException($"{context} contains invalid JSON: {exception.Message}", exception);
+            }
+            using (document) {
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} must contain an object.");
+                foreach (var property in root.EnumerateObject()) {
+                    if (property.Name is not ("id" or "label" or "description" or "author" or "website" or "icon" or "tags" or "modules")) {
+                        throw new InvalidOperationException($"{context} contains unexpected property '{property.Name}'.");
+                    }
+                }
+                var declaredModules = RequireProperty(root, "modules", JsonValueKind.Object, context);
+                var metadata = ReadMetadata(root);
+                var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
+                foreach (var module in declaredModules.EnumerateObject()) {
+                    ValidateModuleId(module.Name);
+                    var moduleContext = $"Production module '{module.Name}'";
+                    if (module.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{moduleContext} must contain an object.");
+                    if (module.Value.TryGetProperty("url", out _) && !module.Value.TryGetProperty("versions", out _)) {
+                        throw new InvalidOperationException(LegacyIndexError);
+                    }
+                    var declaredVersions = RequireProperty(module.Value, "versions", JsonValueKind.Object, moduleContext);
+                    if (module.Value.GetPropertyCount() != 1) throw new InvalidOperationException($"{moduleContext} contains unexpected properties.");
 
-            // derive the same catalog from module identities in either environment
+                    // Validate the local immutable package address and retain dependency declaration order.
+                    var versions = new Dictionary<string, RepositoryVersionEntry>(StringComparer.Ordinal);
+                    foreach (var version in declaredVersions.EnumerateObject()) {
+                        var versionContext = $"{moduleContext} version '{version.Name}'";
+                        if (version.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{versionContext} must contain an object.");
+                        var url = RequireProperty(version.Value, "url", JsonValueKind.String, versionContext).GetString()!;
+                        var hash = RequireProperty(version.Value, "hash", JsonValueKind.String, versionContext).GetString()!;
+                        var dependencies = ModuleManifest.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
+                        if (version.Value.GetPropertyCount() != 3) throw new InvalidOperationException($"{versionContext} contains unexpected properties.");
+                        ValidateVersionIdentity(version.Name, hash, versionContext);
+                        var expectedUrl = GetManifestUrl(module.Name, version.Name, hash);
+                        if (url != expectedUrl) throw new InvalidOperationException($"{versionContext} must use the relative manifest URL '{expectedUrl}'.");
+                        versions.Add(version.Name, new(hash, dependencies));
+                    }
+                    modules.Add(module.Name, versions);
+                }
+                return new(metadata, modules);
+            }
+        }
+
+        internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata metadata = default) {
+            // Preserve all existing selections and require one incoming selection per module and version.
+            var modules = existing?.Modules.ToDictionary(module => module.Key, module => new Dictionary<string, RepositoryVersionEntry>(module.Value, StringComparer.Ordinal),
+                StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
+            var incoming = new HashSet<(string Module, string Version)>();
+            foreach (var package in packages) {
+                ValidateModuleId(package.Id);
+                var context = $"Production module '{package.Id}' version '{package.Version}'";
+                ValidateVersionIdentity(package.Version, package.Hash, context);
+                ModuleManifest.ValidateDependencies(package.Dependencies, context);
+                if (!incoming.Add((package.Id, package.Version))) {
+                    throw new InvalidOperationException($"Competing package selections for '{package.Id}' version '{package.Version}'.");
+                }
+
+                // Preserve matching metadata or select a different immutable generation.
+                if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = new(StringComparer.Ordinal));
+                if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == package.Hash) {
+                    if (!previous.Dependencies.SequenceEqual(package.Dependencies)) {
+                        throw new InvalidOperationException($"Conflicting metadata for '{package.Id}' version '{package.Version}' and hash '{package.Hash}'.");
+                    }
+                    continue;
+                }
+                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray());
+            }
+            var previousMetadata = existing?.Metadata ?? default;
+            return new(new RepositoryMetadata(
+                metadata.Id ?? previousMetadata.Id, metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
+                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon,
+                metadata.Tags ?? previousMetadata.Tags), modules);
+        }
+
+        internal static string CreateJson(RepositoryIndex index) {
+            // Sort module and version keys ordinally while retaining authored dependency order.
             var modules = new JsonObject();
-            foreach (var id in moduleIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) {
-                if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid repository module id '{id}'.");
-                modules[id] = new JsonObject { ["url"] = $"{id}/index.json" };
+            foreach (var (id, entries) in index.Modules.OrderBy(module => module.Key, StringComparer.Ordinal)) {
+                var versions = new JsonObject();
+                foreach (var (version, entry) in entries.OrderBy(item => item.Key, StringComparer.Ordinal)) {
+                    versions[version] = new JsonObject {
+                        ["url"] = GetManifestUrl(id, version, entry.Hash),
+                        ["hash"] = entry.Hash,
+                        ["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
+                            new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value))))
+                    };
+                }
+                modules[id] = new JsonObject { ["versions"] = versions };
             }
 
-            // Write every repository metadata field and preserve authored tag order.
+            // Preserve repository metadata and authored tag order.
+            var metadata = index.Metadata;
             var tags = metadata.Tags ?? [];
             MetadataTags.Validate(tags, "Repository metadata 'tags'");
-            var catalog = new JsonObject {
+            return new JsonObject {
                 ["id"] = metadata.Id ?? "",
                 ["label"] = metadata.Label ?? "",
                 ["description"] = metadata.Description ?? "",
@@ -53,8 +144,44 @@ namespace DProjects.XShell.Services {
                 ["icon"] = metadata.Icon ?? "",
                 ["tags"] = new JsonArray(tags.Select(tag => JsonValue.Create(tag)).ToArray()),
                 ["modules"] = modules
-            };
-            return catalog.ToJsonString(JsonOptions);
+            }.ToJsonString(JsonOptions);
+        }
+
+        // private methods
+        private static string GetManifestUrl(string id, string version, string hash) => $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
+
+        private static void ValidateModuleId(string id) {
+            if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
+        }
+
+        private static void ValidateVersionIdentity(string version, string hash, string context) {
+            if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
+            if (hash is not { Length: 16 } || hash.Any(character => !char.IsAsciiHexDigitLower(character))) {
+                throw new InvalidOperationException($"{context} must have a 16-character lowercase hexadecimal hash.");
+            }
+        }
+
+        private static JsonElement RequireProperty(JsonElement element, string name, JsonValueKind kind, string context) {
+            if (!element.TryGetProperty(name, out var property) || property.ValueKind != kind) {
+                throw new InvalidOperationException($"{context} must contain a '{name}' property of type {kind}.");
+            }
+            return property;
+        }
+
+        private static RepositoryMetadata ReadMetadata(JsonElement root) {
+            // Omitted fields are allowed. Validate present fields before merging new values.
+            string? ReadString(string name) => root.TryGetProperty(name, out _)
+                ? RequireProperty(root, name, JsonValueKind.String, "Production repository index").GetString() : null;
+            string[]? tags = null;
+            if (root.TryGetProperty("tags", out var declared)) {
+                if (declared.ValueKind != JsonValueKind.Array || declared.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {
+                    throw new InvalidOperationException("Repository metadata 'tags' must be an array of strings.");
+                }
+                tags = declared.EnumerateArray().Select(tag => tag.GetString()!).ToArray();
+                MetadataTags.Validate(tags, "Repository metadata 'tags'");
+            }
+            return new(ReadString("id"), ReadString("label"), ReadString("description"), ReadString("author"),
+                ReadString("website"), ReadString("icon"), tags);
         }
     }
 }

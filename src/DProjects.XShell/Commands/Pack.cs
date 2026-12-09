@@ -43,26 +43,24 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
-            // validate every source manifest and its identity before staging or publishing packages
-            var builder = new PackageBuilder();
-            var modules = await FindSourceModulesAsync(sourcePath, builder, cancellationToken);
-
-            // build every canonical package in private staging on the output filesystem
+            // Stage on the destination filesystem, with package building inside the publication lock.
             var parent = Path.GetDirectoryName(outputPath) ?? throw new InvalidOperationException("The repository directory must have a parent for staging and publication.");
             var stagingPath = Path.Combine(parent, $".{Path.GetFileName(outputPath)}-pack-{Guid.NewGuid():N}.tmp");
-            Directory.CreateDirectory(stagingPath);
             try {
-                var packages = new List<BuiltPackage>();
-                foreach (var module in modules) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    packages.Add(await builder.BuildAsync(module, stagingPath, cancellationToken));
-                }
-
-                // publish the staged generations and report their manifest paths
                 string[]? tags = Tags switch { [] => null, [""] => [], _ => Tags };
                 var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
                     Website.LastOrDefault(), Icon.LastOrDefault(), tags);
-                await new RepositoryPublisher().PublishAsync(outputPath, packages, cancellationToken, metadata);
+                var packages = await new RepositoryPublisher().PublishAsync(outputPath, async token => {
+                    // Validate every source manifest before building the canonical packages.
+                    var builder = new PackageBuilder();
+                    var modules = await FindSourceModulesAsync(sourcePath, builder, token);
+                    var staged = new List<BuiltPackage>();
+                    foreach (var module in modules) {
+                        token.ThrowIfCancellationRequested();
+                        staged.Add(await builder.BuildAsync(module, stagingPath, token));
+                    }
+                    return staged;
+                }, cancellationToken, metadata);
                 foreach (var package in packages) {
                     await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
                 }
@@ -76,12 +74,12 @@ namespace DProjects.XShell.Commands {
         private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, PackageBuilder builder, CancellationToken cancellationToken) {
             // a manifest in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();
-            var manifest = ModuleIndexBuilder.FindManifest(sourcePath);
+            var manifest = ModuleManifest.FindManifest(sourcePath);
             var directories = manifest != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
             var modules = new Dictionary<string, SourceModule>(StringComparer.Ordinal);
             foreach (var directory in directories) {
                 cancellationToken.ThrowIfCancellationRequested();
-                var descriptorPath = manifest ?? ModuleIndexBuilder.FindManifest(directory);
+                var descriptorPath = manifest ?? ModuleManifest.FindManifest(directory);
                 if (descriptorPath == null) continue;
                 var module = await builder.ReadSourceAsync(descriptorPath, cancellationToken);
                 if (!modules.TryAdd(module.Id, module)) {

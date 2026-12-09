@@ -81,8 +81,9 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
-- keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack publishes production packages and
-  indexes incrementally. The Chromium integration test verifies production Cookbook startup from ZIPs using the existing host bootstrap.
+- keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production
+  packages incrementally and atomically commits their selections in the root repository index.
+  The Chromium integration test verifies production Cookbook startup from ZIPs using the existing host bootstrap.
 
 ## Components, Pages, and contracts
 

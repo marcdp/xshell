@@ -552,11 +552,11 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("demo", "{ \"modules\": { \"demo\": { \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:*\" } } } }")]
         [InlineData("xshell", "{ \"xshell\": { \"version\": \"0.9.0\" } }")]
-        public async Task DevelopmentModuleIndex_GetAndHeadUseManifest(string moduleId, string manifest) {
+        public async Task DevelopmentRepositoryIndex_GetAndHeadIncludeGeneration(string moduleId, string manifest) {
             using var workspace = new TemporaryDirectory();
             workspace.Write($"resources/{moduleId}/manifest.jsonc", manifest);
             var root = workspace.PathFor("resources");
-            var path = $"/_resources/{moduleId}/index.json";
+            const string path = "/_resources/index.json";
 
             var get = await SendAsync(root, path);
             var head = await SendAsync(root, path, HttpMethods.Head);
@@ -571,12 +571,11 @@ namespace DProjects.XShell.Test {
             AssertNoCache(head);
             Assert.Equal(0, get.NextCalls + head.NextCalls);
             using var index = JsonDocument.Parse(get.Text);
-            Assert.Equal(moduleId, index.RootElement.GetProperty("module").GetString());
-            var generation = index.RootElement.GetProperty("versions").GetProperty("0.9.0");
-            Assert.Equal("0.9.0.dev/manifest.json", generation.GetProperty("url").GetString());
-            Assert.False(generation.TryGetProperty("hash", out _));
+            var generation = index.RootElement.GetProperty("modules").GetProperty(moduleId).GetProperty("versions").GetProperty("0.9.0");
+            Assert.Equal($"{moduleId}/0.9.0.dev/manifest.json", generation.GetProperty("url").GetString());
+            Assert.Equal("dev", generation.GetProperty("hash").GetString());
             Assert.False(generation.TryGetProperty("path", out _));
-            Assert.Equal(["dependencies", "url"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
+            Assert.Equal(["dependencies", "hash", "url"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
             if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }
@@ -592,14 +591,9 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, catalog.StatusCode);
             using var repository = JsonDocument.Parse(catalog.Body);
             var entry = repository.RootElement.GetProperty("modules").GetProperty("x-logs");
-            Assert.Equal("url", Assert.Single(entry.EnumerateObject()).Name);
-            var indexPath = "/_resources/" + entry.GetProperty("url").GetString();
-            var module = await SendAsync(root, indexPath);
-            Assert.Equal(200, module.StatusCode);
-            using var index = JsonDocument.Parse(module.Body);
-            var generation = Assert.Single(index.RootElement.GetProperty("versions").EnumerateObject());
+            var generation = Assert.Single(entry.GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", generation.Name);
-            var manifestPath = "/_resources/x-logs/" + generation.Value.GetProperty("url").GetString();
+            var manifestPath = "/_resources/" + generation.Value.GetProperty("url").GetString();
             var descriptor = await SendAsync(root, manifestPath);
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
@@ -610,7 +604,7 @@ namespace DProjects.XShell.Test {
             var resource = await SendAsync(root, manifestPath[..manifestPath.LastIndexOf('/')] + resourcePath);
             Assert.Equal(200, resource.StatusCode);
             Assert.Contains($"export default class {implementationName}", resource.Text);
-            Assert.Equal(0, catalog.NextCalls + module.NextCalls + descriptor.NextCalls + resource.NextCalls);
+            Assert.Equal(0, catalog.NextCalls + descriptor.NextCalls + resource.NextCalls);
         }
         [Fact]
         public async Task DevelopmentRepository_CompilesLogPagesAndViewer() {
@@ -663,16 +657,17 @@ namespace DProjects.XShell.Test {
             Assert.Equal(404, oldPage.StatusCode);
         }
         [Fact]
-        public async Task DevelopmentModuleIndex_ReflectsManifestChanges() {
+        public async Task DevelopmentRepositoryIndex_ReflectsManifestVersionChanges() {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"0.9.0\" } } }");
             var root = workspace.PathFor("resources");
-            var first = await SendAsync(root, "/_resources/demo/index.json");
+            var first = await SendAsync(root, "/_resources/index.json");
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"1.0.0\" } } }");
-            var second = await SendAsync(root, "/_resources/demo/index.json");
+            var second = await SendAsync(root, "/_resources/index.json");
 
             Assert.Contains("0.9.0", first.Text);
             Assert.Contains("1.0.0", second.Text);
+            Assert.DoesNotContain("0.9.0", second.Text);
             Assert.Equal(0, first.NextCalls + second.NextCalls);
         }
         [Fact]
@@ -706,7 +701,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal("", index.RootElement.GetProperty("icon").GetString());
             Assert.Empty(index.RootElement.GetProperty("tags").EnumerateArray());
             Assert.Equal(["x-demo", "xshell"], index.RootElement.GetProperty("modules").EnumerateObject().Select(item => item.Name));
-            Assert.Equal("x-demo/index.json", index.RootElement.GetProperty("modules").GetProperty("x-demo").GetProperty("url").GetString());
+            Assert.Equal("x-demo/1.2.3.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("x-demo")
+                .GetProperty("versions").GetProperty("1.2.3").GetProperty("url").GetString());
             Assert.Contains("x-filesystem", updated.Text);
             Assert.DoesNotContain("x-filesystem", removed.Text);
             Assert.Equal(0, get.NextCalls + head.NextCalls + updated.NextCalls + removed.NextCalls);
@@ -733,7 +729,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
             Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
             Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
-            Assert.Equal("demo/index.json", index.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("url").GetString());
+            Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
+                .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
         }
         [Theory]
         [InlineData("Development")]
@@ -775,44 +772,15 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, response.NextCalls);
         }
         [Theory]
-        [InlineData("/_resources/missing/index.json", 404, 0)]
+        [InlineData("/_resources/demo/index.json", 204, 1)]
         [InlineData("/_resources/demo/0.9.0.dev/index.json", 204, 1)]
         [InlineData("/_resources/../index.json", 404, 0)]
-        [InlineData("/_resources/bad.id/index.json", 404, 0)]
-        [InlineData("/else/demo/index.json", 204, 1)]
-        public async Task DevelopmentModuleIndex_RejectsOrFallsThrough(string path, int status, int nextCalls) {
+        public async Task DevelopmentRepositoryIndex_OnlyGeneratesTheRootIndex(string path, int status, int nextCalls) {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var response = await SendAsync(workspace.PathFor("resources"), path);
             Assert.Equal(status, response.StatusCode);
             Assert.Equal(nextCalls, response.NextCalls);
-        }
-        [Theory]
-        [InlineData("Demo")]
-        [InlineData("demo_one")]
-        [InlineData("1demo")]
-        [InlineData("demo--one")]
-        [InlineData("demo.one")]
-        public async Task DevelopmentModuleIndex_RejectsNoncanonicalDirectory(string id) {
-            using var workspace = new TemporaryDirectory();
-            workspace.Write($"resources/{id}/manifest.jsonc", $$"""{ "modules": { "{{id}}": { "version": "0.9.0" } } }""");
-            var response = await SendAsync(workspace.PathFor("resources"), $"/_resources/{id}/index.json");
-            Assert.Equal(404, response.StatusCode);
-            Assert.Equal(0, response.NextCalls);
-        }
-        [Fact]
-        public async Task DevelopmentModuleIndex_MissingManifestReturns404_AndProductionDoesNotGenerate() {
-            using var workspace = new TemporaryDirectory();
-            Directory.CreateDirectory(workspace.PathFor("resources/demo"));
-            var root = workspace.PathFor("resources");
-            var missing = await SendAsync(root, "/_resources/demo/index.json");
-            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
-            var production = await SendStaticAsync(root, "/_resources/demo/index.json");
-
-            Assert.Equal(404, missing.StatusCode);
-            Assert.Equal(0, missing.NextCalls);
-            Assert.Equal(204, production.StatusCode);
-            Assert.Equal(1, production.NextCalls);
         }
         [Fact]
         public async Task VersionedResources_UsePhysicalFilesAndExistingCompilationStages() {

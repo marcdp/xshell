@@ -38,17 +38,16 @@ namespace DProjects.XShell.Test {
             var workspace = Directory.CreateTempSubdirectory("xshell-production-runtime-");
             try {
                 // Read the actual authored identities and dependencies for the browser fixture.
-                var manifests = new List<ModuleIndexBuilder.ManifestInfo>();
+                var manifests = new List<ModuleManifest.ManifestInfo>();
                 foreach (var directory in Directory.GetDirectories(resources)) {
-                    var manifest = ModuleIndexBuilder.FindManifest(directory);
-                    if (manifest != null) manifests.Add(await ModuleIndexBuilder.ReadManifestAsync(manifest, token));
+                    var manifest = ModuleManifest.FindManifest(directory);
+                    if (manifest != null) manifests.Add(await ModuleManifest.ReadManifestAsync(manifest, token));
                 }
                 var app = manifests.Single(module => module.Module == "x-demo");
-                var descriptor = ModuleIndexBuilder.FindManifest(Path.Combine(resources, app.Module))!;
+                var descriptor = ModuleManifest.FindManifest(Path.Combine(resources, app.Module))!;
                 var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework"] };
                 using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token, metadata: metadata));
-                using var developmentIndex = JsonDocument.Parse(await new ModuleIndexBuilder().BuildAsync(descriptor, token));
-                var dependencies = developmentIndex.RootElement.GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
+                var dependencies = developmentCatalog.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
                 Assert.Equal(app.Dependencies, dependencies.EnumerateObject().Select(property => new KeyValuePair<string, string>(property.Name, property.Value.GetString()!)));
                 using var developmentDescriptor = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor, DescriptorKind.Module, token));
                 var developmentPage = developmentDescriptor.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("files")

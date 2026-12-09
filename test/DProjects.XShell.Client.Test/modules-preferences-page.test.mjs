@@ -47,9 +47,9 @@ test("repository details retain bootstrap metadata while loading and show curren
 
     response.resolve({ id: first.id, url: first.url, position: 0, label: "Fresh label", description: "Fresh summary",
         author: "Fresh author", website: "/about", icon: "x-check", tags: ["catalog"], modules: [
-            { id: "xshell", url: "https://example.test/xshell/index.json" },
-            { id: "saved", url: "https://example.test/saved/index.json" },
-            { id: "orders", url: "https://example.test/orders/index.json" }
+            { id: "xshell", url: first.url },
+            { id: "saved", url: first.url },
+            { id: "orders", url: first.url }
         ]
     });
     await readRepository.mock.calls[0].result;
@@ -221,6 +221,8 @@ test("module details load an inactive exact version from its repository without 
     assert.equal(fetch.mock.callCount(), 0);
 });
 
+const developmentModule = directory => ({ versions: { "1.0.0": { url: directory + "/1.0.0.dev/manifest.json", hash: "dev", dependencies: {} } } });
+
 function loadPage(t, repositories, fetchIndex) {
     // Exercise the load hook and capture its background work separately from Page startup.
     const fetch = t.mock.method(globalThis, "fetch", fetchIndex);
@@ -239,7 +241,7 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     // Hold back the first response so completion order differs from configured precedence.
     const pending = Promise.withResolvers();
     const {state, fetch, completed} = loadPage(t, [first, second], async url => url === first.url ? pending.promise : Response.json({modules: {
-        beta: {url: "beta/index.json"}, shared: {url: "duplicate/index.json"}
+        beta: developmentModule("beta"), shared: developmentModule("duplicate")
     }}));
     assert.deepEqual(state.repositories.map(repo => [repo.id, repo.label, repo.tags]), [
         [first.id, first.label, first.tags], [second.id, second.url, []]
@@ -249,15 +251,15 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url]);
 
     pending.resolve(Response.json({id: "ignored-catalog-id", modules: {
-        xshell: {url: "xshell/index.json"}, x: {url: "x/index.json"}, "x-test": {url: "x-test/index.json"},
-        shared: {url: "../shared/index.json"}, alpha: {url: "/modules/alpha/index.json"}
+        xshell: developmentModule("xshell"), x: developmentModule("x"), "x-test": developmentModule("x-test"),
+        shared: developmentModule("../shared"), alpha: developmentModule("/modules/alpha")
     }}));
     await completed;
 
     assert.deepEqual(state.availableModules, [
-        {id: "alpha", repository: first.id, url: "https://example.test/modules/alpha/index.json"},
-        {id: "beta", repository: second.id, url: "https://example.test/second/beta/index.json"},
-        {id: "shared", repository: first.id, url: "https://example.test/first/shared/index.json"}
+        {id: "alpha", repository: first.id, url: first.url},
+        {id: "beta", repository: second.id, url: second.url},
+        {id: "shared", repository: first.id, url: first.url}
     ]);
     assert.equal(state.availableModulesMessage, "");
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url]);
@@ -271,7 +273,7 @@ test("Modules Preferences keeps successful catalog results when other indexes fa
         () => new Response("broken JSON"),
         () => Response.json({modules: []}),
         () => Response.json({modules: {invalid: {url: "javascript:void(0)"}}}),
-        () => Response.json({modules: {available: {url: "available/index.json"}}})
+        () => Response.json({modules: {available: developmentModule("available")}})
     ];
     const repositories = responses.map((_, index) => ({id: `repo-${index}`, url: `https://example.test/${index}/index.json`}));
     const {state, completed} = loadPage(t, repositories, url => responses[repositories.findIndex(repo => repo.url === url)]());
@@ -279,7 +281,7 @@ test("Modules Preferences keeps successful catalog results when other indexes fa
 
     assert.equal(state.repositories.length, responses.length);
     assert.equal(state.modules.length, 3);
-    assert.deepEqual(state.availableModules, [{id: "available", repository: "repo-5", url: "https://example.test/5/available/index.json"}]);
+    assert.deepEqual(state.availableModules, [{id: "available", repository: "repo-5", url: repositories[5].url}]);
     assert.match(state.availableModulesMessage, /some repository indexes could not be loaded/i);
 });
 
@@ -293,7 +295,7 @@ test("Modules Preferences distinguishes an empty list from unavailable catalogs"
     });
 
     await t.test("only installed modules are advertised", async t => {
-        const {state, completed} = loadPage(t, [first], async () => Response.json({modules: {x: {url: "x/index.json"}}}));
+        const {state, completed} = loadPage(t, [first], async () => Response.json({modules: {x: developmentModule("x")}}));
         await completed;
         assert.deepEqual(state.availableModules, []);
         assert.match(state.availableModulesMessage, /no available modules/i);
@@ -312,7 +314,7 @@ test("Modules Preferences cancels discovery when the Page is unloaded", async t 
     const {state, controller, fetch, completed} = loadPage(t, [first], () => pending.promise);
     controller.unload();
     assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
-    pending.resolve(Response.json({modules: {available: {url: "available/index.json"}}}));
+    pending.resolve(Response.json({modules: {available: developmentModule("available")}}));
     await completed;
     assert.deepEqual(state.availableModules, []);
 });

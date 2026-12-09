@@ -180,47 +180,46 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_ResolvesExactXShellVersion() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"url":"published-old/manifest.json"},"0.9.10":{"url":"published-new/manifest.json"}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"url":"xshell/published-old/manifest.json","hash":"dev","dependencies":{}},"0.9.10":{"url":"xshell/published-new/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.0", xshell.GetProperty("version").GetString());
-            Assert.False(xshell.TryGetProperty("hash", out _));
+            Assert.Equal("dev", xshell.GetProperty("hash").GetString());
             Assert.Equal(0, xshell.GetProperty("repositoryPosition").GetInt32());
-            Assert.Contains("/first/xshell/published-old/", xshell.GetProperty("baseUrl").GetString());
             Assert.Contains("/first/xshell/published-old/manifest.json", xshell.GetProperty("manifestUrl").GetString());
         }
         [Fact]
         public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"nine/manifest.json"},"0.9.10":{"url":"ten/manifest.json"},"0.9.11-rc.1":{"url":"preview/manifest.json"},"bad":{"url":"malformed/manifest.json"}}""",
-                """{"9.0.0":{"url":"later/manifest.json"}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"xshell/nine/manifest.json","hash":"dev","dependencies":{}},"0.9.10":{"url":"xshell/ten/manifest.json","hash":"dev","dependencies":{}},"0.9.11-rc.1":{"url":"xshell/preview/manifest.json","hash":"dev","dependencies":{}},"bad":{"url":"xshell/malformed/manifest.json","hash":"dev","dependencies":{}}}""",
+                """{"9.0.0":{"url":"xshell/later/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var started = result.RootElement.GetProperty("started");
             var xshell = started.GetProperty("xshell");
             Assert.Equal("0.9.10", xshell.GetProperty("version").GetString());
-            Assert.False(xshell.TryGetProperty("hash", out _));
+            Assert.Equal("dev", xshell.GetProperty("hash").GetString());
             Assert.Equal(0, xshell.GetProperty("repositoryPosition").GetInt32());
             Assert.Empty(xshell.GetProperty("dependencies").EnumerateObject());
             var app = started.GetProperty("app");
             Assert.Equal(0, app.GetProperty("repositoryPosition").GetInt32());
             Assert.Equal("1.0.0", app.GetProperty("version").GetString());
-            Assert.False(app.TryGetProperty("hash", out _));
+            Assert.Equal("dev", app.GetProperty("hash").GetString());
             Assert.Equal("module:xshell:latest", app.GetProperty("dependencies").GetProperty("xshell").GetString());
-            Assert.Contains("/first/app/app-package/", app.GetProperty("baseUrl").GetString());
+            Assert.Contains("/first/app/app-package/", app.GetProperty("manifestUrl").GetString());
             Assert.Equal(2, started.GetProperty("repositoryUrls").GetArrayLength());
         }
         [Fact]
         public async Task GeneratedIndex_FallsBackToNextRepository() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"url":"preview/manifest.json"}}""",
-                """{"0.9.9":{"url":"fallback/manifest.json"}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"url":"xshell/preview/manifest.json","hash":"dev","dependencies":{}}}""",
+                """{"0.9.9":{"url":"xshell/fallback/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.9", xshell.GetProperty("version").GetString());
             Assert.Equal(1, xshell.GetProperty("repositoryPosition").GetInt32());
-            Assert.Contains("/second/xshell/fallback/", xshell.GetProperty("baseUrl").GetString());
+            Assert.Contains("/second/xshell/fallback/", xshell.GetProperty("manifestUrl").GetString());
         }
         [Fact]
         public async Task GeneratedIndex_RejectsUnsupportedVersionExpression() {
-            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"url":"dev/manifest.json"}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"url":"xshell/dev/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains("Invalid version requirement", result.RootElement.GetProperty("error").GetString());
         }
@@ -244,16 +243,25 @@ namespace DProjects.XShell.Test {
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains("Missing manifest URL", result.RootElement.GetProperty("error").GetString());
         }
-        [Fact]
-        public void GeneratedIndex_UsesEntryUrlForRelativeAndAbsoluteHttpsManifests() {
-            var index = BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.js"];
+        [Theory]
+        [InlineData("""{"0.9.0":{"url":"xshell/manifest.json","dependencies":{}}}""", "Missing package hash")]
+        [InlineData("""{"0.9.0":{"url":"xshell/manifest.json","hash":"dev","dependencies":[]}}""", "Invalid dependencies")]
+        public async Task GeneratedIndex_RejectsMalformedVersionEntries(string versions, string message) {
+            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
+            Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Contains(message, result.RootElement.GetProperty("error").GetString());
+        }
 
-            Assert.Contains("new URL(entry.url, moduleIndexUrl)", index);
-            Assert.Contains("new URL(\".\", manifestUrl)", index);
-            Assert.DoesNotContain("entry.path", index);
-            var moduleIndexUrl = new Uri("https://index.example.test/xshell/index.json");
-            Assert.Equal("https://index.example.test/xshell/0.9.0.dev/manifest.json", new Uri(moduleIndexUrl, "0.9.0.dev/manifest.json").ToString());
-            Assert.Equal("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", new Uri(moduleIndexUrl, "https://cdn.example.test/xshell/0.9.0.dev/manifest.json").ToString());
+        [Theory]
+        [InlineData("xshell/0.9.0.dev/manifest.json", "https://example.test/first/xshell/0.9.0.dev/manifest.json")]
+        [InlineData("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", "https://cdn.example.test/xshell/0.9.0.dev/manifest.json")]
+        [InlineData("http://cdn.example.test/xshell/0.9.0.dev/manifest.json", "http://cdn.example.test/xshell/0.9.0.dev/manifest.json")]
+        [InlineData("/assets/xshell/manifest.json", "https://example.test/assets/xshell/manifest.json")]
+        public async Task GeneratedIndex_ResolvesManifestUrlsFromTheRepository(string url, string expected) {
+            var versions = JsonSerializer.Serialize(new Dictionary<string, object> { ["0.9.0"] = new { url, hash = "dev", dependencies = new { } } });
+            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
+            Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal(expected, result.RootElement.GetProperty("started").GetProperty("xshell").GetProperty("manifestUrl").GetString());
         }
 
         [Fact]
@@ -275,7 +283,8 @@ namespace DProjects.XShell.Test {
                     var module = await builder.ReadSourceAsync(descriptor, token);
                     packages.Add(await builder.BuildAsync(module, Path.Combine(directory.FullName, $"stage-{id}-{version}"), token));
                 }
-                await new RepositoryPublisher().PublishAsync(repository, packages, token);
+                await new RepositoryPublisher().PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>(packages), token);
+                Assert.Equal(Path.Combine(repository, "index.json"), Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.AllDirectories)));
                 var appHash = packages.Single(package => package.Id == "app" && package.Version == "1.10.0").Hash;
                 var frameworkHash = packages.Single(package => package.Id == "xshell").Hash;
 
@@ -345,21 +354,19 @@ namespace DProjects.XShell.Test {
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
-                // Use the active catalog, module index and manifest interfaces in the generated bootstrap.
+                // Give each repository a complete catalog and derive manifest routes from its entries.
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory, "bootstrap.js"));
-                var indexes = new Dictionary<string, JsonElement> {
-                    ["/first/index.json"] = JsonSerializer.Deserialize<JsonElement>(
-                        """{"modules":{"app":{"url":"app/index.json"},"xshell":{"url":"xshell/index.json"}}}"""),
-                    ["/first/app/index.json"] = JsonSerializer.SerializeToElement(new {
-                        module = "app", versions = new Dictionary<string, object> {
-                            ["1.0.0"] = new { url = "app-package/manifest.json", dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
-                        }
-                    }),
-                    ["/first/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{firstVersions}}}""")
+                var indexes = new Dictionary<string, object> {
+                    ["/first/index.json"] = new { modules = new Dictionary<string, object> {
+                        ["app"] = new { versions = new Dictionary<string, object> {
+                            ["1.0.0"] = new { url = "app/app-package/manifest.json", hash = "dev",
+                                dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
+                        } },
+                        ["xshell"] = new { versions = JsonSerializer.Deserialize<JsonElement>(firstVersions) }
+                    } }
                 };
                 if (secondVersions != null) {
-                    indexes["/second/index.json"] = JsonSerializer.Deserialize<JsonElement>("""{"modules":{"xshell":{"url":"xshell/index.json"}}}""");
-                    indexes["/second/xshell/index.json"] = JsonSerializer.Deserialize<JsonElement>($$"""{"module":"xshell","versions":{{secondVersions}}}""");
+                    indexes["/second/index.json"] = new { modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """
@@ -371,13 +378,15 @@ namespace DProjects.XShell.Test {
                     const origin = 'https://example.test/';
                     const repositoryUrls = ['/first/index.json', '/second/index.json'].filter(path => path in indexes);
                     const manifests = new Map();
-                    for (const [path, { module, versions }] of Object.entries(indexes)) {
+                    for (const [path, { modules }] of Object.entries(indexes)) {
                         const base = new URL(path, origin);
-                        for (const [version, { url }] of Object.entries(versions ?? {})) {
-                            if (!url || !URL.canParse(url, base)) continue;
-                            const definition = { version };
-                            const manifest = module === 'xshell' ? { xshell: definition } : { modules: { [module]: definition } };
-                            manifests.set(new URL(url, base).href, manifest);
+                        for (const [module, { versions }] of Object.entries(modules)) {
+                            for (const [version, { url }] of Object.entries(versions)) {
+                                if (!url || !URL.canParse(url, base)) continue;
+                                const definition = { version };
+                                const manifest = module === 'xshell' ? { xshell: definition } : { modules: { [module]: definition } };
+                                manifests.set(new URL(url, base).href, manifest);
+                            }
                         }
                     }
 

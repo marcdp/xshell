@@ -43,7 +43,7 @@ The root uses an ordinary module manifest:
 }
 ```
 
-The server copies direct dependencies into the root generation's module index entry. Browser bootstrap uses those entries for
+The server copies direct dependencies into the root generation's repository version entry. Browser bootstrap uses those entries for
 recursive discovery. It does not follow `configUrl` fields inside this manifest.
 
 ## Effective `config.app`

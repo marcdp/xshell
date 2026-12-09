@@ -97,13 +97,13 @@ async function verifyRepositoryInspection() {
     await until(() => field(repository, "Metadata source") === "Bootstrap configuration", "Bootstrap metadata was not rendered");
     check(repository.page.label === "Bootstrap catalog" && field(repository, "Precedence") === "1", "Configured label or precedence is wrong");
     catalog.resolve({ ...repositories[0], label: "Current catalog", author: "Example author", website: origin + "/about", tags: ["catalog"],
-        modules: [{ id: "x", url: origin + "/x/index.json" }, { id: "addon", url: origin + "/addon/index.json" }] });
+        modules: [{ id: "x", url: origin + "/first/index.json" }, { id: "addon", url: origin + "/first/index.json" }] });
     const published = await until(() => repository.querySelector('x-listview-item[label="x"]'), "Published module did not render");
     check(repository.page.label === "Current catalog" && field(repository, "Author") === "Example author", "Current metadata did not render");
     check(field(repository, "Published modules") === "2" && field(repository, "Active modules advertised") === "1" &&
         field(repository, "Advertised modules not loaded") === "1", "Catalog counts did not render");
     const moduleLink = await external(published);
-    check(moduleLink.href === origin + "/x/index.json", "Module index link is wrong");
+    check(moduleLink.href === origin + "/first/index.json", "Repository index link is wrong");
     moduleLink.addEventListener("click", event => event.preventDefault());
     dblclick(moduleLink);
     enter(moduleLink);

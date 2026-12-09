@@ -23,7 +23,8 @@ The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 - ordered repository index URLs through repeatable `xshell:app.repository` metadata; and
 - the Temp service URL.
 
-Repository indexes locate module indexes. Version entries locate immutable or development manifests and declare direct dependencies.
+Each repository index contains the available modules and versions. Each version entry locates a manifest and declares the selected generation
+hash and direct dependencies.
 Bootstrap recursively resolves those dependencies and selects the highest compatible stable generation from the first suitable repository.
 It registers one generation per module ID, rejecting a conflict in version or manifest URL as soon as the second reference resolves.
 Graph traversal rejects cycles and orders the selected manifests for the separate configuration merge with the root last.
@@ -49,17 +50,20 @@ version syntax; index production and browser selectability are intentionally doc
 Repository order is an application host policy. Unavailable repositories can be skipped when later repositories satisfy resolution.
 `config.app.repositories` retains all configured repositories in order. Each entry contains the index URL, an ID that defaults to that URL,
 and any metadata available from that index.
-The module index is part of the resolution contract and must contain direct dependencies in each version entry.
+Each repository version entry includes its dependency map in declaration order.
 
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware generates repository and module indexes on demand. Pack installs immutable packages, then atomically replaces affected
-module indexes and derives the repository index from the complete set of module indexes. Dependency order is preserved. The repository index in both
-environments contains each module index URL. Bootstrap selects versions directly from the module index, so the former `latest` catalog field is removed.
+Development middleware generates the root catalog on demand. Pack holds a local publication lock, installs immutable packages, then atomically
+replaces the root catalog. The catalog is the publication boundary for every selection in the batch. The developer supplies hosting and
+application startup files.
 
-Repository publication uses a stable local lock and atomic replacement for individual indexes. Completed module updates can become visible before
-the repository index update. The developer supplies hosting and application startup files.
+## Superseded indexing decisions
+
+The original repository-driven design used a root catalog of module index URLs. Per-module indexes selected generations and were committed
+individually before Pack updated the root catalog. That layout and its individual publication boundaries were superseded by the single
+repository index. The earlier `latest` catalog field remains retired. See the [migration instructions](../10-architecture/50-packaging.md#migrating-an-existing-repository).
 
 ## Related documentation
 
