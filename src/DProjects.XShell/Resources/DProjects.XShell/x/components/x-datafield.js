@@ -1,46 +1,14 @@
 import { getRatingMax, getRatingStep, toRatingNumber } from "../utils/rating.js";
 import {hasDomainValue, loadDomainItems, resolveDomainItem} from "../utils/domain.js";
 import {isDescendantOfElement} from "../utils/dom.js";
+import {formatFileSize} from "../utils/format.js";
+import {cloneDefaultValue} from "../utils/object.js";
+import {isValidUrl, isValidDate, isValidEmail, isValidTel} from "../utils/validation.js";
 
 // utils
 let freeId = 0;
 const getFreeId = function() {return "id" + freeId++;};
-const supportsCustomizableSelect = globalThis.CSS?.supports("appearance", "base-select") &&
-    CSS.supports("selector(::picker(select))") && typeof globalThis.HTMLSelectedContentElement === "function";
-const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-const telPattern = /^(\+?\d{1,3}[-.\s]?)?(\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{4,7}$/;
-function isValidUrl(value) {
-    try {
-        new URL(value);
-        return true;
-    } catch {
-        return false;
-    }
-}
-function isValidDate(value) {
-    // Round-trip the calendar date to reject normalized values such as February 30.
-    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
-    const date = new Date(value + "T00:00:00Z");
-    return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-const cloneDefaultValue = function(value) {
-    if (value === null || typeof value !== "object") return value;
-    try {
-        return structuredClone(value);
-    } catch (error) {
-        if (error?.name !== "DataCloneError") throw error;
-        return JSON.parse(JSON.stringify(value));
-    }
-};
-const formatFileSize = function(bytes) {
-    if (bytes === -1) return '';
-    if (bytes === 0) return '0 Bytes';
-    let sizes = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-    let i = Math.floor(Math.log(bytes) / Math.log(1024)); // Determine the unit index
-    let formattedSize = (bytes / Math.pow(1024, i)).toFixed(2); // Format the number to 2 decimal places
-    if (i==0) formattedSize = formattedSize.replace(".00", ""); // Remove the decimal point if it's a whole number
-    return `${formattedSize} ${sizes[i]}`;
-}
+const supportsCustomizableSelect = globalThis.CSS?.supports("appearance", "base-select") && CSS.supports("selector(::picker(select))") && typeof globalThis.HTMLSelectedContentElement === "function";
 
 // component
 export default {
@@ -216,7 +184,7 @@ export default {
         :host label span.langs x-button {}
         :host label[label-mode='hidden'] {display:none;}
 
-        :host .description {font-size:var(--x-font-size-small); margin-top:-.5em; margin-bottom:.5em; padding:0; }
+        :host P.description {font-size:var(--x-font-size-small); margin-top:-.5em; margin-bottom:.5em; padding:0; }
         :host .message {font-size:var(--x-font-size-small); margin-top:.5em; margin-bottom:0; padding:0; }
 
         .input {
@@ -246,6 +214,7 @@ export default {
             font:inherit; border-radius:var(--x-datafield-border-radius);
         }
         .daterange input:focus-visible {outline:1px solid var(--x-datafield-border-focus);}
+        x-tags {height:2.1em;}
 
         /* password visibility */
         .native-input {display:contents;}
@@ -263,9 +232,11 @@ export default {
         .password-toggle:focus-visible {outline:2px solid var(--x-color-primary); outline-offset:-2px;}
         .password-toggle:disabled {opacity:.5; cursor:default;}
 
+        /* select */
         select.input {
             padding-top:calc(var(--x-datafield-padding) - .1em);
             padding-bottom:calc(var(--x-datafield-padding) + .1em);
+            padding-right:var(--x-datafield-padding-left);
         }
         select.input[multiple] {
             padding-left: var(--x-datafield-padding);
@@ -273,27 +244,61 @@ export default {
 
         /* customizable select */
         @supports (appearance: base-select) {
-            :host(.customizable) select.input:has(> button),
-            :host(.customizable) select.input:has(> button)::picker(select) {appearance:base-select;}
-            :host(.customizable) select.input:has(> button) {display:flex; align-items:center;}
-            :host(.customizable) select.input:has(> button)::picker(select) {
+            :host(.rich-options) select.input {
+                padding-top: var(--x-datafield-padding);
+                padding-bottom: var(--x-datafield-padding);
+                
+            }
+            :host(.rich-options) select.input:has(> button), :host(.rich-options) select.input:has(> button)::picker(select) {
+                appearance:base-select;
+            }
+            :host(.rich-options) select.input:has(> button) {
+                display:flex; align-items:center;
+            }
+            :host(.rich-options) select.input:has(> button)::picker(select) {
                 background:var(--x-datafield-background); color:var(--x-datafield-color);
                 border:var(--x-datafield-border); border-radius:var(--x-datafield-border-radius);
             }
-            :host(.customizable) select.input:has(> button) option,
-            :host(.customizable) select.input selectedcontent {display:flex; align-items:center; gap:var(--x-datafield-padding);}
-            :host(.customizable) select.input:has(> button) option {padding:var(--x-datafield-padding);}
-            :host(.customizable) select.input:has(> button) option:enabled:is(:hover, :focus-visible) {
-                background:var(--x-color-background-x-gray);
+            :host(.rich-options) select.input:has(> button) option, :host(.rich-options) select.input selectedcontent {
+                display:flex; 
+                align-items:flex-start; 
+                gap:var(--x-datafield-padding);                
+            }
+            :host(.rich-options) select.input .select-option-description {
+                display:block; font-size:var(--x-font-size-small);
+                color:var(--x-select-option-description-color, var(--x-datafield-color-placeholder));
+            }
+            :host(.rich-options) select.input selectedcontent x-icon {                
+                transform:translateY(-.1em);
+            }
+            :host(.rich-options) select.input selectedcontent {min-width:0; white-space:nowrap;}
+            :host(.rich-options) select.input selectedcontent .select-option-text {
+                display:flex; min-width:0; gap:var(--x-datafield-padding);
+            }
+            :host(.rich-options) select.input selectedcontent .select-option-label {flex-shrink:0;}
+            :host(.rich-options) select.input selectedcontent .select-option-description {display:flex; min-width:0; font-size:inherit;}
+            :host(.rich-options) select.input selectedcontent .select-option-description > span {overflow:hidden; text-overflow:ellipsis;}
+            :host(.rich-options) select.input selectedcontent .select-option-description::before {content:"(";}
+            :host(.rich-options) select.input selectedcontent .select-option-description::after {content:")";}
+            :host(.rich-options) select.input:has(> button) option {
+                padding:var(--x-datafield-padding); background:transparent;
+            }
+            :host(.rich-options) select.input:has(> button) option::checkmark {
+                visibility:hidden;
+            }
+            :host(.rich-options) select.input:open:has(> button):not([data-keyboard]) option:enabled:hover,
+            :host(.rich-options) select.input:open:has(> button):is([data-keyboard], :not(:has(option:enabled:hover))) option:enabled:focus {
+                background:SelectedItem; color:SelectedItemText;
+                --x-select-option-description-color:SelectedItemText;
+                outline:none;
             }
         }
 
-
+        /* object */
         .input.object {padding-right:var(--x-datafield-padding-left);}
-                
-        :host > input[type='file'], .native-input > input[type='file'] {
-            padding:.35em;
-        }
+        
+        /* file */
+        :host > input[type='file'], .native-input > input[type='file'] { padding:.35em; }
         :host .input.file {padding:.22em; padding-left:.35em; min-height:2.1em; box-sizing:border-box;}
         :host .input.file input:focus {border:none; outline:none;}
         :host .input.file ul {margin:0; padding:0;}
@@ -324,17 +329,20 @@ export default {
         .file-rejection {display:none;}
         :host(.dropzone) .file-rejection {display:block; font-size:var(--x-font-size-small);}
 
+        /* radios */
         :host .input.radios div {}
         :host .input.radios x-icon {margin-right:.25em;}
         :host .input.radios label {cursor:pointer;}
         :host .input.radios .description {display:block; font-size:var(--x-font-size-small); color:var(--x-color-text-xx-gray); margin:0; margin-top:-.25em;}
 
+        /* x-rating */
+        :host x-rating.input {padding-left:var(--x-datafield-padding); line-height:unset;}
+
         ::slotted(p) {
             color:var(--x-color-text)!important; 
             margin:0;
             --x-icon-vertical-align:sub;
-        }
-        
+        }        
 
         input[type='range'] {
             padding:.35em;            
@@ -583,12 +591,19 @@ export default {
             x-attr:id="state.inputId"
             x-attr:multiple="state.multiple"
             x-attr:disabled="state.disabled"
+            x-on:keydown="updateSelectInputMode"
+            x-on:pointerdown="updateSelectInputMode"
+            x-on:pointermove="updateSelectInputMode"
             >
-            <button x-if="state.isCustomizable && !state.multiple" type="button"><selectedcontent></selectedcontent></button>
+            <button x-if="state.isSelectCustomizable && !state.multiple" type="button"><selectedcontent></selectedcontent></button>
             <option x-if="!state.multiple" x-text="state.placeholder" class="placeholder" value=""></option>
-            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify"
-                x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]"><x-icon
-                    x-if="state.isCustomizable && !state.multiple && option.icon" x-attr:icon="option.icon" aria-hidden="true"></x-icon>{{ option.label }}</option>
+            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]">
+                <x-icon x-if="state.isSelectCustomizable && !state.multiple && option.icon" x-attr:icon="option.icon" aria-hidden="true"></x-icon>
+                <span x-if="state.isSelectCustomizable && !state.multiple && option.description" class="select-option-text">
+                    <span class="select-option-label" x-text="option.label"></span>
+                    <span class="select-option-description"><span x-text="option.description"></span></span>
+                </span>{{ state.isSelectCustomizable && !state.multiple && option.description ? '' : option.label }}
+            </option>
         </select>
 
         <div x-elseif="state.type=='radios'" class="input container radios">
@@ -923,7 +938,7 @@ export default {
     state: {
         isSwitch: false,
         isPalette: false,
-        isCustomizable: false,
+        isSelectCustomizable: false,
         isI18n: false,
         langLabels: {},
         emptyTranslations: {},
@@ -1125,8 +1140,8 @@ export default {
 
             stateChange({changes}) {
                 // Refresh the native copy when option content or the selection may change during rendering.
-                if (state.isCustomizable && !state.multiple && changes.some(({prop}) =>
-                    ["isCustomizable", "multiple", "domainNormalized", "placeholder", "value"].includes(prop))) {
+                if (state.isSelectCustomizable && !state.multiple && changes.some(({prop}) =>
+                    ["isSelectCustomizable", "multiple", "domainNormalized", "placeholder", "value"].includes(prop))) {
                     postRender("refreshSelectedContent");
                 }
             },
@@ -1137,6 +1152,13 @@ export default {
                 const value = String(state.value ?? "");
                 const index = Array.from(select.options).findIndex(option => option.value === value);
                 select.selectedIndex = index < 0 ? select.selectedIndex : index;
+            },
+
+            updateSelectInputMode({event}) {
+                // Give keyboard focus priority when the pointer remains over a different option.
+                if (state.isSelectCustomizable && !state.multiple) {
+                    event.currentTarget.toggleAttribute("data-keyboard", event.type === "keydown");
+                }
             },
 
             updateInputVariant() {
@@ -1152,7 +1174,7 @@ export default {
                 }
                 state.isSwitch = isCheckbox && host.classList.contains("switch");
                 state.isPalette = isRadios && host.classList.contains("palette");
-                state.isCustomizable = !!isSelect && host.classList.contains("customizable");
+                state.isSelectCustomizable = !!isSelect && host.classList.contains("rich-options");
             },
 
             preservePasswordFocus({event}) {
@@ -1701,13 +1723,13 @@ export default {
                     }
                 } else if (state.type == "email") {
                     if (state.value) {
-                        if (!emailPattern.test(state.value)) {
+                        if (!isValidEmail(state.value)) {
                             result.push({type:"error", label: host.label, message:"Invalid email"});
                         }
                     }
                 } else if (state.type == "tel") {
                     if (state.value) {
-                        if (!telPattern.test(state.value)) {
+                        if (!isValidTel(state.value)) {
                             result.push({type:"error", label: host.label, message:"Invalid phone number"});
                         }
                     }

@@ -1,15 +1,4 @@
-// utils
-function formatFileSize(bytes) {
-    if (bytes === undefined) return '';
-    if (bytes === null) return 'NaN';
-    if (bytes === -1) return '';
-    if (bytes === 0) return '0 Bytes';
-    let sizes = ['bytes', 'KB', 'MB', 'GB', 'TB'];
-    let i = Math.floor(Math.log(bytes) / Math.log(1024)); // Determine the unit index
-    let formattedSize = (bytes / Math.pow(1024, i)).toFixed(2); // Format the number to 2 decimal places
-    if (i==0) formattedSize = formattedSize.replace(".00", ""); // Remove the decimal point if it's a whole number
-    return `${formattedSize} ${sizes[i]}`;
-}
+import {formatFileSize} from "../utils/format.js";
 
 // component
 export default {
@@ -40,8 +29,11 @@ export default {
         return {
             load(params) {
                 //load
-                events.on(state, "change:value", (event) => {
-                    state.valueFormatted = formatFileSize(event.newValue);
+                events.on(state, "change:value", ({newValue}) => {
+                    // Preserve the component's displays for null and undefined.
+                    if (newValue === null) state.valueFormatted = "NaN";
+                    else if (newValue === undefined) state.valueFormatted = "";
+                    else state.valueFormatted = formatFileSize(newValue);
                 });
             }
         }

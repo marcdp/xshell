@@ -12,3 +12,15 @@ export function formatBytes(bytes) {
     const unit = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
     return `${(bytes / (1024 ** unit)).toFixed(2)} ${["B", "KiB", "MiB", "GiB", "TiB"][unit]}`;
 }
+
+export function formatFileSize(bytes) {
+    // Keep the file field's empty and zero-size displays.
+    if (bytes === -1) return "";
+    if (bytes === 0) return "0 Bytes";
+
+    // Use the file field's unit labels and omit .00 for whole byte counts.
+    const sizes = ["bytes", "KB", "MB", "GB", "TB"];
+    const unit = Math.floor(Math.log(bytes) / Math.log(1024));
+    const size = (bytes / Math.pow(1024, unit)).toFixed(2);
+    return `${unit === 0 ? size.replace(".00", "") : size} ${sizes[unit]}`;
+}

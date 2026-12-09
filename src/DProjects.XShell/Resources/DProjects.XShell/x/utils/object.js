@@ -22,3 +22,15 @@ export function findObjectsPath(obj, keyToFind, valueToFind) {
     // If no matching object is found, return null
     return null;
 }
+
+export function cloneDefaultValue(value) {
+    // Clone objects and arrays while preserving primitive values.
+    if (value === null || typeof value !== "object") return value;
+    try {
+        return structuredClone(value);
+    } catch (error) {
+        // Fall back to JSON for reactive proxies that structuredClone cannot copy.
+        if (error?.name !== "DataCloneError") throw error;
+        return JSON.parse(JSON.stringify(value));
+    }
+}

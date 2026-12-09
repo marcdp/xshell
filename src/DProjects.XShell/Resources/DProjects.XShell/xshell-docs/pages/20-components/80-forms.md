@@ -44,6 +44,29 @@ Each date is a `YYYY-MM-DD` string with no time or timezone. Use `null` for an u
 `required` requires both dates; otherwise empty and open-ended ranges are valid. The same `min` and `max` apply to both dates.
 The start must not be later than the end, but the dates may be equal. Editing one date replaces the range object without changing the other date.
 
+## Native selects with rich options
+
+Add `class="rich-options"` to a single-selection `x-datafield` with `type="select"`. Domain items can supply an optional `icon` and
+`description` alongside their `value` and `label`.
+
+```js
+state.resourceType = "folder";
+state.resourceTypes = [
+    { value: "folder", label: "Folder", icon: "x-folder", description: "Groups related resources" },
+    { value: "file", label: "File", icon: "x-file", description: "Stores a document or other file" },
+    { value: "image", label: "Image", icon: "x-image", description: "Stores a picture or graphic" }
+];
+```
+
+```html
+<x-datafield type="select" class="rich-options" label="Resource type"
+    x-prop:domain="state.resourceTypes" x-model="state.resourceType"></x-datafield>
+```
+
+In browsers that support native customizable selects, the open picker shows each description below its label. The closed select shows
+the selected icon and label, followed by the gray description in parentheses. When space is limited, only the description is shortened
+with an ellipsis. Browsers without customizable-select support and fields with `multiple` use the native text-only select with option labels.
+
 ## Searchable domains
 
 Use `type="picker"` to search a domain and commit a selection through the field's `value` property or `x-model`.
