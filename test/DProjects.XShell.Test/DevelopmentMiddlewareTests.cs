@@ -708,7 +708,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, get.NextCalls + head.NextCalls + updated.NextCalls + removed.NextCalls);
         }
         [Fact]
-        public async Task DevelopmentRepositoryIndex_UsesMetadataFromMiddlewareOptions() {
+        public async Task DevelopmentRepositoryIndex_PreservesMiddlewareMetadataAcrossDiscovery() {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
@@ -731,6 +731,19 @@ namespace DProjects.XShell.Test {
             Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
             Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
                 .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
+
+            // Rediscover the module after changing its authored version.
+            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor.Replace("0.9.0", "1.0.0"));
+            var updated = await SendAsync(root, "/_resources/index.json", options: options);
+            Assert.Equal(200, updated.StatusCode);
+            using var updatedIndex = JsonDocument.Parse(updated.Text);
+            var version = Assert.Single(updatedIndex.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").EnumerateObject());
+            Assert.Equal("1.0.0", version.Name);
+            Assert.Equal("demo/1.0.0.dev/manifest.json", version.Value.GetProperty("url").GetString());
+            var metadata = index.RootElement.EnumerateObject().Where(property => property.Name != "modules");
+            var updatedMetadata = updatedIndex.RootElement.EnumerateObject().Where(property => property.Name != "modules");
+            Assert.Equal(metadata.Select(property => (property.Name, property.Value.GetRawText())),
+                updatedMetadata.Select(property => (property.Name, property.Value.GetRawText())));
         }
         [Theory]
         [InlineData("Development")]

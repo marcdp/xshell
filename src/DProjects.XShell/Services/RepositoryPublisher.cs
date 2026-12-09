@@ -22,7 +22,7 @@ namespace DProjects.XShell.Services {
             var catalogPath = Path.Combine(repositoryPath, IndexName);
             RequireFilePath(catalogPath);
             var previousContent = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
-            var previous = previousContent == null ? null : RepositoryIndexBuilder.ParseProduction(previousContent);
+            var previous = previousContent == null ? null : RepositoryIndexBuilder.ParseProduction(previousContent, readTags: metadata.Tags == null);
             var directories = Directory.Exists(repositoryPath) ? Directory.GetDirectories(repositoryPath) : [];
             if ((previous == null || previous.Modules.Count == 0) && directories.Any(directory => ModuleIds.IsValid(Path.GetFileName(directory))
                 && File.Exists(Path.Combine(directory, IndexName)))) {

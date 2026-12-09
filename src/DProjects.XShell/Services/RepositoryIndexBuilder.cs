@@ -34,7 +34,7 @@ namespace DProjects.XShell.Services {
             return CreateJson(new(metadata, modules));
         }
 
-        internal static RepositoryIndex ParseProduction(string json) {
+        internal static RepositoryIndex ParseProduction(string json, bool readTags = true) {
             // Read the authoritative catalog as strict JSON, with unique names in every object.
             const string context = "Production repository index";
             JsonDocument document;
@@ -52,7 +52,7 @@ namespace DProjects.XShell.Services {
                     }
                 }
                 var declaredModules = RequireProperty(root, "modules", JsonValueKind.Object, context);
-                var metadata = ReadMetadata(root);
+                var metadata = ReadMetadata(root, readTags);
                 var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
                 foreach (var module in declaredModules.EnumerateObject()) {
                     ValidateModuleId(module.Name);
@@ -168,12 +168,12 @@ namespace DProjects.XShell.Services {
             return property;
         }
 
-        private static RepositoryMetadata ReadMetadata(JsonElement root) {
-            // Omitted fields are allowed. Validate present fields before merging new values.
-            string? ReadString(string name) => root.TryGetProperty(name, out _)
-                ? RequireProperty(root, name, JsonValueKind.String, "Production repository index").GetString() : null;
+        private static RepositoryMetadata ReadMetadata(JsonElement root, bool readTags) {
+            // Treat non-string descriptive values like omitted fields and validate only the tags being retained.
+            string? ReadString(string name) =>
+                root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             string[]? tags = null;
-            if (root.TryGetProperty("tags", out var declared)) {
+            if (readTags && root.TryGetProperty("tags", out var declared)) {
                 if (declared.ValueKind != JsonValueKind.Array || declared.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {
                     throw new InvalidOperationException("Repository metadata 'tags' must be an array of strings.");
                 }

@@ -3,6 +3,22 @@ using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
     public sealed class ProductionRepositoryIndexTests {
+        [Fact]
+        public void Production_UsesDefaultsForOmittedAndNonStringDescriptiveFields() {
+            // A published catalog can omit descriptive fields and tags. Preserve the strings it supplies.
+            var index = RepositoryIndexBuilder.ParseProduction("""
+                { "id": 123, "label": "Existing", "description": null, "author": [], "website": false, "modules": {} }
+                """);
+
+            Assert.Equal(default(RepositoryMetadata) with { Label = "Existing" }, index.Metadata);
+            using var catalog = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(index));
+            Assert.Equal("Existing", catalog.RootElement.GetProperty("label").GetString());
+            foreach (var name in new[] { "id", "description", "author", "website", "icon" }) {
+                Assert.Equal("", catalog.RootElement.GetProperty(name).GetString());
+            }
+            Assert.Empty(catalog.RootElement.GetProperty("tags").EnumerateArray());
+        }
+
         [Theory]
         [InlineData("2.0.0-beta.1")]
         [InlineData("2.0.0+build.1")]

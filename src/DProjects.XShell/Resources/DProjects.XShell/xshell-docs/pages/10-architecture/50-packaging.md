@@ -39,6 +39,8 @@ The optional `--id`, `--label`, `--description`, `--author`, `--website`, and `-
 preserves its field on incremental publication and defaults it to an empty string in a new repository. Use an empty value, such as `--id=`, to clear it.
 Repeat `--tags` once per tag to replace the entire ordered collection. Omit `--tags` to preserve the published tags or to use `[]` for a new repository.
 Use `--tags=` by itself to clear all tags. Pack rejects invalid identifiers and duplicates.
+If stored tags are invalid, supply valid replacement tags or clear them explicitly to publish. Pack uses the default empty string for an
+omitted flag whose stored descriptive value is missing or has a different type.
 
 When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty

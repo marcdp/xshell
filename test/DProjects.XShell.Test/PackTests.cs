@@ -85,33 +85,34 @@ namespace DProjects.XShell.Test {
             foreach (var id in new[] { ModuleId, "xshell" }) AssertPackageFiles(Assert.Single(Directory.GetDirectories(Path.Combine(output, id))));
         }
         [Fact]
-        public async Task RepositoryMetadata_CliPublishesPreservesUpdatesAndClearsEachValue() {
+        public async Task RepositoryMetadata_CliPreservesMetadataAcrossPublicationAndGenerationReplacement() {
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var extra = CreateModuleSource(workspace.PathFor("extra"), moduleId: "extra");
             var output = workspace.PathFor("repository");
             var catalogPath = Path.Combine(output, "index.json");
 
-            // Exercise the real CLI binding for both omitted flags and explicit empty values.
-            await RunPackAsync(source);
-            AssertTags(AssertMetadata("", "", ""));
-
-            // An older catalog without tags is upgraded on the next publication.
-            File.WriteAllText(catalogPath, """{ "modules": {} }""");
-            await RunPackAsync(source);
-            AssertTags(AssertMetadata("", "", ""));
-
+            // Publish a new catalog with all metadata and retain it when a second module is added.
             await RunPackAsync(source, "--id", "xshell-official", "--label", "Official", "--description", "Production modules.",
                 "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module", "--tags", "ui", "--tags=framework");
-            AssertTags(AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module"), "ui", "framework");
-
-            var selected = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module")
-                .GetProperty("modules").GetProperty(ModuleId).GetRawText();
+            var initial = AssertOfficialMetadata().GetProperty("modules").GetProperty(ModuleId);
             await RunPackAsync(extra);
-            var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
-            AssertTags(catalog, "ui", "framework");
-            Assert.Equal(["extra", ModuleId], catalog.GetProperty("modules").EnumerateObject().Select(item => item.Name));
+            var modules = AssertOfficialMetadata().GetProperty("modules");
+            Assert.Equal(["extra", ModuleId], modules.EnumerateObject().Select(item => item.Name));
+            Assert.Equal(initial.GetRawText(), modules.GetProperty(ModuleId).GetRawText());
 
+            // Replace the selected generation at the same version with every metadata flag omitted.
+            File.WriteAllText(Path.Combine(source, "data", "value.txt"), "replacement content");
+            await RunPackAsync(source);
+            var replacementModules = AssertOfficialMetadata().GetProperty("modules");
+            var replacement = replacementModules.GetProperty(ModuleId);
+            var replacementVersion = Assert.Single(replacement.GetProperty("versions").EnumerateObject());
+            Assert.Equal(ModuleVersion, replacementVersion.Name);
+            Assert.NotEqual(initial.GetProperty("versions").GetProperty(ModuleVersion).GetProperty("hash").GetString(),
+                replacementVersion.Value.GetProperty("hash").GetString());
+            Assert.Equal(modules.GetProperty("extra").GetRawText(), replacementModules.GetProperty("extra").GetRawText());
+
+            // Update and explicitly clear individual metadata fields through the CLI.
             await RunPackAsync(source, "--label", "Stable", "--tags", "stable");
             AssertTags(AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module"), "stable");
             await RunPackAsync(source, "--description", "Stable modules.");
@@ -128,11 +129,16 @@ namespace DProjects.XShell.Test {
             AssertMetadata("xshell-stable", "", "");
             await RunPackAsync(source, "--id=", "--tags=");
             AssertTags(AssertMetadata("", "", ""));
-            Assert.Equal(selected, AssertMetadata("", "", "").GetProperty("modules").GetProperty(ModuleId).GetRawText());
+            Assert.Equal(replacement.GetRawText(), AssertMetadata("", "", "").GetProperty("modules").GetProperty(ModuleId).GetRawText());
             Assert.False(File.Exists(Path.Combine(output, ModuleId, "index.json")));
 
             async Task RunPackAsync(string input, params string[] flags) {
                 Assert.Equal(0, await Program.Main(["pack", input, output, .. flags]));
+            }
+            JsonElement AssertOfficialMetadata() {
+                var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
+                AssertTags(catalog, "ui", "framework");
+                return catalog;
             }
             JsonElement AssertMetadata(string id, string label, string description, string author = "", string website = "", string icon = "") {
                 using var document = JsonDocument.Parse(File.ReadAllText(catalogPath));
