@@ -28,7 +28,7 @@ export default {
         <x-form x-if="state.ready" ref="form">
             <x-datafields columns="1">
                 <x-datafield type="slug" label="Name" required x-model="state.name" x-on:change="nameChanged" description="Stable identifier used by the application." x-attr:disabled="state.busy || state.editing"></x-datafield>
-                <x-datafield type="select" label="Provider" required x-model="state.provider" x-prop:domain="state.providerDomain" x-on:change="providerChanged" x-attr:disabled="state.busy || state.editing"></x-datafield>
+                <x-datafield type="select" class="rich-options" label="Provider" required x-model="state.provider" x-prop:domain="state.providerDomain" x-on:change="providerChanged" x-attr:disabled="state.busy || state.editing"></x-datafield>
             </x-datafields>
 
             <x-schema x-if="state.optionsSchema" ref="optionsEditor" x-prop:schema="state.optionsSchema"
@@ -107,7 +107,12 @@ export default {
                     if (!alive) return;
 
                     state.providers = providers;
-                    state.providerDomain = providers.map(provider => ({value: provider.id, label: provider.label}));
+                    state.providerDomain = providers.map(provider => ({
+                        value: provider.id,
+                        label: provider.label && provider.label !== provider.id ? `${provider.id} (${provider.label})` : provider.id,
+                        icon: provider.icon,
+                        description: provider.description
+                    }));
                     if (!providers.length) throw new Error("No filesystem providers are configured.");
 
                     if (state.filesystemName) {

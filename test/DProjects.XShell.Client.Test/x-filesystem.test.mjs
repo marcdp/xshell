@@ -535,23 +535,29 @@ test("Filesystems.listProviders exposes sorted cloned management metadata only",
     const memImplementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-mem.js", import.meta.url).href;
     const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, {
         providers: {
-            https: {implementation: httpImplementation, options: {scheme: "https"}},
-            mem: {implementation: memImplementation}
+            https: {label: "HTTPS filesystem", icon: "x-lock", description: "Secure server", implementation: httpImplementation, options: {scheme: "https"}},
+            mem: {implementation: memImplementation},
+            http: {label: "HTTP filesystem", icon: "x-link", description: "HTTP server", implementation: httpImplementation, options: {scheme: "http"}}
         }
     });
 
     const providers = await filesystems.listProviders();
-    assert.deepEqual(providers.map(provider => provider.id), ["https", "mem"]);
-    assert.deepEqual(providers.map(provider => provider.authentication), ["optional", "none"]);
-    assert.deepEqual(providers[0].defaults, {scheme: "https"});
-    assert.deepEqual(Object.keys(providers[0]).sort(), ["authentication", "defaults", "id", "label", "optionsSchema"]);
+    assert.deepEqual(providers.map(provider => [provider.id, provider.label]), [
+        ["http", "HTTP filesystem"], ["https", "HTTPS filesystem"], ["mem", "mem"]
+    ]);
+    assert.deepEqual(providers.map(provider => provider.authentication), ["optional", "optional", "none"]);
+    assert.deepEqual(providers.map(provider => provider.defaults), [{scheme: "http"}, {scheme: "https"}, {}]);
+    assert.deepEqual(providers.map(({icon, description}) => [icon, description]), [
+        ["x-link", "HTTP server"], ["x-lock", "Secure server"], [undefined, undefined]
+    ]);
+    assert.deepEqual(Object.keys(providers[0]).sort(), ["authentication", "defaults", "description", "icon", "id", "label", "optionsSchema"]);
     assert.equal(providers[0].optionsSchema.properties.scheme.enum.includes("https"), true);
     assert.equal(Object.hasOwn(providers[0], "implementation"), false);
 
-    providers[0].defaults.scheme = "http";
+    providers[0].defaults.scheme = "https";
     providers[0].optionsSchema.properties.scheme.enum.push("ftp");
     const again = await filesystems.listProviders();
-    assert.deepEqual(again[0].defaults, {scheme: "https"});
+    assert.deepEqual(again[0].defaults, {scheme: "http"});
     assert.equal(again[0].optionsSchema.properties.scheme.enum.includes("ftp"), false);
 });
 
@@ -1041,14 +1047,17 @@ test("Filesystems uses the canonical projected URL for cache identity", async ()
     const providerUrl = new URL("./fixtures/filesystem-provider.mjs?case=canonical-cache", import.meta.url).href;
     const provider = await import(providerUrl);
     provider.reset();
-    const {filesystems} = createRuntime({test: {implementation: providerUrl}});
+    const {filesystems} = createRuntime({test: {
+        label: "Test filesystem", icon: "x-folder", description: "Test metadata", implementation: providerUrl, options: {scheme: "test"}
+    }});
 
+    assert.equal(await filesystems.getUrl("test", {resource: "demo/"}), "test:demo");
     const first = await filesystems.open("test:demo/");
     const second = await filesystems.open("test:demo");
 
     assert.strictEqual(first, second);
     assert.equal(first.url, "test:demo");
-    assert.equal(provider.getCalls().length, 1);
+    assert.deepEqual(provider.getCalls().map(call => call.options), [{scheme: "test", resource: "demo/"}]);
 });
 
 test("Filesystems options validate commands, keyed editors, and closed provider definitions", () => {
@@ -1058,6 +1067,16 @@ test("Filesystems options validate commands, keyed editors, and closed provider 
         implementation: "/providers/filesystem-mem.js", options: {credential: "work"}
     } };
     assert.equal(validator.validate({ commands, editors, providers }, Filesystems.optionsSchema).valid, true);
+    assert.equal(validator.validate({providers: {mem: {...providers.mem, label: "Memory filesystem"}}}, Filesystems.optionsSchema).valid, true);
+    for (const label of ["", null, 0, true, [], {}]) {
+        assert.equal(validator.validate({providers: {mem: {...providers.mem, label}}}, Filesystems.optionsSchema).valid, false, JSON.stringify(label));
+    }
+    for (const [field, value] of [["icon", "x-folder"], ["description", "Temporary storage"]]) {
+        assert.equal(validator.validate({providers: {mem: {...providers.mem, [field]: value}}}, Filesystems.optionsSchema).valid, true);
+        for (const invalid of [null, 0, true, [], {}]) {
+            assert.equal(validator.validate({providers: {mem: {...providers.mem, [field]: invalid}}}, Filesystems.optionsSchema).valid, false, field);
+        }
+    }
     assert.equal(validator.validate({providers: {"mem:": providers.mem}}, Filesystems.optionsSchema).valid, false);
     assert.equal(validator.validate({providers: {MEM: providers.mem}}, Filesystems.optionsSchema).valid, false);
     assert.equal(validator.validate({providers: {named: providers.mem}}, Filesystems.optionsSchema).valid, false);

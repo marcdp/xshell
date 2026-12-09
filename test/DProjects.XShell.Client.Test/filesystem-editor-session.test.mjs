@@ -87,6 +87,30 @@ test("Filesystems validates declarative filter descriptors", () => {
     }
 });
 
+test("a module contributes filesystem provider presentation metadata and its own implementation path", async () => {
+    // Compose an external registration and keep its display text literal through bootstrap.
+    const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
+    const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
+    const contributor = normalizeModule("contributor", "/test/DProjects.XShell.Client.Test/fixtures", {
+        modules: {contributor: {}}, xshell: {services: {filesystems: {options: {providers: {
+            external: {label: "/ Shared filesystem", icon: "/icons/external.svg", description: "/ Shared workspace", implementation: "/filesystem-provider.mjs"}
+        }}}}}
+    }, {"x-filesystem": true});
+    const {options} = mergeManifests([framework, filesystem, contributor], contributor).xshell.services.filesystems;
+    assert.equal(new JsonValidator().validate(options, Filesystems.optionsSchema).valid, true);
+    assert.equal(options.providers.external.implementation, `${contributor.assetsPath}/filesystem-provider.mjs`);
+    const {filesystems} = await createRuntime(options);
+    const [external, ...builtIn] = await filesystems.listProviders();
+    assert.deepEqual([external.id, external.label, external.icon, external.description], [
+        "external", "/ Shared filesystem", `${contributor.assetsPath}/icons/external.svg`, "/ Shared workspace"
+    ]);
+    assert.ok(builtIn.every(({icon, description}) => icon && description));
+    assert.deepEqual(builtIn.map(({id, label}) => [id, label]), [
+        ["file", "Local filesystem"], ["http", "HTTP filesystem"], ["https", "HTTPS filesystem"],
+        ["mem", "Memory filesystem"], ["opfs", "Origin-private browser filesystem"]
+    ]);
+});
+
 test("a module contributes a filter using its own implementation path and receives AES plaintext", async () => {
     // Run the active bootstrap normalization and merge before opening a real editor session.
     const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});

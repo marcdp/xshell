@@ -88,6 +88,9 @@ export default class Filesystems {
                     type: "object",
                     required: ["implementation"],
                     properties: {
+                        label: { type: "string", minLength: 1 },
+                        icon: { type: "string" },
+                        description: { type: "string" },
                         implementation: { type: "string", minLength: 1 },
                         options: { type: "object" }
                     },
@@ -135,7 +138,8 @@ export default class Filesystems {
         for (const [scheme, provider] of Object.entries(options.providers ?? {})) {
             if (scheme.toLowerCase() === NAMED_SCHEME) throw new Error(`Filesystem provider scheme is reserved: ${NAMED_SCHEME}`);
             const isAbsoluteUrl = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(provider.implementation);
-            const definition = {implementation: isAbsoluteUrl ? provider.implementation
+            const {label, icon, description} = provider;
+            const definition = {label, icon, description, implementation: isAbsoluteUrl ? provider.implementation
                 : new URL(provider.implementation.replace(/^\/+/, ""), config.app.baseUrl).href};
             if (Object.hasOwn(provider, "options")) definition.options = structuredClone(provider.options);
             this.#providers.set(scheme.toLowerCase(), definition);
@@ -167,7 +171,7 @@ export default class Filesystems {
 
     // methods
     async listProviders() {
-        // Import configured providers and expose only cloned schemas and authored defaults for management UI.
+        // Expose registration presentation and provider metadata for management UI.
         return await Promise.all([...this.#providers.keys()].sort().map(async id => {
             const provider = this.#providers.get(id);
             const Implementation = await this.#importProvider(id, provider);
@@ -175,7 +179,9 @@ export default class Filesystems {
             const optionsSchema = this.#getProviderOptionsSchema(id, optionsDefinition);
             return {
                 id,
-                label: id,
+                label: provider.label ?? id,
+                icon: provider.icon,
+                description: provider.description,
                 optionsSchema: structuredClone(optionsSchema),
                 authentication: this.#getProviderAuthentication(id, Implementation),
                 defaults: structuredClone(provider.options ?? {})

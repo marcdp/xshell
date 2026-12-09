@@ -11,7 +11,9 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 const definition = {name: "work", label: "Work Files", description: "Company documents", provider: "secure", options: {path: "/documents"}, connection: "work:documents", source: "preferences"};
 const providers = [
     {id: "secure", label: "Secure", defaults: {path: "/default", readonly: false}, optionsSchema: {type: "object"}, authentication: "optional"},
-    {id: "mem", label: "Memory", defaults: {instance: null}, optionsSchema: {type: "object"}, authentication: "none"}
+    {id: "mem", label: "Memory", icon: "x-thunder", description: "Temporary storage", defaults: {instance: null}, optionsSchema: {type: "object"}, authentication: "none"},
+    {id: "local", label: "local"},
+    {id: "legacy"}
 ];
 
 function createManager({confirmResult = null, navigationError = null} = {}) {
@@ -160,7 +162,12 @@ test("Filesystem detail selects Memory for new definitions and switches provider
     assert.equal(calls.listProviders, 1);
     assert.deepEqual(calls.getDefinition, []);
     assert.equal(state.provider, "mem");
-    assert.deepEqual(state.providerDomain, [{value: "secure", label: "Secure"}, {value: "mem", label: "Memory"}]);
+    assert.deepEqual(state.providerDomain, [
+        {value: "secure", label: "secure (Secure)", icon: undefined, description: undefined},
+        {value: "mem", label: "mem (Memory)", icon: "x-thunder", description: "Temporary storage"},
+        {value: "local", label: "local", icon: undefined, description: undefined},
+        {value: "legacy", label: "legacy", icon: undefined, description: undefined}
+    ]);
     assert.deepEqual(state.options, {instance: null});
     assert.equal(state.authentication, "none");
 
@@ -494,7 +501,9 @@ test("Filesystem Preferences render Test feedback, configured inspection, and th
         const response = Promise.withResolvers();
         let operation;
         const controller = detail.controller({state, page: {host}, events:{on() {}}, filesystems: {
-            async listProviders() { return [{id: "mem", label: "Memory", authentication:"none", optionsSchema: {type: "object"}}]; },
+            async listProviders() {
+                return [{id: "mem", label: "Memory", icon: "x-thunder", description: "Temporary storage", authentication: "none", optionsSchema: {type: "object"}}];
+            },
             async getUrl() { return "mem:"; },
             test: () => response.promise
         }});
@@ -505,8 +514,17 @@ test("Filesystem Preferences render Test feedback, configured inspection, and th
         renderer.mount();
         renderer.render();
 
-        // Follow the footer click and check that the form stays mounted throughout the test.
+        // Check the Provider bindings queued for the component loader.
         const form = host.querySelector("x-form");
+        const providerField = form.querySelector('x-datafield[label="Provider"]');
+        check(providerField.classList.contains("rich-options"), "The Provider selector did not enable rich options");
+        const bindings = providerField._propertiesToInitialize;
+        const provider = bindings.find(({name}) => name === "domain").value[0];
+        check(provider.label === "mem (Memory)" && provider.value === "mem", "The Provider selector did not retain the ID with its display label");
+        check(provider.icon === "x-thunder" && provider.description === "Temporary storage", "The Provider selector did not receive rich option metadata");
+        check(bindings.find(({name}) => name === "value").value === "mem", "The bound Provider value did not retain the ID");
+
+        // Follow the footer click and check that the form stays mounted throughout the test.
         form.querySelector('x-schema[ref="optionsEditor"]').validate = () => [];
         const testButton = form.querySelector('x-button[label="Test"][slot="footer"]');
         const saveButton = form.querySelector('x-button[label="Save"][slot="footer"]');

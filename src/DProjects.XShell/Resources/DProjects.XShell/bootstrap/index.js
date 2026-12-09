@@ -827,6 +827,9 @@ async function main() {
                     // Search prefixes are literal text even when an alias looks like a URL.
                     const searchPrefixes = key === "prefixes" && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "search" && manifestPath[3] === "options" && manifestPath[4] === "providers";
+                    // Filesystem provider labels and descriptions are literal display text.
+                    const filesystemProviderText = (key === "label" || key === "description") && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
+                        manifestPath[1] === "services" && manifestPath[2] === "filesystems" && manifestPath[3] === "options" && manifestPath[4] === "providers";
                     // The global navigation prefix belongs to the application URL, independent of the declaring module.
                     const globalPrefix = key === "globalPrefix" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "navigation" && manifestPath[3] === "options";
@@ -837,7 +840,7 @@ async function main() {
                     // Logger selection is a literal dictionary key even when it looks like a URL.
                     const loggerProvider = key === "provider" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "logger" && manifestPath[3] === "options";
-                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || globalPrefix || inventoryPrefix || loggerProvider
+                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || filesystemProviderText || globalPrefix || inventoryPrefix || loggerProvider
                         ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
             }

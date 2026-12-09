@@ -67,11 +67,11 @@
                         "aes": {"implementation": "/providers/filter-filesystem-aes.js", "extensions": ["aes"], "order": 100}
                     },
                     "providers": {
-                        "mem": {"implementation": "/providers/filesystem-mem.js"},
-                        "http": {"implementation": "/providers/filesystem-http.js", "options": {"scheme": "http"}},
-                        "https": {"implementation": "/providers/filesystem-http.js", "options": {"scheme": "https"}},
-                        "opfs": {"implementation": "/providers/filesystem-opfs.js"},
-                        "file": {"implementation": "/providers/filesystem-file.js"}
+                        "mem": {"label": "Memory filesystem", "icon": "x-thunder", "description": "Temporary storage in memory", "implementation": "/providers/filesystem-mem.js"},
+                        "http": {"label": "HTTP filesystem", "icon": "x-link", "description": "Connect to a filesystem server over HTTP", "implementation": "/providers/filesystem-http.js", "options": {"scheme": "http"}},
+                        "https": {"label": "HTTPS filesystem", "icon": "x-lock", "description": "Connect to a filesystem server over HTTPS", "implementation": "/providers/filesystem-http.js", "options": {"scheme": "https"}},
+                        "opfs": {"label": "Origin-private browser filesystem", "icon": "x-database", "description": "Store files in this browser for the active Profile", "implementation": "/providers/filesystem-opfs.js"},
+                        "file": {"label": "Local filesystem", "icon": "x-folder", "description": "Use a folder you select on this device", "implementation": "/providers/filesystem-file.js"}
                     }
                 }
             }

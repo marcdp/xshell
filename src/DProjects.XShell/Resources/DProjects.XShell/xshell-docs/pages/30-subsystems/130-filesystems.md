@@ -152,6 +152,9 @@ preserved and is visible again when the configuration no longer reserves its nam
 ### Preferences
 
 The inventory shows the provider and Connection reference. The inspect action indicates when a configured definition shadows a stored registration.
+The **Provider** selector displays `id (label)` when the registration supplies a distinct label and shows the ID alone otherwise.
+It displays the registration's icon and description in browsers that support [rich options](../20-components/80-forms.md#native-selects-with-rich-options).
+Filesystem definitions store the provider ID.
 Configured definitions open read-only with **Test** and **Close**. For editable definitions, the detail Page
 generates provider fields from the options schema and displays one **Connection** selector for providers that support authentication.
 Optional providers offer **None**. Identity-only routing is available while Vault is locked. Use **Unlock Vault to list Connections** to load
@@ -190,8 +193,12 @@ page:x-filesystem:/pages/explorer.js?src=named%3Adocuments&path=%2F
 
 ## Providers
 
-`options.providers` is an object keyed by normalized URL scheme without the trailing colon. Each definition has a required `implementation` string
-and optional `options` object containing provider-level defaults. Every selected provider class must expose one static provider options definition:
+`options.providers` is an object keyed by normalized URL scheme without the trailing colon. Each descriptor has a required `implementation` string,
+an optional `options` object containing provider-level defaults, and optional display metadata. Supply a nonempty `label`, an `icon` name or
+asset path, and a short `description` as strings. Each module contribution can supply its own metadata, including when registrations share
+an implementation. `listProviders()` returns this metadata and defaults the label to the provider ID.
+
+Every selected provider class must expose one static provider options definition:
 
 - `optionsDefinition.schema` is the authoritative JSON Schema for non-secret, declarative, user-editable provider options.
 - `optionsDefinition.parseUrl(url)` returns the provider options object directly.
