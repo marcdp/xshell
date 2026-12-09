@@ -20,6 +20,7 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
+const packageCacheKey = (base, url, integrity) => new URL("?" + new URLSearchParams({url, integrity}), base).href;
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
     "treemap", "sunburst", "tree", "sankey", "network"];
@@ -30,6 +31,19 @@ let filesystemFixtureFile = "";
 let site = {name: "root", prefix: ""};
 let cacheableManifest;
 let developmentOrigin;
+
+async function findCachedZip(page, url) {
+    // Locate the integrity-scoped cache record for an existing package assertion.
+    return page.evaluate(`(async () => {
+        for (const name of (await caches.keys()).filter(name => name.startsWith("xshell-sw-verified-packages"))) {
+            const cache = await caches.open(name);
+            for (const key of await cache.keys()) {
+                if (new URL(key.url).searchParams.get("url") === ${JSON.stringify(url)}) return (await cache.match(key))?.ok;
+            }
+        }
+        return false;
+    })()`);
+}
 
 function staticServer(repositoryOnly) {
     // The test host serves only generated startup files and repository documents and ZIPs.
@@ -1277,7 +1291,7 @@ async function verifyProfilesPreferences(page, firstZip) {
     await click("Yes");
     await waitFor(page, `performance.timeOrigin !== ${beforeDefault} && ${menu("Default")}`, "The selector did not reload into Default");
     await waitForPage(page, home);
-    assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
+    assert.equal(await findCachedZip(page, firstZip), true);
 
     await manage("Default");
     await waitFor(page, `${workRow}?.children[3]?.textContent?.match(/\\d/)`,
@@ -2332,6 +2346,152 @@ async function verifyManifestIntegrity(packages) {
     console.log("Verified native manifest integrity for startup and inspection, including cached and cross-origin responses");
 }
 
+async function verifyZipIntegrity(packages) {
+    const app = localhostOrigin(appServer), base = app + "/apps/demo/";
+    const cacheName = "xshell-sw-verified-packages-apps-demo";
+    const framework = packages.get("xshell"), root = packages.get("x-demo"), alternate = packages.get("x-chart");
+    const archiveUrl = (origin, info) => new URL("module.zip", `${origin}/repository/${info.entry.url}`).href;
+    const asset = (mount, id, info, path) => `${mount}_assets/${id}/${info.version}.${info.entry.hash}/${path}`;
+    const status = (page, url) => page.evaluate(`fetch(${JSON.stringify(url)}).then(response => response.status)`);
+    const rootZip = archiveUrl(app, root), frameworkZip = archiveUrl(app, framework);
+    const rootKey = packageCacheKey(base, rootZip, root.zipIntegrity), frameworkKey = packageCacheKey(base, frameworkZip, framework.zipIntegrity);
+    const rootResource = asset(base, "x-demo", root, "pages/index.js");
+    const catalogPath = join(repository, "index.json"), catalogBytes = await readFile(catalogPath);
+    const wrongDigest = sri("different archive bytes");
+
+    // Keep manifests cryptographically valid while independently changing ZIP bytes or the expected ZIP digest.
+    for (const [name, id, info, cross] of [
+        ["modified", "xshell", framework, false], ["swapped", "x-demo", root, true],
+        ["wrong-digest", "x-demo", root, false], ["invalid-structure", "x-demo", root, false]
+    ]) {
+        site = cross ? {name: "cross", prefix: ""} : {name: "prefix", prefix: "/apps/demo"};
+        const mount = `${app}${site.prefix}/`, physical = cross ? origin(repoServer) : app;
+        const zipUrl = archiveUrl(physical, info);
+        const resource = asset(mount, id, info, id === "xshell" ? "xshell.js" : "pages/index.js");
+        const archive = await readFile(info.archivePath), manifest = await readFile(info.manifestPath);
+        const before = countDownloads(zipUrl);
+        try {
+            if (name === "modified") await writeFile(info.archivePath, Buffer.concat([archive, Buffer.from("modified")]));
+            if (name === "swapped") await writeFile(info.archivePath, await readFile(alternate.archivePath));
+            if (name === "wrong-digest" || name === "invalid-structure") {
+                const document = JSON.parse(manifest), catalog = JSON.parse(catalogBytes);
+                const invalid = Buffer.from("This is not a ZIP file");
+                if (name === "invalid-structure") await writeFile(info.archivePath, invalid);
+                document.modules[id].assets.integrity = name === "wrong-digest" ? wrongDigest : sri(invalid);
+                const published = JSON.stringify(document);
+                await writeFile(info.manifestPath, published);
+                catalog.modules[id].versions[info.version].integrity = sri(published);
+                await writeFile(catalogPath, JSON.stringify(catalog));
+            }
+            await withChromiumPage(join(workspace, "profile-zip-" + name), async page => {
+                await page.send("Page.navigate", {url: mount});
+                // The native browser must have reached the ZIP request through the selected verified manifest.
+                for (let attempt = 0; attempt < 160 && countDownloads(zipUrl) === before; attempt++) await delay(100);
+                assert.ok(countDownloads(zipUrl) > before, `${name} never reached the ZIP request`);
+                assert.equal(await status(page, resource), 502, `${name} ZIP served a resource`);
+                assert.equal(await findCachedZip(page, zipUrl), false, `${name} ZIP entered Cache Storage`);
+                if (id === "xshell") {
+                    await waitFor(page, 'document.querySelector("main h1")?.textContent === "Application failed to start"',
+                        "Bootstrap initialized with a modified framework ZIP");
+                }
+            });
+        } finally {
+            await writeFile(info.archivePath, archive);
+            await writeFile(info.manifestPath, manifest);
+            await writeFile(catalogPath, catalogBytes);
+        }
+    }
+
+    // Restart Chromium in the same profile to exercise durable mappings and bytes without a memory index.
+    site = {name: "prefix", prefix: "/apps/demo"};
+    const profile = join(workspace, "profile-zip-restart");
+    const corruptCache = page => page.evaluate(`(async () => {
+        const cache = await caches.open(${JSON.stringify(cacheName)});
+        const wrongArchive = await cache.match(${JSON.stringify(frameworkKey)});
+        await cache.put(${JSON.stringify(rootKey)}, wrongArchive);
+    })()`);
+    const rootMapping = (page, makeLegacy = false) => page.evaluate(`new Promise((resolve, reject) => {
+        const request = indexedDB.open("apps-demo-xshell-sw", 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction("state", ${JSON.stringify(makeLegacy ? "readwrite" : "readonly")});
+            const store = tx.objectStore("state"), read = store.get("state");
+            let mapping;
+            read.onsuccess = () => {
+                const state = read.result;
+                mapping = state?.rules.find(rule => rule.dst === ${JSON.stringify(rootZip)});
+                if (${makeLegacy}) {
+                    delete mapping.integrity;
+                    store.put(state, "state");
+                }
+            };
+            tx.oncomplete = () => { db.close(); resolve(mapping); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+        };
+    })`);
+    const open = async page => {
+        await page.send("Page.navigate", {url: base});
+        await waitForPage(page, home);
+        assert.equal(await status(page, rootResource), 200);
+    };
+    await withChromiumPage(profile, async page => {
+        await open(page);
+        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
+        // Simulate the URL-only cache and mapping left by a previous release.
+        assert.equal((await rootMapping(page, true)).integrity, undefined);
+        await page.evaluate(`(async () => {
+            const cache = await caches.open(${JSON.stringify(cacheName)});
+            const legacy = await caches.open("xshell-sw-packages-apps-demo");
+            await legacy.put(${JSON.stringify(rootZip)}, await cache.match(${JSON.stringify(rootKey)}));
+            await cache.delete(${JSON.stringify(rootKey)});
+        })()`);
+    });
+    const loaded = countDownloads(rootZip);
+    assert.ok(loaded > 0);
+    await withChromiumPage(profile, async page => {
+        await open(page);
+        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
+        assert.equal(await findCachedZip(page, rootZip), true);
+        assert.equal(countDownloads(rootZip), loaded, "The valid legacy ZIP was downloaded again after restart");
+        await corruptCache(page);
+    });
+    await withChromiumPage(profile, async page => {
+        await open(page);
+        assert.equal(countDownloads(rootZip), loaded + 1, "A corrupt cached ZIP was not recovered exactly once");
+        const repaired = await page.evaluate(`caches.match(${JSON.stringify(rootKey)}, {cacheName: ${JSON.stringify(cacheName)}})
+            .then(response => response.arrayBuffer()).then(bytes => crypto.subtle.digest("SHA-256", bytes))
+            .then(digest => "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))))`);
+        assert.equal(repaired, root.zipIntegrity);
+        assert.equal(await findCachedZip(page, frameworkZip), true);
+        // Remove the staged legacy entry so the failure check uses only the corrupted scoped response and network.
+        await page.evaluate(`caches.open("xshell-sw-packages-apps-demo").then(cache => cache.delete(${JSON.stringify(rootZip)}))`);
+        await corruptCache(page);
+    });
+    const archive = await readFile(root.archivePath);
+    try {
+        await writeFile(root.archivePath, await readFile(alternate.archivePath));
+        await withChromiumPage(profile, async page => {
+            await page.send("Page.navigate", {url: base});
+            await waitFor(page, 'navigator.serviceWorker.controller', "The restarted worker did not control the application");
+            assert.equal(await status(page, rootResource), 502);
+            assert.equal(await findCachedZip(page, rootZip), false);
+            assert.equal(await findCachedZip(page, frameworkZip), true);
+        });
+    } finally {
+        await writeFile(root.archivePath, archive);
+    }
+    await withChromiumPage(profile, open);
+
+    site = {name: "cross", prefix: ""};
+    await withChromiumPage(join(workspace, "profile-zip-cross"), async page => {
+        await page.send("Page.navigate", {url: app + "/"});
+        await waitForPage(page, home);
+        assert.equal(await findCachedZip(page, archiveUrl(origin(repoServer), root)), true);
+    });
+    console.log("Verified ZIP integrity in Chromium with same-origin, cross-origin and restarted workers");
+}
+
 async function runSite(packages, name, prefix) {
     site = {name, prefix};
     requests.length = 0;
@@ -2388,6 +2548,7 @@ async function runSite(packages, name, prefix) {
             const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
             assert.equal(mapping.src, app + assets(id, info));
             assert.equal(mapping.dst, zipUrl(id, info));
+            assert.equal(mapping.integrity, info.zipIntegrity);
         }
         const virtualRequests = () => page.events.filter(event => event.method === "Network.responseReceived")
             .map(event => event.params.response).filter(response => response.url.startsWith(base + "/_assets/"));
@@ -2419,7 +2580,7 @@ async function runSite(packages, name, prefix) {
         assert.match(mime[0], /^text\/css/);
         assert.match(mime[1], /^image\/svg\+xml/);
         assert.equal(countDownloads(zipUrl("x", packages.get("x"))), 1);
-        assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
+        assert.equal(await findCachedZip(page, firstZip), true);
 
         // Open a friendly route and a precompiled HTML Page through the normal application host.
         await page.send("Page.navigate", {url: base + "/cookbook/hello/Production"});
@@ -2455,7 +2616,7 @@ async function runSite(packages, name, prefix) {
                 .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status); return response.text(); }))`);
             assert.deepEqual(probe, ["UTF-8 package resource", ""]);
             const nextZip = zipUrl("x-demo", next);
-            const cached = await page.evaluate(`Promise.all(${JSON.stringify([firstZip, nextZip])}.map(async url => (await caches.match(url))?.ok))`);
+            const cached = await Promise.all([findCachedZip(page, firstZip), findCachedZip(page, nextZip)]);
             assert.deepEqual(cached, [true, true]);
             const historicalContent = await page.evaluate(`fetch(${JSON.stringify(assets("x-demo", first) + "/pages/index.js")})
                 .then(response => { if (!response.ok) throw new Error("Historical asset " + response.status); return response.text(); })`);
@@ -2490,7 +2651,7 @@ async function runSite(packages, name, prefix) {
         await withChromiumPage(profile, async page => {
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, home);
-            assert.equal(await page.evaluate(`caches.match(${JSON.stringify(firstZip)}).then(response => response?.ok)`), true);
+            assert.equal(await findCachedZip(page, firstZip), true);
             assert.equal(countDownloads(firstZip), 1);
             assertBrowserHealthy(page);
         });
@@ -2512,7 +2673,9 @@ try {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
-    if (scenario === "manifest-integrity") {
+    if (scenario === "zip-integrity") {
+        await verifyZipIntegrity(packages);
+    } else if (scenario === "manifest-integrity") {
         await verifyManifestIntegrity(packages);
         await runDevelopment();
     } else if (scenario === "charts") {
@@ -2689,7 +2852,7 @@ async function verifyConcurrentProfiles(packages) {
             assert.ok(state.databases.includes(`xshell-vault@${id}`));
             assert.deepEqual([...new Set(state.workers)], [`xshell-vault@${id}`]);
             assert.ok(await page.evaluate(`fetch("${state.path}/pages/logs.js").then(response => response.ok)`));
-            assert.ok(await page.evaluate(`caches.match("${state.zip}").then(response => response?.ok)`));
+            assert.equal(await findCachedZip(page, state.zip), true);
             return state;
         };
         const specs = [[development, "development", "Development", "x-settings", "#003366", newer, true],

@@ -85,8 +85,10 @@ export default {
         <p>Selection fields use a <code>domain</code> containing value and label pairs.</p>
         <x-datafields columns="2">
             <x-datafield type="select" label="Select" placeholder="Choose a country" x-prop:domain="state.countries"></x-datafield>
+            <x-datafield type="select" label="Select with icons" x-prop:domain="state.countries"></x-datafield>
+
             <x-datafield type="select" label="Multiple select" multiple x-prop:domain="state.countries"></x-datafield>
-            <x-datafield type="radios" label="Radio buttons" x-prop:domain="state.priorities"></x-datafield>
+            <x-datafield type="radios" label="Radio buttons" x-prop:domain="state.priorities"></x-datafield>          
             <x-datafield type="radios" class="segmented" label="Segmented" x-prop:domain="state.priorities"></x-datafield>
             <x-datafield type="checkboxes" label="Checkbox group" x-prop:domain="state.channels"></x-datafield>
             <x-datafield type="checkbox" label="Checkbox" label-secondary="Enable notifications"></x-datafield>
@@ -357,9 +359,9 @@ controller({state}) {
         validationSubmitted: false,
         validationResult: null,
         countries: [
-            { value: "es", label: "Spain" },
-            { value: "fr", label: "France" },
-            { value: "de", label: "Germany" }
+            { value: "es", label: "Spain", icon:"x-file" },
+            { value: "fr", label: "France", icon:"x-file" },
+            { value: "de", label: "Germany", icon:"x-file" }
         ],
         priorities: [
             { value: "low", label: "Low" },

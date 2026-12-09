@@ -107,6 +107,9 @@ the repository. If a manifest URL points to a different origin from its catalog,
 Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
 Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests and ZIPs can use standard immutable HTTP caching.
 The browser verifies cached production manifest bytes against the digest from the currently selected catalog entry.
+Production ZIPs also require a same-origin or CORS-readable response for integrity verification. The worker downloads the exact published ZIP URL with
+Fetch integrity and checks Cache Storage bytes again when it starts a new worker lifetime. Serve the published archive bytes and allow any separate
+package origin in the worker's CSP, including when a manifest and its ZIP use different origins.
 
 The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
 separate endpoints for backend-dependent features such as Temp uploads and hosted filesystems.

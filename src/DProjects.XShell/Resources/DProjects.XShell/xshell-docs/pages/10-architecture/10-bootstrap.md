@@ -185,11 +185,14 @@ order, including unavailable repositories. Bootstrap reads ordered `tags` from t
 or its tags are missing or invalid. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
 
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
+Production entries pair the physical `dst` URL with `integrity` from the verified owning manifest. Development directory entries omit `integrity`.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the
-acknowledgement. A newly installed worker that does not yet control the page causes a reload.
+acknowledgement from the controlling worker. ZIP-backed startup requires the worker to acknowledge ZIP integrity support before runtime import.
+A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
 Immediately before generating those mappings, bootstrap applies the non-`app.*` `xshell:<path>` metadata to `config.xshell`. This occurs after the
-manifest merge and resolver generation and before runtime import, freezing, validation, and initialization.
+manifest merge and resolver generation and before runtime import, freezing, validation, and initialization. Bootstrap preserves the selected
+production framework's physical asset URL, generation path, and digest through these overrides.
 
 Finally, bootstrap resolves the runtime URL from the selected framework's `resolver.esm.xshell.src`, dynamically imports it, recursively freezes the
 effective configuration, and calls:

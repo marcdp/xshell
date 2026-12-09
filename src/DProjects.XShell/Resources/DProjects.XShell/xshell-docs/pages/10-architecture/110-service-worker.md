@@ -25,9 +25,12 @@ references to a definition share one mapping; they do not create additional live
 Bootstrap generates the mappings in `config.xshell.serviceWorker.mappings` after resolving the effective XShell and module configuration and
 finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains one XShell rule followed by one rule per effective module. Each rule has
 an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
+ZIP destinations also require the selected manifest's `integrity`, a complete SHA-256 digest in canonical padded Base64 with the `sha256-` prefix.
+Directory destinations omit `integrity`.
 Bootstrap then registers the application-level `/sw.js` and sends this array directly in `registerMappings`. The worker runs its own `normalizeRule`
 validation at the message boundary and merges the batch into IndexedDB. After resolver generation from the already embedded inventories, bootstrap
-freezes the effective configuration and passes it to `xshell.init()`, which performs configuration validation. `xshell.serviceWorker` is normal
+freezes the effective configuration and passes it to `xshell.init()`, which performs configuration validation. ZIP-backed startup requires the
+controlling worker's `registered` acknowledgement to include `zipIntegrity: true`. `xshell.serviceWorker` is normal
 authored configuration and participates in the ordinary merge
 order, allowing framework defaults and module/root contributions. Its `mappings` property is different: bootstrap replaces any merged authored
 value with the generated mappings for this effective application generation, so authored mappings are not runtime mapping inputs.
@@ -41,16 +44,31 @@ client: /_assets/<module-id>/<generation>/<resource>
 
 `configUrl` identifies the selected module manifest document. `assets.url` identifies the physical directory or package holding its assets. Normal clients
 must use `/_assets/<module-id>/<generation>/...` and remain independent of whether storage is expanded or packaged. A destination whose URL pathname
-ends in `.zip` is ZIP-backed; the worker loads the complete immutable package, indexes its central directory, and serves the matched package-relative
-entry. Other destinations retain expanded-directory URL rewriting. ZIP bytes are cached by physical package URL in deployment-specific Cache Storage,
-while parsed indexes and concurrent loads are shared in memory for the worker lifetime. The ZIP reader accepts single-disk classic ZIP archives
+ends in `.zip` is ZIP-backed. The worker verifies the full archive, indexes its central directory, and serves the matched package-relative entry.
+Other destinations retain expanded-directory URL rewriting. The ZIP reader accepts single-disk classic ZIP archives
 with stored or DEFLATE entries, UTF-8-compatible filenames, and a 256 MiB extracted-size limit per entry. It checks safe relative
 names, duplicate names, local and central header consistency, sizes, and CRC32. Encrypted entries and ZIP64 are rejected. Pack enforces the entry
 size limit, the classic ZIP entry count limit, and the classic ZIP archive size limit before publication.
 
-Cross-origin ZIP fetches require a readable CORS response and compatible CSP. The production Chromium test exercises cross-origin ZIPs,
-generation-specific cache keys, historic generation reselection, and reuse of cached bytes after restarting the browser in the same profile.
-See [Static production hosting](40-hosting.md#static-production-hosting).
+## ZIP package verification
+
+The worker uses native Fetch `integrity` for network ZIP requests, including responses supplied by the browser HTTP cache. It checks HTTP status
+and parses the ZIP structure before writing a successful download to Cache Storage. Cross-origin ZIP fetches require a readable CORS response and
+compatible CSP. See [Static production hosting](40-hosting.md#static-production-hosting).
+
+The worker verifies Cache Storage response bytes with Web Crypto SHA-256 before parsing. It keys stored responses, in-memory indexes, and concurrent
+loading promises by the normalized physical URL and expected digest in the deployment scope. A matching in-memory package is reused for individual
+entries. A restarted worker verifies stored bytes again. Cache keys leave the physical network URL intact.
+
+If an integrity-scoped cached response fails verification or ZIP structure checks, the worker removes that key and attempts one protected Fetch.
+A valid legacy URL-only entry can be copied into the scoped cache after verification. Legacy entries are left in place because a URL-only key may
+hold bytes expected by another digest. If recovery fails, the worker responds with HTTP 502 and releases the failed in-memory promise so a later
+request can retry. Package errors include the mapping source and destination. Fetch failures may reflect integrity, network or CORS errors.
+
+The trusted repository index supplies the manifest digest, and the verified manifest supplies the archive digest. This chain establishes artifact
+consistency with the index and provides no independent authentication of the index, repository operator, or publisher.
+
+## Mapping persistence
 
 The worker owns one application-scope mapping registry and persists it in a scope-specific version-one IndexedDB database, in the fixed `state`
 object store. It derives the prefix independently from the pathname of `self.registration.scope`, normalizes it to leading and trailing slashes,
@@ -82,10 +100,14 @@ See [Asset URL Namespace ADR](../60-adr/0001-asset-url-namespace.md) and [Module
 
 ## Immutable mapping registry
 
-Mapping registration is additive. A canonical `src` is the mapping identity, and its `src → dst` relationship is immutable. Registering the same
-`src` and `dst` is an idempotent no-op that retains the original diagnostic metadata. Registering an existing `src` with another `dst` rejects the
-whole batch without changing persisted or in-memory state. Registration mutations are serialized so concurrent tabs cannot lose one another's
-additions.
+Mapping registration is additive. A canonical `src` identifies its physical `dst` and, for ZIP packages, its expected `integrity`. Registering the
+same mapping is idempotent and retains its original diagnostic metadata. Changing `dst` or an established digest rejects the complete batch before
+it is persisted or published in memory. Registration is serialized across concurrent tabs.
+
+The worker retains existing registry records in the same IndexedDB schema. A ZIP mapping persisted before integrity enforcement cannot serve
+resources until Bootstrap supplies its first valid digest for the same canonical source and physical destination. The worker persists that upgrade
+in the same transaction as any additions in the batch before acknowledging registration. Existing tabs may need to reload after the new worker
+activates, including tabs that use a historical generation. Legacy directory mappings and verified ZIP mappings continue to work after restoration.
 
 Mappings absent from a later registration remain stored. There is no per-tab mapping state, active generation, expiration, reference count, or
 automatic garbage collection in V0. Old generations accumulate because the worker cannot determine whether a suspended or restored tab still
@@ -98,9 +120,8 @@ See [Generation retention](50-packaging.md#generation-retention) for the Pack op
 
 ## Development generations
 
-Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. It does not require a package content hash and is
-not a content-addressed or immutable generation. Published generations use `<version>.<hash>` and have immutable contents; development differs
-only in the mutability of its contents, not in the Service Worker mapping rules.
+Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. Its directory mapping omits package integrity and
+loads current resource bytes through URL rewriting. Published `<version>.<hash>` generations use verified ZIP packages with immutable contents.
 
 A development mapping is immutable once registered, but the files behind its physical development destination are mutable. For example,
 `/_assets/orders/1.4.0.dev` may stably map to `/_resources/.../orders/` while a developer changes files in that directory. The mapping remains the

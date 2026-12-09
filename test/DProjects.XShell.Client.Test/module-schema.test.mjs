@@ -478,6 +478,17 @@ test("effective schema requires generated serviceWorker mappings and validates t
 
     config.xshell.serviceWorker = configuration(moduleDefinition()).xshell.serviceWorker;
     assert.equal(validator.validate(config).valid, true, JSON.stringify(validator.validate(config).errors));
+
+    // Expanded directories omit integrity, while ZIP destinations require the complete digest.
+    const mapping = config.xshell.serviceWorker.mappings[0];
+    mapping.integrity = "sha256-" + Buffer.alloc(32).toString("base64");
+    assert.equal(validator.validate(config).valid, false);
+    mapping.dst = "https://cdn.test/module.ZIP";
+    assert.equal(validator.validate(config).valid, true);
+    mapping.integrity = "sha256-AA==";
+    assert.equal(validator.validate(config).valid, false);
+    delete mapping.integrity;
+    assert.equal(validator.validate(config).valid, false);
 });
 
 test("effective schema requires complete nested module and XShell assets objects", () => {

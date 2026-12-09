@@ -252,7 +252,9 @@ For definition-based resources, each engine is selected independently: resource 
 over the corresponding effective Module default. Module engine defaults are distinct from global UI infrastructure under `xshell.ui`.
 
 Bootstrap then generates `xshell.serviceWorker.mappings`. An authored `mappings` value is replaced, not appended. The effective array describes this
-application startup; the worker's durable registry can contain additional generations.
+application startup; the worker's durable registry can contain additional generations. Each ZIP mapping carries `integrity` from the same verified
+manifest that supplies its physical `dst`. Directory mappings omit it. Host overrides preserve the production framework's selected asset URL, path,
+and digest.
 
 `config.schema.json` describes the final merged object passed to `xshell.init()`, not a partial authored manifest. The host bootstrap does not call
 `xshell.validateConfig()` directly. It freezes the effective configuration and calls `xshell.init(config)`; initialization performs schema and

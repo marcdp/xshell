@@ -143,10 +143,14 @@
       "properties": {
         "src": {"type": "string", "format": "uri", "minLength": 1, "description": "Absolute browser URL of a virtual generation path."},
         "dst": {"type": "string", "format": "uri", "minLength": 1, "description": "Normalized physical assets URL."},
+        "integrity": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/integrity"},
         "version": {"type": "string", "description": "Version of the XShell framework or module."},
         "name": {"type": "string", "description": "XShell framework or module identifier."},
         "exceptions": {"type": "array", "items": {"type": "string", "format": "uri"}, "description": "Configuration document URLs retained as mapping metadata."}
       },
+      "if": {"properties": {"dst": {"pattern": "^https?://[^/?#]+/[^?#]*\\.[zZ][iI][pP](?:[?#]|$)"}}},
+      "then": {"required": ["integrity"]},
+      "else": {"not": {"required": ["integrity"]}},
       "additionalProperties": false
     },
     "xshellUi": {

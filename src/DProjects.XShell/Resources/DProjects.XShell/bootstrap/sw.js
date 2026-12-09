@@ -12,6 +12,12 @@ const DB_PREFIX = scopeInnerPath ? scopeInnerPath.split("/").map(segment => segm
 const DB_NAME = DB_PREFIX ? `${DB_PREFIX}-xshell-sw` : "xshell-sw";
 const DB_VERSION = 1;
 const STORE_NAME = "state";
+// Match the complete SHA-256 digest and the canonical Base64 padding bits.
+const PACKAGE_INTEGRITY_PATTERN = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+
+function hasPackageIntegrity(value) {
+    return typeof value === "string" && PACKAGE_INTEGRITY_PATTERN.test(value);
+}
 
 // resolve MIME type from a resource path
 function getMimeType(path) {
@@ -43,10 +49,10 @@ function getMimeType(path) {
     })[extension] || "application/octet-stream";
 }
 
-// handle ZIP-backed asset mappings
+// class
 class ZipHandler {
 
-    // ZIP format constants
+    // static
     static EOCD_SIGNATURE = 0x06054b50;
     static CENTRAL_HEADER_SIGNATURE = 0x02014b50;
     static LOCAL_HEADER_SIGNATURE = 0x04034b50;
@@ -54,18 +60,20 @@ class ZipHandler {
     static MAX_COMMENT_LENGTH = 0xffff;
     static MAX_ENTRY_SIZE = 256 * 1024 * 1024;
 
-    // ZIP handler state
+    // fields
     _cacheName = null;
+    _legacyCacheName = null;
     _promises = new Map();
     _crc32Table = null;
 
-    // initialize ZIP cache and CRC table
-    constructor(cacheName) {
+    // ctor
+    constructor(cacheName, legacyCacheName) {
         this._cacheName = cacheName;
+        this._legacyCacheName = legacyCacheName;
         this._crc32Table = this._createCrc32Table();
     }
 
-    // determine whether a destination is a ZIP package
+    // methods
     canHandle(url) {
         return new URL(url, self.location.origin).pathname.toLowerCase().endsWith(".zip");
     }
@@ -89,7 +97,7 @@ class ZipHandler {
             const zipUrl = new URL(rule.dst, self.location.origin);
             zipUrl.hash = "";
 
-            const zip = await this._load(zipUrl.href);
+            const zip = await this._load(zipUrl.href, rule.integrity, rule.src);
             const entry = zip.entries.get(entryName);
             if (!entry) return new Response(null, { status: 404, statusText: "Not Found" });
 
@@ -101,7 +109,7 @@ class ZipHandler {
 
             return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
         } catch (error) {
-            if (debug) console.log("sw: ZIP request failed: " + error.message);
+            console.warn(`sw: ZIP request failed for '${rule.src}' at '${rule.dst}'`, error);
             return new Response(null, { status: 502, statusText: "Bad Gateway" });
         }
     }
@@ -111,34 +119,63 @@ class ZipHandler {
         this._promises.clear();
     }
 
-    // load a ZIP from memory, Cache Storage, or the network
-    async _load(url) {
-        if (this._promises.has(url)) return this._promises.get(url);
+    // methods private
+    async _load(url, integrity, src) {
+        // Block restored legacy mappings until Bootstrap registers trusted metadata.
+        if (!hasPackageIntegrity(integrity)) throw new Error("ZIP mapping requires canonical SHA-256 integrity. Reload the application to register it.");
+        const key = new URL("?" + new URLSearchParams({ url, integrity }), self.registration.scope).href;
+        if (this._promises.has(key)) return this._promises.get(key);
 
         const promise = (async () => {
             const cache = await caches.open(this._cacheName);
-            let response = await cache.match(url);
-
-            if (!response) {
-                response = await fetch(url);
-                if (!response.ok) throw new Error("ZIP package could not be loaded.");
-                await cache.put(url, response.clone());
-            } else if (!response.ok) {
-                throw new Error("Cached ZIP package is not a successful response.");
+            const cached = await cache.match(key);
+            // Legacy URL-only responses can be verified and copied, but may belong to a different digest.
+            const response = cached ?? await caches.match(url, { cacheName: this._legacyCacheName });
+            if (response) {
+                let zip;
+                try {
+                    zip = await this._readCachedPackage(cached ?? response.clone(), integrity);
+                } catch (error) {
+                    console.warn(`sw: Cached ZIP rejected for '${src}' at '${url}'`, error);
+                    if (cached) await cache.delete(key);
+                }
+                if (zip) {
+                    if (!cached) await cache.put(key, response);
+                    return zip;
+                }
             }
 
-            return this._parse(new Uint8Array(await response.arrayBuffer()));
+            // Native Fetch verifies network and HTTP-cache responses before ZIP parsing or Cache Storage writes.
+            let downloaded;
+            try {
+                downloaded = await fetch(url, { integrity });
+            } catch (error) {
+                throw new Error("Integrity-protected ZIP fetch failed.", { cause: error });
+            }
+            if (!downloaded.ok) throw new Error(`ZIP package could not be loaded (HTTP ${downloaded.status}).`);
+            const zip = this._parse(new Uint8Array(await downloaded.clone().arrayBuffer()));
+            await cache.put(key, downloaded);
+            return zip;
         })();
 
-        this._promises.set(url, promise);
+        this._promises.set(key, promise);
 
         // remove failed package loads so later requests can retry
         try {
             return await promise;
         } catch (error) {
-            if (this._promises.get(url) === promise) this._promises.delete(url);
+            if (this._promises.get(key) === promise) this._promises.delete(key);
             throw error;
         }
+    }
+
+    async _readCachedPackage(response, integrity) {
+        // Cache Storage does not enforce Fetch integrity on a stored response.
+        if (!response.ok) throw new Error(`Cached ZIP response was unsuccessful (HTTP ${response.status}).`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        if (`sha256-${btoa(String.fromCharCode(...digest))}` !== integrity) throw new Error("Cached ZIP bytes do not match the expected SHA-256 digest.");
+        return this._parse(bytes);
     }
 
     // parse the ZIP central directory into an entry index
@@ -461,7 +498,7 @@ class ZipHandler {
 
 // registered physical asset format handlers
 const assetHandlers = [
-    new ZipHandler("xshell-sw-packages" + DEPLOYMENT_NAME)
+    new ZipHandler(DB_PREFIX ? `xshell-sw-verified-packages-${DB_PREFIX}` : "xshell-sw-verified-packages", "xshell-sw-packages" + DEPLOYMENT_NAME)
 ];
 
 // open the persistent Service Worker state database
@@ -534,26 +571,37 @@ async function registerMappings(rules) {
     if (!Array.isArray(rules)) throw new Error("Service Worker mappings must be an array.");
 
     const currentState = await getState();
-    const candidateRules = currentState.rules.map(normalizeRule);
-    const rulesBySrc = new Map(candidateRules.map(rule => [rule.src, rule]));
+    const rulesBySrc = new Map(currentState.rules.map(normalizeRule).map(rule => [rule.src, rule]));
 
     // merge new mappings into the existing durable registry
     for (const incomingRule of rules.map(normalizeRule)) {
+        const zip = assetHandlers.some(handler => handler.canHandle(incomingRule.dst));
+        if (zip && !hasPackageIntegrity(incomingRule.integrity)) {
+            throw new Error(`ZIP mapping '${incomingRule.src}' requires canonical SHA-256 integrity.`);
+        }
+        if (!zip && Object.hasOwn(incomingRule, "integrity")) {
+            throw new Error(`Directory mapping '${incomingRule.src}' must omit ZIP integrity.`);
+        }
         const registeredRule = rulesBySrc.get(incomingRule.src);
 
         if (registeredRule) {
             if (registeredRule.dst !== incomingRule.dst) {
                 throw new Error(`Service Worker mapping '${incomingRule.src}' is already registered to '${registeredRule.dst}' and cannot be remapped to '${incomingRule.dst}'.`);
             }
+            // Permit only the first trusted digest for a legacy ZIP with the same destination.
+            if (zip && !Object.hasOwn(registeredRule, "integrity")) {
+                rulesBySrc.set(incomingRule.src, { ...registeredRule, integrity: incomingRule.integrity });
+            } else if (registeredRule.integrity !== incomingRule.integrity) {
+                throw new Error(`Service Worker mapping '${incomingRule.src}' already has different integrity metadata.`);
+            }
             continue;
         }
 
-        candidateRules.push(incomingRule);
         rulesBySrc.set(incomingRule.src, incomingRule);
     }
 
     // persist the complete candidate registry before publishing it in memory
-    const candidateState = { ...currentState, rules: candidateRules };
+    const candidateState = { ...currentState, rules: [...rulesBySrc.values()] };
     await saveDBState("state", candidateState);
     state = candidateState;
 }
@@ -592,7 +640,7 @@ self.addEventListener("message", event => {
         // register mappings and acknowledge completion
         try {
             await enqueueMappingRegistration(event.data.payload?.rules);
-            port?.postMessage({ type: "registered" });
+            port?.postMessage({ type: "registered", zipIntegrity: true });
         } catch (error) {
             port?.postMessage({ type: "error", message: error?.message || String(error) });
         }

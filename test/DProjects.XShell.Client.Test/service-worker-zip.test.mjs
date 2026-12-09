@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 
-import { createZipWorker, packageUrl, virtualRoot } from "./helpers/service-worker-zip.mjs";
+import { createZipWorker, legacyCacheName, packageUrl, verifiedCacheName, virtualRoot, zipIntegrity } from "./helpers/service-worker-zip.mjs";
 
 function createWorker(options) {
     return createZipWorker({ archive: createArchive(), ...options });
@@ -100,6 +100,8 @@ test("ZIP mappings extract DEFLATE JavaScript and CSS and stored JSON with MIME 
     assert.equal(await stored.text(), "{\"enabled\":true}");
     assert.deepEqual(worker.fetches, [packageUrl]);
     assert.equal(worker.parseCount, 1);
+    assert.equal(worker.requests[0].init.integrity, zipIntegrity(createArchive()));
+    assert.equal(worker.digestCount, 0);
 });
 
 test("ZIP lookup ignores queries, supplies the fallback MIME type, and implements HEAD", async () => {
@@ -133,6 +135,75 @@ test("Cache Storage survives an in-memory ZIP index reset without another networ
     assert.equal((await worker.request("styles/index.css")).status, 200);
     assert.deepEqual(worker.fetches, [packageUrl]);
     assert.equal(worker.parseCount, 2);
+    assert.equal(worker.digestCount, 1);
+});
+
+test("URL-only legacy cache entries are verified and promoted only when the bytes match", async () => {
+    for (const valid of [true, false]) {
+        const worker = createWorker();
+        const legacy = await worker.cacheStorage.open(legacyCacheName);
+        await legacy.put(packageUrl, new Response(valid ? createArchive() : "modified legacy bytes"));
+        await worker.register();
+        assert.equal((await worker.request("pages/index.js")).status, 200);
+        assert.equal(worker.digestCount, 1);
+        assert.equal(worker.parseCount, 1);
+        assert.deepEqual(worker.fetches, valid ? [] : [packageUrl]);
+        assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 1);
+        assert.equal(worker.cacheStorage.storage.get(legacyCacheName).size, 1);
+    }
+});
+
+test("corrupted cache recovery is limited to one protected download and one package identity", async () => {
+    const archive = createArchive();
+    let download = archive;
+    const started = createWorker({ async networkFetch() { return new Response(download); } });
+    await started.register();
+    assert.equal((await started.request("pages/index.js")).status, 200);
+    const cache = started.cacheStorage.storage.get(verifiedCacheName);
+    const [key, good] = [...cache.entries()][0];
+    const otherKey = new URL(key);
+    otherKey.searchParams.set("url", "https://cdn.test/unrelated.zip");
+    cache.set(otherKey.href, good);
+    cache.set(key, new Response("corrupted bytes"));
+    download = null;
+    const worker = createWorker({ cacheStorage: started.cacheStorage, indexedDBStorage: started.indexedDBStorage,
+        async networkFetch() { if (!download) throw new TypeError("Offline"); return new Response(download); } });
+    assert.equal((await worker.request("pages/index.js")).status, 502);
+    assert.equal(worker.parseCount, 0);
+    assert.equal(cache.has(key), false);
+    assert.equal(cache.has(otherKey.href), true);
+    assert.deepEqual(worker.fetches, [packageUrl]);
+    assert.equal(worker.requests[0].init.integrity, zipIntegrity(archive));
+    assert.equal(worker.warnings.at(-1)[1].cause.message, "Offline");
+
+    download = archive;
+    assert.equal((await worker.request("pages/index.js")).status, 200);
+    assert.equal(cache.has(key), true);
+    assert.equal(worker.parseCount, 1);
+    assert.deepEqual(worker.fetches, [packageUrl, packageUrl]);
+});
+
+test("concurrent requests isolate cache and loading promises for different digests at the same URL", async () => {
+    const archive = createArchive(), second = createArchive([{name: "pages/index.js", content: "other"}]);
+    const firstDigest = zipIntegrity(archive), secondDigest = zipIntegrity(second);
+    let available = archive;
+    const worker = createWorker({ async networkFetch() { return new Response(available); } });
+    const other = virtualRoot + "-other";
+    await worker.register([{ src: virtualRoot, dst: packageUrl, integrity: firstDigest }, { src: other, dst: packageUrl, integrity: secondDigest }]);
+    const first = worker.request("pages/index.js"), mismatch = worker.request(other + "/pages/index.js");
+    assert.deepEqual((await Promise.all([first, mismatch])).map(response => response.status), [200, 502]);
+    assert.deepEqual(worker.requests.map(request => request.init.integrity).sort(), [firstDigest, secondDigest].sort());
+    assert.equal(worker.parseCount, 1);
+    assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 1);
+
+    available = second;
+    assert.equal(await (await worker.request(other + "/pages/index.js")).text(), "other");
+    worker.clearZipMemory();
+    assert.equal(await (await worker.request("pages/index.js")).text(), "export default 'orders';");
+    assert.equal(await (await worker.request(other + "/pages/index.js")).text(), "other");
+    assert.equal(worker.digestCount, 2);
+    assert.equal(worker.fetches.length, 3);
+    assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 2);
 });
 
 test("concurrent ZIP requests share one load and parse promise", async () => {
@@ -186,7 +257,7 @@ test("the longest matching mapping remains authoritative when it is ZIP-backed",
     const worker = createWorker();
     await worker.register([
         { src: "https://example.test/app/_assets/orders", dst: "https://cdn.test/legacy/" },
-        { src: virtualRoot, dst: packageUrl }
+        { src: virtualRoot, dst: packageUrl, integrity: zipIntegrity(createArchive()) }
     ]);
     const response = await worker.request("pages/index.js");
     assert.equal(await response.text(), "export default 'orders';");

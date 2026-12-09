@@ -1262,7 +1262,12 @@ async function main() {
         config = fillXShell(config);
         config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
+        const { url, path, integrity } = config.xshell.assets;
         config = fillXShellOverrides(config);
+
+        // Keep host overrides from replacing the verified framework's physical container or its digest.
+        if (integrity === undefined) delete config.xshell.assets.integrity;
+        else Object.assign(config.xshell.assets, { url, path, integrity });
 
         // Keep the repository selected by resolution even when it points to an externally hosted manifest.
         for (const module of order) {
@@ -1276,21 +1281,16 @@ async function main() {
             console.log("bootstrap: service worker: installing ...");
             // generate the mappings requested by this effective application generation after all asset locations are finalized
             config.xshell.serviceWorker ??= {};
-            config.xshell.serviceWorker.mappings = [{
-                src: new URL(config.xshell.assets.path.substring(1), appBaseUrl).href,
-                dst: config.xshell.assets.url,
-                version: config.xshell.version,
-                name: "xshell",
-                exceptions: [config.xshell.configUrl]
-            }, ...Object.entries(config.modules).map(([moduleId, module]) => ({
+            config.xshell.serviceWorker.mappings = [["xshell", config.xshell], ...Object.entries(config.modules)].map(([moduleId, module]) => ({
                 src: new URL(module.assets.path.substring(1), appBaseUrl).href,
                 dst: module.assets.url,
+                ...(module.assets.integrity === undefined ? {} : { integrity: module.assets.integrity }),
                 version: module.version,
                 name: moduleId,
                 exceptions: [module.configUrl]
-            }))];
+            }));
             // register service worker with the generated mappings
-            const reg = await navigator.serviceWorker.register(appBasePath + "/sw.js", {
+            await navigator.serviceWorker.register(appBasePath + "/sw.js", {
                 scope: appBasePath + "/"
             });
             console.log("bootstrap: service worker: rules: ", config.xshell.serviceWorker.mappings);
@@ -1298,7 +1298,8 @@ async function main() {
             console.log("bootstrap: service worker: waiting for ready ...");
             await navigator.serviceWorker.ready;
             const workerReloadKey = "xshellServiceWorkerReload";
-            if (!navigator.serviceWorker.controller) {
+            const worker = navigator.serviceWorker.controller;
+            if (!worker) {
                 // Allow one intermediate reload per mount while waiting for the worker to take control.
                 if (history.state?.[workerReloadKey] === appBasePath) throw new Error("The Service Worker did not control the application after reload.");
                 history.replaceState({ ...history.state, [workerReloadKey]: appBasePath }, "");
@@ -1318,7 +1319,10 @@ async function main() {
                     clearTimeout(timeoutId);
                     channel.port1.close();
                     if (event.data?.type === "registered") {
-                        resolve();
+                        // A previous worker may still control this tab during a rolling update.
+                        if (event.data.zipIntegrity !== true && config.xshell.serviceWorker.mappings.some(rule => rule.integrity !== undefined)) {
+                            reject(new Error("The active Service Worker does not verify ZIP integrity. Reload the application after the worker updates."));
+                        } else resolve();
                     } else if (event.data?.type === "error") {
                         debugger;
                         reject(new Error(event.data.message || "Service Worker mapping registration failed."));
@@ -1330,7 +1334,7 @@ async function main() {
                     reject(new Error("Service Worker did not reply in time"));
                     channel.port1.close();
                 }, 5000);
-                reg.active.postMessage({ type: "registerMappings", payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);
+                worker.postMessage({ type: "registerMappings", payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);
             });
             console.log("bootstrap: service worker: ready");
             return true;

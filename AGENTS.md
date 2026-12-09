@@ -90,8 +90,11 @@ In particular:
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
   entries digest the external manifest, whose `assets.integrity` digests the ZIP. Both use full SHA-256 and canonical padded Base64. Development
   descriptors omit these digests. Bootstrap and module inspection must use the selected production entry's digest as native Fetch `integrity`
-  before parsing the manifest. Development manifest requests omit the option. Keep ZIP byte verification deferred to Phase 3.3.
-  The Chromium integration test verifies manifest integrity and production Cookbook startup from ZIPs using the existing host bootstrap.
+  before parsing the manifest. Bootstrap pairs the verified manifest's ZIP digest with its physical package URL in worker mappings. The worker
+  requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.
+  The worker keys verified packages by deployment scope, physical URL and digest. A legacy ZIP mapping requires registration of its first trusted
+  digest before it can serve resources. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook
+  startup coverage on the existing host bootstrap.
 
 ## Components, Pages, and contracts
 

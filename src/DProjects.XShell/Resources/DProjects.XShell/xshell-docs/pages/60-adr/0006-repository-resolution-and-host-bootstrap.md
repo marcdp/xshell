@@ -63,9 +63,10 @@ Production generation identities use the full SHA-256 digest of canonical packag
 separate SHA-256 integrity for each selected published manifest. The external manifest carries the digest of its ZIP.
 The canonical manifest embedded in the ZIP omits publication integrity, preserving the existing generation hashing algorithm. The initial
 implementation performed structural checks and retained ZIP integrity in effective configuration. Phase 3.2 supersedes the earlier deferral of
-manifest byte verification. Bootstrap and module inspection now use native Fetch to verify production manifest bytes against the selected trusted
-repository index before parsing. Existing semantic checks follow. Development manifests omit artifact integrity. ZIP byte verification remains
-deferred to Phase 3.3. See [Artifact integrity](../10-architecture/50-packaging.md#artifact-integrity).
+manifest byte verification. Bootstrap and module inspection use native Fetch to verify production manifest bytes against the selected trusted
+repository index before parsing. Existing semantic checks follow. Phase 3.3 completes the chain by passing the manifest's ZIP digest to the
+Service Worker for verification of network and cached ZIP bytes. Development manifests and directory mappings omit artifact integrity.
+See [Artifact integrity](../10-architecture/50-packaging.md#artifact-integrity).
 
 After publication, Pack uses the committed selections to prune superseded directories for the exact module and version pairs in the batch.
 It performs cleanup under the publication lock and preserves those directories when invoked with `--keep-generations`.

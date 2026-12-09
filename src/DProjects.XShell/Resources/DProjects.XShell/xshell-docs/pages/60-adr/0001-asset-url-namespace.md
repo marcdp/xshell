@@ -24,11 +24,12 @@ Development generations are named `<version>.dev`; they do not require a package
 generations are immutable and named `<version>.<hash>`, where `hash` is the generated package-level identity. The runtime asset URL form is
 `/_assets/<module-id>/<generation>/...`, including `xshell` as a module id for framework assets.
 
-Bootstrap selects `.dev` only when `config.app.environment` is Development, ignoring any hash. Other environments require the selected repository index
-entry's non-empty package hash. Service Worker rule sources use the resulting generation-qualified paths.
+Bootstrap uses `.dev` when the selected repository entry declares `dev`. A production generation uses the selected entry's full SHA-256 generation
+hash. Service Worker rule sources use the resulting generation-qualified paths in both cases.
 
 The Service Worker owns one persistent application-scope registry. Registration is additive and serialized. Canonical `src` identifies an
-immutable mapping: the same `src` and `dst` is idempotent, while the same `src` with another `dst` rejects the complete registration batch.
+immutable mapping. Production registrations preserve both `dst` and the established ZIP digest. Changing either rejects the complete batch.
+Phase 3.3 allows a legacy ZIP mapping to receive its first digest for the same `src` and `dst` before the worker can serve it.
 Different generation paths coexist across tabs and worker restarts. V0 has no per-tab mapping state and does not expire or garbage-collect old
 generations. A development mapping remains immutable while the files at its physical destination may change; same-version tabs share that mutable
 source, and different `.dev` versions may coexist. Reload, not HMR, is the V0 boundary for loading current development configuration, inventories,
@@ -44,7 +45,8 @@ breaking.
 App base paths and generated worker mappings are implemented. Bootstrap does not create an import map.
 Prefix validation/collision policy and inventory-hash-based cache versioning are not established V0 guarantees. The worker serves expanded
 directories and ZIP-backed destinations. A destination pathname ending in `.zip` selects runtime ZIP loading; the complete immutable package is
-cached by physical package URL and parsed under the documented ZIP format and integrity restrictions.
+verified against its manifest digest before parsing. Phase 3.3 extends the previous URL-only package identity to include the expected digest in both
+Cache Storage and the worker's in-memory package index. See [ZIP package verification](../10-architecture/110-service-worker.md#zip-package-verification).
 
 ## Related documentation
 

@@ -1,10 +1,14 @@
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 
 const workerPath = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url);
 const workerSource = readFileSync(workerPath, "utf8");
 export const packageUrl = "https://cdn.test/orders/1.0.0.hash/module.zip";
 export const virtualRoot = "https://example.test/app/_assets/orders/1.0.0.hash";
+export const zipIntegrity = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
+export const legacyCacheName = "xshell-sw-packages-app";
+export const verifiedCacheName = "xshell-sw-verified-packages-app";
 
 function clone(value) {
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -51,6 +55,9 @@ function createIndexedDB(storage) {
 function createCacheStorage(storage = new Map()) {
     return {
         storage,
+        async match(url, { cacheName }) {
+            return storage.get(cacheName)?.get(cacheKey(url))?.clone();
+        },
         async open(name) {
             if (!storage.has(name)) storage.set(name, new Map());
             const entries = storage.get(name);
@@ -61,6 +68,9 @@ function createCacheStorage(storage = new Map()) {
                 },
                 async put(requestOrUrl, response) {
                     entries.set(cacheKey(requestOrUrl), response.clone());
+                },
+                async delete(requestOrUrl) {
+                    return entries.delete(cacheKey(requestOrUrl));
                 }
             };
         }
@@ -71,10 +81,10 @@ function cacheKey(requestOrUrl) {
     return requestOrUrl instanceof Request ? requestOrUrl.url : String(requestOrUrl);
 }
 
-export function createZipWorker({ archive, cacheStorage = createCacheStorage(), networkFetch } = {}) {
+export function createZipWorker({ archive, cacheStorage = createCacheStorage(), networkFetch, indexedDBStorage = new Map() } = {}) {
     const listeners = new Map();
-    const indexedDBStorage = new Map();
-    const fetches = [];
+    const fetches = [], requests = [], warnings = [];
+    let digestCount = 0;
     const self = {
         location: { origin: "https://example.test", pathname: "/app/sw.js" },
         registration: { scope: "https://example.test/app/" },
@@ -87,14 +97,22 @@ export function createZipWorker({ archive, cacheStorage = createCacheStorage(), 
         return url === packageUrl ? new Response(archive, { status: 200 }) : new Response("directory", { status: 200 });
     });
     const context = vm.createContext({
-        URL, Headers, Request, Response, Blob, DecompressionStream, TextDecoder, queueMicrotask,
-        console: { log() {} },
+        URL, URLSearchParams, Headers, Request, Response, Blob, DecompressionStream, TextDecoder, queueMicrotask, btoa,
+        crypto: { subtle: { digest(...args) { digestCount++; return crypto.subtle.digest(...args); } } },
+        console: { log() {}, warn(...args) { warnings.push(args); } },
         indexedDB: createIndexedDB(indexedDBStorage),
         caches: cacheStorage,
         self,
         async fetch(input, init) {
-            fetches.push(input instanceof Request ? input.url : String(input));
-            return fetchImplementation(input, init);
+            const url = input instanceof Request ? input.url : String(input);
+            fetches.push(url);
+            requests.push({url, init});
+            const response = await fetchImplementation(input, init);
+            // Model native Fetch SRI for unit tests. Chromium separately exercises real enforcement.
+            if (init?.integrity && response.ok && zipIntegrity(Buffer.from(await response.clone().arrayBuffer())) !== init.integrity) {
+                throw new TypeError("Failed to fetch");
+            }
+            return response;
         }
     });
     new vm.Script(workerSource, { filename: workerPath.pathname }).runInContext(context);
@@ -112,12 +130,14 @@ export function createZipWorker({ archive, cacheStorage = createCacheStorage(), 
 
     return {
         cacheStorage,
+        indexedDBStorage,
         context,
-        fetches,
+        fetches, requests, warnings,
+        get digestCount() { return digestCount; },
         get parseCount() { return context.__parseCount; },
         clearZipMemory() { new vm.Script("assetHandlers[0].clearMemoryCache();").runInContext(context); },
         normalizePath(path) { return new vm.Script(`assetHandlers[0]._normalizeEntryPath(${JSON.stringify(path)})`).runInContext(context); },
-        async register(rules = [{ src: virtualRoot, dst: packageUrl }]) {
+        async register(rules = [{ src: virtualRoot, dst: packageUrl, integrity: zipIntegrity(archive) }]) {
             let waiting;
             let reply;
             listeners.get("message")({

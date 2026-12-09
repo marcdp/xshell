@@ -43,7 +43,10 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
                 const owner = id === "xshell" ? manifest.xshell : manifest.modules?.[id];
                 if (owner) {
                     owner.hash ??= hash;
-                    (owner.assets ??= {}).integrity ??= zipIntegrity;
+                    owner.assets ??= {};
+                    if (owner.assets.url === "url:./") owner.assets.url = "url:./module.zip";
+                    owner.assets.url ??= "url:./module.zip";
+                    owner.assets.integrity ??= zipIntegrity;
                 }
             }
             documents.set(new URL(url, repositoryIndexUrl).href, manifest);
@@ -68,13 +71,13 @@ function application(root = {}, modules = {}) {
 }
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
-    controller = true, reply = { type: "registered" }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure } = {}) {
+    controller = true, reply = { type: "registered", zipIntegrity: true }, storage = new Map(), history = { state: null }, unavailable = false,
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
         "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
-        "xshell:services.temp.options.url": JSON.stringify(basePath + "/api/temp")
+        "xshell:services.temp.options.url": JSON.stringify(basePath + "/api/temp"), ...overrides
     };
     let config, imported, errorPage, notice;
     const listeners = [];
@@ -116,13 +119,12 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             return { ok: value !== undefined, status: value === undefined ? 404 : 200, json: async () => structuredClone(value) };
         },
         navigator: { serviceWorker: {
-            controller: controller ? {} : null, ready: Promise.resolve(),
+            controller: controller ? { postMessage(message, [respond]) {
+                worker.message = plain(message);
+                if (reply) queueMicrotask(() => respond(reply));
+            } } : null, ready: Promise.resolve(),
             async register(url, options) {
                 worker.registration = [url, plain(options)];
-                return { active: { postMessage(message, [respond]) {
-                    worker.message = plain(message);
-                    if (reply) queueMicrotask(() => respond(reply));
-                } } };
             }
         } },
         location: { href, reload() { worker.reloads++; } },
@@ -667,14 +669,16 @@ test("production uses indexed hashes and sends the generated application-relativ
     const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
     const frameworkUrl = new URL("xshell/0.9.0/manifest.json", repositoryUrl).href;
     for (const basePath of ["", "/app"]) {
-        const { config, worker, errors } = await start(docs, { basePath, environment: "Production" });
+        const { config, worker, errors } = await start(docs, { basePath, environment: "Production", overrides: {
+            "xshell:assets.url": "https://override.test/other.zip", "xshell:assets.integrity": manifestIntegrity
+        } });
         assert.deepEqual(errors, []);
         assert.deepEqual(worker.registration, [basePath + "/sw.js", { scope: basePath + "/" }]);
         const rules = [
-            { src: origin + basePath + "/_assets/xshell/0.9.0." + generationHash("xshell", "0.9.0"), dst: new URL(".", frameworkUrl).href,
-                version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
+            { src: origin + basePath + "/_assets/xshell/0.9.0." + generationHash("xshell", "0.9.0"), dst: new URL("module.zip", frameworkUrl).href,
+                integrity: zipIntegrity, version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
             { src: origin + basePath + "/_assets/app/1.0.0." + generationHash("app", "1.0.0"), dst: new URL("app.zip", rootUrl).href,
-                version: "1.0.0", name: "app", exceptions: [rootUrl] }
+                integrity: zipIntegrity, version: "1.0.0", name: "app", exceptions: [rootUrl] }
         ];
         assert.deepEqual(worker.message, { type: "registerMappings", payload: { rules } });
         assert.deepEqual(plain(config.xshell.serviceWorker.mappings), rules);
@@ -684,6 +688,16 @@ test("production uses indexed hashes and sends the generated application-relativ
         assert.equal(config.modules.app.assets.integrity, zipIntegrity);
         assert.equal(config.xshell.assets.integrity, zipIntegrity);
     }
+});
+
+test("startup requires an integrity-aware controlling worker before importing from production ZIPs", async () => {
+    const reply = { type: "registered" };
+    const production = await start(application(), { reply });
+    assert.match(production.errors[0]?.message, /active Service Worker does not verify ZIP integrity/);
+    assert.equal(production.imported, undefined);
+
+    const development = application({ hash: "dev" }, { xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } } });
+    assert.deepEqual((await start(development, { reply })).errors, []);
 });
 
 test("bootstrap rejects invalid production generation identities in catalogs and manifests", async () => {
@@ -736,6 +750,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.deepEqual(result.errors, []);
     assert.equal(result.config.modules.app.assets.integrity, undefined);
     assert.equal(result.config.xshell.assets.integrity, undefined);
+    assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "integrity")));
     development.get(rootUrl).modules.app.assets = { integrity: zipIntegrity };
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
     development.get(repositoryUrl).modules.app.versions["1.0.0"].integrity = manifestIntegrity;
