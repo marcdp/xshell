@@ -30,8 +30,9 @@ function fixture(editing = false) {
         }
     };
     const vault = {status:"unlocked", async ready() {}, connections};
-    const identities = {async has(id) { return id === owner; }, async getInfo(id) { return await this.has(id) ? {id, name:"owner", label:"Owner"} : undefined; },
-        async list() { return await this.has(owner) ? [{id:owner, name:"owner", label:"Owner"}] : []; }};
+    const identities = {async has(id) { return id === owner; }, async getInfo(id) {
+        return await this.has(id) ? {id, name:"owner", label:"Owner", description:"Owns this Connection"} : undefined;
+    }, async list() { const identity = await this.getInfo(owner); return identity ? [identity] : []; }};
     const page = {refs:{}, async close() { calls.push(["close"]); }};
     const controller = Page.controller({state, page, vault, identities});
     const render = value => { page.refs.configuration = {value, validate:() => []}; };
@@ -43,10 +44,12 @@ test("the Connection editor builds provider fields from registry metadata", asyn
     assert.equal(new JsonValidator().validate({...Page, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema}).valid, true);
     assert.match(Page.template, /x-prop:schema="provider.optionsSchema"/u);
     assert.match(Page.template, /<x-datafield[^>]*type="select" class="rich-options" label="Provider"[^>]*x-prop:domain="state.providerDomain"/u);
+    assert.match(Page.template, /<x-datafield[^>]*type="select" class="rich-options" label="Identity"[^>]*x-prop:domain="state.identityOptions"/u);
     assert.doesNotMatch(Page.template, /httpBasic|httpBearer|httpApiKey|httpAuthorization|httpSignature|httpDigest|username|token/u);
     const f = fixture();
     await f.controller.load();
     assert.deepEqual(f.state.providerDomain, available.map(({id, label, icon, description}) => ({value:id, label, icon, description})));
+    assert.deepEqual(f.state.identityOptions, [{value:owner, label:"owner — Owner", icon:"x-profile", description:"Owns this Connection"}]);
     assert.equal(f.state.identitySelection, owner);
     assert.equal(f.state.type, "");
     assert.deepEqual(f.state.configurationProviders, []);

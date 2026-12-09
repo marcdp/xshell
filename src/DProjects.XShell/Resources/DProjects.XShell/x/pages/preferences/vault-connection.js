@@ -30,7 +30,7 @@ export default {
             <x-datafields>
                 <x-datafield x-if="!state.editing" type="slug" label="Name" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="Name" readonly x-prop:value="state.name"></x-datafield>
-                <x-datafield x-if="!state.editing" type="select" label="Identity" required x-model="state.identitySelection"
+                <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Identity" required x-model="state.identitySelection"
                     x-prop:domain="state.identityOptions" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-else type="text" label="Identity" readonly x-prop:value="state.identityDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Provider" placeholder="Select a provider" required

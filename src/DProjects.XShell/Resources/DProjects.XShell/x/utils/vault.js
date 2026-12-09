@@ -26,7 +26,7 @@ export async function vaultIdentityOptions(identities, required = false) {
     // Keep UI selection values separate from the ownership options used by the Service.
     const items = await identities.list();
     return [...(required ? [] : [{value:"unassociated", label:"Unassociated"}]),
-        ...items.map(item => ({value:item.id, label:ownerLabel(item)}))];
+        ...items.map(item => ({value:item.id, label:ownerLabel(item), icon:"x-profile", description:item.description}))];
 }
 
 export async function vaultIdentityName(identities, id) {
