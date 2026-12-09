@@ -11,6 +11,14 @@ import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 
+function createServiceResolver(config) {
+    const resolver = new Resolver({config: {...config, xshell: {resolver: {}}}});
+    for (const {implementation} of Object.values(config.xshell.services)) {
+        resolver.addDefinition("esm:" + implementation, {src: implementation, moduleId: "test"});
+    }
+    return resolver;
+}
+
 function createServices(implementation, options, name = "example", lifetime = "singleton") {
     const bus = { emit() {} };
     const definition = { contract: name, implementation: `/services/${name}.js`, lifetime };
@@ -28,7 +36,7 @@ function createServices(implementation, options, name = "example", lifetime = "s
                 return { id: name, contract: { methods: {}, properties: {} } };
             }
         },
-        resolver: { resolve() { return { definition: { moduleId: "test" } }; } }
+        resolver: createServiceResolver(config)
     });
     return { bus, config, services };
 }
@@ -247,15 +255,16 @@ test("validated constructor injection preserves lazy dependency resolution", asy
         "esm:/services/dependency.js": Dependency,
         "esm:/services/consumer.js": Consumer
     };
+    const config = {
+        app: { baseUrl: "https://example.test/" },
+        modules: { test: { files: [] } },
+        xshell: { services: definitions, files: [] }
+    };
     const services = new Services({
-        config: {
-            app: { baseUrl: "https://example.test/" },
-            modules: { test: { files: [] } },
-            xshell: { services: definitions, files: [] }
-        },
+        config,
         loader: { async load(resource) { return implementations[resource]; } },
         contracts: { getContractItemById(id) { return { id, contract: { methods: {}, properties: {} } }; } },
-        resolver: { resolve() { return { definition: { moduleId: "test" } }; } }
+        resolver: createServiceResolver(config)
     });
 
     await services.init();
@@ -345,7 +354,7 @@ test("Navigation receives the configured Areas singleton through service injecti
         xshell: { assets: { basePath: "/_assets" }, services: definitions, files: [] }
     };
     const bus = { addEventListener() {}, emit() {} };
-    const resolver = { resolve() { return { definition: { moduleId: "test" } }; } };
+    const resolver = createServiceResolver(config);
     const services = new Services({
         config,
         loader: { async load(resource) { return implementations[resource]; } },

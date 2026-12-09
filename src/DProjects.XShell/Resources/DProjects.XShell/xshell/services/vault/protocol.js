@@ -1,7 +1,7 @@
 // Vault-specific wire constants and structured-clone validation.
 
 import {isSlug} from "../../utils/slugs.js";
-import {parseConnectionReference} from "../../utils/connection-reference.js";
+import {parseConnectionReference} from "../../utils/connection.js";
 import {UUID_PATTERN} from "./storage-schema.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 

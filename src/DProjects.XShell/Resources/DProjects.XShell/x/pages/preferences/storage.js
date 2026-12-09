@@ -126,7 +126,7 @@ export default {
                 // Load the framework utilities through the ordinary assets resolver.
                 const frameworkImport = path => import(resolver.resolve(`esm:${config.xshell.assets.path}/${path}`).url);
                 const [names, storage, selections, ownership] = await Promise.all([
-                    "utils/storage-names.js", "utils/storage-estimation.js", "utils/module-selection-storage.js", "services/profiles/storage.js"
+                    "utils/storage-names.js", "utils/storage-estimation.js", "utils/module.js", "services/profiles/storage.js"
                 ].map(frameworkImport));
                 signal.throwIfAborted();
 

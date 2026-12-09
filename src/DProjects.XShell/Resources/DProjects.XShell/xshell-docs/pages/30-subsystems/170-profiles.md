@@ -109,7 +109,7 @@ including successful runtime initialization in the reloaded tab. Metadata can re
 
 `xshell/utils/storage-names.js` defines the IndexedDB and OPFS names, tab and last-active keys, and profile lifecycle lock names.
 It uses `normalizeUrlPrefix()` from `xshell/utils/urls.js` without resolving runtime Services. The host publishes the naming module for
-early admission; the runtime uses the packaged copy. Optional module keys remain defined by `xshell/utils/module-selection-storage.js`.
+early admission; the runtime uses the packaged copy. Optional module keys remain defined by `xshell/utils/module.js`.
 
 Database names follow `[application-path:]xshell-{service}[@{profile-id}]`. The application prefix uses the normalized mount pathname
 without its trailing slash, followed by `:`. A root mount omits this prefix. Default omits the `@profile-id` suffix, as does the

@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { hostScript, fillResolverRules, moduleSelectionKey, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
+import { hostScript, fillResolverRules, moduleSelectionKey, normalizeManifest, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -728,6 +728,49 @@ test("generated Markdown Page rules preserve document URLs and cache classes by 
         assert.equal(result.definition.cache, true);
         assert.equal(result.definition.cacheMode, "path");
         assert.equal(result.definition.cacheMode, config.xshell.resolver.page[`/_assets/${moduleId}/{path}.js`].cacheMode);
+    }
+});
+
+test("bootstrap keeps authored percent escapes distinct from literal Resolver placeholders", () => {
+    const baseUrl = "https://example.test/apps/demo/";
+    const assetsPath = "/_assets/sample/1.0.hash";
+    const module = {assetsPath, manifestUrl: "https://repo.test/sample/manifest.json"};
+    const config = normalizeManifest({xshell: {resolver: {asset: {
+        "relative:{name}": {src: "/icons/{name}/%7Bname%7d.svg?name={name}#preview"},
+        "app:{name}": {src: "app:/icons/%7Bname%7D/{name}.svg"},
+        "remote:{name}": {src: "url:./icons/%7Bname%7D/{name}.svg"}
+    }}}}, module, baseUrl);
+    config.app = {baseUrl};
+    const resolver = new Resolver({config});
+    const relative = resolver.resolve("asset:relative:$& icon");
+    assert.equal(relative.path, assetsPath + "/icons/$& icon/%7Bname%7d.svg?name=$& icon#preview");
+    assert.equal(relative.url, baseUrl + "_assets/sample/1.0.hash/icons/$&%20icon/%7Bname%7d.svg?name=$&%20icon#preview");
+    assert.equal(resolver.resolve("asset:app:check").url, baseUrl + "icons/%7Bname%7D/check.svg");
+    assert.equal(resolver.resolve("asset:remote:check").url, "https://repo.test/sample/icons/%7Bname%7D/check.svg");
+});
+
+test("authored HTTP and DataSet rules retain their existing locator semantics", async () => {
+    const basePath = "/apps/demo";
+    const {config, errors} = await start(application(), {basePath});
+    assert.deepEqual(errors, []);
+    const resolver = new Resolver({config});
+
+    for (const value of ["api/customers", "/api/customers", "https://example.com/api/customers", "//example.com/api/customers"]) {
+        const {definition, path, url} = resolver.resolve("dataset:url:" + value + "?search=acme#details");
+        assert.equal(path, value);
+        assert.equal(url, origin + basePath + "/" + value);
+        assert.equal(definition.loader, "dataset-url");
+    }
+    const inline = resolver.resolve("dataset:static:key=$& two words?limit=1");
+    assert.equal(inline.definition.loader, "dataset-static");
+    assert.equal(inline.path, null);
+    assert.equal(inline.url, "static:key=$& two words");
+    for (const scheme of ["http", "https"]) {
+        const {definition, path, url} = resolver.resolve(scheme + "://example.com/A%20B/data.json?query=one#details");
+        assert.equal(path, null);
+        assert.equal(url, scheme + "://example.com/A%20B/data.json");
+        assert.equal(definition.loader, "response-http");
+        assert.equal(definition.cache, false);
     }
 });
 

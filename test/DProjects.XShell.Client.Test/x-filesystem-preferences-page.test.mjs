@@ -84,8 +84,8 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
         connections:{async list(...args) { calls.inventory.push(args); return structuredClone(connections); }}};
     const config = {xshell:{assets:{path:"/_assets/xshell"}}};
     const resolver = {resolve(id) {
-        assert.equal(id, "esm:/_assets/xshell/utils/connection-reference.js");
-        return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection-reference.js", import.meta.url).href};
+        assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
+        return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js", import.meta.url).href};
     }};
     const navigation = {async navigate(args) { calls.navigate.push(args); }};
     const dialog = {async open(args) { calls.unlock.push(args); vault.status = "unlocked"; },

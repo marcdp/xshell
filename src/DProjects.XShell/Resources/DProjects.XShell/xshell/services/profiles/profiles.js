@@ -4,7 +4,7 @@ import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} f
 import {profileDatabaseNames} from "./storage.js";
 import {deleteDatabase, maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
 import {estimateIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
-import {removeProfileModuleSelections} from "../../utils/module-selection-storage.js";
+import {removeProfileModuleSelections} from "../../utils/module.js";
 import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./startup.js";
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./registry.js";
 

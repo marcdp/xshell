@@ -10,7 +10,7 @@ namespace DProjects.XShell.Services {
         // fields
         private const string SupportPrefix = "/_bootstrap/xshell/";
         private static readonly string[] ProfileSupport = [
-            "services/profiles/startup.js", "services/profiles/registry.js", "utils/module-selection-storage.js",
+            "services/profiles/startup.js", "services/profiles/registry.js", "utils/module.js",
             "services/profiles/id.js", "services/profiles/color.js", "utils/storage-names.js", "utils/urls.js"
         ];
 

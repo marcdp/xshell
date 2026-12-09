@@ -1,4 +1,4 @@
-import {parseConnectionReference} from "../../../utils/connection-reference.js";
+import {parseConnectionReference} from "../../../utils/connection.js";
 import {binaryView, isJsonValue, record} from "../protocol.js";
 import {matchesRealm, requestTarget} from "./realm.js";
 

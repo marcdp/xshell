@@ -159,7 +159,8 @@ export default class Services {
                 throw new Error(`Service '${name}' implementation could not be resolved: ${resource}`, { cause });
             }
             if (!resolved) throw new Error(`Service '${name}' implementation could not be resolved: ${resource}`);
-            const moduleId = resolved.definition?.moduleId;
+            const {definition, path, url} = resolved;
+            const moduleId = definition?.moduleId;
             if (!moduleId) throw new Error(`Service '${name}' implementation has no module ownership: ${resource}`);
 
             // measure only the load before validating this implementation and its private options
@@ -167,12 +168,11 @@ export default class Services {
             const implementation = await this.#loader.load(resource);
             const time = performance.now() - start;
             this.#assertRegistrationOpen();
+
+            // Use the resolved location for diagnostics and inventory lookup, including logical aliases.
             const owner = moduleId === "xshell" ? this.#config.xshell : this.#config.modules[moduleId];
-            const implementationFile = owner?.files?.find(file => file.path === service.implementation);
-            const implementationItem = {
-                class: implementation, moduleId, size: implementationFile?.size ?? 0, time, path: service.implementation,
-                url: new URL(service.implementation.replace(/^\/+/, ""), this.#config.app.baseUrl).href
-            };
+            const implementationFile = path === null ? undefined : owner?.files?.find(file => file.path === path);
+            const implementationItem = {class: implementation, moduleId, size: implementationFile?.size ?? 0, time, path, url};
             // A proxy only supports construction if its target does; the probe never invokes the service constructor.
             try {
                 Reflect.construct(new Proxy(implementation, { construct: () => ({}) }), []);

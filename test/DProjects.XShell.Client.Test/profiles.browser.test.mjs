@@ -1441,7 +1441,7 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
         await open(root, "?mount=/sizes");
         const seeded = await root.evaluate(`(async () => {
             const {profiles, lastKey, key, storageNames} = fixture;
-            const {moduleSelectionKey} = await import("/resources/xshell/utils/module-selection-storage.js");
+            const {moduleSelectionKey} = await import("/resources/xshell/utils/module.js");
             const {default:Registry} = await import("/resources/xshell/services/profiles/registry.js");
             const registry = new Registry("/sizes");
             await profiles.create({id:"work", label:"Default", icon:"x-settings", color:"#cc3300"});

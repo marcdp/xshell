@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
+import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 
-function createServices(definitions = {}, load = () => { throw new Error("Unexpected load."); }, resolve = () => ({ definition: { moduleId: "xshell" } })) {
+function createServices(definitions = {}, load = () => { throw new Error("Unexpected load."); }, resolve) {
+    const esm = Object.fromEntries(Object.values(definitions).map(({implementation}) => [implementation, {src: implementation, moduleId: "xshell"}]));
+    const config = {app: {baseUrl: "https://example.test/"}, modules: {}, xshell: {services: definitions, resolver: {esm}}};
     return new Services({
-        config: { app: { baseUrl: "https://example.test/" }, modules: {}, xshell: { services: definitions } },
+        config,
         loader: { load },
         contracts: { getContractItemById: id => ({ id, contract: {} }) },
-        resolver: { resolve }
+        resolver: resolve ? {resolve} : new Resolver({config})
     });
 }
 

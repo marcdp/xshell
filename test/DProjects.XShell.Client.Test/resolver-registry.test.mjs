@@ -2,8 +2,145 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
+
+function createResolver(resolver = {}, baseUrl = "https://example.test/apps/demo/") {
+    return new Resolver({config: {app: {baseUrl}, xshell: {resolver}}});
+}
+
+test("resolver expands captured text literally, once per authored occurrence", () => {
+    const resolver = createResolver({
+        icon: {"{name}": {src: "/icons/{name}.svg"}},
+        asset: {"{first}|{second}": {src: "/{first}/{second}/{first}/%7Bsecond%7d/{missing}?value={second}#preview"}}
+    });
+
+    for (const [name, serialized] of [["$&", "$&"], ["$$", "$$"], ["$1", "$1"], ["$`", "$%60"], ["$'", "$'"], ["two words", "two%20words"]]) {
+        const {path, url} = resolver.resolve("icon:" + name);
+        assert.equal(path, `/icons/${name}.svg`);
+        assert.equal(url, `https://example.test/apps/demo/icons/${serialized}.svg`);
+    }
+
+    const {path, url} = resolver.resolve("asset:{second}|end?ignored=yes#ignored");
+    assert.equal(path, "/{second}/end/{second}/%7Bsecond%7d/{missing}?value=end#preview");
+    assert.equal(url, "https://example.test/apps/demo/%7Bsecond%7D/end/%7Bsecond%7D/%7Bsecond%7d/%7Bmissing%7D?value=end#preview");
+});
+
+for (const mount of ["/", "/apps/demo/"]) {
+    test(`resolver serializes locations under application mount ${mount}`, () => {
+        const baseUrl = "https://example.test" + mount;
+        const resolver = createResolver({
+            page: {"demo:/{path}": {src: "/_assets/demo/1.0.hash/{path}?view=%2Ffull#details"}},
+            resource: {
+                "{value}": {src: "{value}"},
+                "prefixed:{value}": {src: "/{value}"},
+                "web:{name}": {src: "http://cdn.example.test/{name}?q=%20#top"},
+                "secure:{name}": {src: "https://cdn.example.test/{name}"},
+                "file:{name}": {src: "file:///D:/external/{name}.js"},
+                "inline:{value}": {src: "static:{value}"},
+                "module": {src: "data:text/javascript,export%20default%2042"}
+            }
+        }, baseUrl);
+
+        assert.deepEqual(locations("page:demo:/pages/Order Details.js?ignored=true#logical"), [
+            "/_assets/demo/1.0.hash/pages/Order Details.js?view=%2Ffull#details",
+            baseUrl + "_assets/demo/1.0.hash/pages/Order%20Details.js?view=%2Ffull#details"
+        ]);
+        assert.deepEqual(locations("resource:web:two words"), [null, "http://cdn.example.test/two%20words?q=%20#top"]);
+        assert.deepEqual(locations("resource:secure:two words"), [null, "https://cdn.example.test/two%20words"]);
+        assert.deepEqual(locations("resource:file:two words"), [null, "file:///D:/external/two%20words.js"]);
+        assert.deepEqual(locations("resource:inline:item=two words "), [null, "static:item=two words "]);
+        assert.deepEqual(locations("resource:module"), [null, "data:text/javascript,export%20default%2042"]);
+
+        for (const [value, serialized] of [
+            ["/api/customers", "/api/customers"], ["//other.test/api", "//other.test/api"],
+            ["https://other.test/api", "https://other.test/api"], ["data:text/plain,value", "data:text/plain,value"],
+            ["\\\\other.test/api", "//other.test/api"], ["../outside", "outside"], ["%2e%2e/outside", "outside"],
+            ["already%20encoded/end ", "already%20encoded/end%20"], ["encoded%2Fseparator", "encoded%2Fseparator"]
+        ]) {
+            assert.deepEqual(locations("resource:" + value), [value, baseUrl + serialized], value);
+            assert.deepEqual(locations("resource:prefixed:" + value), ["/" + value, baseUrl + serialized], value);
+        }
+
+        function locations(resource) {
+            const {path, url} = resolver.resolve(resource);
+            return [path, url];
+        }
+    });
+}
+
+test("resolver keeps the drive and directory of a Windows file base URL", () => {
+    const resolver = createResolver({item: {"{name}": {src: "/files/{name}?#"}}}, "file:///D:/mount/nested/");
+    assert.equal(resolver.resolve("item:entry name").url, "file:///D:/mount/nested/files/entry%20name?#");
+});
+
+test("resolver preserves startup, dynamic and exact rule precedence", () => {
+    const resolver = createResolver({item: {
+        "start-{right}": {src: "/startup/{right}"},
+        "{left}-end": {src: "/fallback/{left}"},
+        "start-fixed": {src: "/exact"}
+    }});
+
+    assert.equal(resolver.resolve("item:start-end").path, "/startup/end");
+    resolver.addDefinition("item:start-{word}", {src: "/dynamic/{word}"});
+    resolver.addDefinition("item:start-fixed", {src: "/duplicate"});
+    assert.equal(resolver.resolve("item:start-end?query#fragment").path, "/dynamic/end");
+    assert.equal(resolver.resolve("item:start-fixed").path, "/exact");
+    assert.equal(resolver.has("item:start-fixed?query#fragment"), true);
+});
+
+test("resolved definitions are independent immutable snapshots and remain available to custom loaders", async t => {
+    const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("Resolving metadata must not fetch the resource"));
+    const key = Symbol("custom key");
+    const details = Object.assign(Object.create(null), {enabled: true, extra: undefined, count: 7n, [key]: key});
+    const options = {items: [details]};
+    const loaderSource = "export default class { load(url, context) { return {url, context}; } }";
+    const configured = {src: "/items/{name}", moduleId: "demo", modulePath: "/items",
+        loader: "data:text/javascript," + encodeURIComponent(loaderSource), options, custom: {label: "Item"}};
+    const resolver = createResolver({item: {"{name}": configured}});
+    const registration = {src: "/registered/{name}", options};
+    resolver.addDefinition("dynamic:{name}", registration);
+    const original = resolver.resolve("item:entry");
+
+    configured.src = "/changed";
+    registration.src = "/also-changed";
+    options.items.push("new");
+    details.enabled = false;
+    configured.custom.label = "Changed";
+    assert.equal(Object.isFrozen(configured), false);
+    assert.equal(Object.isFrozen(details), false);
+
+    const {definition} = original;
+    assert.equal(Object.hasOwn(definition, "regexp"), false);
+    assert.equal(Object.isFrozen(definition), true);
+    assert.throws(() => { definition.src = "/changed"; }, TypeError);
+    assert.throws(() => { definition.options.items.push("new"); }, TypeError);
+    assert.throws(() => { definition.options.items[0].enabled = false; }, TypeError);
+    assert.equal(Object.getPrototypeOf(definition.options.items[0]), null);
+    assert.deepEqual({...definition.options.items[0]}, {enabled: true, extra: undefined, count: 7n, [key]: key});
+    assert.equal(definition.custom.label, "Item");
+    assert.equal(resolver.resolve("dynamic:entry").path, "/registered/entry");
+    assert.equal(resolver.resolve("dynamic:entry").definition.options.items.length, 1);
+    assert.strictEqual(resolver.resolve("item:entry").definition, definition);
+    assert.deepEqual(resolver.resolve("item:entry"), original);
+
+    const loader = new Loader({resolver, bus: {emit() {}}}, {appBasePath: "/apps/demo", xshellAssetsPath: ""});
+    assert.deepEqual(loader.registry, []);
+    assert.equal(fetch.mock.callCount(), 0);
+    const loaded = await loader.load("item:entry?option=yes");
+    assert.equal(loaded.url, original.url);
+    assert.equal(loaded.context.resource, "item:entry?option=yes");
+    assert.strictEqual(loaded.context.resourceDefinition, definition);
+});
+
+test("programmatic rules reject metadata without an immutable data representation", () => {
+    const resolver = createResolver();
+    for (const options of [new Map(), new Date(), {callback() {}}, {get value() { throw new Error("evaluated"); }}]) {
+        assert.throws(() => resolver.addDefinition("item:{name}", {src: "/{name}", options}), /Resolver metadata/);
+    }
+    assert.deepEqual(resolver.registry, []);
+});
 
 test("resolver registry snapshots expose rule metadata without mutable definitions", () => {
     const resolver = new Resolver({ config: { app: { basePath: "/app", baseUrl: "https://example.test/app/" }, xshell: { resolver: {} } } });

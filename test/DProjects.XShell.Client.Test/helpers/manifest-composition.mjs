@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-import { moduleSelectionKey, withModuleSelectionLock } from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/module-selection-storage.js";
+import { moduleSelectionKey, withModuleSelectionLock } from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/module.js";
 
 export const hostScript = source => source.replace(/^import .+;\r?\n/m, "");
 const bootstrap = hostScript( readFileSync(new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url), "utf8"));

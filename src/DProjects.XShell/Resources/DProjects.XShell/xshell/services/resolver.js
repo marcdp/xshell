@@ -11,15 +11,17 @@ export default class Resolver {
     };
 
 
-    // vars
+    // fields
     #definitions = [];
     #appBaseUrl;
+    #appRootUrl;
     
 
-    //ctor
+    // ctor
     constructor( { config }, options) {
         // Compile the configured global resource categories into one deterministic rule list.
-        this.#appBaseUrl = config.app.baseUrl;
+        this.#appBaseUrl = new URL(".", config.app.baseUrl).href;
+        this.#appRootUrl = new URL("/", this.#appBaseUrl).href;
         for (const [type, patterns] of Object.entries(config.xshell.resolver)) {
             for (const [pattern, definition] of Object.entries(patterns)) this.addDefinition(`${type}:${pattern}`, definition);
         }
@@ -29,7 +31,7 @@ export default class Resolver {
     // props
     get registry() {
         // Expose rule metadata without sharing mutable definitions or regular expressions.
-        return Object.freeze(this.#definitions.map(definition => Object.freeze({
+        return Object.freeze(this.#definitions.map(({definition}) => Object.freeze({
             resource: definition.resource,
             src: definition.src,
             loader: definition.loader,
@@ -38,7 +40,7 @@ export default class Resolver {
         })));
     }
 
-    //methods
+    // methods
     addDefinition(resource, value) {
         // Compile literal text and validated placeholders without exposing regular expression syntax.
         let regexp = "^";
@@ -73,9 +75,9 @@ export default class Resolver {
             previousTokenWasPlaceholder = true;
         }
 
-        // Retain the original definition vocabulary alongside the compiled matcher.
-        const definition = {resource, src: value.src, regexp: new RegExp(regexp + "$"), ...value};
-        this.#definitions.push(definition);
+        // Snapshot rule metadata independently of the caller and keep the matcher private.
+        const definition = this.#snapshotMetadata({...value, resource});
+        this.#definitions.push({resource, regexp: new RegExp(regexp + "$"), definition});
     }
     has(resource) {
         // Match the logical value without query or fragment suffixes.
@@ -85,31 +87,50 @@ export default class Resolver {
     resolve(resource) {
         // Prefer an exact definition before considering generic patterns.
         resource = this.#removeSuffix(resource);
-        for (const definition of this.#definitions) {
-            if (definition.resource === resource) return this.#createResult(definition);
+        for (const rule of this.#definitions) {
+            if (rule.resource === resource) return this.#createResult(rule.definition);
         }
 
         // Resolve generic patterns in the established deterministic precedence order.
         for (let index = this.#definitions.length - 1; index >= 0; index--) {
-            const definition = this.#definitions[index];
-            const match = resource.match(definition.regexp);
+            const rule = this.#definitions[index];
+            const match = resource.match(rule.regexp);
             if (!match || !this.#isSafe(match.groups)) continue;
-            return this.#createResult(definition, match.groups);
+            return this.#createResult(rule.definition, match.groups);
         }
         console.error(`resolver.resolveDefinition('${resource}'): unable to resolve`);
         return null;
     }
 
-    // private methods
+    // methods private
+    #snapshotMetadata(value, copies = new WeakMap()) {
+        // Copy data records and arrays without dropping primitive values or sharing mutable objects.
+        if (typeof value !== "function" && (value === null || typeof value !== "object")) return value;
+        if (copies.has(value)) return copies.get(value);
+        const prototype = Object.getPrototypeOf(value);
+        const isArray = Array.isArray(value);
+        const supported = isArray ? Array.isArray(prototype) : typeof value === "object" && (prototype === null ||
+            (Object.getPrototypeOf(prototype) === null && Object.getOwnPropertyDescriptor(prototype, "constructor")?.value?.name === "Object"));
+        if (!supported) throw new TypeError("Resolver metadata must contain only primitive values, plain objects, and arrays.");
+        const copy = isArray ? [] : Object.create(prototype === null ? null : Object.prototype);
+        copies.set(value, copy);
+        for (const key of Reflect.ownKeys(value)) {
+            const descriptor = Object.getOwnPropertyDescriptor(value, key);
+            if (!Object.hasOwn(descriptor, "value")) throw new TypeError("Resolver metadata must contain data properties.");
+            Object.defineProperty(copy, key, {...descriptor, value: this.#snapshotMetadata(descriptor.value, copies)});
+        }
+        return Object.freeze(copy);
+    }
+
     #removeSuffix(resource) {
         // Preserve the existing Resolver behavior of removing fragments before queries.
         if (resource.indexOf("#") !== -1) resource = resource.split("#")[0];
         if (resource.indexOf("?") !== -1) resource = resource.split("?")[0];
         return resource;
     }
-    #matches(resource, definition) {
+    #matches(resource, rule) {
         // Apply traversal restrictions after regular expression matching.
-        const match = resource.match(definition.regexp);
+        const match = resource.match(rule.regexp);
         return Boolean(match && this.#isSafe(match.groups));
     }
     #isSafe(groups = {}) {
@@ -119,17 +140,19 @@ export default class Resolver {
             : key === "path" && (/[\\?#%]/.test(value) || value.split("/").some(segment => !segment || segment === "." || segment === "..")));
     }
     #createResult(definition, groups = null) {
-        // Normalize application paths and absolute URLs through the same rules.
-        const isAbsoluteUrl = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(definition.src);
-        let url = isAbsoluteUrl ? definition.src : new URL(definition.src.replace(/^\/+/, ""), this.#appBaseUrl).href;
-        let path = isAbsoluteUrl ? null : definition.src;
-        if (groups) {
-            url = url.replaceAll("%7B", "{").replaceAll("%7D", "}");
-            for (const [key, value] of Object.entries(groups)) {
-                url = url.replaceAll(`{${key}}`, value);
-                if (path !== null) path = path.replaceAll(`{${key}}`, value);
-            }
-        }
-        return {definition, url, path};
+        // Expand only captured placeholders in the original source.
+        const {src} = definition;
+        const isAbsolute = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(src);
+        const source = groups ? src.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (placeholder, key) => groups[key] ?? placeholder) : src;
+        if (isAbsolute && !/^(?:https?|file):\/\//i.test(source)) return {definition, url: source, path: null};
+
+        // Preserve trailing literal spaces that the URL parser would otherwise trim.
+        const urlSource = source.replace(/ +$/, spaces => "%20".repeat(spaces.length));
+        if (isAbsolute) return {definition, url: URL.parse(urlSource)?.href ?? source, path: null};
+
+        // Remove authored leading slashes only. Resolve at the virtual root before applying the application mount.
+        const leadingSlashes = src.match(/^\/*/)[0].length;
+        const rootedUrl = new URL("./" + urlSource.slice(leadingSlashes), this.#appRootUrl).href;
+        return {definition, url: this.#appBaseUrl + rootedUrl.slice(this.#appRootUrl.length), path: source};
     }
 };

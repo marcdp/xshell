@@ -339,6 +339,9 @@ stale as singleton services are resolved. `services.getServiceInfo(name)` return
 absent. Because the registry is global, scoped and transient entries remain `registered` and `not-initialized`; per-scope instances and initialization
 state are deliberately not exposed. Live services are obtained only through `resolve(name)`. The topology remains immutable after `Services.init()`.
 
+For a configured implementation, the diagnostic link uses the URL returned by Resolver for the `esm:` reference. The size comes from the
+owning framework or module inventory at the resolved virtual path. Absolute sources and implementations without a matching entry report zero size.
+
 For a declared contract property, V0 validation succeeds when a descriptor with that name exists on the instance or its prototype chain. Validation
 checks presence only: it does not read values, invoke getters, or validate runtime property types. `readonly: true` is contract metadata, and V0
 does not require non-readonly properties to have a setter or writable descriptor; mutability semantics are not enforced.

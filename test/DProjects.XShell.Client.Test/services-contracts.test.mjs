@@ -10,6 +10,7 @@ import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
 import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
+import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 import RawServiceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
@@ -42,17 +43,21 @@ function createContractItem(id, methods = {}, properties = {}) {
     };
 }
 
-function createServices(definitions, implementations, contractItems, { moduleId = "test", frameworkFiles = [] } = {}) {
+function createServices(definitions, implementations, contractItems, { moduleId = "test", frameworkFiles = [], moduleFiles, esm = {} } = {}) {
     const loads = [];
     const config = {
         app: { basePath: "/app", baseUrl: "https://example.test/app/" },
         modules: {
             test: {
-                files: Object.values(definitions).map((service, index) => ({ path: service.implementation, size: index + 1 }))
+                files: moduleFiles ?? Object.values(definitions).map((service, index) => ({ path: service.implementation, size: index + 1 }))
             }
         },
         xshell: {
             services: Object.fromEntries(Object.entries(definitions).map(([id, definition]) => [id, { lifetime: "singleton", ...definition }])),
+            resolver: {esm: {
+                ...Object.fromEntries(Object.values(definitions).map(({implementation}) => [implementation, {src: implementation, moduleId}])),
+                ...esm
+            }},
             files: frameworkFiles
         }
     };
@@ -69,7 +74,7 @@ function createServices(definitions, implementations, contractItems, { moduleId 
                 return contractItems[id];
             }
         },
-        resolver: { resolve: () => ({ definition: { moduleId } }) }
+        resolver: new Resolver({config})
     });
     return { config, loads, services };
 }
@@ -723,6 +728,39 @@ test("service inspection returns independent read-only metadata snapshots", asyn
     assert.equal(services.resolve("example").execute(), 42);
     assert.equal(example.state, "");
     assert.equal(services.registry.find(item => item.id === "example").state, "created");
+});
+
+test("configured implementation diagnostics use the resolved ESM alias location and its owner's inventory", async () => {
+    class ExampleService {
+        static optionsSchema = {type: "object", additionalProperties: false};
+        execute() { return 42; }
+    }
+    const modulePath = "/_assets/test/1.2.0.hash/services/worker.js";
+    const frameworkPath = "/_assets/xshell/0.9.0.dev/services/worker.js";
+    const cases = [
+        ["direct", modulePath, modulePath, "test", "https://example.test/app" + modulePath, 12],
+        ["alias", "worker", modulePath, "test", "https://example.test/app" + modulePath, 12],
+        ["framework", "framework-worker", frameworkPath, "xshell", "https://example.test/app" + frameworkPath, 34],
+        ["external", "remote-worker", "https://cdn.example.test/worker.js?version=1", "test", "https://cdn.example.test/worker.js?version=1", 0],
+        ["missing", "no-inventory", "/_assets/test/1.2.0.hash/services/unlisted.js", "test", "https://example.test/app/_assets/test/1.2.0.hash/services/unlisted.js", 0]
+    ];
+    const definitions = Object.fromEntries(cases.map(([id, implementation]) => [id, {contract: "example", implementation}]));
+    const implementations = Object.fromEntries(cases.map(([, reference]) => ["esm:" + reference, ExampleService]));
+    const esm = Object.fromEntries(cases.map(([, reference, src, moduleId]) => [reference, {src, moduleId}]));
+    const {services, loads} = createServices(definitions, implementations, {example: createContractItem("example", {execute: {}})}, {
+        esm,
+        moduleFiles: [{path: modulePath, size: 12}, {path: "worker", size: 99}, {path: frameworkPath, size: 99}, {path: null, size: 99}],
+        frameworkFiles: [{path: frameworkPath, size: 34}]
+    });
+
+    await services.init();
+    assert.deepEqual(loads, cases.map(([, reference]) => "esm:" + reference));
+    for (const [id, , , moduleId, url, size] of cases) {
+        const info = services.getServiceInfo(id);
+        assert.deepEqual({moduleId: info.moduleId, url: info.url, size: info.size}, {moduleId, url, size}, id);
+        assert.equal(typeof info.time, "number");
+        assert.equal(services.resolve(id).execute(), 42);
+    }
 });
 
 test("has reports runtime and configured services without constructing lazy implementations", async () => {

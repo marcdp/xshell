@@ -786,7 +786,7 @@ async function verifyPackedFilesystemAuthentication() {
         assert.deepEqual(operations[5].slice(1), ["connection-not-found", "connection-realm-mismatch"]);
         assert.equal(operations[6], true);
         assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-            params.response.url.endsWith("/utils/connection-reference.js") && params.response.fromServiceWorker));
+            params.response.url.endsWith("/utils/connection.js") && params.response.fromServiceWorker));
     });
     console.log("Verified packed authenticated Filesystems");
 }

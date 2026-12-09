@@ -32,8 +32,8 @@ const editors = {
 };
 const testConfig = {app:{baseUrl:"https://example.test/"}, xshell:{assets:{path:"/_assets/xshell"}}};
 const testResolver = {resolve(id) {
-    assert.equal(id, "esm:/_assets/xshell/utils/connection-reference.js");
-    return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection-reference.js", import.meta.url).href};
+    assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
+    return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js", import.meta.url).href};
 }};
 
 function createServices(values = {}) {

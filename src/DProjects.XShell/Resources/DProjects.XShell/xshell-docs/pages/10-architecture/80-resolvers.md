@@ -34,13 +34,15 @@ bytes:x-demo:/images/logo.png
 dataset:x-demo:statuses
 dataset:x-demo:/datasets/statuses.json
 contract:x:x-button
+schema:x-demo:customer
+schema:x-demo:/schemas/customer.schema.json
 ```
 
 The forms coexist. A qualified locator can select an existing logical resource name, such as `component:x:x-button`, or a physical path relative to
 the identified module root, such as `esm:x-demo:/utils/formatter.js`. In a root-relative form, the `/` after the second colon is literal. Bootstrap
 supplies the module's versioned virtual asset Path in the generated rule. The resource type still selects the resource-specific loader.
 
-For each canonical module, `fillResolverRules()` generates the following conventions. `<assets-path>` is that module's normalized versioned virtual
+For each canonical module, `fillXShellResolverRules()` generates the following conventions. `<assets-path>` is that module's normalized versioned virtual
 Path, for example `/_assets/x-demo/<generation>`.
 
 | Type | Global form | Module-qualified form | Loader |
@@ -52,8 +54,10 @@ Path, for example `/_assets/x-demo/<generation>`.
 | `esm` | `esm:<module-id>-{name}`; `esm:<assets-path>/{path}.js` | `esm:<module-id>:<module-id>-{name}`; `esm:<module-id>:/{path}.js` | `esm-js` |
 | `style` | `style:<assets-path>/{path}.css` | `style:<module-id>:/{path}.css` | `style-css` |
 | `string` | `string:<assets-path>/{path}` | `string:<module-id>:/{path}` | `string-any` |
+| `object` | `object:<assets-path>/{path}` | `object:<module-id>:/{path}` | `object-json` |
 | `bytes` | `bytes:<assets-path>/{path}` | `bytes:<module-id>:/{path}` | `bytes-any` |
 | `dataset` | `dataset:<assets-path>/{path}` | `dataset:<module-id>:{name}`; `dataset:<module-id>:/{path}` | `dataset-url` |
+| `schema` | exact `schema:<id>` entries from framework and module inventories under `/schemas/` | `schema:<module-id>:{name}`; `schema:<module-id>:/{path}` | `schema-json` |
 | `contract` | exact `contract:<id>` entries discovered from `/contracts/*.json` inventory | `contract:<module-id>:{name}` | `object-json` |
 | `command` | exact `command:<id>` entries discovered under `/commands/` | `command:<module-id>:{name}` | `command-js` |
 | `query` | exact `query:<id>` entries discovered under `/queries/` | `query:<module-id>:{name}` | `query-js` |
@@ -61,13 +65,15 @@ Path, for example `/_assets/x-demo/<generation>`.
 The exact Component form loads `/components/<module-id>.js`, for example `component:x-chart`. The suffixed form loads
 `/components/<module-id>-{name}.js`, for example `component:x-chart-tooltip`.
 The `.html` Page convention resolves to the corresponding `.js` source. Exact global contract ids can include nested inventory paths without the
-`.json` suffix. Bootstrap generates general rules without checking that each requested file exists; a missing resource fails during loading.
-Rules for a canonical module definition are generated once, regardless of repeated dependency references.
+`.json` suffix. Exact global schema ids keep the path below `/schemas/` and omit the final `.schema.json`. The module-qualified schema name form
+expands to `/schemas/{name}.schema.json` inside the module. Its module-root form uses the captured path as supplied, including the extension.
+Bootstrap rejects duplicate global schema ids and conflicts with existing exact schema rules.
 Global [Query](../30-subsystems/95-queries.md) and [Command](../30-subsystems/90-commands.md) IDs retain nested paths and omit the final `.js`.
 
-The generated file inventory can attach optional `file.resource` descriptions to recognized resources. That metadata avoids loading an
-implementation merely to obtain a title, label, description, or icon, but it does not replace a resolver entry or prove that loading will succeed.
-Resolver still maps locators to concrete resources and loader metadata; Loader still obtains and validates the actual resource.
+An inventory-backed entry comes from a listed file in the owning framework or module descriptor. A convention matches any locator with the
+required shape, so `has()` can succeed for a name whose file is missing. Loader reports missing files and validates resources as applicable.
+Bootstrap generates rules once per canonical module definition. Inventory entries can also carry optional `file.resource` descriptions so
+consumers can display a title, label, description, or icon before loading the resource.
 
 ## Resolver patterns and placeholders
 
@@ -111,21 +117,41 @@ deliberately illustrative pattern-validation examples and are not claims that th
 | `dataset:x-demo:/crm//customers.json` | Rejected: `{path}` cannot contain an empty segment. |
 | `dataset:x-demo:/%2e%2e/config.json` | Rejected: `{path}` cannot contain `%`. |
 
+## Rule precedence
+
+At startup Resolver compiles the nested `config.xshell.resolver` rules and sorts them by full logical pattern. Resolution checks exact matches
+in forward order, then checks generic patterns in reverse order. Programmatic `addDefinition()` appends a rule without re-sorting. When multiple
+rules match, the first registered exact rule or the last matching generic rule in the current order wins.
+
 ## Resolution, suffixes, and caching
 
-`resolver.js` reads the nested `config.xshell.resolver` rule objects. `Resolver.has()` and `Resolver.resolve()` remove query and fragment suffixes
+`Resolver.has()` and `Resolver.resolve()` remove query and fragment suffixes
 before rule matching. The removed suffixes are therefore not substituted into the rule or returned in the resolved `path` or `url`. For example,
 `page:x-demo:/pages/index.js?mode=edit#details` resolves the same location as the unsuffixed locator. The resource-specific loader receives the
 resolved URL separately from the original locator in `context.resource`, allowing, for example, DataSet loaders to read logical query options.
+
+The Resolver expands every matching placeholder in the authored `src` in a single pass. Captures are inserted literally, including dollar
+signs and braces. Captured text is never interpolated again. Unmatched placeholders and authored escapes such as `%7Bname%7D` remain in the
+expanded source. Query strings and fragments authored in `src` are carried through to the resolved location.
+
+The authored source selects how Resolver builds `{ definition, url, path }`.
+
+- Application-relative sources return the expanded virtual path as `path`, including its original spelling and any source-authored suffixes.
+  The fetchable `url` serializes that location under the application mount and encodes characters such as spaces. Resolver removes leading
+  slashes written in the template when building the URL. Slashes introduced by captures stay in the virtual path and cannot reset the URL to
+  the origin root or change its origin. URL dot-segment normalization takes place within the virtual root before Resolver applies the mount.
+- Scheme-qualified sources return `path: null`. Resolver serializes absolute HTTP(S) and file URLs after interpolation and passes opaque sources such
+  as `static:` through as expanded text for the selected loader.
+
+`definition` is read-only metadata captured at registration and reused across resolutions. It includes loader-specific options and ownership
+fields. The compiled matcher is private. Programmatic metadata can contain primitive values, plain objects, and arrays. Nested records and
+arrays are copied and frozen. Functions, accessors in nested metadata, and objects with mutable internal state are rejected at registration.
 
 This resolution behavior is separate from Loader cache identity. The Loader receives the original logical reference. With the default
 `cacheMode: "full"`, its cache key includes that original query and fragment. With `cacheMode: "path"`, it removes only the query and preserves a
 fragment in the cache key. Bootstrap uses `path` for generated Page rules; unrelated generated rules retain `full`. Consequently, global and
 module-qualified locators that resolve to the same URL can still have separate cache entries because their logical references differ. See
 [Loaders](90-loaders.md#cache-identity).
-
-Resolver rule `src` may be an application Path or an absolute URL. `Resolver.resolve()` returns `path` as the resolved application Path (or `null`
-for an absolute URL source) and `url` as the resolved absolute URL.
 
 Filesystem references and Store provider URLs are domain-owned exceptions to this global namespace. `filesystems.open(src)` resolves its reserved
 `named:<name>` references or matches raw URL schemes against its provider table; `stores.open(url)` matches its scheme against its provider table. Each domain

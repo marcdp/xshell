@@ -1,4 +1,4 @@
-import {moduleSelectionKey, withModuleSelectionLock} from "./_bootstrap/xshell/utils/module-selection-storage.js";
+import {moduleSelectionKey, withModuleSelectionLock} from "./_bootstrap/xshell/utils/module.js";
 
 // App entry point
 const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
@@ -746,9 +746,9 @@ async function main() {
         const appBaseUrl = new URL(`${appBasePath}/`, document.location.origin).href;
         const assetsBasePath = "/_assets";
         const environment = meta("xshell:app.environment");
-        function normalizeUrl(value, module, declaringPath = "/manifest.json") {
+        function normalizeUrl(value, module, declaringPath = "/manifest.json", restoreBracesInUrl = true) {
             if (typeof value !== "string") return value;
-            const restoreBraces = url => url.replace(/%7B/gi, "{").replace(/%7D/gi, "}");
+            const restoreBraces = url => restoreBracesInUrl ? url.replace(/%7B/gi, "{").replace(/%7D/gi, "}") : url;
             if (value.startsWith("app:")) {
                 const root = new URL(appBaseUrl);
                 const url = new URL(value.slice(4).trim().replace(/^\/+/, ""), root);
@@ -793,6 +793,15 @@ async function main() {
                     return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || globalPrefix || inventoryPrefix || loggerProvider
                         ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
+            }
+            // Carry literal resolver template braces through URL serialization while preserving authored escapes.
+            if (manifestPath.length === 5 && manifestPath[0] === "xshell" && manifestPath[1] === "resolver" && manifestPath[4] === "src") {
+                if (typeof value !== "string" || !/[{}]/.test(value)) return normalizeUrl(value, module, declaringPath, false);
+                const context = (value + appBaseUrl + module.assetsPath + module.manifestUrl).toLowerCase();
+                let marker = "__xshell_brace_";
+                while (context.includes(marker)) marker += "_";
+                const template = value.replace(/[{}]/g, brace => marker + (brace === "{" ? "open" : "close"));
+                return normalizeUrl(template, module, declaringPath, false).replaceAll(marker + "open", "{").replaceAll(marker + "close", "}");
             }
             return normalizeUrl(value, module, declaringPath);
         }

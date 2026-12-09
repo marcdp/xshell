@@ -5,7 +5,7 @@
     "registry": {
       "type": "array",
       "readonly": true,
-      "description": "A frozen snapshot of resolver rule metadata, excluding mutable regular expressions.",
+      "description": "A frozen projection of registered rule metadata. Compiled matchers are private.",
       "schema": {
         "type": "array",
         "items": {
@@ -39,7 +39,7 @@
       ],
       "returns": {
         "type": "any",
-        "description": "An object { definition, url, path } on success or null on failure. The path is null when the definition source is an absolute URL."
+        "description": "An object { definition, url, path } on success or null when no rule matches. Definition is immutable rule metadata, including nested options. Path is the interpolated virtual path, or null for a scheme-qualified source. URL is the location passed to the loader."
       }
     }
   }
