@@ -7,6 +7,142 @@ namespace DProjects.XShell.Test {
     public sealed class RepositoryPublisherTests {
 
         // methods
+        [Fact]
+        public async Task PrivateWorkspacesAreIsolatedAndAbandonedPublicationStagingIsRecovered() {
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var legacy = Directory.CreateDirectory(Path.Combine(output.Path, ".repository-pack-previous.tmp"));
+            var partial = Directory.CreateDirectory(Path.Combine(staging, "demo", "1.0.0." + new string('a', 64)));
+            File.WriteAllText(Path.Combine(partial.FullName, "module.zip"), "partial");
+            var token = TestContext.Current.CancellationToken;
+            var publisher = new RepositoryPublisher();
+            string? first = null, second = null;
+            byte[]? manifest = null, archive = null;
+            var result = await publisher.PublishAsync(repository, async (workspace, _) => {
+                first = workspace;
+                var systemTemp = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
+                Assert.Equal(Path.Combine(systemTemp, "xshell", "pack"), Path.GetDirectoryName(first));
+                Assert.False(Directory.Exists(staging));
+                Assert.Throws<IOException>(() => {
+                    using var competingLock = File.Open(Path.Combine(output.Path, ".repository.pack.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                });
+                await publisher.PublishAsync(Path.Combine(output.Path, "other"), (otherWorkspace, _) => {
+                    second = otherWorkspace;
+                    Assert.NotEqual(first, second);
+                    return Task.FromResult<IReadOnlyList<BuiltPackage>>([]);
+                }, token);
+                Assert.True(Directory.Exists(first));
+                Assert.False(Directory.Exists(second));
+
+                var package = await BuildAsync(output.Path, "demo", stagingPath: workspace);
+                manifest = File.ReadAllBytes(Path.Combine(package.StagedDirectory, "manifest.json"));
+                archive = File.ReadAllBytes(Path.Combine(package.StagedDirectory, "module.zip"));
+                Assert.True(Directory.Exists(Path.Combine(workspace, "work")));
+                Assert.False(Directory.Exists(staging));
+                return [package];
+            }, token);
+            var installed = Path.Combine(repository, Assert.Single(result).RelativeDirectory);
+            Assert.Equal(manifest, File.ReadAllBytes(Path.Combine(installed, "manifest.json")));
+            Assert.Equal(archive, File.ReadAllBytes(Path.Combine(installed, "module.zip")));
+            Assert.False(Directory.Exists(first));
+            Assert.False(Directory.Exists(staging));
+            Assert.True(legacy.Exists);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task RecoveryPreservesUnexpectedStagingEntries(bool atRoot) {
+            using var output = new PackTestDirectory();
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var conflict = staging;
+            if (!atRoot) {
+                Directory.CreateDirectory(staging);
+                conflict = Path.Combine(staging, "unrelated.txt");
+            }
+            File.WriteAllText(conflict, "preserve");
+            var failure = await Assert.ThrowsAsync<IOException>(() => new RepositoryPublisher().PublishAsync(Path.Combine(output.Path, "repository"),
+                (_, _) => throw new InvalidOperationException("The build must not run."), TestContext.Current.CancellationToken));
+            Assert.Contains(conflict, failure.Message);
+            Assert.Equal("preserve", File.ReadAllText(conflict));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task RecoveryRejectsRedirectedStaging(bool atRoot) {
+            using var output = new PackTestDirectory();
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var protectedDirectory = Directory.CreateDirectory(Path.Combine(output.Path, "protected")).FullName;
+            var file = Path.Combine(protectedDirectory, "manifest.json");
+            File.WriteAllText(file, "preserve");
+            var link = staging;
+            if (!atRoot) {
+                var module = Directory.CreateDirectory(Path.Combine(staging, "demo")).FullName;
+                link = Path.Combine(module, "1.0.0." + new string('a', 64));
+            }
+            try {
+                Directory.CreateSymbolicLink(link, protectedDirectory);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
+                Assert.Skip($"Directory symbolic links are unavailable: {exception.Message}");
+            }
+            await Assert.ThrowsAsync<IOException>(() => new RepositoryPublisher().PublishAsync(Path.Combine(output.Path, "repository"),
+                (_, _) => throw new InvalidOperationException("The build must not run."), TestContext.Current.CancellationToken));
+            Assert.NotNull(new DirectoryInfo(link).LinkTarget);
+            Assert.Equal("preserve", File.ReadAllText(file));
+        }
+
+        [Fact]
+        public async Task RecoveryRejectsStagingThatContainsTheSourceEvenWithAnOrdinaryStagingLayout() {
+            using var output = new PackTestDirectory();
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var source = Directory.CreateDirectory(Path.Combine(staging, "demo")).FullName;
+            var error = await Assert.ThrowsAsync<IOException>(() => new RepositoryPublisher().PublishAsync(Path.Combine(output.Path, "repository"),
+                (_, _) => throw new InvalidOperationException("The build must not run."), TestContext.Current.CancellationToken, sourcePath: source));
+            Assert.Contains("reserved temporary directories", error.Message);
+            Assert.True(Directory.Exists(source));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task WorkspaceCleanupErrorsWarnWithoutChangingPublicationResult(bool failBuild) {
+            Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block deletion of an open file.");
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var warnings = new List<string>();
+            var original = new InvalidOperationException("Build failed");
+            FileStream? blocked = null;
+            string? buildWorkspace = null;
+            var warningHeldLock = false;
+            try {
+                var publish = new RepositoryPublisher().PublishAsync(repository, async (workspace, _) => {
+                    buildWorkspace = workspace;
+                    blocked = File.Create(Path.Combine(workspace, "locked"));
+                    if (failBuild) throw original;
+                    return [await BuildAsync(output.Path, "demo", stagingPath: workspace)];
+                }, TestContext.Current.CancellationToken, reportWarning: warning => {
+                    try {
+                        using var competingLock = File.Open(Path.Combine(output.Path, ".repository.pack.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                    } catch (IOException) {
+                        warningHeldLock = true;
+                    }
+                    warnings.Add(warning);
+                    return Task.CompletedTask;
+                });
+                if (failBuild) Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() => publish));
+                else Assert.Single(await publish);
+                Assert.Contains(buildWorkspace!, Assert.Single(warnings));
+                Assert.True(warningHeldLock);
+                Assert.Equal(!failBuild, File.Exists(Path.Combine(repository, "index.json")));
+                using var releasedLock = File.Open(Path.Combine(output.Path, ".repository.pack.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            } finally {
+                blocked?.Dispose();
+                if (buildWorkspace != null) Directory.Delete(buildWorkspace, recursive: true);
+            }
+        }
+
         [Theory]
         [InlineData("null", "must be an array of strings")]
         [InlineData("[1]", "must be an array of strings")]
@@ -23,14 +159,14 @@ namespace DProjects.XShell.Test {
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
                 var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository,
-                    _ => throw new InvalidOperationException("The build must not run while retaining invalid tags."), token));
+                    (_, _) => throw new InvalidOperationException("The build must not run while retaining invalid tags."), token));
                 Assert.Contains(error, exception.Message);
                 Assert.Equal(original, File.ReadAllText(catalogPath));
                 Assert.False(Directory.Exists(Path.Combine(repository, "demo")));
 
                 // Preserve the existing label and publish valid replacement tags in the supplied order.
                 var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework"] };
-                await publisher.PublishAsync(repository, async _ => [await BuildAsync(workspace.FullName, "demo")], token, metadata);
+                await publisher.PublishAsync(repository, async (_, _) => [await BuildAsync(workspace.FullName, "demo")], token, metadata);
                 using var catalog = JsonDocument.Parse(File.ReadAllText(catalogPath));
                 Assert.Equal("Existing", catalog.RootElement.GetProperty("label").GetString());
                 Assert.Equal(metadata.Tags, catalog.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
@@ -52,13 +188,16 @@ namespace DProjects.XShell.Test {
 
                 // cancellation before publication leaves the destination and its lock untouched
                 cancelled.Cancel();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), cancelled.Token));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), cancelled.Token));
                 Assert.False(File.Exists(lockPath));
                 Assert.False(Directory.Exists(repository));
 
                 // cancel while the publisher holds the lock and enumerates its incoming packages
                 using var interrupted = new CancellationTokenSource();
-                Task<IReadOnlyList<BuiltPackage>> Interrupt(CancellationToken _) {
+                string? interruptedWorkspace = null;
+                Task<IReadOnlyList<BuiltPackage>> Interrupt(string buildWorkspace, CancellationToken _) {
+                    interruptedWorkspace = buildWorkspace;
+                    File.WriteAllText(Path.Combine(buildWorkspace, "partial"), "build");
                     Assert.Throws<IOException>(() => {
                         using var competingLock = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                     });
@@ -66,12 +205,14 @@ namespace DProjects.XShell.Test {
                     return Task.FromResult<IReadOnlyList<BuiltPackage>>([package]);
                 }
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publisher.PublishAsync(repository, Interrupt, interrupted.Token));
+                Assert.NotNull(interruptedWorkspace);
+                Assert.False(Directory.Exists(interruptedWorkspace));
                 Assert.True(File.Exists(lockPath));
                 Assert.False(Directory.Exists(repository));
                 Assert.True(Directory.Exists(package.StagedDirectory));
 
                 // reuse the same lock and staged package on retry
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), TestContext.Current.CancellationToken);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), TestContext.Current.CancellationToken);
                 Assert.True(File.Exists(Path.Combine(repository, "index.json")));
                 Assert.True(File.Exists(Path.Combine(repository, package.RelativeDirectory, "module.zip")));
             } finally {
@@ -91,12 +232,12 @@ namespace DProjects.XShell.Test {
 
                 // use the actual sibling lock to force contention independently of writer timing
                 using (var competingLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) {
-                    var exception = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token));
+                    var exception = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token));
                     Assert.Contains("publication lock", exception.Message);
                     Assert.False(Directory.Exists(repository));
                 }
 
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token);
                 Assert.Equal("index.json", Path.GetFileName(Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.AllDirectories))));
                 Assert.True(File.Exists(lockPath));
             } finally {
@@ -111,29 +252,25 @@ namespace DProjects.XShell.Test {
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block renaming a directory with an open archive.");
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
-                var repository = Path.Combine(workspace.FullName, "repository");
-                var catalogPath = Path.Combine(repository, "index.json");
                 var package = await BuildAsync(workspace.FullName, "demo");
-                var publisher = new RepositoryPublisher();
+                var target = Path.Combine(workspace.FullName, "installed");
                 using var token = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
                 // Deny the first rename by withholding delete sharing on one of the staged files.
-                Task<IReadOnlyList<BuiltPackage>> publication;
+                Task publication;
                 using (var reader = new FileStream(Path.Combine(package.StagedDirectory, "module.zip"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                    publication = publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token.Token);
+                    publication = RepositoryPublisher.InstallGenerationAsync(package.StagedDirectory, target, token.Token);
                     Assert.False(publication.IsCompleted);
-                    Assert.False(File.Exists(catalogPath));
+                    Assert.False(Directory.Exists(target));
                     if (cancel) token.Cancel();
                 }
                 if (cancel) {
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication);
-                    Assert.False(File.Exists(catalogPath));
+                    Assert.False(Directory.Exists(target));
                     Assert.True(Directory.Exists(package.StagedDirectory));
                 } else {
                     await publication;
-                    Assert.True(File.Exists(Path.Combine(repository, package.RelativeDirectory, "module.zip")));
-                    var committed = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
-                    Assert.Equal(package.Hash, committed.Modules[package.Id][package.Version].Hash);
+                    Assert.True(File.Exists(Path.Combine(target, "module.zip")));
                 }
             } finally {
                 workspace.Delete(recursive: true);
@@ -156,9 +293,9 @@ namespace DProjects.XShell.Test {
                 // Accumulate two published generations, with a similarly named version selected separately.
                 var first = await BuildAsync(workspace.FullName, id, version, "First");
                 var other = await BuildAsync(workspace.FullName, id, otherVersion);
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([first, other]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([first, other]), token);
                 var second = await BuildAsync(workspace.FullName, id, version, "Second");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([second]), token, keepGenerations: true);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([second]), token, keepGenerations: true);
                 Assert.True(File.Exists(Path.Combine(repository, first.RelativeDirectory, "module.zip")));
                 Assert.Equal(second.Hash, RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id][version].Hash);
 
@@ -175,7 +312,7 @@ namespace DProjects.XShell.Test {
 
                 // The default policy prunes all older hashes of the published version.
                 var latest = await BuildAsync(workspace.FullName, id, version, "Latest");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([latest]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([latest]), token);
                 var versions = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id];
                 Assert.Equal(latest.Hash, versions[version].Hash);
                 Assert.Equal(other.Hash, versions[otherVersion].Hash);
@@ -195,7 +332,7 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
-        public async Task FailedBuildValidationAndPartialInstallationPreservePreviouslyPublishedGenerations() {
+        public async Task FailedBuildValidationAndCorruptedCopyPreservePreviouslyPublishedGenerations() {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -203,29 +340,43 @@ namespace DProjects.XShell.Test {
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
                 var original = await BuildAsync(workspace.FullName, "demo");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var previous = File.ReadAllBytes(catalogPath);
                 var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000000000000000000000000000000000000000000000000000"));
 
                 // A failed build never reaches cleanup.
                 await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository,
-                    _ => throw new InvalidOperationException("Package build failed."), token));
+                    (_, _) => throw new InvalidOperationException("Package build failed."), token));
                 Assert.Equal(previous, File.ReadAllBytes(catalogPath));
                 Assert.True(Directory.Exists(history.FullName));
 
                 var incoming = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 var other = await BuildAsync(workspace.FullName, "other");
-                await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository, _ =>
+
+                // Deny the second package's read after preflight has found both files.
+                if (OperatingSystem.IsWindows()) {
+                    using var blockedCopy = new FileStream(Path.Combine(other.StagedDirectory, "module.zip"), FileMode.Open, FileAccess.Read, FileShare.None);
+                    await Assert.ThrowsAnyAsync<IOException>(() => publisher.PublishAsync(repository, (_, _) =>
+                        Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming, other]), token));
+                    Assert.Equal(previous, File.ReadAllBytes(catalogPath));
+                    Assert.False(Directory.Exists(Path.Combine(repository, incoming.RelativeDirectory)));
+                    Assert.False(Directory.Exists(Path.Combine(workspace.FullName, ".repository.pack.tmp")));
+                }
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository, (_, _) =>
                     Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming with { StagedDirectory = Path.Combine(workspace.FullName, "missing") }]), token));
                 Assert.Equal(previous, File.ReadAllBytes(catalogPath));
                 Assert.True(Directory.Exists(history.FullName));
 
-                // Point the second pending move at the first one's source so preflight succeeds and installation stops after the first move.
-                await Assert.ThrowsAnyAsync<IOException>(() => publisher.PublishAsync(repository, _ =>
-                    Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming, other with { StagedDirectory = incoming.StagedDirectory }]), token));
+                // Corrupt the second ZIP. No package in the batch can be installed before every copied artifact passes validation.
+                File.WriteAllText(Path.Combine(other.StagedDirectory, "module.zip"), "damaged");
+                var corruption = await Assert.ThrowsAsync<InvalidOperationException>(() => publisher.PublishAsync(repository, (_, _) =>
+                    Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming, other]), token));
+                Assert.Contains("Copied package ZIP integrity", corruption.Message);
                 Assert.Equal(previous, File.ReadAllBytes(catalogPath));
                 Assert.True(File.Exists(Path.Combine(repository, original.RelativeDirectory, "module.zip")));
-                Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "module.zip")));
+                Assert.False(Directory.Exists(Path.Combine(repository, incoming.RelativeDirectory)));
+                Assert.False(Directory.Exists(Path.Combine(workspace.FullName, ".repository.pack.tmp")));
                 Assert.True(Directory.Exists(history.FullName));
                 Assert.False(Directory.Exists(Path.Combine(repository, other.RelativeDirectory)));
             } finally {
@@ -248,7 +399,7 @@ namespace DProjects.XShell.Test {
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
                 var selected = await BuildAsync(workspace.FullName, "demo");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([selected]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([selected]), token);
                 var module = Path.Combine(repository, "demo");
                 var history = Path.Combine(module, "1.0.0.0000000000000000000000000000000000000000000000000000000000000000");
 
@@ -278,7 +429,7 @@ namespace DProjects.XShell.Test {
                 }
                 using var warnings = new StringWriter();
                 var retry = await BuildAsync(workspace.FullName, "demo");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([retry]), token,
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([retry]), token,
                     reportWarning: warnings.WriteLineAsync);
 
                 Assert.Contains("Warning:", warnings.ToString());
@@ -301,14 +452,14 @@ namespace DProjects.XShell.Test {
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
                 var original = await BuildAsync(workspace.FullName, "demo");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var oldCatalog = File.ReadAllBytes(catalogPath);
                 var incoming = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 var originalDirectory = Path.Combine(repository, original.RelativeDirectory);
 
                 // keep the old catalog readable and block the atomic replacement after the generation is installed
                 using (var reader = new FileStream(catalogPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                    await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
+                    await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
                     Assert.Equal(oldCatalog, File.ReadAllBytes(catalogPath));
                     Assert.True(File.Exists(Path.Combine(originalDirectory, "module.zip")));
                     Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "manifest.json")));
@@ -319,7 +470,7 @@ namespace DProjects.XShell.Test {
                 var installedManifest = Path.Combine(repository, incoming.RelativeDirectory, "manifest.json");
                 var installedTime = File.GetLastWriteTimeUtc(installedManifest);
                 var retried = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([retried]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([retried]), token);
                 var committed = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
                 Assert.Equal(incoming.Hash, committed.Modules["demo"][incoming.Version].Hash);
                 Assert.Equal(installedTime, File.GetLastWriteTimeUtc(installedManifest));
@@ -343,7 +494,7 @@ namespace DProjects.XShell.Test {
                 var token = TestContext.Current.CancellationToken;
                 var original = await BuildAsync(workspace.FullName, "demo");
                 var incoming = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
                 var oldDirectory = Path.Combine(repository, original.RelativeDirectory);
                 var history = Directory.CreateDirectory(Path.Combine(repository, "demo", "1.0.0.0000000000000000000000000000000000000000000000000000000000000000"));
                 var warnings = new List<string>();
@@ -351,7 +502,7 @@ namespace DProjects.XShell.Test {
 
                 // Force a real deletion failure and inspect the committed selection before the publisher releases its lock.
                 using (var reader = new FileStream(Path.Combine(oldDirectory, "module.zip"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                    await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), cleanup.Token, reportWarning: warning => {
+                    await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), cleanup.Token, reportWarning: warning => {
                         Assert.Throws<IOException>(() => {
                             using var competingLock = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                         });
@@ -373,7 +524,7 @@ namespace DProjects.XShell.Test {
                 File.SetLastWriteTimeUtc(catalogPath, new DateTime(2001, 2, 3, 0, 0, 0, DateTimeKind.Utc));
                 var writtenAt = File.GetLastWriteTimeUtc(catalogPath);
                 var retry = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
-                await publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([retry]), token);
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([retry]), token);
                 Assert.False(Directory.Exists(oldDirectory));
                 Assert.False(Directory.Exists(history.FullName));
                 Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(catalogPath));
@@ -384,7 +535,13 @@ namespace DProjects.XShell.Test {
         }
 
         // private methods
-        private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample") {
+        private sealed class PackTestDirectory : IDisposable {
+            private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("xshell-publication-");
+            public string Path => _directory.FullName;
+            public void Dispose() => _directory.Delete(recursive: true);
+        }
+
+        private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample", string? stagingPath = null) {
             // prepare a fresh staging directory with an actual package from the builder
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);
             Directory.CreateDirectory(source);
@@ -395,7 +552,7 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             var builder = new PackageBuilder();
             var module = await builder.ReadSourceAsync(descriptor, token);
-            return await builder.BuildAsync(module, Path.Combine(workspace, $"stage-{Guid.NewGuid():N}"), token);
+            return await builder.BuildAsync(module, stagingPath ?? Path.Combine(workspace, $"stage-{Guid.NewGuid():N}"), token);
         }
     }
 }

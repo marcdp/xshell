@@ -66,6 +66,24 @@ and configuration contributions. Pack builds only the discovered sources, so inc
 staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and commits the catalog.
 
+### Temporary storage and recovery
+
+The publisher holds the repository's `.<repository>.pack.lock` sibling lock from catalog validation through retention and temporary cleanup.
+After reading the catalog, it recovers the reserved `.<repository>.pack.tmp` sibling and creates a unique workspace under
+`<system-temp>/xshell/pack/<execution-id>`. Source staging, compilation, inventory generation, hashing, and ZIP creation run in that workspace.
+The workspace location leaves canonical generation hashes and artifact integrity unchanged.
+
+After resolving immutable generation reuse and validating the catalog's selections, Pack copies only the completed `manifest.json` and
+`module.zip` files for new generations into the sibling staging directory. File copying works across filesystems and drives. Pack verifies
+the copied bytes against the manifest and ZIP integrity digests before installing any new generation. It then moves the validated directories
+into the repository on the same filesystem and atomically publishes the catalog. Reused generations keep their original bytes.
+
+The next publication recovers partial copies in the reserved sibling. Pack rejects redirected paths or unexpected contents so they can be
+inspected safely. Earlier GUID-based sibling directories require manual handling. On success, failure, or cooperative cancellation, Pack attempts
+to remove its own temporary directories before releasing the lock. Cleanup errors are warnings and preserve the original publication outcome.
+After forced termination, an abandoned system-temp workspace can remain until an operating system or administrator cleanup policy removes it.
+Each Pack execution owns only its current workspace.
+
 ### Artifact integrity
 
 The generation `hash` encodes the complete SHA-256 digest as 64 lowercase hexadecimal characters. The hashing inputs remain the sorted canonical

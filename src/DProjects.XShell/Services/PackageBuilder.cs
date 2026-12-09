@@ -136,6 +136,15 @@ namespace DProjects.XShell.Services {
             }
         }
 
+        internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
+            // Verify the exact copied manifest and ZIP against the digests produced during the build.
+            var (_, _, _, zipIntegrity) = await ReadPublishedPackageAsync(target, package.Id, package.ManifestIntegrity, cancellationToken);
+            var archive = Path.Combine(target, ArchiveName);
+            if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
+                throw new InvalidOperationException($"Copied package ZIP integrity does not match the published manifest: {archive}");
+            }
+        }
+
         internal static void ValidatePackageFiles(string path) {
             // both staged and selected generations use the same immutable representation
             if (!File.Exists(Path.Combine(path, ManifestFileNames.Json)) || !File.Exists(Path.Combine(path, ArchiveName)) ||

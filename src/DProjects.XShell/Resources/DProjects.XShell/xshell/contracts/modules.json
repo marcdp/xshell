@@ -75,7 +75,7 @@
         {"name": "position", "type": "integer", "required": true, "description": "Zero-based position in config.app.repositories."},
         {"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}
       ],
-      "returns": {"type": "any", "description": "Promise resolving to an object with the configured id and position, normalized url, current metadata and valid advertised modules (each with id and the catalog url)."}
+      "returns": {"type": "any", "description": "Promise resolving to an object with the configured id and position, normalized url, current metadata and advertised modules. Each module has id, the catalog url, the latest stable version or null, and its resolved manifestUrl or null."}
     },
     "getRepositoryModule": {
       "description": "Reads the selected descriptor for a module from the configured repositories.",

@@ -79,6 +79,9 @@ it removes superseded generations of each version packed in that run. Add `--kee
 need those files. Production names generations with the full 64-character lowercase hexadecimal SHA-256 digest of canonical content. Pack also
 publishes separate SHA-256 integrity values for the manifest and ZIP. Repositories using truncated generation hashes or missing integrity must be
 regenerated into a fresh destination. [Migration instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#migrating-an-existing-repository)
+Pack builds under the system temporary directory and copies validated ZIP packages through a stable `.dist.pack.tmp` sibling for installation,
+including when the temporary directory and repository are on different drives. Pack recovers abandoned publication staging under its lock.
+[Temporary storage and recovery](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#temporary-storage-and-recovery)
 From `src/DProjects.XShell`, you can also run the `DProjects.XShell pack` and `DProjects.XShell x-demo Production` launch profiles
 with `dotnet run --launch-profile "<profile name>"`.
 

@@ -48,7 +48,7 @@ export default {
     style: `
         :host {
             display:block;
-            padding-bottom:.5em;
+            padding-bottom:1em;
         }
         :host div.body {display: grid; grid-gap: 1em 1em; flex:1;}
         :host([columns='2']) div.body { grid-template-columns: repeat(2, 1fr); }

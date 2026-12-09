@@ -46,29 +46,23 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
-            // Stage on the destination filesystem, with package building inside the publication lock.
-            var parent = Path.GetDirectoryName(outputPath) ?? throw new InvalidOperationException("The repository directory must have a parent for staging and publication.");
-            var stagingPath = Path.Combine(parent, $".{Path.GetFileName(outputPath)}-pack-{Guid.NewGuid():N}.tmp");
-            try {
-                string[]? tags = Tags switch { [] => null, [""] => [], _ => Tags };
-                var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
-                    Website.LastOrDefault(), Icon.LastOrDefault(), tags);
-                var packages = await new RepositoryPublisher().PublishAsync(outputPath, async token => {
-                    // Validate every source manifest before building the canonical packages.
-                    var builder = new PackageBuilder();
-                    var modules = await FindSourceModulesAsync(sourcePath, builder, token);
-                    var staged = new List<BuiltPackage>();
-                    foreach (var module in modules) {
-                        token.ThrowIfCancellationRequested();
-                        staged.Add(await builder.BuildAsync(module, stagingPath, token));
-                    }
-                    return staged;
-                }, cancellationToken, metadata, KeepGenerations, warning => environment.Err.WriteLineAsync(warning));
-                foreach (var package in packages) {
-                    await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
+            // Pass the source location so publication can protect it before recovering staging.
+            string[]? tags = Tags switch { [] => null, [""] => [], _ => Tags };
+            var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
+                Website.LastOrDefault(), Icon.LastOrDefault(), tags);
+            var packages = await new RepositoryPublisher().PublishAsync(outputPath, async (workspace, token) => {
+                // Validate every source manifest before building the canonical packages.
+                var builder = new PackageBuilder();
+                var modules = await FindSourceModulesAsync(sourcePath, builder, token);
+                var staged = new List<BuiltPackage>();
+                foreach (var module in modules) {
+                    token.ThrowIfCancellationRequested();
+                    staged.Add(await builder.BuildAsync(module, workspace, token));
                 }
-            } finally {
-                if (Directory.Exists(stagingPath)) Directory.Delete(stagingPath, recursive: true);
+                return staged;
+            }, cancellationToken, metadata, KeepGenerations, warning => environment.Err.WriteLineAsync(warning), sourcePath);
+            foreach (var package in packages) {
+                await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
             }
             return 0;
         }

@@ -211,10 +211,22 @@ function matches(version, requirement) {
     return b[0] > 0n ? v[0] === b[0] : b[1] > 0n ? v[0] === 0n && v[1] === b[1] : v[0] === 0n && v[1] === 0n && v[2] === b[2];
 }
 
+function selectVersion(versions, requirement) {
+    // Select the highest stable version matching the requested requirement.
+    return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+}
+
 function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
     // Resolve the host-configured catalog URL against the document base.
     if (!repositoryUrl.endsWith("index.json")) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
     return new URL(repositoryUrl, baseUrl).href;
+}
+
+function normalizeManifestUrl(value, repositoryUrl) {
+    // Resolve the advertised manifest path against its catalog and validate the resulting URL.
+    const url = typeof value === "string" && value.trim() ? URL.parse(value, repositoryUrl) : null;
+    if (!url || !["http:", "https:"].includes(url.protocol) || !url.pathname.endsWith("/manifest.json") || url.search || url.hash) return null;
+    return url.href;
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -273,16 +285,14 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
         for (const [repositoryPosition, repository] of repositoriesByPosition) {
             const versions = repository.modules.get(name);
             if (!versions) continue;
-            const version = Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+            const version = selectVersion(versions, requirement);
             if (!version) continue;
 
             // Resolve and validate the selected entry before downloading its manifest.
             const entry = versions[version];
             if (typeof entry?.url !== "string" || !entry.url.trim()) throw new Error(`Missing manifest URL: ${name}@${version}`);
-            const manifestUrl = new URL(entry.url, repository.url);
-            if (!["http:", "https:"].includes(manifestUrl.protocol) || !manifestUrl.pathname.endsWith("/manifest.json") || manifestUrl.search || manifestUrl.hash) {
-                throw new Error(`Invalid manifest URL: ${entry.url}`);
-            }
+            const manifestUrl = normalizeManifestUrl(entry.url, repository.url);
+            if (!manifestUrl) throw new Error(`Invalid manifest URL: ${entry.url}`);
             if (typeof entry.hash !== "string" || !entry.hash.trim()) throw new Error(`Missing package hash: ${name}@${version}`);
             if (entry.hash !== "dev" && !generationHashPattern.test(entry.hash)) {
                 if (/^[0-9a-f]{16}$/.test(entry.hash)) {
@@ -291,9 +301,9 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
                 throw new Error(`Invalid package hash: ${name}@${version}. Expected 64 lowercase hexadecimal characters.`);
             }
             if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${name}@${version}`);
-            validateArtifactIntegrity(entry, entry.hash, manifestUrl.href);
+            validateArtifactIntegrity(entry, entry.hash, manifestUrl);
             return { name, hash: entry.hash, integrity: entry.integrity, version, repositoryPosition,
-                dependencies: entry.dependencies, manifestUrl: manifestUrl.href };
+                dependencies: entry.dependencies, manifestUrl };
         }
         throw new Error(`Cannot resolve module: ${reference}`);
     }
@@ -436,9 +446,14 @@ function createModuleSelection({ app, modules }, profileId) {
         },
 
         async getRepository(position, { signal } = {}) {
-            // Return the module IDs and the URL of their shared catalog.
+            // Report the latest stable version and its manifest URL from the index.
             const { repository, modules } = await inspectRepository(position, signal);
-            return { ...repository, position, modules: Array.from(modules.keys(), id => ({ id, url: repository.url })) };
+            const entries = Array.from(modules, ([id, versions]) => {
+                const version = selectVersion(versions, "latest") ?? null;
+                const manifestUrl = version ? normalizeManifestUrl(versions[version]?.url, repository.url) : null;
+                return { id, version, url: repository.url, manifestUrl };
+            });
+            return { ...repository, position, modules: entries };
         },
 
         async getRepositoryModule(id, { version, repositoryPosition, signal } = {}) {

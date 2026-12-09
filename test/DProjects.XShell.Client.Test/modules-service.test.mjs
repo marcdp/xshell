@@ -165,8 +165,12 @@ test("Modules reads only the selected catalog and retains its configured identit
         return Response.json({
             id: "new-advertised-id", label: "Fresh label", description: "Products", author: "Example", website: "https://example.test/",
             icon: "x-module", tags: ["catalog", "ui"], modules: {
-                xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } }, orders: { versions: { "1.0.0": generation("../orders/1.0.0") } },
+                xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } },
+                orders: { versions: { "1.9.0": generation("../orders/1.9.0"), "1.10.0": generation("../orders/1.10.0"),
+                    "2.0.0-rc.1": generation("../orders/2.0.0-rc.1") } },
                 external: { versions: { "1.0.0": generation("https://cdn.test/external/1.0.0") } },
+                preview: { versions: { "2.0.0-rc.1": generation("preview/2.0.0-rc.1") } },
+                "broken-link": { versions: { "1.0.0": generation("ftp://cdn.test/broken-link/1.0.0") } },
                 "Invalid ID": { versions: {} }, missing: {}, wrong: { versions: 123 }, legacy: { url: "legacy/index.json" }
             }
         });
@@ -178,9 +182,11 @@ test("Modules reads only the selected catalog and retains its configured identit
         id: "shared", position: 1, url: secondUrl, label: "Fresh label", description: "Products", author: "Example",
         website: "https://example.test/", icon: "x-module", tags: ["catalog", "ui"],
         modules: [
-            { id: "xshell", url: secondUrl },
-            { id: "orders", url: secondUrl },
-            { id: "external", url: secondUrl }
+            { id: "xshell", version: "1.0.0", url: secondUrl, manifestUrl: new URL("xshell/1.0.0/manifest.json", secondUrl).href },
+            { id: "orders", version: "1.10.0", url: secondUrl, manifestUrl: new URL("../orders/1.10.0/manifest.json", secondUrl).href },
+            { id: "external", version: "1.0.0", url: secondUrl, manifestUrl: "https://cdn.test/external/1.0.0/manifest.json" },
+            { id: "preview", version: null, url: secondUrl, manifestUrl: null },
+            { id: "broken-link", version: "1.0.0", url: secondUrl, manifestUrl: null }
         ]
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments), [[secondUrl, { signal: request.signal }]]);

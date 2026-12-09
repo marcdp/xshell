@@ -198,7 +198,7 @@ export default {
                 if (!Number.isSafeInteger(position) || !Object.hasOwn(state.repositories, position) || state.busy || discovery.signal.aborted) return;
                 state.operationError = "";
                 try {
-                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-repository-detail.js", page, open: "stack", params: { position } });
+                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position } });
                 } catch (error) {
                     state.operationError = error.message;
                 }
@@ -249,7 +249,7 @@ export default {
                         const name = repository.label || repository.id;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
-                        message = `Install ${moduleId} ${version} from ${source} in this profile? The module will execute with the application's privileges.`;
+                        message = `Install ${moduleId} ${version} in this profile?\n\nThe module will execute with the application's privileges.`;
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";
                         message = `Remove ${id} ${row.selectedVersion} from this profile's saved selection?`;

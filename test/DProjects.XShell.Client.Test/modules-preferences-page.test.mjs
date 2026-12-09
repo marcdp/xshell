@@ -3,7 +3,7 @@ import test from "node:test";
 
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import ModuleDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-detail.js";
-import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository-detail.js";
+import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository.js";
 import { createModuleSelection } from "./helpers/manifest-composition.mjs";
 
 const first = {id: "first", url: "https://example.test/first/catalog/index.json", label: "First repository", tags: ["local"]};
@@ -22,12 +22,12 @@ test("activating repository rows opens stacked details by configured position, i
     ]);
     for (const value of [0, 1, null, undefined, -1, "0", 2]) await controller.openRepository({ event: { detail: { value } } });
     assert.deepEqual(navigation.navigate.mock.calls.map(call => call.arguments[0]), [0, 1].map(position => ({
-        href: "page:x:/pages/preferences/modules-repository-detail.js", page, open: "stack", params: { position }
+        href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position }
     })));
     await discover.mock.calls[0].result;
 });
 
-test("repository details retain bootstrap metadata while loading and show current metadata and counts on success", async t => {
+test("repository details retain bootstrap metadata while loading and show current metadata and module status on success", async t => {
     const configured = Object.freeze({ ...first, description: "Bootstrap summary", author: "Bootstrap author",
         website: "https://example.test/bootstrap", icon: "x-module", tags: Object.freeze(["local"]) });
     const config = { app: { repositories: [configured], installedModules: ["module:saved:1.0.0"], safeMode: true },
@@ -58,9 +58,6 @@ test("repository details retain bootstrap metadata while loading and show curren
     assert.deepEqual(state.repository, { id: first.id, url: first.url, label: "Fresh label", description: "Fresh summary",
         author: "Fresh author", website: "/about", websiteUrl: "https://example.test/about", icon: "x-check", tags: ["catalog"] });
     assert.deepEqual(state.catalog.modules.map(({ id, active }) => [id, active]), [["orders", true], ["saved", false], ["xshell", true]]);
-    assert.equal(state.catalog.modules.length, 3);
-    assert.equal(state.catalog.activeCount, 2);
-    assert.equal(state.catalog.modules.length - state.catalog.activeCount, 1);
     assert.equal(configured.label, first.label);
     await controller.openModule({ event: { detail: { value: "orders" } } });
     assert.deepEqual(navigation.navigate.mock.calls[0].arguments, [{
@@ -94,7 +91,7 @@ test("repository details distinguish invalid positions, an unavailable index and
     assert.equal(empty.state.error, "");
     assert.equal(empty.page.label, second.id);
     assert.equal(empty.state.repository.websiteUrl, "");
-    assert.deepEqual(empty.state.catalog, { modules: [], activeCount: 0 });
+    assert.deepEqual(empty.state.catalog, { modules: [] });
 });
 
 test("repository details aborts on unload and does not apply a late response", async t => {

@@ -132,9 +132,11 @@ already active modules. The zero-based configured position identifies the reposi
 starting at one. Metadata retained from bootstrap is visible while loading or if the index cannot be read. A loaded catalog shows current
 metadata without changing effective configuration.
 
-The published list uses only the repository index. Its counts and statuses match advertised IDs against the active application, not against
-the repository that supplied each active generation. Opening a published module inspects its descriptor in that repository, even if another
-generation of the same ID is active. The lookup cannot fall back to another repository and does not change installation selection or precedence.
+The published list uses only the repository index and shows the latest stable version advertised for each module. The Manifest column links to
+that version's `manifest.json` when the index supplies a valid URL. A dash marks an unavailable version or manifest link.
+The list marks a module Active when its ID is loaded in the current application. Opening a published module inspects its descriptor in that
+repository, even if another generation of the same ID is active. The lookup cannot fall back to another repository and does not change
+installation selection or precedence.
 
 See [application metadata](application.md#effective-configapp), [Modules Service selection API](../10-architecture/100-services.md#module-selections),
 and [ADR-0008](../60-adr/0008-user-installed-modules.md).

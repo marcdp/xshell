@@ -283,7 +283,7 @@ namespace DProjects.XShell.Test {
                     var module = await builder.ReadSourceAsync(descriptor, token);
                     packages.Add(await builder.BuildAsync(module, Path.Combine(directory.FullName, $"stage-{id}-{version}"), token));
                 }
-                await new RepositoryPublisher().PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>(packages), token);
+                await new RepositoryPublisher().PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>(packages), token);
                 Assert.Equal(Path.Combine(repository, "index.json"), Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.AllDirectories)));
                 var appHash = packages.Single(package => package.Id == "app" && package.Version == "1.10.0").Hash;
                 var frameworkHash = packages.Single(package => package.Id == "xshell").Hash;

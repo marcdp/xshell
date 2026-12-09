@@ -389,7 +389,7 @@ export default {
         :host .list .list-body ::slotted(x-datafields) {}
         :host .list .list-body[empty] {padding:.05em; }
         :host .list .list-buttons {display:flex; justify-content:flex-end; height:2.175em;}
-        :host .list .list-buttons:first-child {position:absolute; right:var(--x-datafield-padding); margin-right:.15em;}
+        :host .list .list-buttons:first-child {position:absolute; right:var(--x-datafield-padding); margin-right:.1em;}
 
         :host .richtext {padding:0;}
 
@@ -428,7 +428,8 @@ export default {
         :host(.segmented) .container input:disabled + label {opacity:.5; cursor:default;}
 
         /* palette */
-        :host(.palette) .input.radios {display:flex; flex-wrap:wrap; gap:.5em; padding:0; border:none; background:none;}
+        :host(.palette) .input.radios {display:flex; flex-wrap:wrap; gap:.5em; padding:0.75em;}
+        :host(.palette.no-padding) .input.radios {padding:0;}
         :host(.palette) .radios > div {position:relative;}
         :host(.palette) .radios input {position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; cursor:pointer;}
         :host(.palette) .radios label {

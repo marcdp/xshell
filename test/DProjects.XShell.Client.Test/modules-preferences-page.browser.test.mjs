@@ -32,7 +32,7 @@ async function verifyRepositoryInspection() {
     const catalog = Promise.withResolvers(), requests = [], reads = [];
     const defaults = { component: { renderEngine: "x-client", stateEngine: "proxy" }, page: { renderEngine: "x-client", stateEngine: "proxy" } };
     const services = {
-        config: { app: { id: "x", repositories }, xshell: {}, modules: { x: { defaults } } },
+        config: { app: { id: "x", repositories }, xshell: {}, modules: { x: { version: "1.0.0", defaults } } },
         logger: console, bus: Object.assign(new EventTarget(), { emit() {} }),
         modules: {
             registry: [], getAvailableModules: async () => ({ modules: [] }),
@@ -88,22 +88,32 @@ async function verifyRepositoryInspection() {
     enter(link);
     check(!requests.length, "External repository link activated the row");
     dblclick(row);
-    check(requests[0]?.href.endsWith("/modules-repository-detail.js") && requests[0]?.open === "stack" && requests[0]?.params.position === 0,
+    check(requests[0]?.href.endsWith("/modules-repository.js") && requests[0]?.open === "stack" && requests[0]?.params.position === 0,
         "Repository row did not open the correct Stack Page");
 
-    // Verify that the details Pages bind their queries and render current metadata and counts.
-    const repository = await mount("modules-repository-detail", "?position=" + requests[0].params.position);
+    // Verify that the details Pages bind their queries and render current metadata and published modules.
+    const repository = await mount("modules-repository", "?position=" + requests[0].params.position);
     const field = (host, label) => host.querySelector('x-datafield[label="' + label + '"]')?.textContent.trim();
     await until(() => field(repository, "Metadata source") === "Bootstrap configuration", "Bootstrap metadata was not rendered");
     check(repository.page.label === "Bootstrap catalog" && field(repository, "Precedence") === "1", "Configured label or precedence is wrong");
+    const manifestUrl = origin + "/first/x/2.0.0.dev/manifest.json";
     catalog.resolve({ ...repositories[0], label: "Current catalog", author: "Example author", website: origin + "/about", tags: ["catalog"],
-        modules: [{ id: "x", url: origin + "/first/index.json" }, { id: "addon", url: origin + "/first/index.json" }] });
+        modules: [{ id: "x", version: "2.0.0", url: repositories[0].url, manifestUrl },
+            { id: "addon", version: null, url: repositories[0].url, manifestUrl: null }] });
     const published = await until(() => repository.querySelector('x-listview-item[label="x"]'), "Published module did not render");
+    check(repository.querySelector('x-listview-column[label="Version"]') && published.firstElementChild.textContent.trim() === "2.0.0",
+        "Published module did not show the repository version");
+    const addon = repository.querySelector('x-listview-item[label="addon"]');
+    check(addon.firstElementChild.textContent.trim() === "—",
+        "Published module without a stable version did not show a dash");
+    check(!addon.querySelector("x-anchor") && addon.lastElementChild.textContent.trim() === "—",
+        "Published module without a manifest URL did not show a dash");
     check(repository.page.label === "Current catalog" && field(repository, "Author") === "Example author", "Current metadata did not render");
-    check(field(repository, "Published modules") === "2" && field(repository, "Active modules advertised") === "1" &&
-        field(repository, "Advertised modules not loaded") === "1", "Catalog counts did not render");
+    check(repository.querySelectorAll('x-datafield[label="Published modules"]').length === 1 &&
+        !repository.querySelector('x-datafield[label="Active modules advertised"], x-datafield[label="Advertised modules not loaded"]'),
+        "Published modules summary fields still render");
     const moduleLink = await external(published);
-    check(moduleLink.href === origin + "/first/index.json", "Repository index link is wrong");
+    check(repository.querySelector('x-listview-column[label="Manifest"]') && moduleLink.href === manifestUrl, "Module manifest link is wrong");
     moduleLink.addEventListener("click", event => event.preventDefault());
     dblclick(moduleLink);
     enter(moduleLink);

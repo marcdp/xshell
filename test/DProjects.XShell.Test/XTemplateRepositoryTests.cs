@@ -123,7 +123,7 @@ namespace DProjects.XShell.Test {
 
         [Theory]
         [InlineData("pages/preferences/modules.js")]
-        [InlineData("pages/preferences/modules-repository-detail.js")]
+        [InlineData("pages/preferences/modules-repository.js")]
         [InlineData("pages/preferences/modules-detail.js")]
         public Task ModulesPreferencesTemplatesCompile(string relativePath) {
             // Compile the repository inspection Pages through the hosting pipeline.

@@ -27,6 +27,7 @@ export default {
         classes: []
     },
     style:`        
+        P {white-space: break-spaces;}
     `,
     template: `
         <x-form>

@@ -10,8 +10,8 @@ namespace DProjects.XShell.Services {
 
         // methods
         internal async Task<IReadOnlyList<BuiltPackage>> PublishAsync(string repositoryPath,
-            Func<CancellationToken, Task<IReadOnlyList<BuiltPackage>>> buildPackages, CancellationToken cancellationToken,
-            RepositoryMetadata metadata = default, bool keepGenerations = false, Func<string, Task>? reportWarning = null) {
+            Func<string, CancellationToken, Task<IReadOnlyList<BuiltPackage>>> buildPackages, CancellationToken cancellationToken,
+            RepositoryMetadata metadata = default, bool keepGenerations = false, Func<string, Task>? reportWarning = null, string? sourcePath = null) {
             // Hold the stable sibling lock from catalog read through post-commit cleanup.
             cancellationToken.ThrowIfCancellationRequested();
             repositoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryPath));
@@ -32,69 +32,183 @@ namespace DProjects.XShell.Services {
                 throw new InvalidOperationException(RepositoryIndexBuilder.LegacyIndexError);
             }
 
-            // Build every incoming package in private staging.
-            var packages = await buildPackages(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // Validate every incoming target and resolve its actual manifest digest before merging the catalog.
-            var builder = new PackageBuilder();
-            var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
-            var pendingPackages = new List<(string Source, string Target)>();
-            var validatedPackages = new HashSet<string>(StringComparer.Ordinal);
-            var publishedPackages = new List<BuiltPackage>(packages.Count);
-            foreach (var package in packages) {
-                cancellationToken.ThrowIfCancellationRequested();
-                RepositoryIndexBuilder.ValidatePackageIdentity(package);
-                var modulePath = Path.Combine(repositoryPath, package.Id);
-                if (File.Exists(modulePath) || (Directory.Exists(modulePath) && !directoryNames.Contains(package.Id))) {
-                    throw new IOException($"Cannot publish module '{package.Id}': its directory path '{modulePath}' is occupied by a conflicting entry.");
-                }
-                var target = Path.Combine(repositoryPath, package.RelativeDirectory);
-                if (Directory.Exists(target)) {
-                    var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
-                    var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Integrity : null;
-                    var actualIntegrity = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
-                    publishedPackages.Add(package with { ManifestIntegrity = actualIntegrity });
-                    validatedPackages.Add(package.RelativeDirectory);
-                    continue;
-                }
-                if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
-                PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
-                pendingPackages.Add((package.StagedDirectory, target));
-                publishedPackages.Add(package);
+            // Recover only the reserved sibling and allocate a private workspace for this execution.
+            var staging = new DirectoryInfo(Path.Combine(parent, $".{Path.GetFileName(repositoryPath)}.pack.tmp"));
+            // Resolve system temp aliases before reserving the XShell workspace hierarchy.
+            var systemTemp = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
+            var workspaceRoot = new DirectoryInfo(Path.Combine(systemTemp, "xshell", "pack"));
+            if (sourcePath != null) sourcePath = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(sourcePath));
+            if (PathsOverlap(workspaceRoot.FullName, repositoryPath) || PathsOverlap(workspaceRoot.FullName, staging.FullName) ||
+                (sourcePath != null && (PathsOverlap(staging.FullName, sourcePath) || PathsOverlap(workspaceRoot.FullName, sourcePath)))) {
+                throw new IOException("Pack source and repository paths must be separate from the reserved temporary directories.");
             }
-            var merged = RepositoryIndexBuilder.MergeProduction(previous, publishedPackages, metadata);
-            var catalog = RepositoryIndexBuilder.CreateJson(merged);
+            DeleteTemporaryDirectory(staging, publication: true);
+            cancellationToken.ThrowIfCancellationRequested();
+            RequireUnredirectedDirectory(workspaceRoot);
+            var workspace = workspaceRoot.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+            var stagingCreated = false;
+            try {
+                var packages = await buildPackages(workspace.FullName, cancellationToken);
+                return await PublishPackagesAsync(packages);
+            } finally {
+                if (stagingCreated) await CleanupTemporaryDirectoryAsync(staging, publication: true, reportWarning);
+                await CleanupTemporaryDirectoryAsync(workspace, publication: false, reportWarning);
+            }
 
-            // Validate previously indexed selections that were not already checked against a staged generation.
-            if (previous != null) {
-                foreach (var (id, versions) in previous.Modules) {
-                    foreach (var (version, entry) in versions) {
+            async Task<IReadOnlyList<BuiltPackage>> PublishPackagesAsync(IReadOnlyList<BuiltPackage> packages) {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // Validate every incoming target and resolve its actual manifest digest before merging the catalog.
+                var builder = new PackageBuilder();
+                var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
+                var pendingPackages = new List<BuiltPackage>();
+                var validatedPackages = new HashSet<string>(StringComparer.Ordinal);
+                var publishedPackages = new List<BuiltPackage>(packages.Count);
+                foreach (var package in packages) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    RepositoryIndexBuilder.ValidatePackageIdentity(package);
+                    var modulePath = Path.Combine(repositoryPath, package.Id);
+                    if (File.Exists(modulePath) || (Directory.Exists(modulePath) && !directoryNames.Contains(package.Id))) {
+                        throw new IOException($"Cannot publish module '{package.Id}': its directory path '{modulePath}' is occupied by a conflicting entry.");
+                    }
+                    var target = Path.Combine(repositoryPath, package.RelativeDirectory);
+                    if (Directory.Exists(target)) {
+                        var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
+                        var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Integrity : null;
+                        var actualIntegrity = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
+                        publishedPackages.Add(package with { ManifestIntegrity = actualIntegrity });
+                        validatedPackages.Add(package.RelativeDirectory);
+                        continue;
+                    }
+                    if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
+                    PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
+                    pendingPackages.Add(package);
+                    publishedPackages.Add(package);
+                }
+                var merged = RepositoryIndexBuilder.MergeProduction(previous, publishedPackages, metadata);
+                var catalog = RepositoryIndexBuilder.CreateJson(merged);
+
+                // Validate previously indexed selections that were not already checked against a staged generation.
+                if (previous != null) {
+                    foreach (var (id, versions) in previous.Modules) {
+                        foreach (var (version, entry) in versions) {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            var relativePath = Path.Combine(id, $"{version}.{entry.Hash}");
+                            if (!validatedPackages.Contains(relativePath)) {
+                                await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), id, version, entry, cancellationToken);
+                            }
+                        }
+                    }
+                }
+
+                // Copy complete packages across filesystems and validate the whole batch before installing any of it.
+                if (pendingPackages.Count != 0) {
+                    if (RequireUnredirectedDirectory(staging)) throw new IOException($"Pack publication staging already exists: '{staging.FullName}'.");
+                    staging.Create();
+                    stagingCreated = true;
+                    foreach (var package in pendingPackages) {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var relativePath = Path.Combine(id, $"{version}.{entry.Hash}");
-                        if (!validatedPackages.Contains(relativePath)) {
-                            await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), id, version, entry, cancellationToken);
+                        var source = new DirectoryInfo(package.StagedDirectory);
+                        if (HasRedirectedPath(source) || ContainsRedirectedEntry(source)) {
+                            throw new IOException($"Cannot copy redirected package artifacts from '{source.FullName}'.");
+                        }
+                        var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
+                        await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
+                        await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
+                        await builder.ValidateCopiedPackageAsync(copy, package, cancellationToken);
+                    }
+                }
+
+                // Install with same-filesystem moves before the only catalog write.
+                cancellationToken.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(repositoryPath);
+                foreach (var package in pendingPackages) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var target = Path.Combine(repositoryPath, package.RelativeDirectory);
+                    var module = new DirectoryInfo(Path.GetDirectoryName(target)!);
+                    RequireUnredirectedDirectory(module);
+                    module.Create();
+                    await InstallGenerationAsync(Path.Combine(staging.FullName, package.RelativeDirectory), target, cancellationToken);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, reportWarning, cancellationToken);
+                if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, publishedPackages, reportWarning, cancellationToken);
+                return publishedPackages;
+            }
+        }
+
+        // private methods
+        private static bool PathsOverlap(string first, string second) =>
+            ServerConfigurationContext.IsInside(first, second) || ServerConfigurationContext.IsInside(second, first);
+
+        private static bool RequireUnredirectedDirectory(DirectoryInfo directory) {
+            // Check ancestors before looking up an entry, including dangling redirections.
+            if (directory.Parent is DirectoryInfo parent && !RequireUnredirectedDirectory(parent)) return false;
+            FileAttributes attributes;
+            try {
+                attributes = File.GetAttributes(directory.FullName);
+            } catch (FileNotFoundException) {
+                return false;
+            } catch (DirectoryNotFoundException) {
+                return false;
+            }
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory) {
+                throw new IOException($"Reserved Pack path '{directory.FullName}' must be an ordinary directory. Move the conflicting entry before retrying.");
+            }
+            return true;
+        }
+
+        private static void DeleteTemporaryDirectory(DirectoryInfo directory, bool publication) {
+            // Callers supply only the reserved repository sibling or the current execution's workspace.
+            if (!RequireUnredirectedDirectory(directory)) return;
+            if (ContainsRedirectedEntry(directory)) {
+                throw new IOException($"Pack temporary directory '{directory.FullName}' contains a filesystem redirection. Inspect it before retrying.");
+            }
+            if (publication) {
+                // Accept partial copies and empty directories left by an interrupted installation.
+                foreach (var module in directory.EnumerateFileSystemInfos()) {
+                    if (module is not DirectoryInfo moduleDirectory || !ModuleIds.IsValid(module.Name)) throw UnexpectedStagingEntry(module);
+                    foreach (var generation in moduleDirectory.EnumerateFileSystemInfos()) {
+                        var separator = generation.Name.LastIndexOf('.');
+                        if (generation is not DirectoryInfo generationDirectory || separator < 0 ||
+                            !ModuleManifest.IsValidVersion(generation.Name[..separator]) ||
+                            !RepositoryIndexBuilder.IsValidGenerationHash(generation.Name[(separator + 1)..])) throw UnexpectedStagingEntry(generation);
+                        foreach (var artifact in generationDirectory.EnumerateFileSystemInfos()) {
+                            if (artifact is not FileInfo || artifact.Name is not (ManifestFileNames.Json or PackageBuilder.ArchiveName)) {
+                                throw UnexpectedStagingEntry(artifact);
+                            }
                         }
                     }
                 }
             }
-
-            // Install all artifacts before the only catalog write. A retry can reuse already installed generations.
-            cancellationToken.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(repositoryPath);
-            foreach (var (source, target) in pendingPackages) {
-                cancellationToken.ThrowIfCancellationRequested();
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                await InstallGenerationAsync(source, target, cancellationToken);
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, cancellationToken);
-            if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, publishedPackages, reportWarning, cancellationToken);
-            return publishedPackages;
+            directory.Delete(recursive: true);
         }
 
-        // private methods
-        private static async Task InstallGenerationAsync(string source, string target, CancellationToken cancellationToken) {
+        private static IOException UnexpectedStagingEntry(FileSystemInfo entry) =>
+            new($"Unexpected entry in Pack publication staging: '{entry.FullName}'. Inspect the staging directory and move the conflicting entry before retrying.");
+
+        private static async Task CleanupTemporaryDirectoryAsync(DirectoryInfo directory, bool publication, Func<string, Task>? reportWarning) {
+            try {
+                DeleteTemporaryDirectory(directory, publication);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                await WarnTemporaryCleanupAsync(directory.FullName, exception, reportWarning);
+            }
+        }
+
+        private static async Task WarnTemporaryCleanupAsync(string path, Exception exception, Func<string, Task>? reportWarning) {
+            // A diagnostic failure must not change the result of publication.
+            try {
+                if (reportWarning != null) await reportWarning($"Warning: Could not clean up Pack temporary path '{path}': {exception.Message}");
+            } catch (Exception) { }
+        }
+
+        private static async Task CopyArtifactAsync(string source, string target, string name, CancellationToken cancellationToken) {
+            await using var input = File.OpenRead(Path.Combine(source, name));
+            await using var output = new FileStream(Path.Combine(target, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await input.CopyToAsync(output, cancellationToken);
+        }
+
+        internal static async Task InstallGenerationAsync(string source, string target, CancellationToken cancellationToken) {
             // Windows can report access denied when even one file in the staged directory is briefly open.
             const int retryLimit = 6;
             for (var attempt = 0; ; attempt++) {
@@ -183,7 +297,7 @@ namespace DProjects.XShell.Services {
         private static void RequireFilePath(string path) {
             if (Directory.Exists(path)) throw new IOException($"Cannot publish index '{path}': a directory occupies its path.");
         }
-        private static async Task WriteIndexAsync(string path, string content, CancellationToken cancellationToken) {
+        private static async Task WriteIndexAsync(string path, string content, Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
             // rename a complete temporary file on the same filesystem to publish a single index atomically
             var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".{IndexName}.{Guid.NewGuid():N}.tmp");
             try {
@@ -193,7 +307,11 @@ namespace DProjects.XShell.Services {
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
                 throw new IOException($"Cannot publish index '{path}'.", exception);
             } finally {
-                File.Delete(temporary);
+                try {
+                    File.Delete(temporary);
+                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                    await WarnTemporaryCleanupAsync(temporary, exception, reportWarning);
+                }
             }
         }
     }

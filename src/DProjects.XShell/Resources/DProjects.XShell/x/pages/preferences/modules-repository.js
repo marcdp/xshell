@@ -44,26 +44,23 @@ export default {
             <x-datafield label="Metadata source" columns="2">{{ state.catalog ? 'Current repository index' : 'Bootstrap configuration' }}</x-datafield>
         </x-datafields>
         <div x-if="state.catalog">
-            <x-datafields columns="3">
-                <x-datafield label="Published modules">{{ state.catalog.modules.length }}</x-datafield>
-                <x-datafield label="Active modules advertised">{{ state.catalog.activeCount }}</x-datafield>
-                <x-datafield label="Advertised modules not loaded">{{ state.catalog.modules.length - state.catalog.activeCount }}</x-datafield>
-            </x-datafields>
-            <p>Active status matches module IDs in this application; it does not identify which repository supplied them.</p>
             <x-datafield label="Published modules" x-attr:class="state.catalog.modules.length ? 'no-padding' : ''">
                 <x-listview x-if="state.catalog.modules.length" view="details" x-on:activate="openModule">
                     <x-listview-head>
                         <x-listview-column label="Module ID"></x-listview-column>
-                        <x-listview-column label="Status in this application"></x-listview-column>
-                        <x-listview-column label="Index" width="5em"></x-listview-column>
+                        <x-listview-column label="Version" width="7em"></x-listview-column>
+                        <x-listview-column label="Status" width="7em"></x-listview-column>
+                        <x-listview-column width="2em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.catalog.modules" x-attr:key="module.id" x-prop:value="module.id" x-attr:label="module.id" icon="x-module">
+                            <span>{{ module.version || '—' }}</span>
                             <span><x-chip x-attr:label="module.active ? 'Active' : 'Not loaded'"></x-chip></span>
-                            <x-anchor class="plain" x-attr:href="module.url" target="_blank" rel="noopener" tooltip="Open repository index in a new tab"
-                                x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation">
+                            <x-anchor x-if="module.manifestUrl" class="plain" x-attr:href="module.manifestUrl" target="_blank" rel="noopener"
+                                tooltip="Open module manifest in a new tab" x-on:keydown.enter="stopManifestLinkPropagation" x-on:dblclick="stopManifestLinkPropagation">
                                 <x-icon icon="x-open-in-new"></x-icon>
                             </x-anchor>
+                            <span x-else>—</span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
@@ -101,10 +98,10 @@ export default {
                     // Match active IDs without attributing their resolved generations to this catalog.
                     this.showMetadata(repository);
                     const effectiveModules = config.modules ?? {};
-                    const entries = repository.modules.map(({ id, url }) => ({
-                        id, url, active: id === "xshell" ? Boolean(config.xshell) : Object.hasOwn(effectiveModules, id)
+                    const entries = repository.modules.map(({ id, version, manifestUrl }) => ({
+                        id, version, manifestUrl, active: id === "xshell" ? Boolean(config.xshell) : Object.hasOwn(effectiveModules, id)
                     })).sort((a, b) => a.id.localeCompare(b.id));
-                    state.catalog = { modules: entries, activeCount: entries.filter(module => module.active).length };
+                    state.catalog = { modules: entries };
                 } catch (error) {
                     if (!request.signal.aborted) state.error = error.message;
                 } finally {
@@ -140,8 +137,8 @@ export default {
                 }
             },
 
-            keepIndexActivation({ event }) {
-                // Keep Enter and double-click on the external link instead of activating the row.
+            stopManifestLinkPropagation({ event }) {
+                // Keep Enter and double-click on the manifest link instead of activating the row.
                 event.stopPropagation();
             },
 
