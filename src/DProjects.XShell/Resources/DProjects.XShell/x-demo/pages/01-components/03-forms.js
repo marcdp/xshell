@@ -85,7 +85,8 @@ export default {
         <p>Selection fields use a <code>domain</code> containing value and label pairs.</p>
         <x-datafields columns="2">
             <x-datafield type="select" label="Select" placeholder="Choose a country" x-prop:domain="state.countries"></x-datafield>
-            <x-datafield type="select" label="Select with icons" x-prop:domain="state.countries"></x-datafield>
+            <x-datafield type="select" class="customizable" label="Resource type" placeholder="Choose a resource type"
+                x-prop:domain="state.resourceTypes" x-model="state.resourceType"></x-datafield>
 
             <x-datafield type="select" label="Multiple select" multiple x-prop:domain="state.countries"></x-datafield>
             <x-datafield type="radios" label="Radio buttons" x-prop:domain="state.priorities"></x-datafield>          
@@ -94,6 +95,8 @@ export default {
             <x-datafield type="checkbox" label="Checkbox" label-secondary="Enable notifications"></x-datafield>
         </x-datafields>
         <x-code language="html" x-pre>&lt;x-datafield type="select" label="Country" x-prop:domain="state.countries"&gt;&lt;/x-datafield&gt;
+&lt;x-datafield type="select" class="customizable" label="Resource type" placeholder="Choose a resource type"
+    x-prop:domain="state.resourceTypes" x-model="state.resourceType"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="radios" label="Priority" x-prop:domain="state.priorities"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="radios" class="segmented" label="Priority" x-prop:domain="state.priorities"&gt;&lt;/x-datafield&gt;
 &lt;x-datafield type="checkboxes" label="Channels" x-prop:domain="state.channels"&gt;&lt;/x-datafield&gt;
@@ -367,6 +370,13 @@ controller({state}) {
             { value: "low", label: "Low" },
             { value: "normal", label: "Normal" },
             { value: "high", label: "High" }
+        ],
+        resourceType: "folder",
+        resourceTypes: [
+            { value: "folder", label: "Folder", icon: "x-folder" },
+            { value: "file", label: "File", icon: "x-file" },
+            { value: "image", label: "Image", icon: "x-image" },
+            { value: "database", label: "Database", icon: "x-database" }
         ],
         channels: [
             { value: "email", label: "Email" },

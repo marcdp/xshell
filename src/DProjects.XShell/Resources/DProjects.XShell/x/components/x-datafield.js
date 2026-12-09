@@ -5,6 +5,8 @@ import {isDescendantOfElement} from "../utils/dom.js";
 // utils
 let freeId = 0;
 const getFreeId = function() {return "id" + freeId++;};
+const supportsCustomizableSelect = globalThis.CSS?.supports("appearance", "base-select") &&
+    CSS.supports("selector(::picker(select))") && typeof globalThis.HTMLSelectedContentElement === "function";
 const emailPattern = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 const telPattern = /^(\+?\d{1,3}[-.\s]?)?(\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{4,7}$/;
 function isValidUrl(value) {
@@ -269,7 +271,22 @@ export default {
             padding-left: var(--x-datafield-padding);
         }
 
-       
+        /* customizable select */
+        @supports (appearance: base-select) {
+            :host(.customizable) select.input:has(> button),
+            :host(.customizable) select.input:has(> button)::picker(select) {appearance:base-select;}
+            :host(.customizable) select.input:has(> button) {display:flex; align-items:center;}
+            :host(.customizable) select.input:has(> button)::picker(select) {
+                background:var(--x-datafield-background); color:var(--x-datafield-color);
+                border:var(--x-datafield-border); border-radius:var(--x-datafield-border-radius);
+            }
+            :host(.customizable) select.input:has(> button) option,
+            :host(.customizable) select.input selectedcontent {display:flex; align-items:center; gap:var(--x-datafield-padding);}
+            :host(.customizable) select.input:has(> button) option {padding:var(--x-datafield-padding);}
+            :host(.customizable) select.input:has(> button) option:enabled:is(:hover, :focus-visible) {
+                background:var(--x-color-background-x-gray);
+            }
+        }
 
 
         .input.object {padding-right:var(--x-datafield-padding-left);}
@@ -567,8 +584,11 @@ export default {
             x-attr:multiple="state.multiple"
             x-attr:disabled="state.disabled"
             >
+            <button x-if="state.isCustomizable && !state.multiple" type="button"><selectedcontent></selectedcontent></button>
             <option x-if="!state.multiple" x-text="state.placeholder" class="placeholder" value=""></option>
-            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify" x-text="option.label" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]"></option>
+            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify"
+                x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]"><x-icon
+                    x-if="state.isCustomizable && !state.multiple && option.icon" x-attr:icon="option.icon" aria-hidden="true"></x-icon>{{ option.label }}</option>
         </select>
 
         <div x-elseif="state.type=='radios'" class="input container radios">
@@ -903,6 +923,7 @@ export default {
     state: {
         isSwitch: false,
         isPalette: false,
+        isCustomizable: false,
         isI18n: false,
         langLabels: {},
         emptyTranslations: {},
@@ -1102,11 +1123,28 @@ export default {
                 if (state.pickerStarted) this.closePicker({dispose: true});
             },
 
+            stateChange({changes}) {
+                // Refresh the native copy when option content or the selection may change during rendering.
+                if (state.isCustomizable && !state.multiple && changes.some(({prop}) =>
+                    ["isCustomizable", "multiple", "domainNormalized", "placeholder", "value"].includes(prop))) {
+                    postRender("refreshSelectedContent");
+                }
+            },
+
+            refreshSelectedContent() {
+                // Reapply selection after the options render so the browser copies their current contents.
+                const select = host.shadowRoot.querySelector("select");
+                const value = String(state.value ?? "");
+                const index = Array.from(select.options).findIndex(option => option.value === value);
+                select.selectedIndex = index < 0 ? select.selectedIndex : index;
+            },
+
             updateInputVariant() {
                 // Keep variant attributes in sync with the host class, leaving checked state to the native inputs.
                 const isCheckbox = state.type == "checkbox";
                 const isRadios = state.type == "radios";
-                if (isCheckbox || isRadios) {
+                const isSelect = state.type == "select" && supportsCustomizableSelect;
+                if (isCheckbox || isRadios || isSelect) {
                     variantClassObserver ??= new MutationObserver(() => this.updateInputVariant());
                     variantClassObserver.observe(host, {attributeFilter:["class"]});
                 } else {
@@ -1114,6 +1152,7 @@ export default {
                 }
                 state.isSwitch = isCheckbox && host.classList.contains("switch");
                 state.isPalette = isRadios && host.classList.contains("palette");
+                state.isCustomizable = !!isSelect && host.classList.contains("customizable");
             },
 
             preservePasswordFocus({event}) {

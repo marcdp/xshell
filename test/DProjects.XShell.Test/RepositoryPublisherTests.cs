@@ -15,6 +15,7 @@ namespace DProjects.XShell.Test {
             var legacy = Directory.CreateDirectory(Path.Combine(output.Path, ".repository-pack-previous.tmp"));
             var partial = Directory.CreateDirectory(Path.Combine(staging, "demo", "1.0.0." + new string('a', 64)));
             File.WriteAllText(Path.Combine(partial.FullName, "module.zip"), "partial");
+            File.WriteAllText(Path.Combine(staging, "index.json"), "partial catalog");
             var token = TestContext.Current.CancellationToken;
             var publisher = new RepositoryPublisher();
             string? first = null, second = null;
@@ -48,6 +49,40 @@ namespace DProjects.XShell.Test {
             Assert.False(Directory.Exists(first));
             Assert.False(Directory.Exists(staging));
             Assert.True(legacy.Exists);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task CatalogChangesArePublishedWithoutNewGenerationCopies(bool reuseGeneration) {
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var token = TestContext.Current.CancellationToken;
+            var publisher = new RepositoryPublisher();
+            var package = await BuildAsync(output.Path, "demo");
+            var catalogPath = Path.Combine(repository, "index.json");
+            var initial = new RepositoryMetadata("catalog", "Before", "Description", "Author", "https://example.test", "box", ["ui"]);
+            await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token, initial);
+
+            // Preserve the installed generation and any historical temporary files inside the repository.
+            var manifest = Path.Combine(repository, package.RelativeDirectory, "manifest.json");
+            var publishedBytes = File.ReadAllBytes(manifest);
+            var modified = File.GetLastWriteTimeUtc(manifest);
+            var historical = Path.Combine(repository, $".index.json.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(historical, "preserve");
+            await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>(reuseGeneration ? [package] : []),
+                token, default(RepositoryMetadata) with { Label = "After" });
+
+            var catalog = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
+            Assert.Equal(package.Hash, catalog.Modules["demo"][package.Version].Hash);
+            Assert.Equal(initial with { Label = "After", Tags = catalog.Metadata.Tags }, catalog.Metadata);
+            Assert.Equal(initial.Tags, catalog.Metadata.Tags);
+            Assert.Equal(publishedBytes, File.ReadAllBytes(manifest));
+            Assert.Equal(modified, File.GetLastWriteTimeUtc(manifest));
+            Assert.False(Directory.Exists(staging));
+            Assert.Equal(historical, Assert.Single(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories)));
+            Assert.Equal("preserve", File.ReadAllText(historical));
         }
 
         [Theory]
@@ -459,11 +494,14 @@ namespace DProjects.XShell.Test {
 
                 // keep the old catalog readable and block the atomic replacement after the generation is installed
                 using (var reader = new FileStream(catalogPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                    await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
+                    var error = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository,
+                        (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
+                    Assert.Contains("Cannot publish index", error.Message);
                     Assert.Equal(oldCatalog, File.ReadAllBytes(catalogPath));
                     Assert.True(File.Exists(Path.Combine(originalDirectory, "module.zip")));
                     Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "manifest.json")));
                     Assert.Empty(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories));
+                    Assert.False(Directory.Exists(Path.Combine(workspace.FullName, ".repository.pack.tmp")));
                 }
 
                 // rebuild the staging tree and retry without rewriting the completed generation

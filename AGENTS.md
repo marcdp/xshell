@@ -85,16 +85,17 @@ In particular:
   packages incrementally and atomically commits their selections in the root repository index. It cleans superseded generations of the published
   module and version pairs under the publication lock after the commit. The `--keep-generations` flag preserves generation directories.
   Build under the system temporary directory in `xshell/pack/<execution-id>`. Under the publication lock, recover the reserved sibling
-  `.<repository>.pack.tmp`, copy and validate only completed artifacts there, and install with same-filesystem directory moves.
+  `.<repository>.pack.tmp`, copy and validate only completed package artifacts there, and install with same-filesystem directory moves.
+  Prepare the catalog at `.<repository>.pack.tmp/index.json` and atomically publish it as the root `index.json` under the lock.
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
   entries digest the external manifest, whose `assets.integrity` digests the ZIP. Both use full SHA-256 and canonical padded Base64. Development
   descriptors omit these digests. Bootstrap and module inspection must use the selected production entry's digest as native Fetch `integrity`
   before parsing the manifest. Bootstrap pairs the verified manifest's ZIP digest with its physical package URL in worker mappings. The worker
   requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.
-  The worker keys verified packages by deployment scope, physical URL and digest. A legacy ZIP mapping requires registration of its first trusted
-  digest before it can serve resources. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook
-  startup coverage on the existing host bootstrap.
+  The worker keys verified packages by deployment scope, physical URL and digest. ZIP mappings require immutable integrity from initial
+  registration. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook startup coverage on the
+  existing host bootstrap.
 
 ## Components, Pages, and contracts
 

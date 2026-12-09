@@ -114,9 +114,10 @@ The Modules Preferences Page lets the user select ordinary modules from configur
 ID. They supply additional entry points for the same repository resolution and manifest composition as authored dependencies. Resolution
 selects one generation per module ID and rejects a different version, manifest URL, generation hash, or expected digest for an already selected ID.
 
-Preferences checks that the confirmed exact reference still resolves to the same repository and manifest URL before staging it. A changed
-source requires fresh confirmation. The saved selection contains exact references, which subsequent bootstraps resolve through the configured
-repositories.
+Preferences shows the selected repository and, for production, the generation hash and expected manifest integrity in its confirmation.
+Before staging an installation, it requires the confirmed module, version, repository, manifest URL, generation hash and expected manifest
+integrity to match the current selection. A changed selection requires fresh confirmation. The saved selection contains exact references,
+which subsequent bootstraps resolve through the configured repositories.
 
 Bootstrap generates `config.app.installedModules` from explicit selections used in the composition. Authored module definitions continue to
 declare their own dependency requirements in `dependencies`. Resolved definitions live in `config.modules`, and the Modules Service constructs

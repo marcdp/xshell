@@ -61,12 +61,12 @@ test("Modules prepares and persists the highest stable version in configured pre
     const confirmed = await modules.resolveInstallation("addon");
     assert.deepEqual(confirmed, {
         id: "addon", reference: "module:addon:1.10.0", version: "1.10.0", repository: { id: "first", url: first },
-        configUrl: "https://first.test/addon/1.10.0/manifest.json"
+        configUrl: "https://first.test/addon/1.10.0/manifest.json", hash: "dev"
     });
     const request = new AbortController();
     assert.deepEqual(await modules.resolveInstallation("fallback", { signal: request.signal }), {
         id: "fallback", reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second },
-        configUrl: "https://second.test/fallback/1.0.0/manifest.json"
+        configUrl: "https://second.test/fallback/1.0.0/manifest.json", hash: "dev"
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
         first, second, first, second, first, second
@@ -98,6 +98,34 @@ test("Modules prepares and persists the highest stable version in configured pre
     assert.ok(fetch.mock.calls.every(call => !call.arguments[0].endsWith("/manifest.json")));
     assert.equal(modules.getModuleById("addon"), null);
     assert.deepEqual(Object.keys(config.modules), ["orders"]);
+});
+
+test("Modules requires fresh confirmation when the generation hash or manifest digest changes at the same URL", async t => {
+    const saved = useSelection(t);
+    const repository = { id: "packages", url: "https://packages.test/index.json" };
+    const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+    const current = { ...generation("addon/1.0.0"), hash, integrity };
+    const versions = { "1.0.0": current };
+    const fetch = t.mock.method(globalThis, "fetch", async url => {
+        assert.equal(url, repository.url);
+        return Response.json({ modules: { addon: { versions } } });
+    });
+    const config = { app: { id: "orders", basePath: "/app", baseUrl, repositories: [repository] } };
+    const modules = new Modules({ config, moduleSelection: createModuleSelection(config) });
+    const candidate = await modules.resolveInstallation("addon");
+    assert.equal(candidate.hash, hash);
+    assert.equal(candidate.integrity, integrity);
+
+    for (const change of [{ hash: "b".repeat(64) }, { integrity: "sha256-" + Buffer.alloc(32, 2).toString("base64") }]) {
+        versions["1.0.0"] = { ...current, ...change };
+        await assert.rejects(modules.install(candidate.reference, candidate), /Confirm installation again/);
+        assert.throws(saved, SyntaxError);
+    }
+    const confirmed = await modules.resolveInstallation("addon");
+    assert.equal(confirmed.configUrl, candidate.configUrl);
+    await modules.install(confirmed.reference, confirmed);
+    assert.deepEqual(saved(), { modules: [], pending: [candidate.reference] });
+    assert.equal(fetch.mock.callCount(), 5);
 });
 
 test("Modules removes only explicit references and permits removing pending selections in safe mode", async t => {

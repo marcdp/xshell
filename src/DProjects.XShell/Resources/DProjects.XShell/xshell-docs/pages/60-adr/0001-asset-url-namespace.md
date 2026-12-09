@@ -28,8 +28,8 @@ Bootstrap uses `.dev` when the selected repository entry declares `dev`. A produ
 hash. Service Worker rule sources use the resulting generation-qualified paths in both cases.
 
 The Service Worker owns one persistent application-scope registry. Registration is additive and serialized. Canonical `src` identifies an
-immutable mapping. Production registrations preserve both `dst` and the established ZIP digest. Changing either rejects the complete batch.
-Phase 3.3 allows a legacy ZIP mapping to receive its first digest for the same `src` and `dst` before the worker can serve it.
+immutable mapping. ZIP registrations require both `dst` and the expected digest from initial registration. Changing either rejects the
+complete batch.
 Different generation paths coexist across tabs and worker restarts. V0 has no per-tab mapping state and does not expire or garbage-collect old
 generations. A development mapping remains immutable while the files at its physical destination may change; same-version tabs share that mutable
 source, and different `.dev` versions may coexist. Reload, not HMR, is the V0 boundary for loading current development configuration, inventories,
@@ -45,8 +45,8 @@ breaking.
 App base paths and generated worker mappings are implemented. Bootstrap does not create an import map.
 Prefix validation/collision policy and inventory-hash-based cache versioning are not established V0 guarantees. The worker serves expanded
 directories and ZIP-backed destinations. A destination pathname ending in `.zip` selects runtime ZIP loading; the complete immutable package is
-verified against its manifest digest before parsing. Phase 3.3 extends the previous URL-only package identity to include the expected digest in both
-Cache Storage and the worker's in-memory package index. See [ZIP package verification](../10-architecture/110-service-worker.md#zip-package-verification).
+verified against its manifest digest before parsing. Cache Storage and the worker's in-memory package index use the physical URL and expected
+digest as package identity within the deployment scope. See [ZIP package verification](../10-architecture/110-service-worker.md#zip-package-verification).
 
 ## Related documentation
 

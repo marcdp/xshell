@@ -10,19 +10,22 @@ function clone(value) {
     return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
-function createIndexedDB(storage, events) {
+function createIndexedDB(storage, events, writeError) {
     return {
         open() {
             const request = {};
             queueMicrotask(() => {
                 const database = {
-                    objectStoreNames: { contains() { return true; } },
-                    createObjectStore() {},
+                    close() {},
                     transaction(storeName, mode) {
                         const transaction = { oncomplete: null, onerror: null, error: null };
                         transaction.objectStore = () => ({
                             put(value, key) {
                                 queueMicrotask(() => {
+                                    if (writeError?.()) {
+                                        transaction.onabort?.();
+                                        return;
+                                    }
                                     storage.set(key, clone(value));
                                     events.push(`persist:${value.rules.length}`);
                                     transaction.oncomplete?.();
@@ -41,7 +44,6 @@ function createIndexedDB(storage, events) {
                     }
                 };
                 request.result = database;
-                request.onupgradeneeded?.();
                 request.onsuccess?.();
             });
             return request;
@@ -62,18 +64,20 @@ function createNamespacedIndexedDB() {
                 const request = {};
                 queueMicrotask(() => {
                     let definition = databases.get(name);
-                    const upgrade = !definition;
+                    const oldVersion = definition?.version ?? 0;
                     if (!definition) {
-                        definition = {stores:new Set(), records:new Map()};
+                        definition = {version:0, stores:new Set(), records:new Map()};
                         databases.set(name, definition);
                     }
                     const database = {
                         objectStoreNames: {contains(storeName) { return definition.stores.has(storeName); }},
                         createObjectStore(storeName) { definition.stores.add(storeName); },
+                        close() {},
                         transaction(storeName) {
                             assert.equal(definition.stores.has(storeName), true);
                             const transaction = {oncomplete:null, onerror:null, error:null};
                             transaction.objectStore = () => ({
+                                delete(key) { definition.records.delete(key); },
                                 put(value, key) {
                                     queueMicrotask(() => {
                                         definition.records.set(key, clone(value));
@@ -93,7 +97,11 @@ function createNamespacedIndexedDB() {
                         }
                     };
                     request.result = database;
-                    if (upgrade) request.onupgradeneeded?.();
+                    if (oldVersion < version) {
+                        if (oldVersion) request.transaction = database.transaction("state");
+                        request.onupgradeneeded?.({oldVersion});
+                        definition.version = version;
+                    }
                     request.onsuccess?.();
                 });
                 return request;
@@ -116,7 +124,7 @@ function createWorker(storage = new Map(), options = {}) {
     const context = vm.createContext({
         URL, Headers, Request, Response, queueMicrotask,
         console: { log() {}, warn() {} },
-        indexedDB: options.indexedDB || createIndexedDB(storage, events),
+        indexedDB: options.indexedDB || createIndexedDB(storage, events, options.writeError),
         self,
         async fetch(input) {
             const url = input instanceof Request ? input.url : String(input);
@@ -177,30 +185,64 @@ test("ZIP mapping validation requires a canonical digest and forbids directory i
     assert.deepEqual(persistedRules(worker), [zip]);
 });
 
-test("legacy ZIP mappings fail closed and upgrades stay atomic and immutable after restart", async () => {
+test("the schema upgrade clears only this worker's obsolete mapping record once", async () => {
+    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+    const obsolete = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/obsolete.zip");
+    const directory = rule("/_assets/reports/1.0.0.dev", "https://cdn.test/reports/");
+    const shared = createNamespacedIndexedDB();
+    const state = { rules: [obsolete, directory] };
+    const storage = new Map([["state", state], ["other", "preserve"]]);
+    shared.databases.set("app-xshell-sw", {version:1, stores:new Set(["state", "unrelated"]), records:storage});
+    const otherStorage = new Map([["state", state]]);
+    shared.databases.set("other-xshell-sw", {version:1, stores:new Set(["state"]), records:otherStorage});
+
+    const worker = createWorker(storage, shared);
+    await worker.fetch(obsolete.src + "/index.js");
+    assert.deepEqual(worker.fetches, [obsolete.src + "/index.js"]);
+    assert.deepEqual([...storage], [["other", "preserve"]]);
+    assert.equal(otherStorage.get("state"), state);
+    assert.deepEqual([...shared.databases.get("app-xshell-sw").stores], ["state", "unrelated"]);
+    assert.deepEqual(shared.opens[0], {name:"app-xshell-sw", version:2});
+    assert.equal((await worker.register([obsolete])).type, "error");
+
+    const zip = { ...obsolete, dst: "https://cdn.test/module.zip", integrity };
+    assert.equal((await worker.register([zip, directory])).type, "registered");
+    const restarted = createWorker(storage, shared);
+    await restarted.fetch(directory.src + "/index.js");
+    assert.deepEqual(restarted.fetches, ["https://cdn.test/reports/index.js"]);
+    assert.equal((await restarted.register([zip])).type, "registered");
+    assert.deepEqual(persistedRules(restarted), [zip, directory]);
+});
+
+test("invalid persisted mappings cannot be used or repaired by registration", async () => {
+    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { integrity });
+    const directory = rule("/_assets/orders/1.0.0.dev", "https://cdn.test/orders/", { integrity });
+    for (const [invalid, error] of [
+        [[rule("/_assets/orders/1.0.0.hash", zip.dst)], /requires canonical SHA-256 integrity/],
+        [[{ ...zip, integrity: "sha256-invalid" }], /requires canonical SHA-256 integrity/],
+        [[directory], /must omit ZIP integrity/],
+        [[zip, { ...zip, integrity: "sha256-" + Buffer.alloc(32, 2).toString("base64") }], /different integrity/],
+        [[zip, { ...zip, dst: "https://cdn.test/other.zip" }], /cannot be remapped/]
+    ]) {
+        const worker = createWorker(new Map([["state", { rules: invalid }]]));
+        await assert.rejects(worker.fetch(zip.src + "/index.js"), error);
+        assert.match((await worker.register([zip])).message, error);
+        assert.deepEqual(worker.fetches, []);
+        assert.deepEqual(persistedRules(worker), invalid);
+    }
+});
+
+test("an integrity conflict after restart rejects the complete batch", async () => {
     const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
     const other = "sha256-" + Buffer.alloc(32, 2).toString("base64");
-    const legacy = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip");
-    const expanded = rule("/_assets/reports/1.0.0.dev", "https://cdn.test/reports/");
-    const storage = new Map([["state", { rules: [legacy, expanded] }]]);
-    const worker = createWorker(storage);
-    assert.equal((await worker.fetch(legacy.src + "/index.js")).status, 502);
-    assert.deepEqual(worker.fetches, []);
-    assert.equal((await worker.fetch(expanded.src + "/index.js")).status, 200);
-    const upgraded = { ...legacy, integrity };
-    const added = rule("/_assets/new/1.0.0.hash", legacy.dst, { integrity });
-    assert.equal((await worker.register([{ ...upgraded, dst: "https://other.test/module.zip" }])).type, "error");
-    assert.equal((await worker.register([upgraded, added, { ...upgraded, integrity: other }])).type, "error");
-    assert.deepEqual(persistedRules(worker), [legacy, expanded]);
-    worker.events.length = 0;
-    assert.equal((await worker.register([upgraded, added])).type, "registered");
-    assert.deepEqual(worker.events, ["persist:3", "reply:registered"]);
-    assert.deepEqual(persistedRules(worker), [upgraded, expanded, added]);
-
-    const restarted = createWorker(storage);
-    assert.equal((await restarted.register([upgraded])).type, "registered");
-    assert.equal((await restarted.register([{ ...upgraded, integrity: other }])).type, "error");
-    assert.deepEqual(persistedRules(restarted), [upgraded, expanded, added]);
+    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { integrity });
+    const worker = createWorker();
+    await worker.register([zip]);
+    const restarted = createWorker(worker.storage);
+    const added = rule("/_assets/new/1.0.0.hash", zip.dst, { integrity });
+    assert.match((await restarted.register([added, { ...zip, integrity: other }])).message, /different integrity/);
+    assert.deepEqual(persistedRules(restarted), [zip]);
 });
 
 test("mapping registration is additive, durable before acknowledgement, and idempotent by src and dst", async () => {
@@ -319,6 +361,22 @@ test("concurrent registrations are serialized and persist their union", async ()
     assert.deepEqual(aReply, { type: "registered", zipIntegrity: true });
     assert.deepEqual(bReply, { type: "registered", zipIntegrity: true });
     assert.deepEqual(new Set(persistedRules(worker).map(item => item.src)), new Set([a.src, b.src]));
+});
+
+test("an aborted storage write leaves the old registry active and permits a retry", async () => {
+    let abort = false;
+    const worker = createWorker(new Map(), { writeError: () => abort });
+    const old = rule("/_assets/orders/1.0.0.dev", "https://cdn.test/orders/");
+    const next = rule("/_assets/reports/1.0.0.dev", "https://cdn.test/reports/");
+    assert.equal((await worker.register([old])).type, "registered");
+    abort = true;
+    assert.match((await worker.register([next])).message, /storage transaction aborted/);
+    assert.deepEqual(persistedRules(worker), [old]);
+    await worker.fetch(next.src + "/index.js");
+    assert.deepEqual(worker.fetches, [next.src + "/index.js"]);
+    abort = false;
+    assert.equal((await worker.register([next])).type, "registered");
+    assert.deepEqual(persistedRules(worker), [old, next]);
 });
 
 test("routing selects the longest complete-boundary match independently of registration order", async () => {

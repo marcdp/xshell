@@ -187,7 +187,7 @@ or its tags are missing or invalid. Host parameters replace the effective root m
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
 Production entries pair the physical `dst` URL with `integrity` from the verified owning manifest. Development directory entries omit `integrity`.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the
-acknowledgement from the controlling worker. ZIP-backed startup requires the worker to acknowledge ZIP integrity support before runtime import.
+acknowledgement from the controlling worker. Bootstrap requires `zipIntegrity: true` in the acknowledgement before runtime import.
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
 Immediately before generating those mappings, bootstrap applies the non-`app.*` `xshell:<path>` metadata to `config.xshell`. This occurs after the

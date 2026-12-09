@@ -245,11 +245,13 @@ export default {
                     let candidate, title, message;
                     if (installing) {
                         candidate = await modules.resolveInstallation(id, { signal: discovery.signal });
-                        const { id: moduleId, version, repository } = candidate;
-                        const name = repository.label || repository.id;
+                        const { id: moduleId, version, repository, hash, integrity } = candidate;
+                        const name = repository.label || repository.id || repository.url;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
-                        message = `Install ${moduleId} ${version} in this profile?\n\nThe module will execute with the application's privileges.`;
+                        message = `Install ${moduleId} ${version} from ${source} in this profile?`;
+                        if (integrity !== undefined) message += `\n\nGeneration hash\n${hash}\n\nManifest integrity\n${integrity}`;
+                        message += "\n\nThe module will execute with the application's privileges.";
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";
                         message = `Remove ${id} ${row.selectedVersion} from this profile's saved selection?`;

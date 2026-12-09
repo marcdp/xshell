@@ -27,10 +27,10 @@ finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains
 an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
 ZIP destinations also require the selected manifest's `integrity`, a complete SHA-256 digest in canonical padded Base64 with the `sha256-` prefix.
 Directory destinations omit `integrity`.
-Bootstrap then registers the application-level `/sw.js` and sends this array directly in `registerMappings`. The worker runs its own `normalizeRule`
-validation at the message boundary and merges the batch into IndexedDB. After resolver generation from the already embedded inventories, bootstrap
-freezes the effective configuration and passes it to `xshell.init()`, which performs configuration validation. ZIP-backed startup requires the
-controlling worker's `registered` acknowledgement to include `zipIntegrity: true`. `xshell.serviceWorker` is normal
+Bootstrap then registers the application-level `/sw.js` and sends this array directly in `registerMappings`. The worker validates the whole
+registration batch and persists its routing fields in IndexedDB. After resolver generation from the embedded inventories, bootstrap freezes the
+effective configuration and passes it to `xshell.init()`, which performs configuration validation. Bootstrap requires the controlling worker's
+`registered` acknowledgement to include `zipIntegrity: true` before importing the runtime. `xshell.serviceWorker` is normal
 authored configuration and participates in the ordinary merge
 order, allowing framework defaults and module/root contributions. Its `mappings` property is different: bootstrap replaces any merged authored
 value with the generated mappings for this effective application generation, so authored mappings are not runtime mapping inputs.
@@ -60,17 +60,22 @@ The worker verifies Cache Storage response bytes with Web Crypto SHA-256 before 
 loading promises by the normalized physical URL and expected digest in the deployment scope. A matching in-memory package is reused for individual
 entries. A restarted worker verifies stored bytes again. Cache keys leave the physical network URL intact.
 
-If an integrity-scoped cached response fails verification or ZIP structure checks, the worker removes that key and attempts one protected Fetch.
-A valid legacy URL-only entry can be copied into the scoped cache after verification. Legacy entries are left in place because a URL-only key may
-hold bytes expected by another digest. If recovery fails, the worker responds with HTTP 502 and releases the failed in-memory promise so a later
-request can retry. Package errors include the mapping source and destination. Fetch failures may reflect integrity, network or CORS errors.
+If a cached response fails verification or ZIP structure checks, the worker attempts to remove that exact key and makes one integrity-protected
+Fetch. If the replacement fails, the worker responds with HTTP 502 and releases the failed in-memory promise so a later request can retry. Cache
+Storage failures are logged. A download that passes Fetch verification and ZIP parsing can serve resources from memory even if cache writes fail.
+Fetch failures may reflect integrity, network or CORS errors.
+
+The worker reads only the integrity-aware cache. On activation it removes the obsolete URL-only cache for a standard root mount or a standard
+single-segment mount without hyphens. The previous naming scheme flattened slashes into hyphens, so names such as
+`xshell-sw-packages-apps-demo` could belong to either `/apps/demo/` or `/apps-demo/`. Ambiguous names and nonstandard script locations are left alone.
 
 The trusted repository index supplies the manifest digest, and the verified manifest supplies the archive digest. This chain establishes artifact
-consistency with the index and provides no independent authentication of the index, repository operator, or publisher.
+consistency with the index. The index, repository operator, publisher, host bootstrap scripts and other same-origin JavaScript are outside that
+verification. The registry shares the origin's trust boundary with same-origin code.
 
 ## Mapping persistence
 
-The worker owns one application-scope mapping registry and persists it in a scope-specific version-one IndexedDB database, in the fixed `state`
+The worker owns one application-scope mapping registry and persists it in a scope-specific version-two IndexedDB database, in the fixed `state`
 object store. It derives the prefix independently from the pathname of `self.registration.scope`, normalizes it to leading and trailing slashes,
 and places its encoded path segments before `xshell-sw`. URL path separators become `-`, literal hyphens remain escaped, and empty segments remain
 encoded so names never start with `-` or contain `--`. It does not use the worker script URL, application initialization, messages, or configuration
@@ -100,14 +105,14 @@ See [Asset URL Namespace ADR](../60-adr/0001-asset-url-namespace.md) and [Module
 
 ## Immutable mapping registry
 
-Mapping registration is additive. A canonical `src` identifies its physical `dst` and, for ZIP packages, its expected `integrity`. Registering the
-same mapping is idempotent and retains its original diagnostic metadata. Changing `dst` or an established digest rejects the complete batch before
-it is persisted or published in memory. Registration is serialized across concurrent tabs.
+Mapping registration is additive. A canonical `src` identifies its immutable physical `dst` and, for ZIP packages, its immutable expected
+`integrity`. ZIP mappings require a valid digest from their first registration. Directory mappings omit integrity. Identical registrations are
+idempotent. Changing a destination or digest rejects the complete batch. Concurrent registrations are serialized, and the worker acknowledges
+success after committing the batch to IndexedDB. It validates restored mappings using the same rules as new registrations.
 
-The worker retains existing registry records in the same IndexedDB schema. A ZIP mapping persisted before integrity enforcement cannot serve
-resources until Bootstrap supplies its first valid digest for the same canonical source and physical destination. The worker persists that upgrade
-in the same transaction as any additions in the batch before acknowledging registration. Existing tabs may need to reload after the new worker
-activates, including tabs that use a historical generation. Legacy directory mappings and verified ZIP mappings continue to work after restoration.
+XShell is alpha software and does not guarantee compatibility with obsolete browser storage. The version-two upgrade clears only this deployment's
+previous mapping record once. Reload existing tabs after activation so bootstrap can register their selected mappings again, including mappings
+for historical generations. Valid version-two mappings survive ordinary worker restarts.
 
 Mappings absent from a later registration remain stored. There is no per-tab mapping state, active generation, expiration, reference count, or
 automatic garbage collection in V0. Old generations accumulate because the worker cannot determine whether a suspended or restored tab still

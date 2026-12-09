@@ -101,26 +101,37 @@ namespace DProjects.XShell.Services {
                     }
                 }
 
-                // Copy complete packages across filesystems and validate the whole batch before installing any of it.
-                if (pendingPackages.Count != 0) {
+                // Reserve destination-local staging for completed packages or a changed catalog.
+                var catalogChanged = catalog != previousContent;
+                if (pendingPackages.Count != 0 || catalogChanged) {
+                    // Reject mounts and redirections that could turn a sibling catalog move into a copy.
+                    RequireUnredirectedDirectory(new DirectoryInfo(repositoryPath));
+                    if (!OperatingSystem.IsWindows() && DriveInfo.GetDrives().Any(drive =>
+                        string.Equals(Path.TrimEndingDirectorySeparator(drive.Name), repositoryPath,
+                            OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) {
+                        throw new IOException($"Cannot publish repository '{repositoryPath}': its reserved sibling staging must be on the same filesystem.");
+                    }
                     if (RequireUnredirectedDirectory(staging)) throw new IOException($"Pack publication staging already exists: '{staging.FullName}'.");
                     staging.Create();
                     stagingCreated = true;
-                    foreach (var package in pendingPackages) {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var source = new DirectoryInfo(package.StagedDirectory);
-                        if (HasRedirectedPath(source) || ContainsRedirectedEntry(source)) {
-                            throw new IOException($"Cannot copy redirected package artifacts from '{source.FullName}'.");
-                        }
-                        var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
-                        await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
-                        await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
-                        await builder.ValidateCopiedPackageAsync(copy, package, cancellationToken);
+                }
+
+                // Copy complete packages across filesystems and validate the whole batch before installing any of it.
+                foreach (var package in pendingPackages) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var source = new DirectoryInfo(package.StagedDirectory);
+                    if (HasRedirectedPath(source) || ContainsRedirectedEntry(source)) {
+                        throw new IOException($"Cannot copy redirected package artifacts from '{source.FullName}'.");
                     }
+                    var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
+                    await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
+                    await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
+                    await builder.ValidateCopiedPackageAsync(copy, package, cancellationToken);
                 }
 
                 // Install with same-filesystem moves before the only catalog write.
                 cancellationToken.ThrowIfCancellationRequested();
+                if (stagingCreated) RequireUnredirectedDirectory(new DirectoryInfo(repositoryPath));
                 Directory.CreateDirectory(repositoryPath);
                 foreach (var package in pendingPackages) {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -131,7 +142,7 @@ namespace DProjects.XShell.Services {
                     await InstallGenerationAsync(Path.Combine(staging.FullName, package.RelativeDirectory), target, cancellationToken);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, reportWarning, cancellationToken);
+                if (catalogChanged) await WriteIndexAsync(catalogPath, Path.Combine(staging.FullName, IndexName), catalog, cancellationToken);
                 if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, publishedPackages, reportWarning, cancellationToken);
                 return publishedPackages;
             }
@@ -165,8 +176,9 @@ namespace DProjects.XShell.Services {
                 throw new IOException($"Pack temporary directory '{directory.FullName}' contains a filesystem redirection. Inspect it before retrying.");
             }
             if (publication) {
-                // Accept partial copies and empty directories left by an interrupted installation.
+                // Accept a partial catalog, partial package copies, and empty staging directories.
                 foreach (var module in directory.EnumerateFileSystemInfos()) {
+                    if (module is FileInfo && module.Name == IndexName) continue;
                     if (module is not DirectoryInfo moduleDirectory || !ModuleIds.IsValid(module.Name)) throw UnexpectedStagingEntry(module);
                     foreach (var generation in moduleDirectory.EnumerateFileSystemInfos()) {
                         var separator = generation.Name.LastIndexOf('.');
@@ -297,21 +309,18 @@ namespace DProjects.XShell.Services {
         private static void RequireFilePath(string path) {
             if (Directory.Exists(path)) throw new IOException($"Cannot publish index '{path}': a directory occupies its path.");
         }
-        private static async Task WriteIndexAsync(string path, string content, Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
-            // rename a complete temporary file on the same filesystem to publish a single index atomically
-            var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".{IndexName}.{Guid.NewGuid():N}.tmp");
+        private static async Task WriteIndexAsync(string path, string temporary, string content, CancellationToken cancellationToken) {
+            // Write the complete catalog in publication staging before moving it into place.
             try {
-                await File.WriteAllTextAsync(temporary, content, cancellationToken);
+                await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                    await using var writer = new StreamWriter(stream);
+                    await writer.WriteAsync(content.AsMemory(), cancellationToken);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
-                File.Move(temporary, path, overwrite: true);
+                if (File.Exists(path)) File.Replace(temporary, path, destinationBackupFileName: null);
+                else File.Move(temporary, path, overwrite: true);
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
                 throw new IOException($"Cannot publish index '{path}'.", exception);
-            } finally {
-                try {
-                    File.Delete(temporary);
-                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                    await WarnTemporaryCleanupAsync(temporary, exception, reportWarning);
-                }
             }
         }
     }

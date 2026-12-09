@@ -7,7 +7,7 @@ const workerSource = readFileSync(workerPath, "utf8");
 export const packageUrl = "https://cdn.test/orders/1.0.0.hash/module.zip";
 export const virtualRoot = "https://example.test/app/_assets/orders/1.0.0.hash";
 export const zipIntegrity = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
-export const legacyCacheName = "xshell-sw-packages-app";
+export const obsoleteCacheName = "xshell-sw-packages-app";
 export const verifiedCacheName = "xshell-sw-verified-packages-app";
 
 function clone(value) {
@@ -20,8 +20,7 @@ function createIndexedDB(storage) {
             const request = {};
             queueMicrotask(() => {
                 const database = {
-                    objectStoreNames: { contains() { return true; } },
-                    createObjectStore() {},
+                    close() {},
                     transaction() {
                         const transaction = { oncomplete: null, onerror: null, error: null };
                         transaction.objectStore = () => ({
@@ -44,7 +43,6 @@ function createIndexedDB(storage) {
                     }
                 };
                 request.result = database;
-                request.onupgradeneeded?.();
                 request.onsuccess?.();
             });
             return request;
@@ -55,9 +53,7 @@ function createIndexedDB(storage) {
 function createCacheStorage(storage = new Map()) {
     return {
         storage,
-        async match(url, { cacheName }) {
-            return storage.get(cacheName)?.get(cacheKey(url))?.clone();
-        },
+        async delete(name) { return storage.delete(name); },
         async open(name) {
             if (!storage.has(name)) storage.set(name, new Map());
             const entries = storage.get(name);
@@ -81,13 +77,14 @@ function cacheKey(requestOrUrl) {
     return requestOrUrl instanceof Request ? requestOrUrl.url : String(requestOrUrl);
 }
 
-export function createZipWorker({ archive, cacheStorage = createCacheStorage(), networkFetch, indexedDBStorage = new Map() } = {}) {
+export function createZipWorker({ archive, cacheStorage = createCacheStorage(), networkFetch, indexedDBStorage = new Map(),
+    scope = "https://example.test/app/", scriptPath = new URL("sw.js", scope).pathname } = {}) {
     const listeners = new Map();
     const fetches = [], requests = [], warnings = [];
     let digestCount = 0;
     const self = {
-        location: { origin: "https://example.test", pathname: "/app/sw.js" },
-        registration: { scope: "https://example.test/app/" },
+        location: { origin: "https://example.test", pathname: scriptPath },
+        registration: { scope },
         clients: { async claim() {} },
         async skipWaiting() {},
         addEventListener(type, listener) { listeners.set(type, listener); }
@@ -135,7 +132,11 @@ export function createZipWorker({ archive, cacheStorage = createCacheStorage(), 
         fetches, requests, warnings,
         get digestCount() { return digestCount; },
         get parseCount() { return context.__parseCount; },
-        clearZipMemory() { new vm.Script("assetHandlers[0].clearMemoryCache();").runInContext(context); },
+        activate() {
+            let waiting;
+            listeners.get("activate")({ waitUntil(promise) { waiting = promise; } });
+            return waiting;
+        },
         normalizePath(path) { return new vm.Script(`assetHandlers[0]._normalizeEntryPath(${JSON.stringify(path)})`).runInContext(context); },
         async register(rules = [{ src: virtualRoot, dst: packageUrl, integrity: zipIntegrity(archive) }]) {
             let waiting;

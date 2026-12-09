@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 
-import { createZipWorker, legacyCacheName, packageUrl, verifiedCacheName, virtualRoot, zipIntegrity } from "./helpers/service-worker-zip.mjs";
+import { createZipWorker, obsoleteCacheName, packageUrl, verifiedCacheName, virtualRoot, zipIntegrity } from "./helpers/service-worker-zip.mjs";
 
 function createWorker(options) {
     return createZipWorker({ archive: createArchive(), ...options });
@@ -127,30 +127,67 @@ test("missing ZIP entries return 404 without falling through to the virtual requ
     assert.deepEqual(worker.fetches, [packageUrl]);
 });
 
-test("Cache Storage survives an in-memory ZIP index reset without another network fetch", async () => {
+test("a restarted worker revalidates the stored ZIP once without another network fetch", async () => {
     const worker = createWorker();
     await worker.register();
     assert.equal((await worker.request("pages/index.js")).status, 200);
-    worker.clearZipMemory();
-    assert.equal((await worker.request("styles/index.css")).status, 200);
-    assert.deepEqual(worker.fetches, [packageUrl]);
-    assert.equal(worker.parseCount, 2);
-    assert.equal(worker.digestCount, 1);
+    const restarted = createWorker({ cacheStorage: worker.cacheStorage, indexedDBStorage: worker.indexedDBStorage });
+    assert.equal((await restarted.request("styles/index.css")).status, 200);
+    assert.equal((await restarted.request("pages/index.js")).status, 200);
+    assert.deepEqual(restarted.fetches, []);
+    assert.equal(restarted.parseCount, 1);
+    assert.equal(restarted.digestCount, 1);
 });
 
-test("URL-only legacy cache entries are verified and promoted only when the bytes match", async () => {
-    for (const valid of [true, false]) {
-        const worker = createWorker();
-        const legacy = await worker.cacheStorage.open(legacyCacheName);
-        await legacy.put(packageUrl, new Response(valid ? createArchive() : "modified legacy bytes"));
-        await worker.register();
-        assert.equal((await worker.request("pages/index.js")).status, 200);
-        assert.equal(worker.digestCount, 1);
-        assert.equal(worker.parseCount, 1);
-        assert.deepEqual(worker.fetches, valid ? [] : [packageUrl]);
-        assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 1);
-        assert.equal(worker.cacheStorage.storage.get(legacyCacheName).size, 1);
+test("package retrieval uses only the integrity-aware cache even if a URL-only entry exists", async t => {
+    const worker = createWorker();
+    const obsolete = await worker.cacheStorage.open(obsoleteCacheName);
+    await obsolete.put(packageUrl, new Response(createArchive()));
+    const open = t.mock.method(worker.cacheStorage, "open");
+    const match = worker.cacheStorage.match = t.mock.fn(() => { throw new Error("Unscoped cache lookup"); });
+    await worker.register();
+    assert.equal((await worker.request("pages/index.js")).status, 200);
+    assert.deepEqual(worker.fetches, [packageUrl]);
+    assert.deepEqual(open.mock.calls.map(call => call.arguments[0]), [verifiedCacheName]);
+    assert.equal(match.mock.callCount(), 0);
+    assert.equal(worker.digestCount, 0);
+    assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 1);
+    assert.equal(worker.cacheStorage.storage.get(obsoleteCacheName).size, 1);
+});
+
+test("activation removes only uniquely attributable obsolete caches", async () => {
+    const preserved = [verifiedCacheName, "xshell-sw-verified-packages", "xshell-sw-packages-other",
+        "xshell-sw-packages-apps-demo", "unrelated-xshell-cache"];
+    const worker = createWorker();
+    const { cacheStorage } = worker;
+    for (const name of [obsoleteCacheName, "xshell-sw-packages", ...preserved]) await cacheStorage.open(name);
+    await worker.activate();
+    await worker.activate();
+    assert.deepEqual([...cacheStorage.storage.keys()], ["xshell-sw-packages", ...preserved]);
+
+    for (const scope of ["https://example.test/apps/demo/", "https://example.test/apps-demo/"]) {
+        await createWorker({ scope, cacheStorage }).activate();
     }
+    await createWorker({ scope: "https://example.test/other/", scriptPath: "/app/sw.js", cacheStorage }).activate();
+    assert.deepEqual([...cacheStorage.storage.keys()], ["xshell-sw-packages", ...preserved]);
+
+    await createWorker({ scope: "https://example.test/", cacheStorage }).activate();
+    assert.deepEqual([...cacheStorage.storage.keys()], preserved);
+});
+
+test("a cache write failure keeps the parsed ZIP available in memory", async t => {
+    const worker = createWorker();
+    const cache = await worker.cacheStorage.open(verifiedCacheName);
+    const put = t.mock.method(cache, "put", () => { throw new DOMException("Cache quota exceeded", "QuotaExceededError"); });
+    t.mock.method(worker.cacheStorage, "open", async () => cache);
+    await worker.register();
+    assert.equal(await (await worker.request("pages/index.js")).text(), "export default 'orders';");
+    assert.equal((await worker.request("styles/index.css")).status, 200);
+    assert.equal(worker.parseCount, 1);
+    assert.deepEqual(worker.fetches, [packageUrl]);
+    assert.equal(put.mock.callCount(), 1);
+    assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 0);
+    assert.match(worker.warnings[0][0], /Could not cache verified ZIP/);
 });
 
 test("corrupted cache recovery is limited to one protected download and one package identity", async () => {
@@ -168,7 +205,9 @@ test("corrupted cache recovery is limited to one protected download and one pack
     download = null;
     const worker = createWorker({ cacheStorage: started.cacheStorage, indexedDBStorage: started.indexedDBStorage,
         async networkFetch() { if (!download) throw new TypeError("Offline"); return new Response(download); } });
-    assert.equal((await worker.request("pages/index.js")).status, 502);
+    const failed = await worker.request("pages/index.js");
+    assert.equal(failed.status, 502);
+    assert.equal(await failed.text(), "");
     assert.equal(worker.parseCount, 0);
     assert.equal(cache.has(key), false);
     assert.equal(cache.has(otherKey.href), true);
@@ -180,7 +219,7 @@ test("corrupted cache recovery is limited to one protected download and one pack
     assert.equal((await worker.request("pages/index.js")).status, 200);
     assert.equal(cache.has(key), true);
     assert.equal(worker.parseCount, 1);
-    assert.deepEqual(worker.fetches, [packageUrl, packageUrl]);
+    assert.deepEqual(worker.requests.map(request => request.init.integrity), [zipIntegrity(archive), zipIntegrity(archive)]);
 });
 
 test("concurrent requests isolate cache and loading promises for different digests at the same URL", async () => {
@@ -198,10 +237,11 @@ test("concurrent requests isolate cache and loading promises for different diges
 
     available = second;
     assert.equal(await (await worker.request(other + "/pages/index.js")).text(), "other");
-    worker.clearZipMemory();
-    assert.equal(await (await worker.request("pages/index.js")).text(), "export default 'orders';");
-    assert.equal(await (await worker.request(other + "/pages/index.js")).text(), "other");
-    assert.equal(worker.digestCount, 2);
+    const restarted = createWorker({ cacheStorage: worker.cacheStorage, indexedDBStorage: worker.indexedDBStorage });
+    assert.equal(await (await restarted.request("pages/index.js")).text(), "export default 'orders';");
+    assert.equal(await (await restarted.request(other + "/pages/index.js")).text(), "other");
+    assert.equal(restarted.digestCount, 2);
+    assert.deepEqual(restarted.fetches, []);
     assert.equal(worker.fetches.length, 3);
     assert.equal(worker.cacheStorage.storage.get(verifiedCacheName).size, 2);
 });

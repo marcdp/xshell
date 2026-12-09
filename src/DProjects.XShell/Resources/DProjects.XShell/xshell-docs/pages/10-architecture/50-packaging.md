@@ -76,10 +76,12 @@ The workspace location leaves canonical generation hashes and artifact integrity
 After resolving immutable generation reuse and validating the catalog's selections, Pack copies only the completed `manifest.json` and
 `module.zip` files for new generations into the sibling staging directory. File copying works across filesystems and drives. Pack verifies
 the copied bytes against the manifest and ZIP integrity digests before installing any new generation. It then moves the validated directories
-into the repository on the same filesystem and atomically publishes the catalog. Reused generations keep their original bytes.
+into the repository on the same filesystem and atomically publishes the catalog. Use an ordinary repository directory on the same filesystem
+as its reserved sibling. Reused generations keep their original bytes.
 
-The next publication recovers partial copies in the reserved sibling. Pack rejects redirected paths or unexpected contents so they can be
-inspected safely. Earlier GUID-based sibling directories require manual handling. On success, failure, or cooperative cancellation, Pack attempts
+The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack rejects redirected paths or
+unexpected contents so they can be inspected safely. Earlier GUID-based temporary files and directories require manual handling. On success,
+failure, or cooperative cancellation, Pack attempts
 to remove its own temporary directories before releasing the lock. Cleanup errors are warnings and preserve the original publication outcome.
 After forced termination, an abandoned system-temp workspace can remain until an operating system or administrator cleanup policy removes it.
 Each Pack execution owns only its current workspace.
@@ -107,8 +109,8 @@ For example, the published asset fields for the demo package shown in the catalo
 Both integrity fields use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
 a trusted catalog to the published manifest and then to the ZIP. Bootstrap verifies the external production manifest with native Fetch before
 parsing it. It passes the selected ZIP URL and expected digest to the Service Worker, which verifies network ZIP responses with Fetch and cached
-ZIP bytes with Web Crypto before applying its ZIP format checks. The repository index is the trust anchor. Successful verification establishes
-consistency with that index and provides no independent authentication of the index, repository operator, or package publisher.
+ZIP bytes with Web Crypto before applying its ZIP format checks. Successful verification establishes consistency with the trusted index. The index,
+repository operator, package publisher, host bootstrap scripts and arbitrary same-origin code are outside that verification.
 See [Service Worker package verification](110-service-worker.md#zip-package-verification).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
@@ -183,8 +185,9 @@ content. The merged catalog uses the digest of the manifest that stays on disk, 
 Before installation, Pack checks previously indexed manifests against their catalog digests and validates their package layout and ZIP integrity
 field. Full ZIP rehashing is limited to incoming generations.
 
-After installing every required generation directory, Pack writes the new catalog to a temporary file beside the old catalog and atomically
-renames it to `index.json`. A failure before that rename preserves the previous catalog. Installed but unindexed generations remain on disk and
+After installing every required generation directory, Pack writes the new catalog to `.<repository>.pack.tmp/index.json` and atomically publishes
+it as the repository's `index.json`. Metadata-only publications use the same path, including publications that reuse all incoming generations.
+A failure before the catalog commit preserves the previous catalog. Installed but unindexed generations remain on disk and
 can be validated and reused by retrying the same Pack command. Restore a lost catalog from backup to recover its selections. Generation directory
 names alone cannot identify which hash was last published.
 
@@ -213,10 +216,9 @@ their selections and immutable artifacts intact. Build into a fresh destination 
 source revision. To preserve repository metadata, pass the old `id`, `label`, `description`, `author`, `website`, and `icon` through their
 matching Pack flags. Repeat `--tags` in the published order. Subsequent invocations preserve metadata fields whose flags are omitted.
 
-Deploy the updated host bootstrap with the regenerated catalog and its packages. With identical canonical content, the first 16 characters still
-match the legacy hash. The full digest gives the regenerated packages distinct manifest URLs and virtual asset paths. The Service Worker retains
-its immutable mappings, so keep old packages available for existing sessions that still use their legacy URLs. See
-[Service Worker mappings](110-service-worker.md).
+XShell is alpha software. Deploy the updated host bootstrap with the regenerated catalog and its packages. The full digest gives regenerated
+packages distinct manifest URLs and virtual asset paths. Reload existing tabs after an incompatible Service Worker update.
+See [Service Worker mappings](110-service-worker.md).
 
 ## Production startup validation
 

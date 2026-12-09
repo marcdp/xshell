@@ -2410,23 +2410,14 @@ async function verifyZipIntegrity(packages) {
         const wrongArchive = await cache.match(${JSON.stringify(frameworkKey)});
         await cache.put(${JSON.stringify(rootKey)}, wrongArchive);
     })()`);
-    const rootMapping = (page, makeLegacy = false) => page.evaluate(`new Promise((resolve, reject) => {
-        const request = indexedDB.open("apps-demo-xshell-sw", 1);
+    const rootMapping = page => page.evaluate(`new Promise((resolve, reject) => {
+        const request = indexedDB.open("apps-demo-xshell-sw", 2);
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
             const db = request.result;
-            const tx = db.transaction("state", ${JSON.stringify(makeLegacy ? "readwrite" : "readonly")});
+            const tx = db.transaction("state", "readonly");
             const store = tx.objectStore("state"), read = store.get("state");
-            let mapping;
-            read.onsuccess = () => {
-                const state = read.result;
-                mapping = state?.rules.find(rule => rule.dst === ${JSON.stringify(rootZip)});
-                if (${makeLegacy}) {
-                    delete mapping.integrity;
-                    store.put(state, "state");
-                }
-            };
-            tx.oncomplete = () => { db.close(); resolve(mapping); };
+            tx.oncomplete = () => { db.close(); resolve(read.result?.rules.find(rule => rule.dst === ${JSON.stringify(rootZip)})); };
             tx.onabort = () => { db.close(); reject(tx.error); };
         };
     })`);
@@ -2436,24 +2427,39 @@ async function verifyZipIntegrity(packages) {
         assert.equal(await status(page, rootResource), 200);
     };
     await withChromiumPage(profile, async page => {
-        await open(page);
-        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
-        // Simulate the URL-only cache and mapping left by a previous release.
-        assert.equal((await rootMapping(page, true)).integrity, undefined);
+        // Seed an obsolete registry and a valid URL-only cached ZIP before the real worker is installed.
+        const catalogUrl = app + "/repository/index.json";
+        await page.send("Page.navigate", {url: catalogUrl});
+        await waitFor(page, `location.href === ${JSON.stringify(catalogUrl)}`, "The repository fixture did not load");
         await page.evaluate(`(async () => {
-            const cache = await caches.open(${JSON.stringify(cacheName)});
-            const legacy = await caches.open("xshell-sw-packages-apps-demo");
-            await legacy.put(${JSON.stringify(rootZip)}, await cache.match(${JSON.stringify(rootKey)}));
-            await cache.delete(${JSON.stringify(rootKey)});
+            const obsolete = await caches.open("xshell-sw-packages-apps-demo");
+            await obsolete.put(${JSON.stringify(rootZip)}, await fetch(${JSON.stringify(rootZip)}));
+            await new Promise((resolve, reject) => {
+                const request = indexedDB.open("apps-demo-xshell-sw", 1);
+                request.onupgradeneeded = () => request.result.createObjectStore("state").put({
+                    rules: [{src:${JSON.stringify(rootResource.slice(0, -"/pages/index.js".length))}, dst:"https://obsolete.invalid/module.zip"}]
+                }, "state");
+                request.onsuccess = () => { request.result.close(); resolve(); };
+                request.onerror = () => reject(request.error);
+            });
         })()`);
+        const before = countDownloads(rootZip);
+        const started = performance.now();
+        await open(page);
+        console.log(`Cold prefixed production startup: ${Math.round(performance.now() - started)} ms`);
+        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
+        assert.equal(countDownloads(rootZip), before + 1, "The worker consulted the obsolete URL-only cache");
+        assert.equal(await page.evaluate('caches.has("xshell-sw-packages-apps-demo")'), true, "An ambiguous cache name was removed");
     });
     const loaded = countDownloads(rootZip);
     assert.ok(loaded > 0);
     await withChromiumPage(profile, async page => {
+        const started = performance.now();
         await open(page);
+        console.log(`Warm prefixed production startup after browser restart: ${Math.round(performance.now() - started)} ms`);
         assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
         assert.equal(await findCachedZip(page, rootZip), true);
-        assert.equal(countDownloads(rootZip), loaded, "The valid legacy ZIP was downloaded again after restart");
+        assert.equal(countDownloads(rootZip), loaded, "The valid current-format ZIP was downloaded again after restart");
         await corruptCache(page);
     });
     await withChromiumPage(profile, async page => {
@@ -2464,8 +2470,6 @@ async function verifyZipIntegrity(packages) {
             .then(digest => "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))))`);
         assert.equal(repaired, root.zipIntegrity);
         assert.equal(await findCachedZip(page, frameworkZip), true);
-        // Remove the staged legacy entry so the failure check uses only the corrupted scoped response and network.
-        await page.evaluate(`caches.open("xshell-sw-packages-apps-demo").then(cache => cache.delete(${JSON.stringify(rootZip)}))`);
         await corruptCache(page);
     });
     const archive = await readFile(root.archivePath);
@@ -2483,11 +2487,20 @@ async function verifyZipIntegrity(packages) {
     }
     await withChromiumPage(profile, open);
 
-    site = {name: "cross", prefix: ""};
     await withChromiumPage(join(workspace, "profile-zip-cross"), async page => {
+        // Check activation cleanup in native Cache Storage with an unambiguous root deployment.
+        site = {name: "root", prefix: ""};
+        const catalogUrl = app + "/repository/index.json";
+        await page.send("Page.navigate", {url: catalogUrl});
+        await waitFor(page, `location.href === ${JSON.stringify(catalogUrl)}`, "The repository fixture did not load");
+        await page.evaluate('Promise.all(["xshell-sw-packages", "xshell-sw-packages-other", "application-cache"].map(name => caches.open(name))).then(() => true)');
+        site = {name: "cross", prefix: ""};
         await page.send("Page.navigate", {url: app + "/"});
         await waitForPage(page, home);
         assert.equal(await findCachedZip(page, archiveUrl(origin(repoServer), root)), true);
+        const names = await page.evaluate("caches.keys()");
+        assert.equal(names.includes("xshell-sw-packages"), false);
+        for (const name of ["xshell-sw-packages-other", "application-cache", "xshell-sw-verified-packages"]) assert.ok(names.includes(name), name);
     });
     console.log("Verified ZIP integrity in Chromium with same-origin, cross-origin and restarted workers");
 }

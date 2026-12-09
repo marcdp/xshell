@@ -4,13 +4,12 @@ let stateLoadPromise = null;
 let registrationQueue = Promise.resolve();
 
 // Scope-specific persistent storage
-const DEPLOYMENT_NAME = self.location.pathname.substring(0, self.location.pathname.lastIndexOf("/")).replaceAll("/", "-");
 const scopePathname = new URL(self.registration.scope).pathname;
 const scopeInnerPath = scopePathname.replace(/^\/+|\/+$/g, "");
 const SCOPE_PREFIX = scopeInnerPath ? `/${scopeInnerPath}/` : "/";
 const DB_PREFIX = scopeInnerPath ? scopeInnerPath.split("/").map(segment => segment ? encodeURIComponent(segment).replaceAll("-", "%2D") : "%2F").join("-") : "";
 const DB_NAME = DB_PREFIX ? `${DB_PREFIX}-xshell-sw` : "xshell-sw";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "state";
 // Match the complete SHA-256 digest and the canonical Base64 padding bits.
 const PACKAGE_INTEGRITY_PATTERN = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
@@ -62,14 +61,12 @@ class ZipHandler {
 
     // fields
     _cacheName = null;
-    _legacyCacheName = null;
     _promises = new Map();
     _crc32Table = null;
 
     // ctor
-    constructor(cacheName, legacyCacheName) {
+    constructor(cacheName) {
         this._cacheName = cacheName;
-        this._legacyCacheName = legacyCacheName;
         this._crc32Table = this._createCrc32Table();
     }
 
@@ -114,35 +111,29 @@ class ZipHandler {
         }
     }
 
-    // clear parsed ZIP packages from worker memory
-    clearMemoryCache() {
-        this._promises.clear();
-    }
-
     // methods private
     async _load(url, integrity, src) {
-        // Block restored legacy mappings until Bootstrap registers trusted metadata.
-        if (!hasPackageIntegrity(integrity)) throw new Error("ZIP mapping requires canonical SHA-256 integrity. Reload the application to register it.");
+        // Share one verified package load per physical URL and expected digest.
+        if (!hasPackageIntegrity(integrity)) throw new Error("ZIP mapping requires canonical SHA-256 integrity.");
         const key = new URL("?" + new URLSearchParams({ url, integrity }), self.registration.scope).href;
         if (this._promises.has(key)) return this._promises.get(key);
 
         const promise = (async () => {
-            const cache = await caches.open(this._cacheName);
-            const cached = await cache.match(key);
-            // Legacy URL-only responses can be verified and copied, but may belong to a different digest.
-            const response = cached ?? await caches.match(url, { cacheName: this._legacyCacheName });
-            if (response) {
-                let zip;
-                try {
-                    zip = await this._readCachedPackage(cached ?? response.clone(), integrity);
-                } catch (error) {
-                    console.warn(`sw: Cached ZIP rejected for '${src}' at '${url}'`, error);
-                    if (cached) await cache.delete(key);
+            // Verify stored bytes and evict only the rejected package identity.
+            let cache;
+            try {
+                cache = await caches.open(this._cacheName);
+                const cached = await cache.match(key);
+                if (cached) {
+                    try {
+                        return await this._readCachedPackage(cached, integrity);
+                    } catch (error) {
+                        console.warn(`sw: Cached ZIP rejected for '${src}' at '${url}'`, error);
+                        await cache.delete(key);
+                    }
                 }
-                if (zip) {
-                    if (!cached) await cache.put(key, response);
-                    return zip;
-                }
+            } catch (error) {
+                console.warn(`sw: ZIP cache lookup or eviction failed for '${src}' at '${url}'`, error);
             }
 
             // Native Fetch verifies network and HTTP-cache responses before ZIP parsing or Cache Storage writes.
@@ -154,7 +145,12 @@ class ZipHandler {
             }
             if (!downloaded.ok) throw new Error(`ZIP package could not be loaded (HTTP ${downloaded.status}).`);
             const zip = this._parse(new Uint8Array(await downloaded.clone().arrayBuffer()));
-            await cache.put(key, downloaded);
+            // Keep the verified package in memory even when Cache Storage cannot persist it.
+            try {
+                await cache?.put(key, downloaded);
+            } catch (error) {
+                console.warn(`sw: Could not cache verified ZIP for '${src}' at '${url}'`, error);
+            }
             return zip;
         })();
 
@@ -498,20 +494,31 @@ class ZipHandler {
 
 // registered physical asset format handlers
 const assetHandlers = [
-    new ZipHandler(DB_PREFIX ? `xshell-sw-verified-packages-${DB_PREFIX}` : "xshell-sw-verified-packages", "xshell-sw-packages" + DEPLOYMENT_NAME)
+    new ZipHandler(DB_PREFIX ? `xshell-sw-verified-packages-${DB_PREFIX}` : "xshell-sw-verified-packages")
 ];
 
 // open the persistent Service Worker state database
 function openDB() {
     return new Promise((resolve, reject) => {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
+        let blocked = false;
 
         req.onupgradeneeded = () => {
+            // Clear only the obsolete mapping record as part of the schema upgrade.
             const db = req.result;
             if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+            else req.transaction.objectStore(STORE_NAME).delete("state");
         };
 
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+            // Close a delayed connection if the upgrade had already reported a blocker.
+            if (blocked) req.result.close();
+            else resolve(req.result);
+        };
+        req.onblocked = () => {
+            blocked = true;
+            reject(new Error("Service Worker mapping storage is awaiting an upgrade. Close other application tabs and reload."));
+        };
         req.onerror = () => reject(req.error);
     });
 }
@@ -520,24 +527,32 @@ function openDB() {
 async function saveDBState(key, value) {
     const db = await openDB();
 
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(value, key);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-    });
+    try {
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(value, key);
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error ?? new Error("Service Worker mapping storage transaction aborted."));
+        });
+    } finally {
+        db.close();
+    }
 }
 
 // load one Service Worker state value
 async function loadDBState(key) {
     const db = await openDB();
 
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const req = tx.objectStore(STORE_NAME).get(key);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
+    try {
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, "readonly");
+            const req = tx.objectStore(STORE_NAME).get(key);
+            req.onsuccess = () => resolve(req.result);
+            tx.onabort = () => reject(tx.error ?? new Error("Service Worker mapping storage transaction aborted."));
+        });
+    } finally {
+        db.close();
+    }
 }
 
 // lazily load the durable Service Worker mapping state
@@ -545,8 +560,11 @@ function getState() {
     if (state) return Promise.resolve(state);
 
     stateLoadPromise ??= loadDBState("state").then(persistedState => {
-        state = persistedState || { rules: [] };
+        const rules = persistedState === undefined ? [] : persistedState?.rules;
+        state = { rules: [...mergeMappings(new Map(), rules).values()] };
         return state;
+    }).finally(() => {
+        stateLoadPromise = null;
     });
 
     return stateLoadPromise;
@@ -563,35 +581,30 @@ function normalizeRule(rule) {
     src.hash = "";
     src.pathname = src.pathname.replace(/\/+$/, "") || "/";
 
-    return { ...rule, src: src.href };
+    // Keep only the routing fields and require integrity for every ZIP.
+    const zip = assetHandlers.some(handler => handler.canHandle(rule.dst));
+    if (zip && !hasPackageIntegrity(rule.integrity)) {
+        throw new Error(`ZIP mapping '${src.href}' requires canonical SHA-256 integrity.`);
+    }
+    if (!zip && Object.hasOwn(rule, "integrity")) {
+        throw new Error(`Directory mapping '${src.href}' must omit ZIP integrity.`);
+    }
+    return zip ? { src: src.href, dst: rule.dst, integrity: rule.integrity } : { src: src.href, dst: rule.dst };
 }
 
-// add mappings while preserving immutable source-to-destination ownership
-async function registerMappings(rules) {
+// validate both restored and incoming mappings with the same immutable ownership rules
+function mergeMappings(rulesBySrc, rules) {
     if (!Array.isArray(rules)) throw new Error("Service Worker mappings must be an array.");
 
-    const currentState = await getState();
-    const rulesBySrc = new Map(currentState.rules.map(normalizeRule).map(rule => [rule.src, rule]));
-
-    // merge new mappings into the existing durable registry
-    for (const incomingRule of rules.map(normalizeRule)) {
-        const zip = assetHandlers.some(handler => handler.canHandle(incomingRule.dst));
-        if (zip && !hasPackageIntegrity(incomingRule.integrity)) {
-            throw new Error(`ZIP mapping '${incomingRule.src}' requires canonical SHA-256 integrity.`);
-        }
-        if (!zip && Object.hasOwn(incomingRule, "integrity")) {
-            throw new Error(`Directory mapping '${incomingRule.src}' must omit ZIP integrity.`);
-        }
+    for (const rule of rules) {
+        const incomingRule = normalizeRule(rule);
         const registeredRule = rulesBySrc.get(incomingRule.src);
 
         if (registeredRule) {
             if (registeredRule.dst !== incomingRule.dst) {
                 throw new Error(`Service Worker mapping '${incomingRule.src}' is already registered to '${registeredRule.dst}' and cannot be remapped to '${incomingRule.dst}'.`);
             }
-            // Permit only the first trusted digest for a legacy ZIP with the same destination.
-            if (zip && !Object.hasOwn(registeredRule, "integrity")) {
-                rulesBySrc.set(incomingRule.src, { ...registeredRule, integrity: incomingRule.integrity });
-            } else if (registeredRule.integrity !== incomingRule.integrity) {
+            if (registeredRule.integrity !== incomingRule.integrity) {
                 throw new Error(`Service Worker mapping '${incomingRule.src}' already has different integrity metadata.`);
             }
             continue;
@@ -599,9 +612,14 @@ async function registerMappings(rules) {
 
         rulesBySrc.set(incomingRule.src, incomingRule);
     }
+    return rulesBySrc;
+}
 
-    // persist the complete candidate registry before publishing it in memory
-    const candidateState = { ...currentState, rules: [...rulesBySrc.values()] };
+async function registerMappings(rules) {
+    // Persist the complete candidate registry before publishing it in memory.
+    const currentState = await getState();
+    const rulesBySrc = mergeMappings(new Map(currentState.rules.map(rule => [rule.src, rule])), rules);
+    const candidateState = { rules: [...rulesBySrc.values()] };
     await saveDBState("state", candidateState);
     state = candidateState;
 }
@@ -619,9 +637,21 @@ self.addEventListener("install", event => {
     console.log("sw: installing ...");
 });
 
-// claim existing application clients after activation
+// remove only the obsolete cache names that uniquely identify this standard deployment
+async function deleteObsoletePackageCache() {
+    // The old names joined path segments with hyphens, colliding with mounts containing hyphens.
+    if (scopePathname !== SCOPE_PREFIX || self.location.pathname !== SCOPE_PREFIX + "sw.js" || /[/-]/.test(scopeInnerPath)) return;
+    const name = "xshell-sw-packages" + (scopeInnerPath ? "-" + scopeInnerPath : "");
+    try {
+        await caches.delete(name);
+    } catch (error) {
+        console.warn(`sw: Could not remove obsolete package cache '${name}'`, error);
+    }
+}
+
+// claim existing application clients after activation cleanup
 self.addEventListener("activate", event => {
-    event.waitUntil(self.clients.claim());
+    event.waitUntil(deleteObsoletePackageCache().then(() => self.clients.claim()));
     console.log("sw: activated");
 });
 

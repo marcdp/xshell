@@ -119,6 +119,8 @@ tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as rep
   Chromium integration verifies Cookbook startup and ZIP-backed resources under static hosting. See [Packaging](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md).
 - Service Worker consumption of expanded directories and supported immutable ZIP destinations is implemented, but that is separate from producing a
   complete repository-driven application distribution.
+- XShell is alpha software. Obsolete experimental repository formats and browser storage representations may be incompatible. Reload the
+  application after an incompatible Service Worker update so bootstrap can register its mappings with the active worker.
 - Declarative navigation intent mapping and dispatch remain outside V0.
 - XShell targets Baseline 2026 Web Platform capabilities and secure contexts; it does not provide legacy-browser polyfills or downlevel builds.
 

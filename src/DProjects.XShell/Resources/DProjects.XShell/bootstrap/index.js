@@ -302,7 +302,7 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
             }
             if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${name}@${version}`);
             validateArtifactIntegrity(entry, entry.hash, manifestUrl);
-            return { name, hash: entry.hash, integrity: entry.integrity, version, repositoryPosition,
+            return { name, hash: entry.hash, ...(entry.hash === "dev" ? {} : { integrity: entry.integrity }), version, repositoryPosition,
                 dependencies: entry.dependencies, manifestUrl };
         }
         throw new Error(`Cannot resolve module: ${reference}`);
@@ -484,8 +484,9 @@ function createModuleSelection({ app, modules }, profileId) {
             // Resolve the requested module from the catalogs before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
-            const { version, repositoryPosition, manifestUrl } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
-            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl };
+            const { version, repositoryPosition, manifestUrl, hash, integrity } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
+            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl, hash,
+                ...(hash === "dev" ? {} : { integrity }) };
         },
 
         async install(reference, candidate) {
@@ -497,12 +498,13 @@ function createModuleSelection({ app, modules }, profileId) {
             }
             // Recheck the confirmed source using the same precedence as the next bootstrap.
             const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
-            const { repositoryPosition, manifestUrl } = await resolveRepositoryVersion(reference).catch(error => {
+            const { repositoryPosition, manifestUrl, hash, integrity } = await resolveRepositoryVersion(reference).catch(error => {
                 if (candidate) throw new Error(changed, { cause: error });
                 throw error;
             });
             const repository = repositories[repositoryPosition];
-            if (candidate && (candidate.reference !== reference || candidate.configUrl !== manifestUrl ||
+            if (candidate && (candidate.id !== id || candidate.version !== version || candidate.reference !== reference ||
+                candidate.configUrl !== manifestUrl || candidate.hash !== hash || candidate.integrity !== integrity ||
                 candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
 
             // Read the latest selection after the asynchronous lookup.
@@ -527,9 +529,11 @@ function createModuleSelection({ app, modules }, profileId) {
 // module manifests
 async function loadModuleManifest(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
+    const context = `${module.name}@${module.version} (${module.manifestUrl})`;
+    signal?.throwIfAborted();
+    validateArtifactIntegrity(module, module.hash, context);
     const options = { signal };
     if (module.hash !== "dev") options.integrity = module.integrity;
-    const context = `${module.name}@${module.version} (${module.manifestUrl})`;
     let response;
     try {
         response = await fetch(module.manifestUrl, options);
@@ -1320,7 +1324,7 @@ async function main() {
                     channel.port1.close();
                     if (event.data?.type === "registered") {
                         // A previous worker may still control this tab during a rolling update.
-                        if (event.data.zipIntegrity !== true && config.xshell.serviceWorker.mappings.some(rule => rule.integrity !== undefined)) {
+                        if (event.data.zipIntegrity !== true) {
                             reject(new Error("The active Service Worker does not verify ZIP integrity. Reload the application after the worker updates."));
                         } else resolve();
                     } else if (event.data?.type === "error") {

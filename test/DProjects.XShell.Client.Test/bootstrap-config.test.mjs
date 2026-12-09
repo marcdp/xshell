@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { hostScript, fillResolverRules, moduleSelectionKey, normalizeManifest, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
+import { hostScript, fillResolverRules, loadModuleManifest, moduleSelectionKey, normalizeManifest, orderModuleGraph, resolveModuleGraph } from "./helpers/manifest-composition.mjs";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -690,14 +690,17 @@ test("production uses indexed hashes and sends the generated application-relativ
     }
 });
 
-test("startup requires an integrity-aware controlling worker before importing from production ZIPs", async () => {
+test("startup requires an integrity-aware controlling worker before importing the runtime", async () => {
     const reply = { type: "registered" };
-    const production = await start(application(), { reply });
+    const production = await start(application(), { reply, environment: "Production" });
     assert.match(production.errors[0]?.message, /active Service Worker does not verify ZIP integrity/);
     assert.equal(production.imported, undefined);
 
     const development = application({ hash: "dev" }, { xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } } });
-    assert.deepEqual((await start(development, { reply })).errors, []);
+    const outdated = await start(development, { reply });
+    assert.match(outdated.errors[0]?.message, /Reload the application after the worker updates/);
+    assert.equal(outdated.imported, undefined);
+    assert.deepEqual((await start(development)).errors, []);
 });
 
 test("bootstrap rejects invalid production generation identities in catalogs and manifests", async () => {
@@ -755,6 +758,28 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
     development.get(repositoryUrl).modules.app.versions["1.0.0"].integrity = manifestIntegrity;
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
+});
+
+test("the shared manifest loader validates selected integrity before calling Fetch", async t => {
+    const manifestUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const hash = generationHash("app", "1.0.0");
+    const module = { name: "app", version: "1.0.0", hash, manifestUrl };
+    const documents = application();
+    const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
+    for (const invalid of [module, { ...module, integrity: "sha256-AA==" }]) {
+        await assert.rejects(loadModuleManifest(invalid), /Invalid or missing SHA-256 integrity/);
+    }
+    await assert.rejects(loadModuleManifest({ ...module, hash: "dev", integrity: undefined }), /Development artifacts must omit integrity/);
+    const reason = new Error("Inspection cancelled");
+    await assert.rejects(loadModuleManifest(module, AbortSignal.abort(reason)), error => error === reason);
+    assert.equal(fetch.mock.callCount(), 0);
+
+    const signal = new AbortController().signal;
+    assert.equal((await loadModuleManifest({ ...module, integrity: manifestIntegrity }, signal)).hash, hash);
+    assert.deepEqual(fetch.mock.calls[0].arguments, [manifestUrl, { signal, integrity: manifestIntegrity }]);
+    documents.set(manifestUrl, entry("app", "1.0.0", { hash: "dev" }).manifest);
+    await loadModuleManifest({ ...module, hash: "dev" }, signal);
+    assert.deepEqual(fetch.mock.calls[1].arguments, [manifestUrl, { signal }]);
 });
 
 test("manifest Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
