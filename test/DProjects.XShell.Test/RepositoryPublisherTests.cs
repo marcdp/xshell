@@ -105,6 +105,42 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task TemporarilyLockedStagedArchiveDelaysPublication(bool cancel) {
+            Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block renaming a directory with an open archive.");
+            var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
+            try {
+                var repository = Path.Combine(workspace.FullName, "repository");
+                var catalogPath = Path.Combine(repository, "index.json");
+                var package = await BuildAsync(workspace.FullName, "demo");
+                var publisher = new RepositoryPublisher();
+                using var token = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+                // Deny the first rename by withholding delete sharing on one of the staged files.
+                Task<IReadOnlyList<BuiltPackage>> publication;
+                using (var reader = new FileStream(Path.Combine(package.StagedDirectory, "module.zip"), FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                    publication = publisher.PublishAsync(repository, _ => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token.Token);
+                    Assert.False(publication.IsCompleted);
+                    Assert.False(File.Exists(catalogPath));
+                    if (cancel) token.Cancel();
+                }
+                if (cancel) {
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication);
+                    Assert.False(File.Exists(catalogPath));
+                    Assert.True(Directory.Exists(package.StagedDirectory));
+                } else {
+                    await publication;
+                    Assert.True(File.Exists(Path.Combine(repository, package.RelativeDirectory, "module.zip")));
+                    var committed = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
+                    Assert.Equal(package.Hash, committed.Modules[package.Id][package.Version].Hash);
+                }
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
+
+        [Theory]
         [InlineData("demo", "1.0.0", "1.0.0-rc.1")]
         [InlineData("xshell", "1.0.0-rc.1", "1.0.0")]
         [InlineData("demo", "1.0.0+build.1", "1.0.0+build.2")]

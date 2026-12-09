@@ -4,6 +4,9 @@ namespace DProjects.XShell.Services {
 
         // consts
         private const string IndexName = "index.json";
+        private const int WindowsAccessDenied = unchecked((int)0x80070005);
+        private const int WindowsSharingViolation = unchecked((int)0x80070020);
+        private const int WindowsLockViolation = unchecked((int)0x80070021);
 
         // methods
         internal async Task<IReadOnlyList<BuiltPackage>> PublishAsync(string repositoryPath,
@@ -76,7 +79,7 @@ namespace DProjects.XShell.Services {
             foreach (var (source, target) in pendingPackages) {
                 cancellationToken.ThrowIfCancellationRequested();
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                Directory.Move(source, target);
+                await InstallGenerationAsync(source, target, cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, cancellationToken);
@@ -85,6 +88,24 @@ namespace DProjects.XShell.Services {
         }
 
         // private methods
+        private static async Task InstallGenerationAsync(string source, string target, CancellationToken cancellationToken) {
+            // Windows can report access denied when even one file in the staged directory is briefly open.
+            const int retryLimit = 6;
+            for (var attempt = 0; ; attempt++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                try {
+                    Directory.Move(source, target);
+                    return;
+                } catch (IOException exception) when (OperatingSystem.IsWindows() && attempt < retryLimit &&
+                    (exception.HResult is WindowsAccessDenied or WindowsSharingViolation or WindowsLockViolation) &&
+                    Directory.Exists(source) && !Path.Exists(target)) {
+                    await Task.Delay(100 << attempt, cancellationToken);
+                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                    throw new IOException($"Cannot install immutable package from '{source}' to '{target}': {exception.Message}", exception);
+                }
+            }
+        }
+
         private static async Task CleanupGenerationsAsync(string repositoryPath, RepositoryIndex committed, IReadOnlyList<BuiltPackage> packages,
             Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
             // Enumerate only the modules in this publication after the catalog has been committed or confirmed unchanged.
