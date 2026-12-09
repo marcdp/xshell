@@ -2,7 +2,7 @@ export default class FilesystemsSearchProvider {
 
     // ctor
     constructor({filesystems}) {
-        // Retain only the Filesystems discovery Service; queries never open an instance or credentials.
+        // Discover registrations without opening Filesystem instances.
         this.filesystems = filesystems;
     }
 

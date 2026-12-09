@@ -18,7 +18,7 @@ Accepted — Implemented.
 - Preferences exposes independent Identity management and shared ownership-aware Vault editors. Exact-record preconditions and generation
   and session signals protect delayed UI operations. Reset targets Vault alone. Internal atomic Identity replacement drains Vault and the
   participating Identity generation while preserving the encrypted Vault database.
-- Public restoration, archives, synchronization, and Filesystem authentication integration remain separate work.
+- Public restoration, archives, and synchronization remain separate work.
 
 The browser-local boundary is cooperative. Arbitrary hostile same-origin code can bypass application coordination, invoke unlocked
 Vault operations, or read public Identity metadata. Ownership adds organizational and lifecycle guarantees within a shared session.
@@ -411,12 +411,12 @@ must be replaced for protected work. Independent metadata access and historical 
 
 ## Consumers and subsequent Filesystem integration
 
-Named Filesystems currently manage provider-specific credentials through dedicated Vault Secret entries. Future integration can store a
-[qualified Connection reference](../30-subsystems/60-authentication.md#declarative-connection-references) as `connection` and pass it unchanged
-to Authenticated Fetch. A missing or null configuration value means the Filesystems Service does not request Vault authentication.
+Named Filesystems use the shared [qualified Connection reference](../30-subsystems/60-authentication.md#declarative-connection-references)
+as a top-level `connection` field. Filesystems passes the reference unchanged to Authenticated Fetch for HTTP requests.
+A missing or null field requests ordinary execution where the provider supports it.
 
-Retiring the Filesystems-specific credential mechanism and addressing Authenticated Fetch transport limitations are separate work. The same selection
-and protected execution model is reusable by DataSets, Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).
+The Filesystems-specific credential mechanism is retired. The same selection and protected execution model is reusable by DataSets,
+Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).
 
 ## Alternatives considered
 
@@ -470,7 +470,7 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
    security invariants, and regressions.
 
 The phases are sequential. Intermediate checkpoints need not be independently releasable. Ownership and lifecycle operations become production-ready
-only once they enforce the applicable coordination and integrity guarantees. Filesystem authentication integration follows as a separate task.
+once they enforce the applicable coordination and integrity guarantees.
 
 ## Non-goals
 

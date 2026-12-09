@@ -45,9 +45,10 @@ export default class TestFilesystemProvider {
             ? url : url.substring(0, queryIndex) + (fragmentIndex === -1 ? "" : url.substring(fragmentIndex));
     }
 
-    constructor(services, options = {}, credentials = null) {
+    constructor(services, options = {}, transport) {
         // Record options-derived identity before exercising failure and Loader sharing behavior.
-        const call = { url: TestFilesystemProvider.optionsDefinition.getUrl(options), options: structuredClone(options), credentials, number: calls.length + 1 };
+        const call = { url: TestFilesystemProvider.optionsDefinition.getUrl(options), options: structuredClone(options),
+            authenticated: transport.authenticated, number: calls.length + 1 };
         calls.push(call);
         for (const waiter of waiters.filter(item => calls.length >= item.count)) waiter.resolve();
         waiters = waiters.filter(item => calls.length < item.count);

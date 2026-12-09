@@ -6,7 +6,9 @@ export default {
         description:"Create or edit a Vault Connection without retrieving its saved provider configuration.",
         properties:{
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
-            connectionId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."}
+            connectionId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."},
+            initialName:{type:"string", default:"", state:true, query:true, description:"Suggested name for a new Connection."},
+            initialRealm:{type:"string", default:"", state:true, query:true, description:"Suggested realm for a new Connection."}
         }
     },
 
@@ -103,6 +105,8 @@ export default {
                         state.realm = original.realm;
                         state.providerLabel = providers.find(provider => provider.id === original.authType)?.label ?? original.authType;
                     } else {
+                        state.name = state.initialName || "";
+                        state.realm = state.initialRealm || "";
                         state.identityOptions = await vaultIdentityOptions(identities, true);
                         state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "";
                     }

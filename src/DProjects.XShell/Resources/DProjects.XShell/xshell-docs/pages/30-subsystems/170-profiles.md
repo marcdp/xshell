@@ -153,7 +153,7 @@ See [Persistent logging](150-logging.md) for logging and how to inspect historic
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
 | Vault data, authentication, session, worker, and generation lock | Active profile |
 | Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
-| Filesystem registrations and stored provider credentials | Active profile through Preferences and Vault |
+| User-created Filesystem registrations | Active profile through Preferences |
 | Persistent IndexedDB logs and matching notifications | Application mount and active profile |
 | Files written through the XShell OPFS provider | Application mount and active profile |
 | Legacy or unrelated origin-root files, remote and external files, server-managed temporary files | Not owned by Profiles |

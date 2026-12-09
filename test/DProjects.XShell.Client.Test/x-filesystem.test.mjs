@@ -30,7 +30,11 @@ const editors = {
     image: { page: "page:x-filesystem:/pages/editor-image.js", label: "Open", icon: "x-preview", extensions: ["png", "png.aes"] },
     iframe: { page: "page:x-filesystem:/pages/editor-iframe.js", label: "Open", icon: "x-preview", extensions: ["pdf"] }
 };
-const testConfig = { app: { baseUrl: "https://example.test/" } };
+const testConfig = {app:{baseUrl:"https://example.test/"}, xshell:{assets:{path:"/_assets/xshell"}}};
+const testResolver = {resolve(id) {
+    assert.equal(id, "esm:/_assets/xshell/utils/connection-reference.js");
+    return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection-reference.js", import.meta.url).href};
+}};
 
 function createServices(values = {}) {
     // Model the owning Services context while recording only dependencies providers actually request.
@@ -60,36 +64,6 @@ function createPreferences(initial = [], events = []) {
     };
 }
 
-function createVault(initial = [], events = []) {
-    // Model the Vault value boundary without exposing its storage convention to callers.
-    const values = new Map(initial.map(([key, value]) => [key, structuredClone(value)]));
-    const calls = {has: [], get: [], set: [], delete: []};
-    let getError = null;
-    return {
-        calls,
-        failGet(error) { getError = error; },
-        secrets: {
-            async has(name) {
-                calls.has.push(name);
-                events.push(`vault.secrets.has:${name}`);
-                return values.has(name);
-            },
-            async get(name) {
-                calls.get.push(name);
-                events.push(`vault.secrets.get:${name}`);
-                if (getError) throw getError;
-                return values.has(name) ? structuredClone(values.get(name)) : undefined;
-            },
-            async set(name, value, options) {
-                calls.set.push([name, structuredClone(value), structuredClone(options)]);
-                events.push(`vault.secrets.set:${name}`);
-                values.set(name, structuredClone(value));
-            },
-            async remove(name) { calls.delete.push(name); events.push(`vault.secrets.remove:${name}`); values.delete(name); }
-        }
-    };
-}
-
 function createRuntime(providers, services = {}, diagnostics = logger) {
     // Build scheme-dispatched providers beside a global Resolver and Loader with no Filesystem category.
     const jsonValidator = new JsonValidator();
@@ -110,7 +84,7 @@ function createRuntime(providers, services = {}, diagnostics = logger) {
         resolver,
         loader,
         serviceScope,
-        filesystems: new Filesystems({logger: diagnostics, config, jsonValidator, preferences: services.preferences, vault: services.vault, services: serviceScope}, {providers})
+        filesystems: new Filesystems({logger: diagnostics, config, jsonValidator, preferences: services.preferences, resolver: testResolver, services: serviceScope}, {providers})
     };
 }
 
@@ -127,13 +101,11 @@ function createConnectionTestRuntime() {
             parseUrl(url) { return {path: url.slice(6)}; },
             getUrl({path}) { return "probe:" + path.replace(/\\/$/, ""); }
         };
-        static credentialsDefinition = {
-            schema: {type: "object", required: ["token"], properties: {token: {type: "string", minLength: 1}}}
-        };
+        static authentication = "optional";
         static getCacheKey(url) { return url; }
-        constructor({probe}, options, credentials) {
+        constructor({probe}, options, transport) {
             this.probe = probe;
-            probe.calls.push(["construct", options, credentials]);
+            probe.calls.push(["construct", options, transport.authenticated]);
             if (probe.constructorError) throw probe.constructorError;
         }
         start() {
@@ -152,14 +124,13 @@ function createConnectionTestRuntime() {
         createDirectory() { this.probe.calls.push(["createDirectory"]); }
         delete() { this.probe.calls.push(["delete"]); }
     }`);
-    const preferences = createPreferences([["x-filesystem:filesystem:work", {name: "work", provider: "probe", options: {}}]]);
-    const vault = createVault([["x-filesystem-credentials-776f726b", {token: "stored"}]]);
-    const filesystems = new Filesystems({config: testConfig, jsonValidator: new JsonValidator(), preferences, vault,
+    const preferences = createPreferences([["x-filesystem:filesystem:work", {name: "work", provider: "probe", connection:"work:files", options: {}}]]);
+    const filesystems = new Filesystems({config: testConfig, jsonValidator: new JsonValidator(), preferences, resolver: testResolver,
         services: createServices({probe}), bus: {emit(...args) { events.push(args); }},
         logger: {debug(...args) { diagnostics.push(args); }, error(...args) { diagnostics.push(args); }}
     }, {providers: {probe: {implementation, options: {path: "/default/"}}}});
-    const testConnection = (options = {}, credentials = {token: "form-secret"}, control) => filesystems.test("probe", options, credentials, control);
-    return {filesystems, calls, events, preferences, vault, diagnostics, probe, testConnection};
+    const testConnection = (options = {}, connection = "work:unsaved", control) => filesystems.test("probe", options, connection, control);
+    return {filesystems, calls, events, preferences, diagnostics, probe, testConnection};
 }
 
 function createController(options = {commands, editors}) {
@@ -227,7 +198,7 @@ test("Filesystems.open resolves and imports providers locally", async () => {
             parseUrl(url) { if (!this.schema) throw new Error("missing descriptor context"); const separator = url.indexOf(":"); return {scheme: url.slice(0, separator).toLowerCase(), resource: url.slice(separator + 1)}; },
             getUrl(options) { if (!this.schema) throw new Error("missing descriptor context"); return options.scheme + ":" + options.resource.toLowerCase(); }
         };
-        constructor(services, options, credentials = null) { this.options = structuredClone(options); this.url = Implementation.optionsDefinition.getUrl(options); this.credentials = credentials; options.tag = "provider mutation"; }
+        constructor(services, options, transport) { this.options = structuredClone(options); this.url = Implementation.optionsDefinition.getUrl(options); this.authenticated = transport.authenticated; options.tag = "provider mutation"; }
     }`);
     const providerOptions = {tag: "configured", resource: "authored"};
     const jsonValidator = new JsonValidator();
@@ -240,7 +211,7 @@ test("Filesystems.open resolves and imports providers locally", async () => {
     const second = await filesystems.open("test:DEMO");
     assert.deepEqual(instance.options, {tag: "configured", scheme: "test", resource: "DEMO"});
     assert.equal(instance.url, "test:demo");
-    assert.equal(instance.credentials, null);
+    assert.equal(instance.authenticated, false);
     assert.notStrictEqual(instance, second);
     assert.deepEqual(providerOptions, {tag: "changed", resource: "authored"});
     for (const value of [null, undefined, "", "   ", 0, false, {}, []]) {
@@ -262,9 +233,9 @@ test("Filesystems contract exposes named management, URL projection, testing, an
     assert.deepEqual(FilesystemsContract.events["filesystems:definitions-changed"].detail.action.schema.enum, ["saved", "removed"]);
 });
 
-test("Filesystems.test uses supplied credentials and an uncached instance without storage, events, or mutations", async () => {
+test("Filesystems.test uses the selected transport and an uncached instance without storage, events, or mutations", async () => {
     // Prime both caches with the test URL and verify neither cached provider is used or replaced.
-    const {filesystems, calls, testConnection, preferences, vault, events, diagnostics} = createConnectionTestRuntime();
+    const {filesystems, calls, testConnection, preferences, events, diagnostics} = createConnectionTestRuntime();
     const named = await filesystems.openNamed("work");
     const raw = await filesystems.open("probe:/default");
     assert.notStrictEqual(named, raw);
@@ -274,11 +245,10 @@ test("Filesystems.test uses supplied credentials and an uncached instance withou
     assert.strictEqual(await filesystems.openNamed("work"), named);
     assert.strictEqual(await filesystems.open("probe:/default"), raw);
     assert.deepEqual(calls, [
-        ["construct", {path: "/default/"}, {token: "stored"}], ["construct", {path: "/default"}, null],
-        ["construct", {path: "/default/"}, {token: "form-secret"}], ["start"], ["getEntry", "/"], ["dispose"]
+        ["construct", {path: "/default/"}, true], ["construct", {path: "/default"}, false],
+        ["construct", {path: "/default/"}, true], ["start"], ["getEntry", "/"], ["dispose"]
     ]);
     assert.deepEqual(preferences.calls, {set: 0, delete: 0});
-    assert.deepEqual(vault.calls, {get: ["x-filesystem-credentials-776f726b"], has: [], set: [], delete: []});
     assert.deepEqual(events, []);
     assert.doesNotMatch(JSON.stringify(diagnostics), /form-secret|stored/u);
 
@@ -289,7 +259,7 @@ test("Filesystems.test uses supplied credentials and an uncached instance withou
     assert.deepEqual(calls.map(call => call[0]), ["construct", "start", "getEntry", "dispose", "construct"]);
 });
 
-test("Filesystems.test rejects invalid providers, options, unsafe URLs, and credentials before opening", async () => {
+test("Filesystems.test rejects invalid providers, options, unsafe URLs, and references before opening", async () => {
     const {filesystems, calls, testConnection, diagnostics} = createConnectionTestRuntime();
     const validator = new JsonValidator();
     for (const [result, message] of [
@@ -299,8 +269,8 @@ test("Filesystems.test rejects invalid providers, options, unsafe URLs, and cred
         [await testConnection(null), "Filesystem provider options are invalid."],
         [await testConnection({path: "relative-secret"}), "Filesystem provider options are invalid."],
         [await testConnection({path: "//user:password@example.test"}), "Filesystem provider options are invalid."],
-        [await filesystems.test("probe", {}), "Filesystem provider credentials are invalid."],
-        [await testConnection({}, {token: 12}), "Filesystem provider credentials are invalid."]
+        [await testConnection({}, "work:"), "Filesystem Connection reference is invalid."],
+        [await testConnection({}, {token: 12}), "Filesystem Connection reference is invalid."]
     ]) {
         assert.deepEqual(result, {success: false, error: message, duration: result.duration});
         assert.equal(validator.validate(result, FilesystemsContract.methods.test.returns.schema).valid, true);
@@ -330,7 +300,7 @@ test("Filesystems.test sanitizes provider failures and disposes every constructe
         };
         const result = await testConnection();
         assert.equal(result.success, false);
-        assert.equal(result.error, "Unable to access the filesystem root directory.");
+        assert.equal(result.error, entry === privateError ? "Unable to access the filesystem root directory." : "The filesystem root is missing or is not a directory.");
         assert.deepEqual(calls.slice(1), [["start"], ["getEntry", "/"], ["dispose"]]);
     }
 
@@ -475,10 +445,9 @@ test("Filesystems.getUrl clones options and stays outside runtime and persistenc
     }`);
     const jsonValidator = new JsonValidator();
     const preferences = createPreferences();
-    const vault = createVault();
     const services = createServices();
     const events = [];
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services,
+    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, resolver: testResolver, services,
         bus: {emit(...args) { events.push(args); }}}, {
         providers: {preview: {implementation, options: {root: "default", path: {name: "defaultPath"}}}}
     });
@@ -487,7 +456,6 @@ test("Filesystems.getUrl clones options and stays outside runtime and persistenc
     assert.deepEqual(options, {path: {name: "supplied"}});
     assert.equal(await filesystems.getUrl("preview", {}), "preview:default/defaultPath");
     assert.deepEqual(preferences.calls, {set: 0, delete: 0});
-    assert.deepEqual(vault.calls, {has: [], get: [], set: [], delete: []});
     assert.deepEqual(services.resolved, []);
     assert.deepEqual(events, []);
 });
@@ -497,10 +465,9 @@ test("Filesystems emits definition changes only after successful save and remova
     const notifications = [];
     const bus = {emit(type, detail) { notifications.push({type, detail:structuredClone(detail)}); }};
     const preferences = createPreferences();
-    const vault = createVault();
     const jsonValidator = new JsonValidator();
     const implementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js", import.meta.url).href;
-    const filesystems = new Filesystems({logger, bus, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
+    const filesystems = new Filesystems({logger, bus, config: testConfig, jsonValidator, preferences, resolver: testResolver, services: createServices({jsonValidator})}, {
         providers: {https: {implementation, options: {scheme: "https"}}}
     });
 
@@ -523,11 +490,10 @@ test("Filesystems emits definition changes only after successful save and remova
 });
 
 test("Filesystems suppresses failed-mutation events and isolates committed persistence from notification and logger failures", async t => {
-    // Reject authentication, Secret writes, and Preferences writes before any domain event is published.
+    // Failed Preferences writes emit no domain event.
     const notifications = [];
     const bus = {emit(type, detail) { notifications.push({type, detail:structuredClone(detail)}); }};
     const preferences = createPreferences();
-    const vault = createVault();
     const jsonValidator = new JsonValidator();
     const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
         static optionsDefinition = {
@@ -535,23 +501,11 @@ test("Filesystems suppresses failed-mutation events and isolates committed persi
             parseUrl(url) { return {scheme: "secure", resource: url.slice(url.indexOf(":") + 1)}; },
             getUrl(options) { return options.scheme + ":" + options.resource; }
         };
-        static credentialsDefinition = {schema: {type: "object", required: ["token"], properties: {token: {type: "string"}}, additionalProperties: false}};
-        constructor(services, options, credentials) { this.url = Implementation.optionsDefinition.getUrl(options); this.credentials = credentials; }
+        constructor(services, options, transport) { this.url = Implementation.optionsDefinition.getUrl(options); this.authenticated = transport.authenticated; }
     }`);
     const options = {providers: {secure: {implementation, options: {scheme: "secure"}}}};
-    const filesystems = new Filesystems({logger, bus, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, options);
+    const filesystems = new Filesystems({logger, bus, config: testConfig, jsonValidator, preferences, resolver: testResolver, services: createServices({jsonValidator})}, options);
     const definition = {name: "work", provider: "secure", options: {resource: "documents"}};
-
-    vault.failGet(new Error("Vault access cancelled."));
-    await assert.rejects(() => filesystems.saveDefinition(definition, {token:"private"}), /Vault access cancelled/u);
-    assert.deepEqual(notifications, []);
-
-    vault.failGet(null);
-    const originalSecretSet = vault.secrets.set;
-    vault.secrets.set = async () => { throw new Error("Secret write failed."); };
-    await assert.rejects(() => filesystems.saveDefinition(definition, {token:"private"}), /Secret write failed/u);
-    assert.deepEqual(notifications, []);
-    vault.secrets.set = originalSecretSet;
 
     const originalPreferenceSet = preferences.set.bind(preferences);
     preferences.set = async () => { throw new Error("Preferences write failed."); };
@@ -564,10 +518,10 @@ test("Filesystems suppresses failed-mutation events and isolates committed persi
     const throwingBus = {emit() { throw new Error("Listener failed."); }};
     const {logger: recordingLogger, calls: {warn: warning}} = await createThrowingLogger(t);
     const resilient = new Filesystems({logger: recordingLogger, bus:throwingBus, config:testConfig, jsonValidator,
-        preferences:throwingPreferences, vault, services:createServices({jsonValidator})}, options);
-    await resilient.saveDefinition(definition, {token:"first"});
+        preferences:throwingPreferences, resolver:testResolver, services:createServices({jsonValidator})}, options);
+    await resilient.saveDefinition(definition);
     const cached = await resilient.openNamed("work");
-    await resilient.saveDefinition(definition, {token:"second"});
+    await resilient.saveDefinition({...definition, label:"Updated"});
     assert.notStrictEqual(await resilient.openNamed("work"), cached);
     await resilient.removeDefinition("work");
     assert.deepEqual(await resilient.listDefinitions(), []);
@@ -589,9 +543,9 @@ test("Filesystems.listProviders exposes sorted cloned management metadata only",
 
     const providers = await filesystems.listProviders();
     assert.deepEqual(providers.map(provider => provider.id), ["https", "mem"]);
-    assert.deepEqual(providers.map(provider => provider.credentialsSchema), [null, null]);
+    assert.deepEqual(providers.map(provider => provider.authentication), ["optional", "none"]);
     assert.deepEqual(providers[0].defaults, {scheme: "https"});
-    assert.deepEqual(Object.keys(providers[0]).sort(), ["credentialsSchema", "defaults", "id", "label", "optionsSchema"]);
+    assert.deepEqual(Object.keys(providers[0]).sort(), ["authentication", "defaults", "id", "label", "optionsSchema"]);
     assert.equal(providers[0].optionsSchema.properties.scheme.enum.includes("https"), true);
     assert.equal(Object.hasOwn(providers[0], "implementation"), false);
 
@@ -627,6 +581,8 @@ test("Filesystems saves, lists, replaces, and validates named definitions", asyn
         label: "Work Files",
         description: "Company documents",
         provider: "https",
+        connection: null,
+        source: "preferences",
         options: {host: "files.example.com", path: "/documents", isReadonly: true}
     }]);
 
@@ -661,274 +617,141 @@ test("Filesystems saves, lists, replaces, and validates named definitions", asyn
     assert.equal(preferences.calls.set, writeCount);
 });
 
-test("Filesystems gets defensive definitions and persists credentials only when explicitly requested", async () => {
-    // Keep non-secret definitions in Preferences while validating and storing credential payloads through Vault.
-    const preferences = createPreferences();
-    const vault = createVault();
-    const jsonValidator = new JsonValidator();
-    const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {
-            schema: {type: "object", required: ["scheme", "resource"], properties: {scheme: {const: "secure"}, resource: {type: "string"}}, additionalProperties: false},
-            parseUrl(url) { return {scheme: "secure", resource: url.slice(url.indexOf(":") + 1)}; },
-            getUrl(options) { return options.scheme + ":" + options.resource; }
-        };
-        static credentialsDefinition = {schema: {
-            type: "object", required: ["token"], properties: {token: {type: "string", minLength: 1, writeOnly: true}}, additionalProperties: false
-        }};
-        constructor(services, options, credentials) { this.url = Implementation.optionsDefinition.getUrl(options); this.credentials = credentials; }
+test("configured and stored registrations coexist and conflicting stored data is preserved", async () => {
+    const definition = {name:"documents", provider:"https", options:{host:"stored.test"}};
+    const key = "x-filesystem:filesystem:";
+    const preferences = createPreferences([[key + definition.name, definition], [key + "old", {...definition, name:"old"}]]);
+    const services = createServices();
+    const dependencies = {logger, config:testConfig, jsonValidator:new JsonValidator(), resolver:testResolver, preferences, services};
+    const implementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js", import.meta.url).href;
+    const providers = {https:{implementation, options:{scheme:"https"}}};
+    const definitions = {documents:{provider:"https", connection:"work:files", options:{host:"configured.test"}}};
+    const filesystems = new Filesystems(dependencies, {providers, definitions});
+    assert.deepEqual((await filesystems.listDefinitions()).map(({name, source, connection, conflict}) => [name, source, connection, conflict]),
+        [["documents", "configured", "work:files", true], ["old", "preferences", null, undefined]]);
+    const instance = await filesystems.openNamed("documents");
+    assert.equal(instance.url, "https://configured.test/");
+    assert.equal(await filesystems.open("named:documents"), instance);
+    await assert.rejects(filesystems.saveDefinition(definition), /configured and read-only/);
+    await assert.rejects(filesystems.removeDefinition("documents"), /configured and read-only/);
+    assert.deepEqual(await preferences.get(key + definition.name), definition);
+    assert.deepEqual(preferences.calls, {set:0, delete:0});
+    const withoutConfiguration = new Filesystems(dependencies, {providers});
+    assert.equal((await withoutConfiguration.openNamed("documents")).url, "https://stored.test/");
+    assert.deepEqual(services.resolved, []);
+});
+
+test("Filesystems validates reference syntax, provider capabilities, and legacy registrations before execution", async () => {
+    const implementation = "data:text/javascript," + encodeURIComponent(`export default class {
+        static authentication = "required";
+        static optionsDefinition = {schema:{type:"object"}, parseUrl() { return {}; }, getUrl() { return "secure:"; }};
+        constructor(_services, _options, transport) { this.transport = transport; }
     }`);
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
-        providers: {secure: {implementation, options: {scheme: "secure"}}}
-    });
-    const definition = {name: "work", label: "Work Files", description: "Company documents", provider: "secure", options: {resource: "documents"}};
-
-    assert.equal(await filesystems.getDefinition("missing"), null);
-    await filesystems.saveDefinition(definition, {token: "first-private-token"});
-    assert.deepEqual(vault.calls.set, [[
-        "x-filesystem-credentials-776f726b", {token: "first-private-token"},
-        {label: "Work Files credentials", description: "Credentials for filesystem 'work'."}
-    ]]);
-
-    const loaded = await filesystems.getDefinition("work");
-    assert.deepEqual(loaded, {...definition, credentials: {token: "first-private-token"}});
-    loaded.options.resource = "changed";
-    loaded.credentials.token = "changed";
-    assert.deepEqual(await filesystems.getDefinition("work"), {...definition, credentials: {token: "first-private-token"}});
-
-    const secretWrites = vault.calls.set.length;
-    const secretDeletes = vault.calls.delete.length;
-    await filesystems.saveDefinition({...definition, label: "Updated"}, undefined);
-    assert.equal(vault.calls.set.length, secretWrites);
-    assert.equal(vault.calls.delete.length, secretDeletes);
-    assert.equal((await filesystems.getDefinition("work")).credentials.token, "first-private-token");
-
-    const preferenceWrites = preferences.calls.set;
-    const secretReads = vault.calls.get.length;
-    let credentialError;
-    try {
-        await filesystems.saveDefinition(definition, {token: "", leaked: "never-show-this-value"});
-    } catch (error) {
-        credentialError = error;
+    const legacy = implementation.replace(encodeURIComponent('static authentication = "required";'),
+        encodeURIComponent('static credentialsDefinition = {schema:{type:"object"}};'));
+    const mem = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-mem.js", import.meta.url).href;
+    const key = "x-filesystem:filesystem:";
+    const stored = {name:"old", provider:"secure", options:{}};
+    const preferences = createPreferences([[key + "old", stored], [key + "stale", {name:"stale", provider:"missing", options:{}}]]);
+    const captured = [];
+    const authenticatedFetch = {async fetch(url, init) { captured.push([url, init]); }};
+    const {filesystems, serviceScope} = createRuntime({secure:{implementation}, mem:{implementation:mem}, legacy:{implementation:legacy}},
+        {preferences, authenticatedFetch});
+    const definition = {name:"work", provider:"secure"};
+    for (const connection of ["", "work:", "Work:files", "work:files:extra", false, {}, 1]) {
+        await assert.rejects(filesystems.saveDefinition({...definition, connection}), /Connection reference must be/);
     }
-    assert.match(credentialError?.message ?? "", /Invalid Filesystem provider credentials/);
-    assert.doesNotMatch(credentialError.message, /never-show-this-value|first-private-token/);
-    assert.equal(preferences.calls.set, preferenceWrites);
-    assert.equal(vault.calls.get.length, secretReads);
-    assert.equal(vault.calls.set.length, secretWrites);
-
-    await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(vault.calls.delete, ["x-filesystem-credentials-776f726b"]);
-    assert.equal((await filesystems.getDefinition("work")).credentials, null);
+    await assert.rejects(filesystems.saveDefinition(definition, {token:"retired"}), /one definition/);
+    await assert.rejects(filesystems.saveDefinition({...definition, options:{connection:"work:files"}}), /outside provider options/);
+    await assert.rejects(filesystems.saveDefinition({...definition, provider:"mem", connection:"work"}), /does not support Vault authentication/);
+    await assert.rejects(filesystems.saveDefinition(definition), /requires a Connection reference/);
+    await assert.rejects(filesystems.open("secure:"), /requires a Connection reference/);
+    await assert.rejects(filesystems.open("legacy:"), /uses retired credentials/);
+    assert.equal((await filesystems.getDefinition("old")).needsConnectionReview, true);
+    await assert.rejects(filesystems.openNamed("old"), /Review and re-save/);
+    await assert.rejects(filesystems.saveDefinition(stored), /Choose a Connection reference/);
+    assert.deepEqual(await preferences.get(key + "old"), stored);
+    await filesystems.saveDefinition({...stored, connection:"unprovisioned:files"});
+    const {transport} = await filesystems.openNamed("old");
+    assert.equal(transport.authenticated, true);
+    await filesystems.removeDefinition("stale");
+    assert.equal(await filesystems.getDefinition("stale"), null);
+    assert.deepEqual(serviceScope.resolved, []);
+    await transport.request("https://files.test", {connection:"different", method:"POST"});
+    assert.deepEqual(captured, [["https://files.test", {connection:"unprovisioned:files", method:"POST"}]]);
 });
 
-test("Filesystems authenticates before credential saves and preserves persistence and cache on authentication failure", async () => {
-    // Observe cross-Service ordering while simulating cancelled interactive vault access.
-    const events = [];
-    const definitionKey = "x-filesystem:filesystem:work";
-    const credentialKey = "x-filesystem-credentials-776f726b";
-    const original = {name: "work", label: "Original", provider: "secure", options: {resource: "documents"}};
-    const preferences = createPreferences([[definitionKey, original]], events);
-    const vault = createVault([[credentialKey, {token: "original-token"}]], events);
-    const jsonValidator = new JsonValidator();
-    const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {
-            schema: {type: "object", required: ["scheme", "resource"], properties: {scheme: {const: "secure"}, resource: {type: "string"}}, additionalProperties: false},
-            parseUrl(url) { return {scheme: "secure", resource: url.slice(url.indexOf(":") + 1)}; },
-            getUrl(options) { return options.scheme + ":" + options.resource; }
-        };
-        static credentialsDefinition = {schema: {
-            type: "object", required: ["token"], properties: {token: {type: "string", minLength: 1, writeOnly: true}}, additionalProperties: false
-        }};
-        constructor(services, options, credentials) { this.url = Implementation.optionsDefinition.getUrl(options); this.credentials = credentials; }
-    }`);
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
-        providers: {secure: {implementation, options: {scheme: "secure"}}}
+test("HTTP Filesystems bind the configured reference to all requests and never fall back to ordinary Fetch", async t => {
+    const key = "x-filesystem:filesystem:";
+    const options = {host:"files.test", path:"/docs"};
+    const preferences = createPreferences([[key + "old", {name:"old", provider:"https", options}]]);
+    const implementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js", import.meta.url).href;
+    const native = t.mock.method(globalThis, "fetch", async () => Response.json({path:"/docs", type:"directory"}));
+    let failure;
+    const authenticated = t.mock.fn(async (url, init) => {
+        if (failure) throw failure;
+        if (init.method === "PUT") {
+            assert.equal(init.duplex, "half");
+            assert.equal(await new Response(init.body).text(), "streamed");
+            return Response.json({path:"/docs/file.txt", type:"file"});
+        }
+        if (url.pathname.endsWith(".txt")) return new Response("contents");
+        return Response.json({path:"/docs", type:"directory"});
     });
-    const cached = await filesystems.openNamed("work");
-    events.length = 0;
-    vault.failGet(new Error("Vault access cancelled."));
-
-    // Reject before either write and retain both the stored definition and named runtime instance.
-    const updated = {...original, label: "Updated"};
-    await assert.rejects(() => filesystems.saveDefinition(updated, {token: "replacement-token"}), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.secrets.get:${credentialKey}`]);
-    assert.equal(preferences.calls.set, 0);
-    assert.equal(vault.calls.set.length, 0);
-    assert.equal(vault.calls.delete.length, 0);
-    assert.deepEqual(await filesystems.listDefinitions(), [{...original, description: ""}]);
-    assert.strictEqual(await filesystems.openNamed("work"), cached);
-
-    // Persist credentials before Preferences and invalidate the cache only after both writes succeed.
-    vault.failGet(null);
-    events.length = 0;
-    await filesystems.saveDefinition(updated, {token: "replacement-token"});
-    assert.deepEqual(events, [`vault.secrets.get:${credentialKey}`, `vault.secrets.set:${credentialKey}`, `preferences.set:${definitionKey}`]);
-    assert.notStrictEqual(await filesystems.openNamed("work"), cached);
-});
-
-test("Filesystems authenticates before credential removal and skips Vault when credentials are preserved", async () => {
-    // Distinguish explicit credential removal from an omitted credential operation.
-    const events = [];
-    const definitionKey = "x-filesystem:filesystem:work";
-    const credentialKey = "x-filesystem-credentials-776f726b";
-    const preferences = createPreferences([], events);
-    const vault = createVault([[credentialKey, {token: "private-token"}]], events);
-    const jsonValidator = new JsonValidator();
-    const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {
-            schema: {type: "object", required: ["scheme", "resource"], properties: {scheme: {const: "secure"}, resource: {type: "string"}}, additionalProperties: false},
-            parseUrl(url) { return {scheme: "secure", resource: url.slice(url.indexOf(":") + 1)}; },
-            getUrl(options) { return options.scheme + ":" + options.resource; }
-        };
-        static credentialsDefinition = {schema: {type: "object", properties: {token: {type: "string"}}, additionalProperties: false}};
-    }`);
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
-        providers: {secure: {implementation, options: {scheme: "secure"}}}
+    const {filesystems, serviceScope} = createRuntime({https:{implementation, options:{scheme:"https"}}}, {
+        preferences, authenticatedFetch:{fetch:authenticated}
     });
-    const definition = {name: "work", provider: "secure", options: {resource: "documents"}};
-
-    await filesystems.saveDefinition(definition, undefined);
-    assert.deepEqual(events, [`preferences.set:${definitionKey}`]);
-
-    // Preserve the Secret, Preferences, and cached instance when interactive access is cancelled.
-    const cached = await filesystems.openNamed("work");
-    events.length = 0;
-    vault.failGet(new Error("Vault access cancelled."));
-    await assert.rejects(() => filesystems.saveDefinition(definition, null), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `vault.secrets.get:${credentialKey}`]);
-    assert.equal(preferences.calls.set, 1);
-    assert.equal(vault.calls.delete.length, 0);
-    assert.strictEqual(await filesystems.openNamed("work"), cached);
-
-    // Authenticate and delete only when the deterministic credential Secret exists.
-    vault.failGet(null);
-    events.length = 0;
-    await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `vault.secrets.get:${credentialKey}`, `vault.secrets.remove:${credentialKey}`, `preferences.set:${definitionKey}`]);
-
-    // Save normally without authentication when explicit removal finds no credential Secret.
-    events.length = 0;
-    vault.failGet(new Error("must not authenticate"));
-    await filesystems.saveDefinition(definition, null);
-    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `preferences.set:${definitionKey}`]);
-});
-
-test("Filesystems removes stale definitions and deterministic credentials without resolving providers", async () => {
-    // Keep removed and broken provider registrations deletable without importing provider implementations.
-    const events = [];
-    const removedKey = "x-filesystem:filesystem:legacy";
-    const brokenKey = "x-filesystem:filesystem:broken";
-    const removedCredentialKey = "x-filesystem-credentials-6c6567616379";
-    const preferences = createPreferences([
-        [removedKey, {name: "legacy", provider: "removed-provider", options: {}}],
-        [brokenKey, {name: "broken", provider: "broken-provider", options: {}}]
-    ], events);
-    const vault = createVault([[removedCredentialKey, {token: "private-token"}]], events);
-    const jsonValidator = new JsonValidator();
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
-        providers: {"broken-provider": {implementation: "data:text/javascript,throw new Error('must not import')"}}
-    });
-
-    // Preserve the stale definition when interactive vault access is cancelled.
-    vault.failGet(new Error("Vault access cancelled."));
-    await assert.rejects(() => filesystems.removeDefinition("legacy"), /Vault access cancelled/);
-    assert.deepEqual(events, [`vault.secrets.has:${removedCredentialKey}`, `vault.secrets.get:${removedCredentialKey}`]);
-    assert.equal((await filesystems.listDefinitions()).some(definition => definition.name === "legacy"), true);
-
-    // Remove the deterministic Secret before deleting the stale definition.
-    vault.failGet(null);
-    events.length = 0;
-    await filesystems.removeDefinition("legacy");
-    assert.deepEqual(events, [
-        `vault.secrets.has:${removedCredentialKey}`,
-        `vault.secrets.get:${removedCredentialKey}`,
-        `vault.secrets.remove:${removedCredentialKey}`,
-        `preferences.delete:${removedKey}`
+    for (const [name, connection] of [["first", "work:files"], ["second", "personal"], ["ordinary", null]]) {
+        await filesystems.saveDefinition({name, provider:"https", connection, options});
+    }
+    const first = await filesystems.openNamed("first"), second = await filesystems.openNamed("second");
+    const raw = await filesystems.open("https://files.test/docs");
+    assert.notEqual(first, second);
+    assert.notEqual(first, raw);
+    assert.deepEqual(serviceScope.resolved, []);
+    for (const filesystem of [raw, await filesystems.openNamed("old"), await filesystems.openNamed("ordinary")]) {
+        assert.equal((await filesystem.getEntry("/")).type, "directory");
+        assert.equal((await filesystem.getReadUrl("/file.txt")).url, "https://files.test/docs/file.txt");
+    }
+    const {signal} = new AbortController();
+    await first.getEntry("/", {signal, connection:"wrong:files"});
+    await second.getEntry("/");
+    assert.equal(await new Response(await first.loadReadStream("/file.txt")).text(), "contents");
+    const stream = new Blob(["streamed"]).stream();
+    await first.saveFile("/file.txt", stream, {signal});
+    const calls = authenticated.mock.calls.map(({arguments:[url, init]}) => [url.href, init.connection, init.method, init.headers.get("Accept"), init.signal]);
+    assert.deepEqual(calls, [
+        ["https://files.test/docs", "work:files", "GET", "application/vnd.dprojects.fs.entry+json", signal],
+        ["https://files.test/docs", "personal", "GET", "application/vnd.dprojects.fs.entry+json", undefined],
+        ["https://files.test/docs/file.txt", "work:files", "GET", "*/*", undefined],
+        ["https://files.test/docs/file.txt", "work:files", "PUT", "application/vnd.dprojects.fs.entry+json", signal]
     ]);
-    assert.equal((await filesystems.listDefinitions()).some(definition => definition.name === "legacy"), false);
-
-    events.length = 0;
-    await filesystems.removeDefinition("broken");
-    assert.deepEqual(events, ["vault.secrets.has:x-filesystem-credentials-62726f6b656e", `preferences.delete:${brokenKey}`]);
-
-    events.length = 0;
-    await filesystems.removeDefinition("missing");
-    assert.deepEqual(events, ["preferences.delete:x-filesystem:filesystem:missing"]);
-});
-
-test("Filesystems removes an ordinary non-secret definition without authenticating Vault", async () => {
-    // Prove a normal provider definition does not trigger interactive access when no credential Secret exists.
-    const events = [];
-    const definitionKey = "x-filesystem:filesystem:memory";
-    const credentialKey = "x-filesystem-credentials-6d656d6f7279";
-    const preferences = createPreferences([[definitionKey, {name: "memory", provider: "mem", options: {instance: "workspace"}}]], events);
-    const vault = createVault([], events);
-    vault.failGet(new Error("must not authenticate"));
-    const jsonValidator = new JsonValidator();
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})});
-
-    await filesystems.removeDefinition("memory");
-
-    assert.deepEqual(events, [`vault.secrets.has:${credentialKey}`, `preferences.delete:${definitionKey}`]);
-    assert.deepEqual(vault.calls.get, []);
-    assert.deepEqual(vault.calls.delete, []);
-    assert.deepEqual(await filesystems.listDefinitions(), []);
-});
-
-test("Filesystems opens named definitions with stored credentials and invalidates credential-bearing instances", async () => {
-    // Reconstruct name-cached providers after credential updates and remove only the associated credential Secret.
-    const preferences = createPreferences();
-    const vault = createVault();
-    const jsonValidator = new JsonValidator();
-    const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {
-            schema: {type: "object", required: ["scheme", "resource"], properties: {scheme: {const: "secure"}, resource: {type: "string"}}, additionalProperties: false},
-            parseUrl(url) { return {scheme: "secure", resource: url.slice(url.indexOf(":") + 1)}; },
-            getUrl(options) { return options.scheme + ":" + options.resource; }
-        };
-        static credentialsDefinition = {schema: {
-            type: "object", required: ["token"], properties: {token: {type: "string", minLength: 1, writeOnly: true}}, additionalProperties: false
-        }};
-        constructor(services, options, credentials) { this.url = Implementation.optionsDefinition.getUrl(options); this.credentials = credentials; }
-    }`);
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
-        providers: {secure: {implementation, options: {scheme: "secure"}}}
-    });
-    const definition = {name: "work", label: "Work", provider: "secure", options: {resource: "documents"}};
-
-    await filesystems.saveDefinition(definition, {token: "first-private-token"});
-    const first = await filesystems.open("named:work");
-    assert.equal(first.url, "secure:documents");
-    assert.deepEqual(first.credentials, {token: "first-private-token"});
-    assert.strictEqual(await filesystems.openNamed("work"), first);
-
-    await filesystems.saveDefinition(definition, {token: "second-private-token"});
-    const second = await filesystems.openNamed("work");
-    assert.notStrictEqual(second, first);
-    assert.deepEqual(second.credentials, {token: "second-private-token"});
-    assert.equal(second.url.includes("private-token"), false);
-
-    // Names that differ only by case or punctuation address separate credentials.
-    for (const name of ["Work", "work.a", "work_a", "work-a"]) await filesystems.saveDefinition({...definition, name}, {token:name});
-    for (const name of ["Work", "work.a", "work_a", "work-a"]) assert.deepEqual((await filesystems.openNamed(name)).credentials, {token:name});
-    assert.deepEqual((await filesystems.openNamed("work")).credentials, {token:"second-private-token"});
-
-    await filesystems.removeDefinition("work");
-    assert.deepEqual(vault.calls.delete, ["x-filesystem-credentials-776f726b"]);
-    assert.equal(await filesystems.getDefinition("work"), null);
-
-    const deletes = vault.calls.delete.length;
-    await filesystems.removeDefinition("missing");
-    assert.equal(vault.calls.delete.length, deletes);
+    await assert.rejects(first.getReadUrl("/file.txt"), /Direct read URLs are unsupported/);
+    await assert.rejects(first.getEntry("/", {signal:AbortSignal.abort()}), {name:"AbortError"});
+    for (const [code, diagnostic] of [["identity-not-found", /Identity does not exist/], ["connection-not-found", /No eligible/],
+        ["connection-ambiguous", /Multiple Vault Connections/], ["connection-realm-mismatch", /outside the selected/]]) {
+        failure = Object.assign(new Error("synthetic private detail"), {code});
+        await assert.rejects(first.getEntry("/"), {code});
+        const result = await filesystems.test("https", options, "work:files");
+        assert.match(result.error, diagnostic);
+        assert.doesNotMatch(result.error, /synthetic private detail/);
+        assert.equal(authenticated.mock.calls.at(-1).arguments[1].connection, "work:files");
+    }
+    failure = new DOMException("Vault access cancelled.", "AbortError");
+    assert.equal((await filesystems.test("https", options, "work:files")).error, "Vault authentication was cancelled.");
+    assert.equal(native.mock.callCount(), 3);
+    await filesystems.removeDefinition("first");
+    assert.equal(await filesystems.getDefinition("first"), null);
+    assert.equal((await filesystems.getDefinition("second")).connection, "personal");
+    assert.ok(serviceScope.resolved.every(name => name === "authenticatedFetch"));
 });
 
 test("Filesystems.openNamed preserves options and caches by registration name", async () => {
     // Materialize named definitions directly so non-URL options survive and names remain independent identities.
     const preferences = createPreferences();
-    const vault = createVault();
     const jsonValidator = new JsonValidator();
     const implementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js", import.meta.url).href;
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, vault, services: createServices({jsonValidator})}, {
+    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, preferences, resolver: testResolver, services: createServices({jsonValidator})}, {
         providers: {https: {implementation, options: {scheme: "https"}}}
     });
     const options = {host: "files.example.com", path: "/documents", isReadonly: true};
@@ -965,7 +788,7 @@ test("Filesystems.openNamed preserves options and caches by registration name", 
     }
 });
 
-test("Filesystems.openNamed evicts failed creation and retries with null credentials", async () => {
+test("Filesystems.openNamed evicts failed creation and retries with ordinary transport", async () => {
     // Exercise named in-flight sharing and failed-entry eviction independently from raw provider cache keys.
     const preferences = createPreferences();
     const providerUrl = new URL("./fixtures/filesystem-provider.mjs?case=named", import.meta.url).href;
@@ -979,7 +802,7 @@ test("Filesystems.openNamed evicts failed creation and retries with null credent
     await assert.rejects(() => filesystems.openNamed("retry"), /Simulated Filesystem provider failure/);
     const retried = await filesystems.openNamed("retry");
     assert.equal(retried.number, 2);
-    assert.deepEqual(provider.getCalls().map(call => call.credentials), [null, null]);
+    assert.deepEqual(provider.getCalls().map(call => call.authenticated), [false, false]);
 
     await filesystems.saveDefinition({name: "shared", provider: "test", options: {scheme: "test", resource: "shared"}});
     const [first, second] = await Promise.all([filesystems.openNamed("shared"), filesystems.openNamed("shared")]);
@@ -988,12 +811,10 @@ test("Filesystems.openNamed evicts failed creation and retries with null credent
 });
 
 test("Filesystems module exposes only the intended default implementation", async () => {
-    // Keep private credential validation internal without introducing a test-only production API.
+    // Expose only the Filesystems Service implementation.
     const module = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/services/filesystems.js");
     const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/services/filesystems.js", import.meta.url), "utf8");
     assert.deepEqual(Object.keys(module), ["default"]);
-    assert.doesNotMatch(source, /JSON\.stringify\(\s*(?:credentials|copy)/);
-    assert.match(source, /credentials cannot be cloned\./);
 });
 
 test("Filesystems.open preserves local provider memory identity semantics without Loader materialization", async t => {
@@ -1076,7 +897,7 @@ test("providers can define query-independent cache identity", async () => {
 });
 
 test("Filesystems constructs from validated options without injecting the projected URL", async () => {
-    // Verify construction receives the URL representation as options and leaves credentials null.
+    // Verify construction receives URL-derived options and an ordinary request transport.
     const providerUrl = new URL("./fixtures/filesystem-provider.mjs?case=context", import.meta.url).href;
     const provider = await import(providerUrl);
     provider.reset();
@@ -1087,7 +908,7 @@ test("Filesystems constructs from validated options without injecting the projec
     assert.deepEqual(loader.registry, []);
     assert.deepEqual(provider.getCalls().map(call => call.url), ["test:demo"]);
     assert.deepEqual(provider.getCalls().map(call => call.options), [{tag: "configured", scheme: "test", resource: "demo"}]);
-    assert.deepEqual(provider.getCalls().map(call => call.credentials), [null]);
+    assert.deepEqual(provider.getCalls().map(call => call.authenticated), [false]);
 });
 
 test("Filesystems requires valid provider options definitions and resolves dependencies lazily", async () => {
@@ -1119,7 +940,7 @@ test("Filesystems requires valid provider options definitions and resolves depen
             parseUrl(url) { const separator = url.indexOf(":"); return {scheme: url.slice(0, separator), resource: url.slice(separator + 1)}; },
             getUrl(options) { return options.scheme + ":" + options.resource; }
         };
-        constructor({vault, services}, options, credentials = null) { this.vault = vault; this.services = services; this.options = options; this.credentials = credentials; }
+        constructor({vault, services}, options, transport) { this.vault = vault; this.services = services; this.options = options; this.authenticated = transport.authenticated; }
     }`);
     const jsonValidator = new JsonValidator();
     const serviceScope = createServices({jsonValidator, vault: {credential: "work"}, unused: {}});
@@ -1129,54 +950,9 @@ test("Filesystems requires valid provider options definitions and resolves depen
     const instance = await filesystems.open("test:demo");
     assert.deepEqual(instance.vault, {credential: "work"});
     assert.strictEqual(instance.services, serviceScope);
-    assert.equal(instance.credentials, null);
+    assert.equal(instance.authenticated, false);
     assert.deepEqual(serviceScope.resolved, ["vault"]);
     delete globalThis.__filesystemConstructions;
-});
-
-test("Filesystems recognizes optional provider credential descriptors without requiring a payload", async () => {
-    // Validate descriptor structure during ordinary opening while leaving required credential fields dormant when no payload is supplied.
-    for (const [credentialsSource, expected] of [
-        ["static credentialsDefinition = null;", /invalid static credentialsDefinition.*expected an object/],
-        ["static credentialsDefinition = [];", /invalid static credentialsDefinition.*expected an object/],
-        ["static credentialsDefinition = {};", /must define static credentialsDefinition\.schema/],
-        ["static credentialsDefinition = {schema: null};", /invalid static credentialsDefinition\.schema.*expected a JSON Schema object/],
-        ["static credentialsDefinition = {schema: []};", /invalid static credentialsDefinition\.schema.*expected a JSON Schema object/],
-        ["static credentialsDefinition = {schema: {type: 'object', patternProperties: {'[': {type: 'string'}}}};", /invalid static credentialsDefinition\.schema/]
-    ]) {
-        globalThis.__filesystemCredentialConstructions = 0;
-        const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-            static optionsDefinition = {schema: {type: "object"}, parseUrl() { return {}; }, getUrl() { return "test:"; }};
-            ${credentialsSource} constructor() { globalThis.__filesystemCredentialConstructions++; }
-        }`);
-        const jsonValidator = new JsonValidator();
-        const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, {
-            providers: {test: {implementation}}
-        });
-        await assert.rejects(() => filesystems.open("test:"), expected);
-        assert.equal(globalThis.__filesystemCredentialConstructions, 0);
-    }
-
-    const implementationWithoutCredentials = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {schema: {type: "object"}, parseUrl() { return {}; }, getUrl() { return "test:"; }};
-        constructor(services, options, credentials) { this.credentials = credentials; }
-    }`);
-    const jsonValidator = new JsonValidator();
-    const withoutCredentials = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, {
-        providers: {test: {implementation: implementationWithoutCredentials}}
-    });
-    assert.equal((await withoutCredentials.open("test:")).credentials, null);
-
-    const implementation = "data:text/javascript," + encodeURIComponent(`export default class Implementation {
-        static optionsDefinition = {schema: {type: "object"}, parseUrl() { return {}; }, getUrl() { return "test:"; }};
-        static credentialsDefinition = {schema: {type: "object", required: ["token"], properties: {token: {type: "string"}}, additionalProperties: false}};
-        constructor(services, options, credentials) { this.credentials = credentials; }
-    }`);
-    const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: createServices({jsonValidator})}, {
-        providers: {test: {implementation}}
-    });
-    assert.equal((await filesystems.open("test:")).credentials, null);
-    delete globalThis.__filesystemCredentialConstructions;
 });
 
 test("Filesystems requires valid URL parsing and projection contracts", async () => {
@@ -1306,17 +1082,16 @@ test("Filesystems options validate commands, keyed editors, and closed provider 
 });
 
 test("filesystem implementations retain direct dependency/options construction", () => {
-    // Construct every provider from options plus separate credentials, never a projected URL option.
+    // Construct every provider directly from options without a projected URL option.
     const services = new Proxy({}, {get() { throw new Error("Filesystem provider unexpectedly resolved a Service"); }});
     const handle = {kind: "directory"};
-    const credentials = {token: "runtime-only"};
     const providers = [
         new Filesystem({isReadonly: true}),
-        new FilesystemMem(services, {instance: "direct", isReadonly: true}, credentials),
-        new FilesystemHttp(services, {scheme: "https", host: "example.test", path: "/files/", isReadonly: true}, credentials),
+        new FilesystemMem(services, {instance: "direct", isReadonly: true}),
+        new FilesystemHttp(services, {scheme: "https", host: "example.test", path: "/files/", isReadonly: true}),
         new FilesystemOpfs({config:{app:{basePath:"/"}, xshell:{assets:{path:"/_assets/xshell"}}},
-            profiles:{current:{id:"default"}}, resolver:{resolve:key => ({url:key})}}, {isReadonly: true}, credentials),
-        new FilesystemFile(services, {handle, isReadonly: true}, credentials)
+            profiles:{current:{id:"default"}}, resolver:{resolve:key => ({url:key})}}, {isReadonly: true}),
+        new FilesystemFile(services, {handle, isReadonly: true})
     ];
 
     assert.deepEqual(providers.map(provider => provider.url), ["", "mem:direct", "https://example.test/files", "opfs:", "file:"]);

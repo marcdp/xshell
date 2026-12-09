@@ -23,6 +23,9 @@ namespace DProjects.XShell.Test {
         [Fact]
         public Task PackedIdentityAndVaultPreferencesRenderInFirefox() => RunProductionRuntimeAsync("identity-preferences-firefox");
 
+        [Fact]
+        public Task PackedFilesystemsUseVaultConnectionReferences() => RunProductionRuntimeAsync("filesystem-authentication");
+
         private static async Task RunProductionRuntimeAsync(string scenario) {
             // Select the native browser required by the scenario.
             var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
@@ -72,6 +75,10 @@ namespace DProjects.XShell.Test {
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
                             Client = new() { ["services.temp.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp") }
                         };
+                        if (scenario == "filesystem-authentication") {
+                            options.Client["services.filesystems.options.definitions"] =
+                                JsonSerializer.SerializeToElement(new { scratch = new { provider = "mem" } });
+                        }
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
@@ -92,6 +99,7 @@ namespace DProjects.XShell.Test {
                         "charts" => "Verified packed Cookbook charts",
                         "identity-preferences" => "Verified packed Identity and Vault Preferences",
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
+                        "filesystem-authentication" => "Verified packed authenticated Filesystems",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

@@ -60,7 +60,7 @@ the intended behavior. See [request and cancellation rules](100-vault.md#request
 `identity-name` and `identity-name:connection-name` are the common XShell convention for authenticated HTTP consumers. A Service that supports
 optional Vault authentication can treat a missing or null configuration value as “no Vault authentication requested” and call ordinary Fetch
 itself. When a reference is configured, pass it unchanged as `{...init, connection: definition.connection}` to Authenticated Fetch.
-This is a consumer-side decision: Authenticated Fetch itself never runs anonymously. Filesystem and DataSet integration is not implemented here.
+Named Filesystems use this convention. See [Named Filesystem definitions](130-filesystems.md#named-filesystem-definitions).
 
 ## Authentication protocols
 

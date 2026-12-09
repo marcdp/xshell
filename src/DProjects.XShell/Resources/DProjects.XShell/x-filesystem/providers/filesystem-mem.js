@@ -128,7 +128,7 @@ export default class FilesystemMem extends Filesystem {
     }
 
     // constructor
-    constructor(services, options = {}, credentials = null) {
+    constructor(services, options = {}) {
         super(options);
 
         this._entries = new Map();

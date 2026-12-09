@@ -19,6 +19,7 @@ export default {
                         <x-listview-column label="Filesystem" width="12em"></x-listview-column>
                         <x-listview-column label="Label"></x-listview-column>
                         <x-listview-column label="Provider" width="8em"></x-listview-column>
+                        <x-listview-column label="Connection"></x-listview-column>
                         <x-listview-column label="Actions" width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add filesystem" command="add" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -27,9 +28,12 @@ export default {
                         <x-listview-item x-for="item in state.items" x-key="name" x-prop:value="item.name" icon="x-filesystem" x-attr:label="item.name">
                             <span x-text="item.label"></span>
                             <span x-text="item.provider"></span>
+                            <span x-text="item.connection ?? '—'"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="item.source == 'configured'" class="anchor" icon="x-preview" tooltip="Inspect configured filesystem"
+                                    x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="item.source != 'configured'" class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="item.source != 'configured'" class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
@@ -133,7 +137,7 @@ export default {
                 // Confirm deletion before removing the named registration.
                 const name = event.currentTarget.dataset.name;
                 const item = state.items.find(value => value.name === name);
-                if (!item) return;
+                if (!item || item.source === "configured") return;
 
                 await this.runAction(async () => {
                     const result = await dialog.confirm({

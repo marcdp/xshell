@@ -305,7 +305,7 @@ async function verifyFilesystems() {
     const filesystems = new Filesystems({ logger: new Logger({}), bus, config, jsonValidator: new JsonValidator(), preferences: {
         async get(key, fallback) { return values.get(key) ?? fallback; },
         async set(key, value) { values.set(key, value); },
-        async list() { return [...values.values()].map(value => ({ value })); }
+        async list(prefix) { return [...values].filter(([name]) => name.startsWith(prefix)).map(([name, value]) => ({ name, value })); }
     } }, { providers: { mem: { implementation: location.origin + "/resources/x-filesystem/providers/filesystem-mem.js" } } });
     const preferences = new Map([["x-layout-main.menuCollapsed", !verifyShortcuts]]);
     for (const [name, value] of Object.entries({ logger: new Logger({}), bus, config, loader, resolver, modules, areas, menus, navigation, filesystems, preferences, services: root, i18n: {} })) {

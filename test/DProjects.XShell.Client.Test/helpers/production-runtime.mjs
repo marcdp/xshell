@@ -25,6 +25,7 @@ const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestic
 const chartConsumers = ["viewport", "navigator", "polar-axis", "polar-grid", "color-legend"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
+let filesystemFixtureFile = "";
 let site = {name: "root", prefix: ""};
 
 function staticServer(repositoryOnly) {
@@ -45,6 +46,26 @@ function staticServer(repositoryOnly) {
                 return finish(401, headers);
             }
             return finish(200, {...headers, "Content-Type":"application/json"}, '{"items":["authenticated"]}');
+        }
+        const filesystemRoot = site.prefix + "/filesystem-fixture/docs";
+        if (scenario === "filesystem-authentication" && !repositoryOnly && (path === filesystemRoot || path === filesystemRoot + "/sample.txt")) {
+            // Exercise the HTTP provider's real methods, body, and content negotiation after Vault authentication.
+            if (request.headers.authorization !== "Basic " + Buffer.from("work:synthetic").toString("base64")) return finish(401);
+            const entry = {path, type:path === filesystemRoot ? "directory" : "file"};
+            const file = {path:filesystemRoot + "/sample.txt", type:"file"};
+            if (request.method === "PUT" && path === file.path) {
+                const chunks = [];
+                for await (const chunk of request) chunks.push(chunk);
+                filesystemFixtureFile = Buffer.concat(chunks).toString();
+                return finish(200, {"Content-Type":"application/json"}, JSON.stringify(file));
+            }
+            if (request.headers.accept === "application/vnd.dprojects.fs.entries+json") {
+                return finish(200, {"Content-Type":"application/vnd.dprojects.fs.entries+json"}, JSON.stringify(file) + "\n");
+            }
+            if (request.headers.accept === "application/vnd.dprojects.fs.entry+json") {
+                return finish(200, {"Content-Type":"application/json"}, JSON.stringify(entry));
+            }
+            return finish(200, {"Content-Type":"text/plain"}, filesystemFixtureFile);
         }
         try {
             let file;
@@ -589,7 +610,7 @@ function phase6Element(selector, scope = "") {
     }
 }
 
-async function installPhase6Services(page, xshellUrl) {
+async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
     // Obtain the existing production bootstrap's composition; don't construct substitute Services.
     const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
         awaitPromise:true});
@@ -598,7 +619,8 @@ async function installPhase6Services(page, xshellUrl) {
         functionDeclaration: `function () {
             const services = this.find(instance => instance._servicesInitialized)._services;
             globalThis.phase6 = {
-                identities:services.resolve("identities"), vault:services.resolve("vault")
+                identities:services.resolve("identities"), vault:services.resolve("vault"),
+                ...(${withFilesystems} && {filesystems:services.resolve("filesystems"), navigation:services.resolve("navigation")})
             };
             return true;
         }`});
@@ -677,6 +699,96 @@ function identityPreferencesControls(page) {
         await page.evaluate(`(${menu(label)}.click(), true)`);
     };
     return {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu};
+}
+
+async function verifyPackedFilesystemAuthentication() {
+    // Use a mounted production site so framework imports and worker requests go through the packaged bootstrap.
+    site = {name:"prefix", prefix:"/apps/demo"};
+    const base = localhostOrigin(appServer);
+    await withChromiumPage(join(workspace, "filesystem-authentication"), async page => {
+        await page.send("Page.navigate", {url:base + site.prefix + "/"});
+        await waitForPage(page, home);
+        const config = await effectiveConfig(page);
+        await installPhase6Services(page, base + config.app.basePath + config.xshell.assets.path + "/xshell.js", true);
+        const password = "synthetic filesystem Vault password";
+        const remotePath = site.prefix + "/filesystem-fixture";
+        const setup = await page.evaluate(`(async () => {
+            const {filesystems, identities, vault} = phase6;
+            const scratch = await filesystems.getDefinition("scratch");
+            const configuredRoot = await (await filesystems.open("named:scratch")).getEntry("/");
+            await vault.initialize({password:${JSON.stringify(password)}});
+            const owner = await identities.create({name:"work"});
+            const root = location.origin + ${JSON.stringify(remotePath)};
+            const create = (name, realm, username) => owner.connections.create(name,
+                {realm, authType:"httpBasic", authInfo:{username, password:"synthetic"}});
+            await create("files", root + "/", "work");
+            await create("narrow", root + "/docs/", "wrong");
+            await create("outside", root + "/elsewhere/", "work");
+            await vault.lock();
+            const options = {host:location.host, path:${JSON.stringify(remotePath + "/docs")}};
+            for (const [name, connection] of [["documents","work:files"], ["automatic","work"], ["missing","work:missing"], ["mismatch","work:outside"]]) {
+                await filesystems.saveDefinition({name, provider:"http", connection, options});
+            }
+            phase6.documents = await filesystems.openNamed("documents");
+            return [scratch.source, scratch.connection, configuredRoot.type, vault.status, phase6.documents.url];
+        })()`);
+        assert.deepEqual(setup, ["configured", null, "directory", "locked", base + remotePath + "/docs"]);
+
+        const {match, field, timeout, click, set} = identityPreferencesControls(page);
+        const manager = "preferences/filesystems.js", detail = "preferences/filesystems-detail.js";
+        const unlock = "preferences/vault-unlock.js", editor = "preferences/vault-connection.js";
+        await page.evaluate(`phase6.navigation.navigate({href:"page:x-filesystem:/pages/preferences/filesystems.js", open:"stack"}).then(() => true)`);
+        await timeout(match('x-button[tooltip="Inspect configured filesystem"][data-name="scratch"]', manager), "Configured registration did not render");
+        await click("Edit documents", manager, 'x-button[tooltip="Edit"][data-name="documents"]');
+        const connection = field("Connection", detail);
+        await timeout(connection + '?.value === "work:files"', "The locked editor did not preserve the qualified reference");
+        const control = connection + '?.shadowRoot?.querySelector("select")';
+        await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work") &&
+            [...(${control}?.options ?? [])].some(option => option.textContent.includes("metadata unavailable"))`,
+        "The editor did not show Identity-only and unavailable Connection choices");
+        assert.equal(await page.evaluate("phase6.vault.status"), "locked");
+
+        // The root lookup must open the real unlock dialog and continue with the selected Connection.
+        await click("Test", detail);
+        await set("Master password", password, unlock);
+        await click("Unlock", unlock);
+        await timeout(match('x-notice[label="Connection test"][type="success"]', detail), "Authenticated Filesystem Test did not reach its root");
+
+        // Create through the existing Connection editor and refresh the original Filesystem draft.
+        await click("Add Connection", detail, 'x-button[tooltip="Add Connection"]');
+        await timeout(field("Name", editor) + '?.value === "documents"', "The Vault Connection editor did not receive the suggested name");
+        await timeout(field("Realm URL", editor) + "?.value === " + JSON.stringify(base + remotePath + "/docs/"), "The Vault Connection realm was not prefilled");
+        await set("Realm URL", base + remotePath + "/docs/future/", editor);
+        await set("Provider", "httpBasic", editor);
+        await set("Username", "work", editor);
+        await set("Password", "synthetic", editor);
+        await click("Save", editor);
+        await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work:documents")`,
+            "The original editor did not list the newly saved Connection");
+        await timeout(connection + '?.value === "work:files"', "The Filesystem draft did not survive the stacked editor");
+
+        const operations = await page.evaluate(`(async () => {
+            const {documents, filesystems, vault, identities} = phase6;
+            const root = await documents.getEntry("/");
+            const written = await documents.saveFile("/sample.txt", "authenticated file");
+            const entries = (await Array.fromAsync(documents.getEntries("/"))).map(({path}) => path);
+            const value = await new Response(await documents.loadReadStream("/sample.txt")).text();
+            const direct = await documents.getReadUrl("/sample.txt").then(() => null, error => error.message);
+            const reject = async name => (await filesystems.openNamed(name)).getEntry("/").then(() => null, error => error.code ?? error.message);
+            const errors = await Promise.all(["automatic","missing","mismatch"].map(reject));
+            await filesystems.removeDefinition("documents");
+            const work = await identities.getByName("work");
+            return [root.type, written.path, entries, value, direct, errors, !!await vault.connections.getInfo("files", {identityId:work.id})];
+        })()`);
+        assert.deepEqual(operations.slice(0, 4), ["directory", "/sample.txt", ["/sample.txt"], "authenticated file"]);
+        assert.match(operations[4], /Direct read URLs are unsupported/);
+        assert.match(operations[5][0], /HTTP 401/);
+        assert.deepEqual(operations[5].slice(1), ["connection-not-found", "connection-realm-mismatch"]);
+        assert.equal(operations[6], true);
+        assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+            params.response.url.endsWith("/utils/connection-reference.js") && params.response.fromServiceWorker));
+    });
+    console.log("Verified packed authenticated Filesystems");
 }
 
 async function verifyPackedIdentityPreferences(packages) {
@@ -2235,6 +2347,8 @@ try {
         await verifyPackedIdentityPreferences(packages);
     } else if (scenario === "identity-preferences-firefox") {
         await verifyFirefoxIdentityPreferences(packages);
+    } else if (scenario === "filesystem-authentication") {
+        await verifyPackedFilesystemAuthentication();
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
     } else {

@@ -1,11 +1,12 @@
 # Filesystems
 
-The `filesystems` Service opens Filesystem instances. Modules contribute four kinds of configuration under `xshell.services.filesystems.options`.
+The `filesystems` Service opens Filesystem instances. Configure it under `xshell.services.filesystems.options`.
 
 - `providers` supply raw storage implementations.
 - `commands` expose explicit filesystem actions.
 - `editors` select the Page that presents a file.
 - `filters` transform content as an editor session loads and saves it.
+- `definitions` register named Filesystems from configuration.
 
 ## Opening a Filesystem
 
@@ -35,19 +36,19 @@ Implementation.optionsDefinition.schema validation
     ↓ Implementation.optionsDefinition.getUrl(options)
 canonical URL
     ↓
-new Implementation(injectedServices, options, credentials)
+new Implementation(injectedServices, options, transport)
 ~~~
 
 The first constructor argument is a lazy proxy over the owning Services context. The second contains only validated provider options; it never contains `url`.
-The optional third argument is the provider `credentials` object and defaults to `null` for raw URL opening. Each provider derives its diagnostic `filesystem.url`
-from the same options projection used by Filesystems. The domain URL identifies the current raw-open request; no synthetic `filesystem:` Loader identity is created.
+The third argument supplies the request transport, which uses ordinary Fetch for raw URL opening. Each provider derives its diagnostic
+`filesystem.url` from the same options projection used by Filesystems. The domain URL identifies the current raw-open request.
 
 The resulting Filesystem is a runtime provider instance, not an individually registered XShell Service. Filesystems owns result caching,
 in-flight promise sharing, and failed-creation eviction. Provider construction does not create Loader registry diagnostics or Bus events.
 
 Use `getUrl(provider, options)` to compute a canonical URL from non-secret options. The method overlays the supplied options on configured defaults,
 validates them, and requires the resulting scheme to match the provider ID. It leaves the supplied options untouched and runs without opening a
-Filesystem, accessing credentials, or writing to storage.
+Filesystem, accessing Vault, or writing to storage.
 
 ~~~js
 const url = await filesystems.getUrl("https", {
@@ -70,91 +71,108 @@ every provider is cached.
 
 ## Testing a Filesystem connection
 
-Use `filesystems.test(provider, options, credentials, {signal})` to check basic access with the current configuration. Filesystems overlays the supplied
-options on the provider defaults, validates options and credentials, and derives the canonical URL. It opens a temporary instance, checks that
-`getEntry("/")` returns the root directory, and disposes of the instance on success or failure. The test leaves both runtime caches, Preferences, and
-Vault credentials untouched, and performs no filesystem writes or definition changes.
+Use `filesystems.test(provider, options, connection, {signal})` to check basic access with the current configuration. Filesystems overlays the supplied
+options on the provider defaults, validates the configuration, and derives the canonical URL. It opens a temporary instance, checks that
+`getEntry("/")` returns the root directory, and disposes of the instance on success or failure. Test uses the same request transport as a named Filesystem.
+It leaves registrations and runtime caches intact. Success verifies access to root metadata.
 
 The result is `{success: true, url, duration}` or `{success: false, error, duration}`, with elapsed time in milliseconds and a sanitized failure message.
-Credentials are optional for providers that allow access without them. The optional final `{signal}` supports cancellation where the provider honors it.
-The root lookup has a 10-second timeout. For `file:`, call from a user gesture so the browser can open the directory picker in the provider's configured
-access mode. The timeout starts after the picker returns, and the returned handle is used only for that attempt. The native picker must be dismissed separately.
-`opfs:` checks the current profile's logical root, and a memory test checks a fresh instance. Success verifies access to root metadata only.
+The optional final `{signal}` supports cancellation. The root lookup has a 10-second timeout. For `file:`, call from a user gesture so the browser can
+open the directory picker in the provider's configured access mode. The timeout starts after the picker returns, and the native picker must be
+dismissed separately. `opfs:` checks the current Profile's logical root, and a memory test checks a fresh instance.
 
 ## Named Filesystem definitions
 
-Filesystems persists non-secret named definitions through Preferences and keeps the private storage-key convention inside the Service. Callers use only the
-Filesystems domain API:
+Use the Filesystems Service to list or inspect configured and user-created definitions and to manage those saved in Preferences.
 
 ~~~js
-await filesystems.listProviders();
 await filesystems.listDefinitions();
-await filesystems.getDefinition("work");
+await filesystems.getDefinition("documents");
 await filesystems.saveDefinition({
-    name: "work",
+    name: "documents",
     label: "Work Files",
-    description: "Company documents and shared project files.",
     provider: "https",
-    options: {
-        scheme: "https",
-        host: "files.example.com",
-        path: "/documents"
-    }
+    connection: "work:company-files",
+    options: {host: "files.example.com", path: "/documents"}
 });
-const filesystem = await filesystems.openNamed("work");
-const sameFilesystem = await filesystems.open("named:work");
-await filesystems.removeDefinition("work");
+const filesystem = await filesystems.openNamed("documents");
+const sameFilesystem = await filesystems.open("named:documents");
+await filesystems.removeDefinition("documents");
 ~~~
 
-Each persisted definition contains `name`, `label`, `description`, `provider`, and the definition's own `options`. Filesystems merges configured provider defaults,
-validates the effective options through `Implementation.optionsDefinition.schema`, and derives the canonical URL with
-`Implementation.optionsDefinition.getUrl()`. The selected provider ID must agree with the derived URL scheme; the URL itself is not persisted.
+`provider` selects the implementation, `connection` selects authentication, and `options` configures the provider. The optional `label` and
+`description` serve as display metadata. Filesystems merges provider defaults, validates effective options against `optionsDefinition.schema`,
+and derives the canonical URL with `optionsDefinition.getUrl()`. The registration name, metadata, and Connection reference stay out of the URL.
 
-The `name` is the stable programmatic registration identity: it is chosen when the definition is created and is read-only during ordinary editing. The
-`label` is an optional editable display name. An omitted or blank label is stored as an empty string. Navigation displays the registration name
-when the label is empty. The optional `description` provides explanatory metadata. `provider` selects the implementation and
-`options` contains its declarative configuration. Label and description do not affect provider options, credentials, the provider URL, or runtime cache identity.
-Changing a registration name would require an explicit rename operation across its persisted definition, credentials, named runtime cache identity, and callers
-of `openNamed(name)`; the current management Page does not support that operation.
+Use a [qualified Connection reference](60-authentication.md#declarative-connection-references). `"work"` routes within Identity `work`.
+`"work:company-files"` selects its exact Connection. Omission is normalized to `null`, which requests ordinary execution where supported.
+Empty or malformed references reject. Structurally valid references can be saved before the referenced entities exist.
 
-Named runtime instances cache by registration name in a map separate from raw provider URL caching. `open("named:" + name)` and `openNamed(name)` share that
-same identity and in-flight creation, while different names remain different identities even when their derived URLs match. Saving or removing a definition
-invalidates that name's cache entry. Callers should retain the original `named:<name>` reference when navigating so the registration identity and its credentials
-are not replaced by the provider's canonical URL.
+Definitions and named instances can be loaded while Vault is locked. The HTTP provider invokes Authenticated Fetch when it sends a request
+using a configured reference. Vault resolves the selection and enforces the Connection's realm and transport policy on that request.
+A failed selection or authentication fails the Filesystem operation. Raw provider URLs use ordinary Fetch.
 
-The Filesystems Preferences Page lists named definitions and opens a generic provider-driven detail Page as a normal Navigation stack entry for add or edit
-operations. The detail Page renders non-secret options from `optionsSchema` and, when present, credentials from `credentialsSchema`.
-The read-only **URL** field previews the result of `getUrl()` and is blank while the provider options are incomplete or invalid.
-The **Reference** field shows `named:<name>` for a valid name. Both fields can be selected and copied. They are calculated from the form and stay out of storage.
-**Test** checks the current options and credentials before saving and works with a blank name. Changing the provider, its options, or its credentials clears
-the result. Saving is available after the test finishes regardless of its outcome.
-Pages call only Filesystems domain methods; storage access remains inside the Service:
+Named runtime instances cache by registration name, separately from raw provider URL instances. Different named Filesystems can use the same
+provider URL with different Connections. Saving or removing a registration invalidates that name's cache entry. Keep the `named:<name>`
+reference in navigation so the selected definition and its authentication are applied.
 
-~~~text
-Filesystems Preferences Page
-    ↓
-Filesystems Service
-    ├── Preferences → named non-secret definitions
-    └── Vault       → provider credential payload
+A Connection can be shared by multiple Filesystems. Removing a Filesystem removes its registration only. Requests made after a referenced
+Identity or Connection is removed fail until the reference can be resolved again. A new request can resolve a replacement with the same name.
+
+### Declarative definitions
+
+Set `xshell.services.filesystems.options.definitions` in application configuration. The object key supplies the name.
+
+~~~json
+{
+    "xshell": {
+        "services": {
+            "filesystems": {
+                "options": {
+                    "definitions": {
+                        "documents": {
+                            "provider": "https",
+                            "connection": "work:company-files",
+                            "options": {"host": "files.example.com", "path": "/documents"}
+                        },
+                        "local": {"provider": "opfs"}
+                    }
+                }
+            }
+        }
+    }
+}
 ~~~
 
-`getDefinition(name)` returns one defensive definition plus its optional credentials for editing. `saveDefinition(definition, credentials)` preserves existing
-credentials when the second argument is omitted, replaces them when it is an object, and removes them when it is `null`. Named opening through either
-Credential Secret names use the reserved `x-filesystem-credentials-` prefix followed by the lowercase hexadecimal encoding of the exact
-Filesystem name. Names that differ by case or punctuation use separate credentials. Older colon-delimited credential names trigger Vault's
-[compatibility error](100-vault.md#vault-storage). Recover those credentials with the previous version before resetting Vault, or
-configure them again in a fresh Profile.
+Configured definitions are accessible by the same named APIs. They reserve their names and stay in application configuration.
+If a name already exists in Preferences, the configured definition takes precedence and reports a conflict. The stored record is
+preserved and is visible again when the configuration no longer reserves its name. `listDefinitions()` and `getDefinition()` include
+`source` (`"configured"` or `"preferences"`). The Service rejects save and remove calls for configured names.
 
-`openNamed(name)` or `open("named:" + name)` retrieves stored credentials with `vault.secrets.get()` and validates them before passing them separately to the
-provider constructor. Credential-bearing saves establish Vault access before changing either
-persistence boundary, so cancelled or failed vault access leaves the definition unchanged. Removal derives the credential key from the definition name and does
-not require the provider to remain installed; stale named definitions and any associated Secret therefore remain removable. Removing a definition first checks
-for that deterministic Secret with `vault.secrets.has()` and requests authentication only when the Secret exists. Removing a non-secret filesystem therefore
-does not require Vault authentication. Credential payloads never enter provider URLs or cache keys.
+### Preferences and compatibility
 
-Named Filesystems do not yet accept [qualified Connection references](60-authentication.md#declarative-connection-references). The existing
-provider credential handling remains in use.
+The inventory shows the provider and Connection reference. Configured definitions can be inspected. For editable definitions, the detail Page
+generates provider fields from the options schema and displays one **Connection** selector for providers that support authentication.
+Optional providers offer **None**. Identity-only routing is available while Vault is locked. Use **Unlock Vault to list Connections** to load
+explicit choices. The current reference remains visible when metadata is unavailable or the Identity or Connection is missing.
 
+The add action opens the existing Vault Connection editor, with suggestions from the draft. If no Identity exists, the action first
+opens the Identity editor. The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Entities created
+in either editor persist independently of the Filesystem. Changing the provider, its options, or the Connection clears the prior Test result.
+The read-only **URL** and **Reference** fields show the canonical URL and the named reference. Save works without a successful Test.
+
+The retired Filesystem-specific Secret mechanism is no longer used. Historical Secrets are preserved. Bundled providers never consumed
+those payloads, and their older registrations without a `connection` field still open normally. Older custom registrations without that
+field require review because their records did not indicate whether they depended on a Secret. Update custom providers that still declare
+the old credential API. Then create a Vault Connection separately and resave the registration with its reference, or explicitly choose
+no authentication where appropriate.
+
+### Authenticated read URLs
+
+Authenticated HTTP Filesystems reject `getReadUrl()` because a direct URL cannot carry Vault authentication. Normal reads such as
+`loadReadStream()` work. Direct image preview and printing, PDF iframe preview, and the Explorer's direct single-file download are
+unavailable when they require `getReadUrl()`. Image filters that read bytes through the Filesystem API can still produce their own preview.
+Ordinary HTTP Filesystems continue to provide direct URLs.
 Stack navigation is not a request/response dialog: the manager does not wait for a child close result. After `saveDefinition()` or `removeDefinition()` commits,
 Filesystems emits `filesystems:definitions-changed`; the manager refreshes from that domain event. Save and Cancel close the detail Page normally, revealing the
 already refreshed Preferences manager underneath. Deletion confirmation remains a modal dialog.
@@ -265,47 +283,19 @@ Legacy root files and directories without established ownership appear under **O
 directly supplied `FileSystemDirectoryHandle` also remain outside declarative JSON configuration. Configuration UIs can therefore consume
 `Implementation.optionsDefinition.schema` directly; there is no parallel `configurationSchema`.
 
-Providers that require sensitive configuration may additionally expose an optional `credentialsDefinition`:
+A provider declares its Vault authentication capability with the optional static `authentication` property. The Service exposes
+the capability in `listProviders()`.
 
-~~~js
-static credentialsDefinition = {
-    schema: {
-        type: "object",
-        required: ["username", "password"],
-        properties: {
-            username: {type: "string", minLength: 1},
-            password: {type: "string", writeOnly: true}
-        },
-        additionalProperties: false
-    }
-};
-~~~
+| Capability | Connection reference |
+| --- | --- |
+| Omitted or `"none"` | Only `null` is accepted. |
+| `"optional"` | Accepts a reference or `null`. The bundled HTTP and HTTPS providers use this capability. |
+| `"required"` | A Connection reference is required. Open these providers by a named definition. |
 
-The provider metadata and construction responsibilities remain separate:
-
-~~~text
-Filesystem provider
-├── optionsDefinition
-│   ├── schema
-│   ├── parseUrl(url) → options
-│   └── getUrl(options) → URL
-├── credentialsDefinition?
-│   └── schema
-├── getCacheKey(url)?
-└── constructor(services, options, credentials)
-~~~
-
-`credentialsDefinition.schema` describes sensitive provider configuration passed separately as constructor argument three. Providers without credentials omit
-`credentialsDefinition`; the bundled memory, HTTP, OPFS, and local-file providers all omit it. Credentials never participate in `parseUrl()`, `getUrl()`,
-`filesystem.url`, or cache identity, and they must never be encoded in provider URLs. In particular, the HTTP provider continues to reject embedded usernames
-and passwords.
-
-When a provider is opened, Filesystems validates the optional descriptor and compiles `credentialsDefinition.schema` to reject malformed JSON Schema before
-construction. This schema check does not validate required credential properties when no payload exists. Raw `open(url)` continues to supply `null` because
-credentials belong only to named definitions. The generic detail Page uses `optionsDefinition.schema` and `credentialsDefinition.schema`; Filesystems validates
-both payloads authoritatively and keeps providers unaware of persistence. Providers intended to be editable through the generic Filesystems Preferences Page
-should expose schemas compatible with the supported `x-schema` form subset; this management UI capability does not restrict broader provider validation schemas.
-
+The provider constructor receives `(services, options, transport)`. The HTTP provider sends all operations through
+`transport.request(url, init)`. Filesystems supplies either ordinary Fetch or Authenticated Fetch with the definition's reference.
+The `authenticated` flag allows the HTTP provider to disallow direct read URLs. The provider options schema and URL projection do not
+receive the Connection reference. Memory, OPFS, and local-file providers use no Vault authentication.
 For raw URL opening, the round trip prevents the URL from becoming an independent configuration source:
 
 ~~~text
@@ -486,7 +476,7 @@ its own instance per session. Its runtime state belongs in that instance.
 | `load(context)` | Returns a transformation result for the editable direction. |
 | `save(context)` | Returns a transformation result for the stored direction. Stage state needed after persistence in the result's optional `commit` field. |
 | `afterSave(commit, entry)` | Optional. Receives the exact staged value and a snapshot of the stored entry after persistence. Updates the filter's committed state. |
-| `dispose()` | Optional. Releases credentials, resources, and any session-specific state. |
+| `dispose()` | Optional. Releases resources and any session-specific state. |
 
 Methods may be asynchronous. The context is a fresh read-only top-level object. `src`, `path`, and `editor` identify the original Filesystem
 reference, storage path, and caller-supplied editor ID. `entry` is a defensive snapshot of the raw entry. `name`, `extension`, `contentType`, and

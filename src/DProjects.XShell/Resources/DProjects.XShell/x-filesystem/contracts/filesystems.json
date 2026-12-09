@@ -35,21 +35,21 @@
     },
     "methods": {
         "listProviders": {
-            "description": "Lists configured providers with cloned schemas and defaults suitable for management UI.",
+            "description": "Lists configured providers with cloned option schemas and defaults and an authentication capability of none, optional, or required.",
             "returns": {
                 "type": "array",
                 "description": "Promise resolving to provider metadata sorted by provider ID."
             }
         },
         "listDefinitions": {
-            "description": "Lists persisted non-secret named Filesystem definitions, including registration metadata and provider options, sorted by name.",
+            "description": "Lists configured and Preferences-backed definitions sorted by name. Configured names take precedence and report a conflict if a stored registration has the same name.",
             "returns": {
                 "type": "array",
                 "description": "Promise resolving to defensive copies of the named definitions."
             }
         },
         "getDefinition": {
-            "description": "Gets one named Filesystem definition with registration metadata, provider options, and optional provider credentials for management editing.",
+            "description": "Gets one non-confidential definition with registration metadata, provider options, and the normalized Connection reference. No Vault interaction is required.",
             "parameters": [
                 {
                     "name": "name",
@@ -61,24 +61,29 @@
             "returns": {
                 "type": "any",
                 "schema": {"type": ["object", "null"]},
-                "description": "Promise resolving to a defensive definition with optional credentials, or null when the definition is missing."
+                "description": "Promise resolving to a defensive definition with source configured or preferences, or null when the definition is missing. Configured definitions are read-only. Conflicts and legacy registrations requiring authentication review are flagged."
             }
         },
         "saveDefinition": {
-            "description": "Validates and saves one named Filesystem definition and optionally replaces or removes its provider credentials.",
+            "description": "Validates and saves one Preferences-backed registration. Configured names are reserved. Vault entities are resolved only when making requests.",
             "parameters": [
                 {
                     "name": "definition",
                     "type": "object",
                     "required": true,
-                    "description": "Definition containing name, provider, and optional label, description, and non-secret provider options. An omitted or blank label is saved as an empty string."
-                },
-                {
-                    "name": "credentials",
-                    "type": "any",
-                    "schema": {"type": ["object", "null"]},
-                    "required": false,
-                    "description": "Optional provider credentials. Omission preserves existing credentials, an object replaces them, and null removes them."
+                    "description": "Definition containing name and provider with optional label, description, connection, and provider options. Connection is a top-level identity-name or identity-name:connection-name reference. Null or omission requests ordinary execution where supported.",
+                    "schema": {
+                        "type": "object",
+                        "required": ["name", "provider"],
+                        "properties": {
+                            "name": {"type": "string"},
+                            "label": {"type": "string"},
+                            "description": {"type": "string"},
+                            "provider": {"type": "string"},
+                            "connection": {"type": ["string", "null"]},
+                            "options": {"type": "object"}
+                        }
+                    }
                 }
             ],
             "returns": {
@@ -87,7 +92,7 @@
             }
         },
         "removeDefinition": {
-            "description": "Removes one named Filesystem definition and invalidates its named runtime cache entry.",
+            "description": "Removes a Preferences-backed registration and invalidates its named cache entry. Configured definitions are read-only. Referenced Identities and Connections are independent.",
             "parameters": [
                 {
                     "name": "name",
@@ -102,7 +107,7 @@
             }
         },
         "openNamed": {
-            "description": "Opens a persisted named Filesystem using its validated provider options, stored credentials, and name-based runtime cache identity. Equivalent to open('named:' + name).",
+            "description": "Opens a configured or Preferences-backed Filesystem with a name-based runtime cache identity. Equivalent to open('named:' + name). Authenticated providers use the configured Connection reference when making requests.",
             "parameters": [
                 {
                     "name": "name",
@@ -117,7 +122,7 @@
             }
         },
         "getUrl": {
-            "description": "Merges configured provider defaults, validates options, and returns the canonical URL without opening a Filesystem or accessing credentials.",
+            "description": "Merges configured provider defaults, validates options, and returns the canonical URL without opening a Filesystem. Connection selection is independent of the URL.",
             "parameters": [
                 {
                     "name": "provider",
@@ -139,7 +144,7 @@
             }
         },
         "test": {
-            "description": "Tests basic root directory access using a temporary Filesystem instance, without saving a definition or its credentials, retrieving stored credentials, or using the runtime caches. The test does not verify write permission or other filesystem operations.",
+            "description": "Tests root directory access with the same request transport as a named Filesystem, using a temporary instance. The test leaves registrations and runtime caches intact and does not verify write access.",
             "parameters": [
                 {
                     "name": "provider",
@@ -154,11 +159,11 @@
                     "description": "Non-secret provider options to overlay on the configured defaults."
                 },
                 {
-                    "name": "credentials",
+                    "name": "connection",
                     "type": "any",
-                    "schema": {"type": ["object", "null"]},
+                    "schema": {"type": ["string", "null"]},
                     "required": false,
-                    "description": "Credentials for this attempt only. Omit or pass null when the provider does not require credentials."
+                    "description": "Qualified Connection reference for this attempt. Omit or pass null to use ordinary execution where supported."
                 },
                 {
                     "name": "control",
@@ -191,7 +196,7 @@
             }
         },
         "open": {
-            "description": "Opens a Filesystem from a named:<name> reference or configured provider URL. Named references delegate to openNamed(); raw URLs share an instance only when the provider supplies a raw-URL cache identity.",
+            "description": "Opens a Filesystem from a named:<name> reference or configured provider URL. Named references delegate to openNamed(). Raw provider URLs use ordinary execution and share an instance only when the provider supplies a raw-URL cache identity.",
             "parameters": [
                 {
                     "name": "url",

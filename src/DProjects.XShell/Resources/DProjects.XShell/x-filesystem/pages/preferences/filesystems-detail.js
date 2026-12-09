@@ -1,12 +1,18 @@
 import {DEFINITION_NAME_PATTERN} from "../../utils/path.js";
+import {readConnectionReference} from "../../utils/connection-reference.js";
 
 export default {
     contract: {
-        description: "Add or edit one named Filesystem definition.",
+        description: "Add, edit, or inspect a named Filesystem definition.",
         properties: {
             filesystemName: {type: "string", default: "", state: true, query: true}
         }
     },
+
+    style: `
+        .connection-field {display:flex; gap:.5em; align-items:end;}
+        .connection-field > x-datafield {flex:1; min-width:0;}
+    `,
 
     meta: {
         title: "Filesystem",
@@ -27,16 +33,27 @@ export default {
 
             <x-schema x-if="state.optionsSchema" ref="optionsEditor" x-prop:schema="state.optionsSchema"
                 x-prop:value="state.options" x-on:change="optionsChanged"
-                x-attr:disabled="state.busy"></x-schema>
+                x-attr:disabled="state.busy || state.configured"></x-schema>
 
-            <x-schema x-if="state.credentialsSchema" ref="credentialsEditor" x-prop:schema="state.credentialsSchema"
-                x-prop:value="state.credentials" x-on:change="credentialsChanged"
-                x-attr:disabled="state.busy"></x-schema>
+            <x-datafields x-if="state.authentication != 'none'" columns="1">
+                <div class="connection-field">
+                    <x-datafield type="select" label="Connection" x-model="state.connection" x-prop:domain="state.connectionDomain"
+                        x-attr:placeholder="state.authentication == 'required' ? 'Select a Connection' : 'None'"
+                        x-attr:required="state.authentication == 'required'" x-on:change="connectionChanged"
+                        x-attr:disabled="state.busy || state.testing || state.configured"></x-datafield>
+                    <x-button x-if="state.canUnlock" class="anchor" icon="x-lock" tooltip="Unlock Vault to list Connections"
+                        command="unlockVault" x-attr:disabled="state.busy || state.testing"></x-button>
+                    <x-button x-if="!state.configured" class="anchor" icon="x-add" tooltip="Add Connection"
+                        command="addConnection" x-attr:disabled="state.busy || state.testing"></x-button>
+                </div>
+            </x-datafields>
+
+            <x-notice x-if="state.registrationNote" type="info" x-attr:message="state.registrationNote"></x-notice>
 
             <x-details label="Advanced">
                 <x-datafields columns="1">
-                    <x-datafield type="text" label="Label" x-model="state.label" description="Optional human-readable name." x-attr:disabled="state.busy"></x-datafield>
-                    <x-datafield type="textarea" label="Description" x-model="state.description" description="Optional description of this filesystem registration." x-attr:disabled="state.busy"></x-datafield>
+                    <x-datafield type="text" label="Label" x-model="state.label" description="Optional human-readable name." x-attr:disabled="state.busy || state.configured"></x-datafield>
+                    <x-datafield type="textarea" label="Description" x-model="state.description" description="Optional description of this filesystem registration." x-attr:disabled="state.busy || state.configured"></x-datafield>
                     <x-datafield type="text" label="Reference" readonly x-prop:value="state.reference" description="Reference used to open this filesystem by name."></x-datafield>
                     <x-datafield type="text" label="URL" readonly x-prop:value="state.url" description="Effective URL generated from provider options."></x-datafield>
                 </x-datafields>
@@ -46,7 +63,7 @@ export default {
             <x-notice x-if="state.testResult" label="Connection test" x-attr:type="state.testResult.success ? 'success' : 'error'" x-attr:message="state.testResult.success ? 'Connection successful. Filesystem root is accessible.' : state.testResult.error"></x-notice>
 
             <x-button slot="footer" label="Test" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing"></x-button>
-            <x-button slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy || state.testing"></x-button>
+            <x-button x-if="!state.configured" slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy || state.testing"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
     `,
@@ -58,6 +75,8 @@ export default {
         testing: false,
         testResult: null,
         editing: false,
+        configured: false,
+        registrationNote: "",
         error: "",
         providers: [],
         providerDomain: [],
@@ -68,15 +87,18 @@ export default {
         url: "",
         reference: "",
         optionsSchema: null,
-        credentialsSchema: null,
         options: {},
-        credentials: {}
+        authentication: "none",
+        connection: "",
+        connectionDomain: [],
+        canUnlock: false
     },
 
-    controller({state, filesystems, page, events}) {
+    controller({state, filesystems, page, events, navigation, dialog, identities, vault, bus, config, resolver}) {
         let alive = true;
         let urlRevision = 0;
         let activeTest = null;
+        let needsConnectionReview = false;
 
         return {
             async load() {
@@ -95,17 +117,24 @@ export default {
                         if (!definition) throw new Error(`Filesystem definition not found: ${state.filesystemName}`);
 
                         state.editing = true;
+                        state.configured = definition.source === "configured";
+                        needsConnectionReview = definition.needsConnectionReview === true;
+                        state.registrationNote = definition.conflict ? "A stored registration with this name is hidden by the configured definition."
+                            : state.configured ? "This definition is managed in application configuration."
+                            : needsConnectionReview ? "Review the authentication choice and save this registration before opening it." : "";
                         state.name = definition.name;
                         state.label = definition.label;
                         state.description = definition.description ?? "";
-                        this.selectProvider(definition.provider, definition.options, definition.credentials);
+                        await this.selectProvider(definition.provider, definition.options, definition.connection);
                     } else {
                         // Prefer Memory for a new definition when available.
                         const provider = providers.find(value => value.id === "mem") ?? providers[0];
-                        this.selectProvider(provider.id);
+                        await this.selectProvider(provider.id);
                     }
 
                     this.nameChanged();
+                    events.on(bus, "identities:changed", "refreshConnections");
+                    events.on(bus, "vault:changed", event => this.connectionsUpdated({event}));
                     state.ready = true;
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to load the filesystem editor.";
@@ -124,32 +153,31 @@ export default {
                 alive = false;
                 this.stopTest();
                 state.description = "";
-                state.credentials = {};
                 state.options = {};
                 state.url = "";
                 state.reference = "";
             },
 
-            selectProvider(providerId, options = {}, credentials = null) {
-                // Apply provider schemas and merge authored values over its configured defaults.
+            async selectProvider(providerId, options = {}, connection = null) {
+                // Apply provider defaults and clear authentication when the provider cannot use it.
                 this.invalidateTest();
                 const provider = state.providers.find(value => value.id === providerId);
                 if (!provider) throw new Error(`Filesystem provider not found: ${providerId}`);
 
                 state.provider = provider.id;
                 state.optionsSchema = structuredClone(provider.optionsSchema);
-                state.credentialsSchema = provider.credentialsSchema ? structuredClone(provider.credentialsSchema) : null;
                 state.options = {...structuredClone(provider.defaults ?? {}), ...structuredClone(options ?? {})};
-                state.credentials = credentials && typeof credentials === "object" ? structuredClone(credentials) : {};
-                return this.refreshUrl();
+                state.authentication = provider.authentication;
+                state.connection = provider.authentication === "none" || connection === null ? "" : connection;
+                await Promise.all([this.refreshUrl(), this.refreshConnections()]);
             },
 
-            providerChanged({event} = {}) {
+            async providerChanged({event} = {}) {
                 // A new definition may switch provider; reset configuration to that provider's defaults.
                 if (!state.ready || state.editing) return;
                 try {
                     state.error = "";
-                    return this.selectProvider(event ? event.detail.newValue : state.provider);
+                    await this.selectProvider(event ? event.detail.newValue : state.provider, {}, this.connectionReference());
                 } catch (error) {
                     urlRevision++;
                     state.url = "";
@@ -184,11 +212,91 @@ export default {
                 }
             },
 
-            credentialsChanged({event}) {
-                // Keep sensitive form state detached from the generated editor.
+            connectionChanged() {
+                // A result applies only to the Connection reference used for that test.
                 this.invalidateTest();
-                state.credentials = JSON.parse(JSON.stringify(event.detail.newValue));
                 state.error = "";
+            },
+
+            connectionReference() {
+                return state.connection === "" ? null : state.connection;
+            },
+
+            async refreshConnections() {
+                // Identity routing remains available without Vault access.
+                if (state.authentication === "none") {
+                    state.connectionDomain = [];
+                    state.canUnlock = false;
+                    return;
+                }
+                const owners = await identities.list().catch(() => null);
+                let connections = null, canUnlock = false;
+                if (owners?.length) {
+                    try {
+                        await vault.ready();
+                        canUnlock = vault.status !== "unlocked" && !!vault.options.pageUnlock;
+                        if (vault.status === "unlocked") connections = await vault.connections.list({all:true});
+                    } catch { /* Leave metadata unavailable when Vault or its inventory cannot be read. */ }
+                }
+                if (!alive || state.authentication === "none") return;
+                const domain = [];
+                for (const owner of [...(owners ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+                    domain.push({value:owner.name, label:owner.name + " — Automatic"});
+                    const owned = (connections ?? []).filter(item => item.identityId === owner.id).sort((a, b) => a.name.localeCompare(b.name));
+                    for (const {name, label} of owned) {
+                        const value = owner.name + ":" + name;
+                        domain.push({value, label:label && label !== name ? value + " — " + label : value});
+                    }
+                }
+                const selected = this.connectionReference();
+                if (selected !== null && !domain.some(item => item.value === selected)) {
+                    const {identity} = await readConnectionReference(selected, config, resolver);
+                    const missingOwner = owners && !owners.some(owner => owner.name === identity);
+                    const availability = missingOwner ? "Identity missing" : connections ? "Connection missing" : "metadata unavailable";
+                    domain.push({value:selected, label:selected + " — " + availability});
+                }
+                if (!alive || state.authentication === "none") return;
+                state.connectionDomain = domain;
+                state.canUnlock = canUnlock;
+            },
+
+            connectionsUpdated({event}) {
+                if (event.detail.kind === "connection") return this.refreshConnections();
+            },
+
+            async unlockVault() {
+                // Open the configured Vault workflow only in response to an explicit action.
+                try {
+                    const href = vault.options.pageUnlock;
+                    if (!href) throw new Error("Vault unlock Page is not configured.");
+                    await dialog.open({href});
+                    await this.refreshConnections();
+                } catch (error) {
+                    state.error = error?.message || "Unable to unlock Vault.";
+                }
+            },
+
+            async addConnection() {
+                // Stack the existing editors so this Page and its draft stay in place.
+                try {
+                    const owners = await identities.list();
+                    const open = (editor, params = {}) => navigation.navigate({href:`page:x:/pages/preferences/${editor}.js`, page, open:"stack", params});
+                    if (!owners.length) return await open("identities-identity");
+                    await vault.ready();
+                    if (vault.status !== "unlocked") await this.unlockVault();
+                    if (vault.status !== "unlocked") return;
+
+                    // Prefill from this draft without selecting a provider or creating a Connection.
+                    const selected = this.connectionReference();
+                    const reference = selected === null ? null : await readConnectionReference(selected, config, resolver);
+                    const owner = reference ? owners.find(item => item.name === reference.identity) : owners.length === 1 ? owners[0] : null;
+                    const name = state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                    const realm = /^https?:/.test(state.url) ? state.url.replace(/\/$/, "") + "/" : "";
+                    await open("vault-connection", {...(owner && {"identity-id":owner.id}), ...(name && {"initial-name":name}),
+                        ...(realm && {"initial-realm":realm})});
+                } catch (error) {
+                    state.error = error?.message || "Unable to open the Connection editor.";
+                }
             },
 
             schemaErrors(ref, label) {
@@ -199,9 +307,11 @@ export default {
             },
 
             configurationErrors() {
-                // Validate the same generated editors for both Test and Save.
+                // Validate the generated options and require a selection for providers that need one.
                 const errors = this.schemaErrors("optionsEditor", "Options");
-                if (state.credentialsSchema) errors.push(...this.schemaErrors("credentialsEditor", "Credentials"));
+                if (state.authentication === "required" && this.connectionReference() === null) {
+                    errors.push({label:"Connection", message:"Select a Connection reference."});
+                }
                 return errors;
             },
 
@@ -221,7 +331,7 @@ export default {
                 // Validate the provider fields independently of the registration name.
                 if (!alive || !state.ready || state.busy || activeTest) return;
                 if (!state.provider || this.configurationErrors().length) {
-                    state.testResult = {success: false, error: "Correct the provider options and credentials before testing."};
+                    state.testResult = {success: false, error: "Check the provider options and Connection selection before testing."};
                     return;
                 }
 
@@ -232,9 +342,11 @@ export default {
                 state.testResult = null;
                 try {
                     const options = JSON.parse(JSON.stringify(state.options));
-                    const credentials = state.credentialsSchema ? JSON.parse(JSON.stringify(state.credentials)) : undefined;
-                    const result = await filesystems.test(state.provider, options, credentials, {signal});
+                    const result = await filesystems.test(state.provider, options, this.connectionReference(), {signal});
                     if (alive && !signal.aborted) state.testResult = result;
+                    if (alive && !signal.aborted && state.canUnlock && vault.status === "unlocked") {
+                        await this.refreshConnections().catch(() => {});
+                    }
                 } catch {
                     if (alive && !signal.aborted) state.testResult = {success: false, error: "Unable to test the filesystem connection."};
                 } finally {
@@ -244,8 +356,8 @@ export default {
             },
 
             async save() {
-                // Validate basic identity and both generated schemas before calling the Service.
-                if (state.busy || activeTest) return;
+                // Validate the draft before sending it to the Service.
+                if (state.configured || state.busy || activeTest) return;
 
                 if (state.editing && !state.filesystemName) return void (state.error = "Filesystem registration identity is missing.");
                 const name = state.editing ? state.filesystemName : state.name.trim();
@@ -266,17 +378,16 @@ export default {
                         label: state.label.trim(),
                         description: state.description.trim(),
                         provider: state.provider,
+                        connection: this.connectionReference(),
                         options: JSON.parse(JSON.stringify(state.options))
                     };
-                    const credentials = state.credentialsSchema
-                        ? JSON.parse(JSON.stringify(state.credentials))
-                        : undefined;
-
-                    await filesystems.saveDefinition(definition, credentials);
-                    if (alive) {
-                        state.credentials = {};
-                        await page.close();
-                    }
+                    // Require an explicit decision before a legacy registration can open without authentication.
+                    if (needsConnectionReview && definition.connection === null && await dialog.confirm({
+                        title: "Save without Vault authentication",
+                        message: "This older registration may have used stored credentials. Save it for ordinary access?"
+                    }) !== "yes") return;
+                    await filesystems.saveDefinition(definition);
+                    if (alive) await page.close();
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to save the filesystem.";
                 } finally {
@@ -285,9 +396,8 @@ export default {
             },
 
             async cancel() {
-                // Clear sensitive state before closing without saving.
+                // Cancel any running test before closing the draft.
                 this.stopTest();
-                state.credentials = {};
                 await page.close();
             }
         };

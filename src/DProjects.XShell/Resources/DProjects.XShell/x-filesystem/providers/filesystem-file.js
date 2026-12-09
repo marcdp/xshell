@@ -35,7 +35,7 @@ export default class FilesystemFile extends Filesystem {
     };
 
     // ctor
-    constructor(services, options = {}, credentials = null) {
+    constructor(services, options = {}) {
         // Derive the constant canonical identity while retaining the runtime-only directory handle.
         super(options);
         this._rootHandle = options.handle ?? null;

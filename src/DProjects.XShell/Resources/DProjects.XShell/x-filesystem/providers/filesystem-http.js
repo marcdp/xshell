@@ -19,6 +19,9 @@ const IF_ENTRY_TYPE_HEADER = "X-DPROJECTS-IF-ENTRY-TYPE";
 // class
 export default class FilesystemHttp extends Filesystem {
 
+    // static
+    static authentication = "optional";
+
     // options definition
     static optionsDefinition = {
         schema: {
@@ -74,11 +77,15 @@ export default class FilesystemHttp extends Filesystem {
         }
     };
 
-    // constructor
-    constructor(services, options = {}, credentials = null) {
+    // fields
+    #transport;
+
+    // ctor
+    constructor(services, options = {}, transport = {request: (url, init) => fetch(url, init), authenticated: false}) {
         // Defend direct construction by projecting the structured provider options.
         const normalizedUrl = new URL(FilesystemHttp.optionsDefinition.getUrl(options));
         super(options);
+        this.#transport = transport;
         this._baseUrl = normalizedUrl;
         this._basePath = decodeURIComponent(normalizedUrl.pathname);
     }
@@ -225,6 +232,8 @@ export default class FilesystemHttp extends Filesystem {
     async getReadUrl(path, { signal } = {}) {
         validatePath(path);
         checkAbort(signal);
+        // A direct URL cannot carry the worker's authenticated request capability.
+        if (this.#transport.authenticated) throw new Error("Direct read URLs are unsupported for authenticated Filesystems. Read through the Filesystem API.");
         return {
             url: this.#requestUrl(path).href,
             expiresAt: null,
@@ -473,7 +482,7 @@ export default class FilesystemHttp extends Filesystem {
             if (body instanceof ReadableStream) init.duplex = "half";
         }
 
-        return fetch(this.#requestUrl(path, query), init);
+        return this.#transport.request(this.#requestUrl(path, query), init);
     }
 
     #uploadBody(data) {
