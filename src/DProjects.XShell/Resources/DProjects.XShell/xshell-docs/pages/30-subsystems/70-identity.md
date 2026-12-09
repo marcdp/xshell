@@ -64,8 +64,7 @@ const info = await identity.getInfo();
 const token = await identity.secrets.get("api-token");
 const signature = await identity.keys.sign("signing-key", data);
 const response = await identity.connections.fetch(url, {interactive:false});
-const files = await identity.connections.fetch(url, {connection:"company-files"});
-const exact = await identity.connections.fetch(url, {connectionId:connection.id});
+const files = await identity.connections.fetch(url, {connection:"work:company-files"});
 ```
 
 | Facade | Methods |
@@ -75,12 +74,14 @@ const exact = await identity.connections.fetch(url, {connectionId:connection.id}
 | `certificates` | `import(name, data, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, metadata, access?)`, `remove(name, access?)` |
 | `connections` | `create(name, options)`, `has(name, access?)`, `getInfo(name, access?)`, `list(access?)`, `update(name, changes, preconditions?)`, `remove(name, preconditions?)`, `fetch(input, init?)`, `test(options, init?)` |
 
-Secrets, Keys, and Certificates require immutable lowercase slug names, unique per collection within this Identity.
+Secrets, Keys, Certificates, and Connections require immutable lowercase slug names, unique per collection within this Identity.
 Edit the optional Label to change the display name.
 
-Scoped Fetch routes automatically within the handle's Identity unless you give a `connection` name or `connectionId` UUID. These selectors
-are mutually exclusive. The worker checks ownership and the destination realm without falling back to another Connection. Neither `identity`
-nor `identityId` is accepted on a handle. A handle obtained by name remains bound to its original UUID even if the name is reused.
+Scoped Fetch routes automatically within the handle's Identity UUID when `connection` is omitted or `undefined`. It accepts the same
+[Connection reference](60-authentication.md#sending-a-request) as global Fetch: `work` for automatic routing or `work:company-files` for
+explicit selection. The Identity segment must name the bound Identity. The worker checks the selected Connection's ownership and destination
+realm without falling back. Even if the handle was obtained by name, reusing that name cannot retarget its UUID. Management methods such as
+`identity.connections.getInfo("company-files")` still use unqualified names in the handle's already established scope.
 
 The final options envelope accepts `interactive:false` to prevent automatic authentication. Otherwise these protected methods can open the
 configured Vault initialization or unlock Page. They do not open it if Vault is already unlocked. With interaction allowed, a missing Page or

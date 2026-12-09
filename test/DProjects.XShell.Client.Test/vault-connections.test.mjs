@@ -56,8 +56,8 @@ function fixture(onMessage) {
 }
 
 async function createOwner(vault, name, subject = name) {
-    const {id} = await identityServices.get(vault).create({name, label:subject, subject});
-    return {id, connections:scopedConnections(vault, id)};
+    const handle = await identityServices.get(vault).create({name, label:subject, subject});
+    return {id:handle.id, connections:{...scopedConnections(vault, handle.id), fetch:handle.connections.fetch}};
 }
 
 function useOwner(vault, id) { return {id, connections:scopedConnections(vault, id)}; }
@@ -114,6 +114,35 @@ test("first-level Connections require explicit ownership and expose only authent
     await assert.rejects(vault.connections.remove("api", {...scope, expectedId:created.id}), TypeError);
 });
 
+test("Connection names are immutable slugs and legacy incompatible records remain on disk", async () => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {id, connections} = await createOwner(vault, "work");
+    const options = {...bearer(), identityId:id};
+    for (const name of ["Work", "company_files", "company files", "company:files", "-company", "company-", "company--files", "api-2\n"]) {
+        for (const operation of [
+            () => connections.create(name, bearer()), () => connections.getInfo(name), () => connections.has(name),
+            () => connections.update(name, {label:"New label"}), () => connections.remove(name), () => connections.test({name})
+        ]) await assert.rejects(operation(), /Connection name.*lowercase/);
+    }
+    const created = await vault.connections.create("api-2", options);
+    await assert.rejects(vault.connections.update("api-2", {name:"renamed"}, {identityId:id}), TypeError);
+    await assert.rejects(vault.connections.create("api-2", {...options, realm:root + "different"}), /name or realm already exists/);
+
+    // Older versions accepted nonempty display-style names; reject before reading credentials and retain the bytes.
+    const [record] = database.records("connections");
+    const legacy = {...record, name:"Company Files"};
+    database.putRecord("connections", legacy);
+    const error = {code:"vault-resource-name-incompatible", message:/lowercase slug.*fresh Profile.*explicitly reset Vault/};
+    setGlobal("fetch", () => assert.fail("An incompatible record must not reach Fetch."));
+    await assert.rejects(connections.list(), error);
+    await assert.rejects(vault.connections.fetch(root), error);
+    await assert.rejects(new VaultStorage("xshell-vault").open(() => {}), error);
+    assert.deepEqual(database.records("connections"), [legacy]);
+    assert.equal(record.id, created.id);
+});
+
 test("routing excludes authenticated orphans and resumes eligibility when the exact UUID is restored", async () => {
     const {database, identities, make} = fixture();
     const vault = make();
@@ -126,10 +155,10 @@ test("routing excludes authenticated orphans and resumes eligibility when the ex
     identities.deleteRecord("identities", first.id);
     setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
     assert.equal(await (await vault.connections.fetch(root)).text(), "Bearer second");
-    await assert.rejects(vault.connections.fetch(root, {identityId:first.id}), {code:"identity-not-found"});
+    await assert.rejects(first.connections.fetch(root, {connection:"first:api"}), {code:"identity-not-found"});
     await assert.rejects(vault.connections.list({all:true}), {code:"vault-orphaned-resource"});
     identities.putRecord("identities", owner);
-    assert.equal(await (await vault.connections.fetch(root, {identityId:first.id})).text(), "Bearer first");
+    assert.equal(await (await first.connections.fetch(root)).text(), "Bearer first");
     await assert.rejects(vault.connections.fetch(root), {code:"connection-ambiguous"});
     for (const original of records) {
         const current = database.records("connections").find(({id}) => id === original.id);
@@ -139,7 +168,8 @@ test("routing excludes authenticated orphans and resumes eligibility when the ex
     // A ciphertext from another owner cannot authenticate under this Connection's AAD.
     const [left, right] = records;
     database.putRecord("connections", {...left, authInfo:right.authInfo});
-    await assert.rejects(vault.connections.fetch(root, {identityId:left.identityId}), /configuration.*damaged/);
+    const handle = await identityServices.get(vault).get(left.identityId);
+    await assert.rejects(handle.connections.fetch(root), /configuration.*damaged/);
 });
 
 test("global routing rejects ambiguity before body or credential admission and resolves the most specific eligible Connection", async t => {
@@ -165,11 +195,11 @@ test("global routing rejects ambiguity before body or credential admission and r
     assert.equal(handoffs, 0);
     assert.equal(configurations, 0);
     assert.equal(outbound.mock.callCount(), 0);
-    await assert.rejects(vault.connections.fetch(root, {identityId:crypto.randomUUID()}), {code:"identity-not-found"});
-    await assert.rejects(vault.connections.fetch(root, {identityId:gamma.id}), {code:"connection-not-found"});
-    await assert.rejects(vault.connections.fetch(root, {identity:"account-name"}), {code:"identity-not-found"});
+    await assert.rejects(vault.connections.fetch(root, {connection:crypto.randomUUID()}), {code:"identity-not-found"});
+    await assert.rejects(gamma.connections.fetch(root), {code:"connection-not-found"});
+    await assert.rejects(vault.connections.fetch(root, {connection:"account-name"}), {code:"identity-not-found"});
     assert.equal(await (await vault.connections.fetch(root + "admin/users")).text(), "Bearer gamma");
-    assert.equal(await (await vault.connections.fetch(root + "users", {identityId:beta.id})).text(), "Bearer beta");
+    assert.equal(await (await beta.connections.fetch(root + "users")).text(), "Bearer beta");
     assert.equal(await (await alpha.connections.fetch(root + "users")).text(), "Bearer alpha");
     assert.equal(configurations, 3);
 });
@@ -196,7 +226,7 @@ test("global routing checks for a new tie again immediately before dispatch", as
     await pending;
 });
 
-test("Fetch selects Identity and Connection names and UUIDs without inferring their meaning", async t => {
+test("Fetch resolves qualified names through the Identity index or the bound handle", async t => {
     const {make, identities} = fixture();
     const vault = make();
     await vault.initialize({password});
@@ -204,32 +234,31 @@ test("Fetch selects Identity and Connection names and UUIDs without inferring th
     const personal = await createOwner(vault, "personal");
     const uuidNamed = await createOwner(vault, work.id);
     const files = await work.connections.create("files", bearer(root + "docs", "work"));
-    const nested = await work.connections.create("nested", bearer(root + "docs/private", "nested"));
-    const sameName = await personal.connections.create("files", bearer(root + "docs", "personal"));
+    await work.connections.create("nested", bearer(root + "docs/private", "nested"));
+    await work.connections.create(files.id, bearer(root + "docs/private/report", "uuid-connection-name"));
+    await personal.connections.create("files", bearer(root + "docs", "personal"));
     await uuidNamed.connections.create("files", bearer(root + "docs", "uuid-name"));
     const scoped = await identityServices.get(vault).getByName("work");
     const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
     setGlobal("fetch", outbound);
-    const url = root + "docs/private/report";
+    const url = root + "docs/private/item";
     const lookups = [];
     identities.observeReads(({index, key}) => { if (index === "name") lookups.push(key); });
 
-    // Both Identity selectors and all four explicit combinations retain their distinct meanings.
+    // Both reference segments are names even when they look like existing UUIDs.
     for (const [options, token] of [
-        [{}, "nested"], [{identity:"work"}, "nested"], [{identityId:work.id}, "nested"],
-        [{identity:"work", connection:"files"}, "work"], [{identityId:work.id, connection:"files"}, "work"],
-        [{identity:"work", connectionId:files.id}, "work"], [{identityId:work.id, connectionId:files.id}, "work"],
-        [{identity:"personal", connection:"files"}, "personal"], [{identity:work.id}, "uuid-name"],
-        [{identity:"work", identityId:undefined, connectionId:undefined, connection:"files"}, "work"],
-        [{identity:undefined, identityId:undefined, connection:undefined, connectionId:undefined}, "nested"]
+        [undefined, "nested"], [{connection:undefined}, "nested"], [{connection:"work"}, "nested"],
+        [{connection:"work:files"}, "work"], [{connection:"personal:files"}, "personal"],
+        [{connection:work.id}, "uuid-name"], [{connection:work.id + ":files"}, "uuid-name"]
     ]) assert.equal(await (await vault.connections.fetch(url, options)).text(), "Bearer " + token);
+    assert.equal(await (await vault.connections.fetch(root + "docs/private/report", {connection:"work:" + files.id})).text(),
+        "Bearer uuid-connection-name");
     assert.equal(await (await scoped.connections.fetch(url)).text(), "Bearer nested");
-    assert.equal(await (await scoped.connections.fetch(url, {connection:"files", connectionId:undefined})).text(), "Bearer work");
-    assert.equal(await (await scoped.connections.fetch(url, {connectionId:files.id})).text(), "Bearer work");
-    assert.deepEqual(lookups, ["work", "work", "work", "personal", work.id, "work"]);
-    for (const options of [{identity:"work"}, {identity:"personal"}, {identityId:work.id}, {identityId:personal.id}]) {
-        await assert.rejects(scoped.connections.fetch(url, options), /ownership selectors are not allowed/);
-    }
+    assert.equal(await (await scoped.connections.fetch(url, {connection:"work"})).text(), "Bearer nested");
+    assert.equal(await (await scoped.connections.fetch(url, {connection:"work:files"})).text(), "Bearer work");
+    assert.deepEqual(lookups, ["work", "work", "personal", work.id, work.id, "work"]);
+    await assert.rejects(scoped.connections.fetch(url, {connection:"personal:files"}), {code:"identity-not-found"});
+    assert.deepEqual(lookups, ["work", "work", "personal", work.id, work.id, "work"]);
 
     // Reject malformed selectors and failed explicit selections without handoff, decryption or dispatch.
     const decrypt = crypto.subtle.decrypt;
@@ -240,32 +269,30 @@ test("Fetch selects Identity and Connection names and UUIDs without inferring th
     });
     const body = new ReadableStream({pull() { assert.fail("Rejected selector transferred the body."); }}, {highWaterMark:0});
     const fetch = (options, destination = url) => vault.connections.fetch(destination, {method:"POST", body, duplex:"half", ...options});
-    for (const options of [
-        {identity:"work", identityId:work.id}, {identity:"work", connection:"files", connectionId:files.id},
-        {connection:"files"}, {connectionId:files.id}, {identity:"Work"}, {identityId:"work"},
-        {identity:"work", connectionId:"files"}, {identityId:work.id + "\n"}, {identity:"work", connectionId:files.id + "\n"}
-    ]) await assert.rejects(fetch(options), TypeError);
-    for (const field of ["identity", "identityId", "connection", "connectionId"]) {
-        for (const value of ["", " ", null, 0, true, {}, []]) {
-            const owner = field.startsWith("connection") ? {identity:"work"} : {};
-            await assert.rejects(fetch({...owner, [field]:value}), TypeError);
+    for (const [field, value] of [["identity", "work"], ["identityId", work.id], ["connectionId", files.id]]) {
+        for (const removed of [value, undefined]) {
+            const options = {connection:"work:files", [field]:removed};
+            await assert.rejects(fetch(options), /Unsupported Connection Fetch options/);
+            await assert.rejects(scoped.connections.fetch(url, options), /Unsupported Connection Fetch options/);
         }
     }
-    for (const identity of ["absent", "display-only"]) await assert.rejects(fetch({identity}), {code:"identity-not-found"});
-    await assert.rejects(fetch({identityId:crypto.randomUUID()}), {code:"identity-not-found"});
-    for (const options of [{connection:"missing"}, {connectionId:crypto.randomUUID()}, {connectionId:sameName.id}]) {
-        await assert.rejects(fetch({identity:"work", ...options}), {code:"connection-not-found"});
+    for (const connection of ["", " work", "work:", ":files", "work:files:archive", "Work:files", "work:Files", "work:files\n",
+        "work:company_files", "work:company files", "work:-company", "work:company-", "work:company--files", null, 0, true, {}, []]) {
+        await assert.rejects(fetch({connection}), /Connection reference must be/);
     }
-    await assert.rejects(scoped.connections.fetch(url, {connectionId:sameName.id}), {code:"connection-not-found"});
+    for (const connection of ["absent", "display-only", "absent:files", "files"]) {
+        await assert.rejects(fetch({connection}), {code:"identity-not-found"});
+    }
+    await assert.rejects(fetch({connection:"work:missing"}), {code:"connection-not-found"});
     for (const destination of [root + "docs-other/report", root + "elsewhere", "https://other.example/docs/report",
         "https://storage.example:8443/docs/report", "http://storage.example/docs/report"]) {
-        await assert.rejects(fetch({identity:"work", connection:"files"}, destination), {code:"connection-realm-mismatch"});
+        await assert.rejects(fetch({connection:"work:files"}, destination), {code:"connection-realm-mismatch"});
     }
     // A compatible alternative cannot turn an explicit realm failure into a successful request.
-    await assert.rejects(fetch({identity:"work", connectionId:nested.id}, root + "docs/public"), {code:"connection-realm-mismatch"});
+    await assert.rejects(fetch({connection:"work:nested"}, root + "docs/public"), {code:"connection-realm-mismatch"});
     assert.equal(body.locked, false);
     assert.equal(configurations.mock.callCount(), 0);
-    assert.equal(outbound.mock.callCount(), 14);
+    assert.equal(outbound.mock.callCount(), 11);
 });
 
 test("tampered owners fail authenticated routing", async () => {
@@ -276,13 +303,13 @@ test("tampered owners fail authenticated routing", async () => {
     const other = await createOwner(vault, "second");
     await owner.connections.create("api", bearer());
     setGlobal("fetch", async () => new Response(null, {status:204}));
-    await vault.connections.fetch(root, {identityId:owner.id});
+    await owner.connections.fetch(root);
     const [connection] = database.records("connections");
     const [identity] = identities.records("identities");
     const storage = "connections";
     database.putRecord(storage, {...connection, identityId:other.id});
     await assert.rejects(other.connections.getInfo("api"), /authenticated name.*damaged/);
-    await assert.rejects(vault.connections.fetch(root, {identityId:owner.id}), /authenticated name.*damaged/);
+    await assert.rejects(owner.connections.fetch(root), /authenticated name.*damaged/);
     database.putRecord(storage, connection);
     identities.putRecord("identities", {...identity, label:42});
     await assert.rejects(identityServices.get(vault).getInfo(owner.id), /invalid record/i);
@@ -556,13 +583,13 @@ test("body handoff rechecks persisted ciphertext and routing before entering the
     setGlobal("fetch", async () => new Response(null, {status:204}));
     await identity.connections.fetch(root + "docs");
     const record = database.records("connections").find(record => record.name === "nested");
-    for (const selectors of [{identityId:identity.id}, {identity:"fixture", connection:"nested"}, {identity:"fixture", connectionId:record.id}]) {
+    for (const [client, connection] of [[identity, undefined], [vault, "fixture:nested"], [identity, "fixture:nested"]]) {
         for (const mutate of [
             () => database.putRecord("connections", {...record, authInfo:record.description}),
             () => database.deleteRecord("connections", record.id)
         ]) {
             change = mutate;
-            await assert.rejects(vault.connections.fetch(root + "docs", {...selectors, method:"POST", body:"synthetic"}),
+            await assert.rejects(client.connections.fetch(root + "docs", {connection, method:"POST", body:"synthetic"}),
                 /Connection.*changed during (?:admission|the operation)/);
             assert.equal(provider.mock.callCount(), 1);
             database.putRecord("connections", record);
@@ -576,7 +603,7 @@ test("admitted requests cannot switch to an Identity or Connection recreated und
     await vault.initialize({password});
     const identities = identityServices.get(vault);
     const identity = await identities.create({name:"work"});
-    const original = await identity.connections.create("files", bearer(root, "original"));
+    await identity.connections.create("files", bearer(root, "original"));
     const admitted = [];
     const port = worker.connections[0].left;
     const post = port.postMessage;
@@ -588,7 +615,7 @@ test("admitted requests cannot switch to an Identity or Connection recreated und
     });
     const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
     setGlobal("fetch", outbound);
-    const start = options => assert.rejects(vault.connections.fetch(root, {...options, method:"POST", body:"fixture"}), {name:"AbortError"});
+    const start = (client, connection) => assert.rejects(client.connections.fetch(root, {connection, method:"POST", body:"fixture"}), {name:"AbortError"});
     const release = () => {
         pause = undefined;
         admitted.splice(0).forEach(send => send());
@@ -596,36 +623,35 @@ test("admitted requests cannot switch to an Identity or Connection recreated und
 
     // Both names and UUIDs are bound before the upload handoff and cancel on committed removal.
     pause = {count:2, ready:Promise.withResolvers()};
-    const connectionRequests = [start({identity:"work", connection:"files"}), start({identityId:identity.id, connectionId:original.id})];
+    const connectionRequests = [start(vault, "work:files"), start(identity, "work:files")];
     await pause.ready.promise;
     await identity.connections.remove("files");
-    const current = await identity.connections.create("files", bearer(root, "current"));
+    await identity.connections.create("files", bearer(root, "current"));
     release();
     await Promise.all(connectionRequests);
-    await assert.rejects(vault.connections.fetch(root, {identity:"work", connectionId:original.id}), {code:"connection-not-found"});
     assert.equal(outbound.mock.callCount(), 0);
-    assert.equal(await (await vault.connections.fetch(root, {identity:"work", connection:"files"})).text(), "Bearer current");
+    assert.equal(await (await vault.connections.fetch(root, {connection:"work:files"})).text(), "Bearer current");
 
     pause = {count:3, ready:Promise.withResolvers()};
-    const identityRequests = [start({identity:"work"}), start({identity:"work", connection:"files"}),
-        start({identityId:identity.id, connectionId:current.id})];
+    const identityRequests = [start(vault, "work"), start(vault, "work:files"), start(identity, "work:files")];
     await pause.ready.promise;
     await identities.remove(identity.id, {cascade:true});
     const replacement = await identities.create({name:"work"});
     await replacement.connections.create("files", bearer(root, "replacement"));
     release();
     await Promise.all(identityRequests);
-    await assert.rejects(vault.connections.fetch(root, {identityId:identity.id, connection:"files"}), {code:"identity-not-found"});
-    await assert.rejects(identity.connections.fetch(root, {connection:"files"}), {code:"identity-not-found"});
+    await assert.rejects(identity.connections.fetch(root), {code:"identity-not-found"});
+    await assert.rejects(identity.connections.fetch(root, {connection:"work"}), {code:"identity-not-found"});
+    await assert.rejects(identity.connections.fetch(root, {connection:"work:files"}), {code:"identity-not-found"});
     assert.equal(outbound.mock.callCount(), 1);
-    assert.equal(await (await vault.connections.fetch(root, {identity:"work", connection:"files"})).text(), "Bearer replacement");
+    assert.equal(await (await vault.connections.fetch(root, {connection:"work:files"})).text(), "Bearer replacement");
 });
 
 test("lifecycle admission covers selection and native dispatch, and releases at handoff and before remote I/O", {timeout:10_000}, async t => {
     const {make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const {id:identityId, connections} = await createOwner(vault, "first", "First");
+    const {connections} = await createOwner(vault, "first", "First");
     await connections.create("api", bearer());
     const lifecycle = identityLifecycleName("xshell-identities");
     const selecting = Promise.withResolvers(), proceed = Promise.withResolvers();
@@ -643,7 +669,7 @@ test("lifecycle admission covers selection and native dispatch, and releases at 
         return headers.promise;
     });
     const stream = new ReadableStream({}, {highWaterMark:0});
-    const pending = vault.connections.fetch(root, {identityId:identityId, method:"POST", body:"fixture", signal:abort.signal});
+    const pending = connections.fetch(root, {method:"POST", body:"fixture", signal:abort.signal});
     try {
         await selecting.promise;
         assert.ok((await navigator.locks.query()).held.some(lock => lock.name === lifecycle && lock.mode === "shared"));
@@ -684,7 +710,7 @@ test("credential replacement invalidates the admitted request during credential 
     });
     const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
     setGlobal("fetch", outbound);
-    const obsolete = assert.rejects(vault.connections.fetch(root, {identity:"first", connection:"api"}), {name:"AbortError"});
+    const obsolete = assert.rejects(vault.connections.fetch(root, {connection:"first:api"}), {name:"AbortError"});
     try {
         await decrypting.promise;
         await peer.connections.update("api", {authInfo:{token:"current"}}, {identityId:id});
@@ -818,11 +844,11 @@ test("Connection mutations preserve encrypted identity, enforce atomic uniquenes
     for (const options of [{name:"other"}, {authType:"httpBearer"}, {realm:root}, {id:created.id}, {authInfo:{}}, {description:5}, {options:{}}]) {
         await assert.rejects(identity.connections.update(created.name, options), {name:"TypeError"});
     }
-    await assert.rejects(remoteIdentity.connections.create("same realm", bearer(root + "docs/")), /already exists/i);
+    await assert.rejects(remoteIdentity.connections.create("same-realm", bearer(root + "docs/")), /already exists/i);
     await assert.rejects(remoteIdentity.connections.create("storage", bearer()), /already exists/i);
     const competing = await Promise.allSettled([
-        identity.connections.create("Z", bearer(root + "similar")),
-        remoteIdentity.connections.create("Y", bearer(root + "similar/"))
+        identity.connections.create("z", bearer(root + "similar")),
+        remoteIdentity.connections.create("y", bearer(root + "similar/"))
     ]);
     assert.equal(competing.filter(x => x.status === "fulfilled").length, 1);
     await remoteIdentity.connections.update("storage", {});
@@ -1058,8 +1084,8 @@ test("HTTP Basic Fetch and tests enforce the selected realm's scheme, origin and
     await assert.rejects(vault.connections.fetch("https://other.example/docs"), {code:"connection-not-found"});
     await assert.rejects(identity.connections.fetch(http + "docs-other/file"), {code:"connection-not-found"});
     assert.equal(outbound.length, 0);
-    await identity.connections.fetch(http + "docs/file", {connection:"plain"});
-    await identity.connections.fetch(https + "docs/file", {connectionId:secure.id});
+    await identity.connections.fetch(http + "docs/file", {connection:"fixture:plain"});
+    await identity.connections.fetch(https + "docs/file", {connection:"fixture:secure"});
     assert.deepEqual(outbound.map(request => [request.url, request.headers.get("authorization"), request.redirect]), [
         [http + "docs/file", "Basic " + Buffer.from("test:plain").toString("base64"), "error"],
         [https + "docs/file", "Basic " + Buffer.from("Café:pin:é").toString("base64"), "error"]
@@ -1504,6 +1530,7 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
         return new Response(null, {status:200});
     });
     const realm = root + data.algorithm + "/";
+    const connectionName = data.algorithm;
     const options = {authType:"httpSignature", realm, authInfo:data};
     const importKey = crypto.subtle.importKey;
     let lastImport;
@@ -1515,14 +1542,14 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
     for (const key of [data.key + "\n", "-----BEGIN PRIVATE KEY-----", "%", "AA==", "---_", "A".repeat(43) + "B",
         "A".repeat(42) + "B=", Buffer.alloc(33).toString("base64"), Buffer.alloc(2560).toString("base64"),
         signingCredentials().data.key]) {
-        await assert.rejects(identity.connections.create(name, {...options, authInfo:{...data, key}}), /Base64|32-byte|schema/);
+        await assert.rejects(identity.connections.create(connectionName, {...options, authInfo:{...data, key}}), /Base64|32-byte|schema/);
     }
-    await assert.rejects(identity.connections.create(name, {...options, authInfo:{...data, algorithm:name}}), /schema/);
-    await assert.rejects(identity.connections.create(name, {...options, realm:"http://example.test/"}), /HTTPS realm/);
+    await assert.rejects(identity.connections.create(connectionName, {...options, authInfo:{...data, algorithm:name}}), /schema/);
+    await assert.rejects(identity.connections.create(connectionName, {...options, realm:"http://example.test/"}), /HTTPS realm/);
 
     const before = requests;
     let saved;
-    try { saved = await identity.connections.create(name, options); }
+    try { saved = await identity.connections.create(connectionName, options); }
     catch (error) {
         if (/does not support.*Web Crypto/.test(error.message)) return t.skip(`Native Web Crypto cannot import ${name} raw-seed keys`);
         throw error;
@@ -1544,7 +1571,7 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
         if (/does not support.*Web Crypto/.test(error.message)) return t.skip(`Native Web Crypto cannot sign with ${name}`);
         throw error;
     }
-    assert.equal((await identity.connections.test({name, ...expectRecord(saved)})).status, 200);
+    assert.equal((await identity.connections.test({name:connectionName, ...expectRecord(saved)})).status, 200);
     assert.equal((await identity.connections.test(options)).status, 200);
     assert.equal(requests - before, 3);
 
@@ -1556,7 +1583,7 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
         return sign.call(this, algorithm, ...args);
     });
     await assert.rejects(identity.connections.fetch(realm), unsupported);
-    await assert.rejects(identity.connections.test({name}), unsupported);
+    await assert.rejects(identity.connections.test({name:connectionName}), unsupported);
     await assert.rejects(identity.connections.test(options), unsupported);
     nativeUnsupported.mock.restore();
 
@@ -1569,7 +1596,7 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
     const rejected = assert.rejects(signing, /cancel|changed|interrupted/i);
     try {
         await entered.promise;
-        await identity.connections.update(name, {authInfo:{...data, keyId:"replacement"}}, expectRecord(saved));
+        await identity.connections.update(connectionName, {authInfo:{...data, keyId:"replacement"}}, expectRecord(saved));
     } finally { proceed.resolve(); }
     await rejected;
     pending.mock.restore();
@@ -1584,12 +1611,12 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
     });
     await vault.lock();
     await vault.unlock({password});
-    assert.equal((await identity.connections.getInfo(name)).id, saved.id);
-    await identity.connections.update(name, {description:"Edited without ML-DSA"});
+    assert.equal((await identity.connections.getInfo(connectionName)).id, saved.id);
+    await identity.connections.update(connectionName, {description:"Edited without ML-DSA"});
     await assert.rejects(identity.connections.create("unsupported", options), unsupported);
-    await assert.rejects(identity.connections.update(name, {authInfo:data}), unsupported);
+    await assert.rejects(identity.connections.update(connectionName, {authInfo:data}), unsupported);
     await assert.rejects(identity.connections.fetch(realm), unsupported);
-    await assert.rejects(identity.connections.test({name}), unsupported);
+    await assert.rejects(identity.connections.test({name:connectionName}), unsupported);
     await assert.rejects(identity.connections.test(options), unsupported);
     assert.equal(requests - before, 3);
     setGlobal("fetch", async request => {
@@ -1597,7 +1624,7 @@ for (const {name, data, spki, message, signature} of mlDsaVectors) test(`${name}
         return new Response(null, {status:204});
     });
     assert.equal((await vault.connections.fetch(root + "other/")).status, 204);
-    await identity.connections.remove(name);
+    await identity.connections.remove(connectionName);
     unavailable.mock.restore();
 });
 
@@ -1647,7 +1674,7 @@ test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on 
             controller.enqueue(Uint8Array.of(42));
         }}));
     });
-    const handle = useOwner(peer, owner.id);
+    const handle = await identityServices.get(peer).get(owner.id);
     const reader = (await handle.connections.fetch(root)).body.getReader();
     assert.deepEqual((await reader.read()).value, Uint8Array.of(42));
     await assert.rejects(identityServices.get(vault).remove(owner.id), {code:"identity-owned-resources"});

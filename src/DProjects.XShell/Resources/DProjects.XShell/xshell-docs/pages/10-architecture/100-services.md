@@ -184,8 +184,8 @@ The worker derives ownership from the admitted Profile and authenticates it befo
 #### Authenticated Fetch
 
 The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.connections.fetch()`](../30-subsystems/100-vault.md#connections)
-using the existing Vault singleton. Use `identity` (name) or `identityId` (UUID) to restrict routing, and optionally `connection` (name) or
-`connectionId` (UUID) to choose one of that Identity's Connections. Consumers can inject the callable capability without depending on Vault.
+using the existing Vault singleton. Use `{connection:"work"}` to restrict routing to an Identity or `{connection:"work:company-files"}` to
+choose one of its Connections. Consumers can inject the callable capability without depending on Vault.
 The `authenticated-fetch` instance contract declares `fetch(input, init?)`; Service validation checks
 that instance, not the facade.
 

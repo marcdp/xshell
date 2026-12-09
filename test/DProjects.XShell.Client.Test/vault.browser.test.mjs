@@ -67,8 +67,7 @@ async function setup(page, origin, {reload = false, generation = version, probeE
                 list:() => vault.connections.list({identityId}),
                 has:name => vault.connections.has(name, {identityId}),
                 getInfo:name => vault.connections.getInfo(name, {identityId}),
-                test:(options, init) => vault.connections.test({...options, identityId}, init),
-                fetch:(input, init) => vault.connections.fetch(input, {...init, identityId})
+                test:(options, init) => vault.connections.test({...options, identityId}, init)
             }
         });
         // Use an explicit fixture owner in the existing single-owner transport scenarios.
@@ -782,13 +781,12 @@ test("Chromium resolves owned Connections across tabs and restricts owner remova
         })()`);
         const b = await a.createPage();
         assert.equal(await setup(b, origin), "unlocked");
-        const second = await b.evaluate(`(async () => {
+        await b.evaluate(`(async () => {
             const {vault} = fixture;
             fixture.oldOwner = fixture.forOwner(${literal(first)});
             fixture.owner = await fixture.createOwner("second");
             const realm = "http://localhost:" + location.port + "/identity-routing/";
             await fixture.owner.connections.create("service", {realm, authType:"httpBasic", authInfo:{username:"second", password:"fixture"}});
-            return fixture.owner.id;
         })()`);
         const result = await a.evaluate(`(async () => {
             const {default: AuthenticatedFetch} = await import("/_assets/xshell/${version}/services/authenticated-fetch.js");
@@ -796,17 +794,19 @@ test("Chromium resolves owned Connections across tabs and restricts owner remova
             const authenticatedFetch = new AuthenticatedFetch({vault:fixture.vault})[serviceForConsumer]();
             const realm = "http://localhost:" + location.port + "/identity-routing/";
             const first = await fixture.identities.getByName("first");
-            const service = await first.connections.getInfo("service");
             const body = new ReadableStream({pull() { throw new Error("Ambiguous upload was consumed"); }}, {highWaterMark:0});
             const code = await authenticatedFetch(realm, {method:"POST", body, duplex:"half"}).then(() => null, error => error.code);
             const mismatch = await authenticatedFetch(realm.replace("/identity-routing/", "/identity-routing-other/"),
-                {identity:"first", connection:"service", method:"POST", body, duplex:"half"}).catch(error => error.code);
-            return [code, mismatch, body.locked, await (await authenticatedFetch(realm, {identity:"second", connection:"service"})).text(),
-                await (await authenticatedFetch(realm, {identityId:${literal(second)}})).text(),
-                await (await first.connections.fetch(realm, {connectionId:service.id})).text()];
+                {connection:"first:service", method:"POST", body, duplex:"half"}).catch(error => error.code);
+            const invalid = await authenticatedFetch(realm, {connection:null, method:"POST", body, duplex:"half"}).catch(error => error.name);
+            const removed = await authenticatedFetch(realm, {identity:"first"}).catch(error => error.name);
+            return [code, mismatch, invalid, removed, body.locked, await (await authenticatedFetch(realm, {connection:"second:service"})).text(),
+                await (await authenticatedFetch(realm, {connection:"second"})).text(),
+                await (await first.connections.fetch(realm, {connection:"first:service"})).text()];
         })()`);
         const basic = username => "Basic " + Buffer.from(username + ":fixture").toString("base64");
-        assert.deepEqual(result, ["connection-ambiguous", "connection-realm-mismatch", false, basic("second"), basic("second"), basic("first")]);
+        assert.deepEqual(result, ["connection-ambiguous", "connection-realm-mismatch", "TypeError", "TypeError", false,
+            basic("second"), basic("second"), basic("first")]);
         assert.deepEqual(calls, [basic("second"), basic("second"), basic("first")]);
         assert.equal(await a.evaluate(`fixture.identities.remove(${literal(first)}).catch(error => error.code)`), "identity-owned-resources");
         await a.evaluate(`fixture.owner.connections.remove("service").then(() => fixture.identities.remove(${literal(first)}))`);

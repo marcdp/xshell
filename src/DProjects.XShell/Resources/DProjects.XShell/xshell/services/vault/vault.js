@@ -153,14 +153,14 @@ export default class Vault {
         });
         identityAccessors.set(this, (database, method, args, access) => {
             requireIdentityDatabase(database);
-            if (method === "connections.fetch") return this.#fetchConnection(args[0], args[1], access);
+            if (method === "connections.fetch") return this.#fetchConnection(args[0], access);
             if (method === "connections.test") return this.#testConnection(args[0], {}, access);
             return this.#invoke(method, args, access.signal, access);
         });
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
-                if (operation === "connections.fetch") return [method, (...args) => this.#fetchConnection(...args)];
+                if (operation === "connections.fetch") return [method, async (input, init) => this.#fetchConnection(prepareFetch(input, init))];
                 if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
@@ -623,16 +623,15 @@ export default class Vault {
         }
     }
 
-    async #fetchConnection(input, init, access) {
+    async #fetchConnection(network, access) {
         // Submit metadata first; only a locked pre-admission result can lead to another admission request.
         const observed = this.#connection;
         const revision = this.#state?.revision;
-        const network = prepareFetch(input, init);
-        const {metadata, selectors} = network;
+        const {metadata, reference} = network;
+        const selection = {...(reference !== undefined && {reference}), ...(access && {identityId:access.identityId})};
         if (access) network.signal = AbortSignal.any([network.signal, access.signal]);
-        const interactive = access?.interactive ?? metadata.interactive;
-        return (await this.#admit(observed, revision, "connections.fetch", {args:[metadata, selectors], network},
-            interactive, access)).value;
+        return (await this.#admit(observed, revision, "connections.fetch", {args:[metadata, selection], network},
+            metadata.interactive, access)).value;
     }
 
     async #testConnection(options, init = {}, access) {

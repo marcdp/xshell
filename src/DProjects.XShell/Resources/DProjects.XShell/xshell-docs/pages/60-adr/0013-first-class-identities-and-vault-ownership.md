@@ -95,7 +95,7 @@ for their own configuration or operation. The Service has no active, primary, de
 
 Issuer and subject are descriptive and carry no local verification. Labels, issuers, subjects, and claims confer no local identity equivalence.
 Matching values never trigger an automatic merge or association. Ordinary creation generates a new UUID, even when reusing a deleted name.
-Internal snapshot replacement preserves UUIDs and names. Name reuse never changes the owner of existing references or resources.
+Internal snapshot replacement preserves UUIDs and names. Name reuse never retargets a handle, an admitted request, or an owned resource.
 
 ### Claims and privacy
 
@@ -235,12 +235,13 @@ belong to protected authentication context and stay outside Identity metadata. C
 have no supported public API that returns their values. Connection claim functionality is outside this decision's implementation scope.
 
 Preserve the application-facing AuthenticatedFetch Service and move its delegation to Vault's Connection execution infrastructure.
-Name-based Identity selection and explicit Connection selection extend this architecture without changing UUID-based ownership or persistence.
+A single qualified Connection reference simplifies the original Fetch selectors without changing UUID-based ownership or persistence.
+Both segments are immutable lowercase slugs. The same reference applies to direct Vault Fetch, Authenticated Fetch, and scoped Fetch.
 
 ```js
 await authenticatedFetch(url);
-await authenticatedFetch(url, {identity:"work", connection:"company-files"});
-await vault.connections.fetch(url, {identityId, connectionId});
+await authenticatedFetch(url, {connection:"work"});
+await vault.connections.fetch(url, {connection:"work:company-files"});
 ```
 
 The Vault worker authenticates the active session, validates Identity existence through the authoritative store, and authenticates persisted
@@ -251,9 +252,11 @@ the request. It revalidates session, owner, routing choice, and Connection admis
 It cancels invalidated operations. Selection or revalidation failure never retries through another Identity, Connection, or unauthenticated
 transport. No interactive Identity disambiguation is introduced.
 
-For explicit selection, the worker resolves a name in the admitted registry or owner scope, then binds the admitted request to the exact UUIDs.
+The worker resolves names in the admitted registry and owner scope, then binds the admitted request to the exact UUIDs. An Identity handle
+retains its original UUID and can only accept references naming its bound Identity.
 The selected Connection must authenticate and match the destination realm. A replacement with the same name is visible to later requests, not
-to one already admitted. Worker protocol 27 carries the selector object; it does not change storage schemas or encrypted record formats.
+to one already admitted. Worker protocol 28 carries a qualified reference and, for scoped operations, the bound Identity UUID. The storage
+schema and encrypted formats do not change; legacy Connection names that are not slugs are rejected without modifying records.
 
 Match realms on exact scheme, hostname, and effective port with whole path segments. HTTPS is required except for the exact `localhost`
 and `127.0.0.1` cases permitted for HTTP Basic and development generations. The worker omits ambient credentials, rejects redirects, applies
@@ -408,10 +411,9 @@ must be replaced for protected work. Independent metadata access and historical 
 
 ## Consumers and subsequent Filesystem integration
 
-Named Filesystems currently manage provider-specific credentials through dedicated Vault Secret entries. The later integration can list Identities
-without unlocking Vault (`await identities.list()`) and persist the authentication selection and optional Identity UUID on the Filesystem definition.
-The planned modes are `none`, `vault`, and `identity`. When operating with an explicit Identity, it can use
-`await authenticatedFetch(url, {identityId})` and let Vault resolve the Connection and perform protected execution.
+Named Filesystems currently manage provider-specific credentials through dedicated Vault Secret entries. Future integration can store a
+[qualified Connection reference](../30-subsystems/60-authentication.md#declarative-connection-references) as `connection` and pass it unchanged
+to Authenticated Fetch. A missing or null configuration value means the Filesystems Service does not request Vault authentication.
 
 Retiring the Filesystems-specific credential mechanism and addressing Authenticated Fetch transport limitations are separate work. The same selection
 and protected execution model is reusable by DataSets, Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).

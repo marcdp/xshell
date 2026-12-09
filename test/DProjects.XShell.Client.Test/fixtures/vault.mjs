@@ -397,13 +397,8 @@ export function scopedConnections(vault, identityId) {
         list:() => connections.list({identityId}),
         update:(name, fields, expected) => connections.update(name, fields, options(expected)),
         remove:(name, expected) => connections.remove(name, options(expected)),
-        test:(fields, init) => connections.test(options(fields), init),
-        fetch:(input, init) => connections.fetch(input, optionsFromFetch(init))
+        test:(fields, init) => connections.test(options(fields), init)
     };
-
-    function optionsFromFetch(init) {
-        return init === undefined ? {identityId} : Object.defineProperties({identityId}, Object.getOwnPropertyDescriptors(init));
-    }
 }
 
 export function controlledPorts(onMessage) {

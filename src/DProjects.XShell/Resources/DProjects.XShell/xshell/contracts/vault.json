@@ -720,7 +720,7 @@
                     "format": "uuid",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
                   },
-                  "name": {"type": "string", "description": "Immutable name. Secret, Key, and Certificate names are lowercase slugs."},
+                  "name": {"type": "string", "description": "Immutable lowercase slug."},
                   "label": {"type": "string"},
                   "description": {"type": "string"},
                   "createdAt": {"type": "string", "format": "date-time"},
@@ -839,7 +839,7 @@
         "properties": {
           "id": { "type": "string", "format": "uuid" },
           "identityId": { "type": "string", "format": "uuid", "readOnly": true },
-          "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
+          "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the owning Identity." },
           "label": { "type": "string" },
           "description": { "type": "string" },
           "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
@@ -853,18 +853,10 @@
     },
     "connectionFetchOptions": {
       "type": "object",
-      "description": "Native RequestInit subset with Vault's interactive option and Identity and Connection selectors. Names and UUIDs are distinct; choose at most one selector per entity. A Connection selector requires an Identity selector. Undefined selectors are omitted. The worker enforces its own credential, redirect, cache and referrer policies.",
+      "description": "Native RequestInit subset with Vault's interactive option and a single Connection reference. Omitted or undefined references preserve global automatic routing. Null, empty and malformed references reject. The worker enforces its own credential, redirect, cache and referrer policies.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "allOf": [
-          { "not": { "required": ["identity", "identityId"] } },
-          { "not": { "required": ["connection", "connectionId"] } },
-          {
-            "if": { "anyOf": [{ "required": ["connection"] }, { "required": ["connectionId"] }] },
-            "then": { "anyOf": [{ "required": ["identity"] }, { "required": ["identityId"] }] }
-          }
-        ],
         "properties": {
           "method": { "type": "string" },
           "headers": { "description": "Native Headers or a name/value object or sequence." },
@@ -880,10 +872,7 @@
           "keepalive": { "const": false },
           "duplex": { "const": "half" },
           "interactive": { "type": "boolean", "default": true },
-          "identity": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Identity name, even if UUID-shaped." },
-          "identityId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Exact Identity UUID." },
-          "connection": { "type": "string", "pattern": "\\S", "description": "Connection name within the selected Identity." },
-          "connectionId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Exact Connection UUID within the selected Identity." }
+          "connection": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$(?![\\s\\S])", "description": "Use identity-name for automatic routing within that Identity, or identity-name:connection-name to select exactly one Connection within its realm. Both lowercase slugs are names, even if UUID-shaped." }
         }
       }
     },
@@ -899,7 +888,7 @@
             "dependentRequired": { "expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"] },
             "properties": {
               "identityId": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])" },
-              "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" },
               "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "An absolute URL inside the saved Connection's realm, including its scheme." },
               "expectedId": { "type": "string", "format": "uuid", "description": "The observed record UUID. Supply together with expectedRevision." },
               "expectedRevision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
@@ -947,9 +936,9 @@
       "description": "Metadata management and realm-based authenticated Fetch through the Vault SharedWorker. Methods are asynchronous.",
       "methods": {
         "create": {
-          "description": "Creates a Connection. Case-sensitive names and normalized realms must be unique within the owning Identity. Requires an unlocked vault.",
+          "description": "Creates a Connection with an immutable lowercase slug name. Names and normalized realms must each be unique within the owning Identity. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionCreate", "required": true }
           ],
           "returns": { "ref": "connectionInfo" }
@@ -957,7 +946,7 @@
         "has": {
           "description": "Checks the exact name within the owning Identity. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionScope", "required": true }
           ],
           "returns": { "type": "boolean" }
@@ -965,7 +954,7 @@
         "getInfo": {
           "description": "Reads metadata, including timestamps and revision, or returns undefined if absent. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionScope", "required": true }
           ],
           "returns": { "ref": "connectionInfo" }
@@ -996,7 +985,7 @@
                 "properties": {
                   "id": { "type": "string", "format": "uuid" },
                   "identityId": { "type": "string", "format": "uuid", "readOnly": true },
-                  "name": { "type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup." },
+                  "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the owning Identity." },
                   "label": { "type": "string" },
                   "description": { "type": "string" },
                   "authType": { "type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()." },
@@ -1017,7 +1006,7 @@
         "update": {
           "description": "Updates metadata and optionally replaces all provider configuration. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionUpdate", "required": true },
             { "name": "scope", "ref": "connectionPreconditions", "required": true }
           ],
@@ -1026,7 +1015,7 @@
         "remove": {
           "description": "Removes the Connection and its encrypted configuration if present. Requires an unlocked vault.",
           "parameters": [
-            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "\\S" } },
+            { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "scope", "ref": "connectionPreconditions", "required": true }
           ],
           "returns": { "type": "void" }
@@ -1068,7 +1057,7 @@
           }
         },
         "fetch": {
-          "description": "Automatically routes across eligible Identities or within the selected Identity by exact origin and the most specific whole path. Explicit Connection selection requires the selected owner and matching realm and never falls back. Errors include identity-not-found, connection-not-found, connection-ambiguous and connection-realm-mismatch. May prompt for Vault authentication.",
+          "description": "Routes by exact origin and the most specific whole path unless a Connection is explicitly named. Explicit selection requires the named owner and matching realm and never falls back. A new request resolves current names; an admitted request retains the original UUIDs and credential snapshot. Errors include identity-not-found, connection-not-found, connection-ambiguous and connection-realm-mismatch. May prompt for Vault authentication.",
           "parameters": [
             { "name": "input", "type": "any", "required": true, "description": "Absolute HTTP or HTTPS string, native URL or native Request. The destination must match a realm supported by its provider." },
             { "name": "init", "ref": "connectionFetchOptions" }

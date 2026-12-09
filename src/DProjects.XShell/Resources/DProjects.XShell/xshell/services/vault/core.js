@@ -366,7 +366,7 @@ export default class VaultCore {
         update: (name, options, request) => this.#updateConnection(name, options, request),
         remove: (name, request) => this.#removeConnection(name, request),
         listProviders: async () => listProviders(),
-        fetch: (metadata, selectors, request) => this.#fetchConnection(metadata, selectors, request),
+        fetch: (metadata, selection, request) => this.#fetchConnection(metadata, selection, request),
         test: (options, request) => this.#testConnection(options, request)
     });
 
@@ -1476,16 +1476,10 @@ export default class VaultCore {
         return record?.identityId === identityId ? record : undefined;
     }
 
-    async #selectExplicitConnection(target, identityId, {connection, connectionId}, session) {
+    async #selectExplicitConnection(target, identityId, connection, session) {
         // Resolve only the requested record and authenticate its persisted destination.
         const routing = this.#connectionRouting;
-        let record;
-        if (connectionId === undefined) record = await this.#requiredConnection(identityId, connection, session);
-        else {
-            record = await this.#readConnectionById(identityId, connectionId, session);
-            if (!record) throw routingError("connection-not-found");
-            await this.#authenticateConnection(record, session);
-        }
+        const record = await this.#requiredConnection(identityId, connection, session);
         if (!matchesRealm(target, record.realm)) throw routingError("connection-realm-mismatch");
         return {record, routing};
     }
@@ -1573,12 +1567,11 @@ export default class VaultCore {
         return {record, routing};
     }
 
-    async #fetchConnection(metadata, selectors, request) {
+    async #fetchConnection(metadata, {identity, connection, identityId}, request) {
         // Admit the route before requesting the one-shot body or reading credentials.
         const session = await this.#session(request);
         const target = requestTarget(metadata.url);
-        let identityId = selectors.identityId ?? null;
-        const explicit = selectors.connection !== undefined || selectors.connectionId !== undefined;
+        const explicit = connection !== undefined;
         const admit = operation => this.withResourceScope({all:true}, session, operation);
         const check = () => this.assertSession(session);
         const assertRouting = selected => {
@@ -1586,15 +1579,14 @@ export default class VaultCore {
             if (selected.routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
         };
         const {record, provider} = await admit(async admitted => {
-            // Resolve the Identity name once under lifecycle admission, using the authoritative name index.
-            if (selectors.identity !== undefined) {
-                const owner = await this.#ownerRegistry.getByName(selectors.identity, admitted.signal);
-                if (!owner) throw routingError("identity-not-found");
-                identityId = owner.id;
-            } else if (explicit && !await this.#ownerRegistry.get(identityId, admitted.signal)) {
-                throw routingError("identity-not-found");
+            // A handle verifies its original UUID; only an unscoped reference resolves through the name index.
+            if (identity !== undefined) {
+                const owner = identityId === null ? await this.#ownerRegistry.getByName(identity, admitted.signal)
+                    : await this.#ownerRegistry.get(identityId, admitted.signal);
+                if (!owner || owner.name !== identity) throw routingError("identity-not-found");
+                identityId ??= owner.id;
             }
-            const selected = await (explicit ? this.#selectExplicitConnection(target, identityId, selectors, admitted)
+            const selected = await (explicit ? this.#selectExplicitConnection(target, identityId, connection, admitted)
                 : this.#selectConnection(target, identityId, admitted));
             assertRouting(selected);
             const {record} = selected;
@@ -1939,10 +1931,8 @@ export default class VaultCore {
             !["label", "description"].every(field => bytes(record[field]?.iv, 12) && bytes(record[field]?.ciphertext)?.length >= 16)) {
             throw new Error(`${kind} identity metadata is damaged.`);
         }
-        if (version === RESOURCE_RECORD_VERSION) {
-            if (!isSlug(record.name)) throw storageError("vault-resource-name-incompatible");
-            if (!validResourceScope(record)) throw new Error(`${kind} ownership metadata is damaged.`);
-        }
+        if (!isSlug(record.name)) throw storageError("vault-resource-name-incompatible");
+        if (version === RESOURCE_RECORD_VERSION && !validResourceScope(record)) throw new Error(`${kind} ownership metadata is damaged.`);
         recordRevision(record, kind);
         return record;
     }

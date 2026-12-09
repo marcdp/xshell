@@ -1,6 +1,7 @@
 import {hasOnlyIdentityFields} from "./metadata.js";
 import {accessIdentityResource} from "../vault/vault.js";
 import {resourceOptionSpecs} from "../vault/protocol.js";
+import {prepareFetch} from "../vault/connections/transport.js";
 
 const connectionOptions = Object.freeze({
     "connections.create":[1, ["realm", "authType", "authInfo", "label", "description"]],
@@ -8,8 +9,6 @@ const connectionOptions = Object.freeze({
     "connections.update":[2, ["expectedId", "expectedRevision"]],
     "connections.remove":[1, ["expectedId", "expectedRevision"]]
 });
-const fetchOptions = ["method", "headers", "body", "signal", "mode", "credentials", "redirect", "cache", "referrer", "referrerPolicy",
-    "integrity", "keepalive", "duplex", "interactive", "connection", "connectionId"];
 
 function scopedOptions(options, fields) {
     // Check descriptors before reading or copying fields, including matching owner selectors.
@@ -27,7 +26,7 @@ export function identityResources(resolve, database, id, signal) {
         // Pin the original Service on first use and never resolve it during metadata operations.
         cancellation.throwIfAborted();
         vault ??= resolve();
-        const result = await accessIdentityResource(vault, database, method, args, {interactive, signal:cancellation, binding});
+        const result = await accessIdentityResource(vault, database, method, args, {interactive, signal:cancellation, binding, identityId:id});
         cancellation.throwIfAborted();
         return result;
     };
@@ -48,9 +47,8 @@ export function identityResources(resolve, database, id, signal) {
     // Fetch keeps the native body handoff; tests keep their separate saved and draft envelopes.
     groups.connections.fetch = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection Fetch arguments.");
-        const [input, init = {}] = args;
-        const {interactive = true, ...options} = scopedOptions(init, fetchOptions);
-        return invoke("connections.fetch", [input, {...options, identityId:id}], interactive);
+        const network = prepareFetch(args[0], args[1], true);
+        return invoke("connections.fetch", [network], network.metadata.interactive);
     };
     groups.connections.test = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection test arguments.");

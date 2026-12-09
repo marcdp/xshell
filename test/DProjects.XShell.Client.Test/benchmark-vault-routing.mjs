@@ -87,7 +87,7 @@ for (const {connections, owners, orphans} of workloads) {
 
         // Every cold sample starts a fresh authenticated session. Warm samples use the same session.
         const phases = ["cold", "warm repeated", "warm distributed"];
-        if (owners > 1) phases.push("warm explicit");
+        if (owners > 1) phases.push("warm Identity reference");
         for (const phase of phases) {
             const samples = phase === "cold" ? 5 : repeats;
             const totals = {reads:0, ownerReads:0, authentications:0, connectionReadMs:0, ownerReadMs:0, resolutionMs:0, admissionMs:0};
@@ -100,7 +100,7 @@ for (const {connections, owners, orphans} of workloads) {
                 metrics = totals;
                 const destination = phase === "warm repeated" ? 0 : index % (owners === 1 ? connections : eligible);
                 await vault.connections.fetch(realm(destination), {
-                    interactive:false, ...(phase === "warm explicit" && {identityId:ids[destination % owners]})
+                    interactive:false, ...(phase === "warm Identity reference" && {connection:"benchmark-owner-" + destination % owners})
                 });
                 metrics = null;
                 if (!Number.isFinite(totals.admissionMs)) throw new Error("Fetch RPC timing marker was not found.");

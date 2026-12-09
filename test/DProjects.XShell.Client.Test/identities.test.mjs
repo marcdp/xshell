@@ -11,6 +11,7 @@ import vaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
 import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/storage.js";
+import {parseConnectionReference} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection-reference.js";
 
 const id = "918983c6-40ea-4cfd-a6a2-78f915d6191c";
 
@@ -83,18 +84,26 @@ test("scoped contract options prohibit owner overrides and orphan removal requir
     }
 });
 
-test("published Fetch option schemas describe selector combinations and exact UUIDs", () => {
+test("published Fetch option schemas use the shared Connection reference syntax", () => {
     const validator = new JsonValidator();
-    const scoped = contract.types.connectionFetchOptions.schema;
-    const unscoped = vaultContract.types.connectionFetchOptions.schema;
-    const check = (schema, valid, examples) => {
-        for (const example of examples) assert.equal(validator.validate(example, schema).valid, valid, JSON.stringify(example));
-    };
-    check(scoped, true, [{}, {connection:"files"}, {connectionId:id}]);
-    check(scoped, false, [{identity:"work"}, {identityId:id}, {connection:" "}, {connection:"files", connectionId:id}, {connectionId:id + "\n"}]);
-    check(unscoped, true, [{}, {identity:"work"}, {identityId:id}, {identity:id, connection:"files"}, {identityId:id, connectionId:id}]);
-    check(unscoped, false, [{identity:"Work"}, {identity:null}, {identityId:"name"}, {identity:"work", identityId:id},
-        {connection:"files"}, {connectionId:id}, {identity:"work", connection:"files", connectionId:id}]);
+    const schemas = [contract, vaultContract].map(({types}) => types.connectionFetchOptions.schema);
+    for (const [value, parsed] of [
+        ["work", {identity:"work"}], ["work:company-files", {identity:"work", connection:"company-files"}],
+        [id + ":" + id, {identity:id, connection:id}]
+    ]) {
+        assert.deepEqual(parseConnectionReference(value), parsed);
+        for (const schema of schemas) assert.ok(validator.validate({connection:value}, schema).valid);
+    }
+    for (const value of ["", "work:", ":files", "work:files:archive", "Work:files", " work", "work:files\n", "work:api--2", null, 2, {}]) {
+        assert.throws(() => parseConnectionReference(value), TypeError);
+        for (const schema of schemas) assert.equal(validator.validate({connection:value}, schema).valid, false, JSON.stringify(value));
+    }
+    for (const schema of schemas) {
+        assert.ok(validator.validate({}, schema).valid);
+        for (const removed of [{identity:"work"}, {identityId:id}, {connectionId:id}]) {
+            assert.equal(validator.validate({connection:"work:files", ...removed}, schema).valid, false);
+        }
+    }
 });
 
 test("invalid metadata and preconditions reject before any persistence admission", async () => {

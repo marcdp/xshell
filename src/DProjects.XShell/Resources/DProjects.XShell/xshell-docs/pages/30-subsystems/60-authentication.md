@@ -23,31 +23,44 @@ Inject `authenticatedFetch` as a callable Service, or resolve the Service and ca
 ```js
 const url = "https://api.example.com/files?limit=20";
 const response = await authenticatedFetch(url);
-const workResponse = await authenticatedFetch(url, {identity:"work"});
-const companyFiles = await authenticatedFetch(url, {identity:"work", connection:"company-files"});
-const exactConnection = await authenticatedFetch(url, {identityId:identity.id, connectionId:connection.id});
+const workResponse = await authenticatedFetch(url, {connection:"work"});
+const companyFiles = await authenticatedFetch(url, {connection:"work:company-files"});
 ```
 
 ```js
 const response = await services.resolve("authenticatedFetch").fetch(url);
 ```
 
-The Service delegates unchanged to `vault.connections.fetch(input, init)`. Without a Connection selector, the most specific matching realm wins
-and equally specific matches reject. Without an Identity selector, automatic routing searches across existing owners.
-Connections whose authenticated owners are missing stay persisted and ineligible. Integrity failures stop routing.
+The Service delegates unchanged to `vault.connections.fetch(input, init)`. Both use one optional `connection` reference:
 
-Use `identity` for an Identity name or `identityId` for its UUID, not both. With either owner selector, use `connection` for a Connection name
-or `connectionId` for its UUID, not both. An explicit Connection must belong to that Identity and match the destination realm; it never falls
-back to another Connection. Undefined selectors are omitted; null, empty, malformed, and conflicting selectors reject.
+| Reference | Selection |
+| --- | --- |
+| Omitted or `undefined` | Automatically route across eligible Identities. |
+| `"work"` | Automatically route only within Identity `work`. |
+| `"work:company-files"` | Use exactly the Connection `company-files` owned by `work`. |
 
-**Migration:** replace earlier UUID usage `{identity: identity.id}` with `{identityId: identity.id}`. The option determines the meaning, so a
-UUID-shaped `identity` is still a name. Names are portable references and can be reused after deletion. A new request resolves the current
-owner of a name in its mount and Profile, but an admitted request stays bound to its original UUIDs and credential snapshot.
+Automatic routing chooses the most specific matching realm; equally specific matches reject. Explicit selection must match the selected
+Connection's realm and never falls back, even if another Connection matches. Missing owners are ineligible, and integrity failures stop routing.
+
+Both names are immutable lowercase slugs: ASCII lowercase letters or digits, with single hyphens between groups. Whitespace, empty segments,
+additional colons, `null`, and empty or malformed references reject. A UUID-shaped segment is still a name. The old `identity`, `identityId`,
+and `connectionId` Fetch options are no longer supported.
+
+Names may be reused after deletion. A new request resolves the current names in its mount and Profile, but an admitted request retains its
+original Identity UUID, Connection UUID and credential snapshot. Use a [scoped Identity handle](70-identity.md#scoped-vault-resources) when the
+operation must stay with a particular Identity UUID even if that Identity's name is reused.
 
 The Vault SharedWorker selects the Connection, reads its encrypted credentials, and executes the request. The caller receives a native Response,
 not a prepared Request containing confidential credentials. Authenticated Fetch omits ambient credentials, disallows redirects, and does not
 fall back to unauthenticated Fetch when no Connection matches or authentication fails. Use ordinary Fetch directly when anonymous transport is
 the intended behavior. See [request and cancellation rules](100-vault.md#requests-responses-and-cancellation).
+
+### Declarative Connection references
+
+`identity-name` and `identity-name:connection-name` are the common XShell convention for authenticated HTTP consumers. A Service that supports
+optional Vault authentication can treat a missing or null configuration value as “no Vault authentication requested” and call ordinary Fetch
+itself. When a reference is configured, pass it unchanged as `{...init, connection: definition.connection}` to Authenticated Fetch.
+This is a consumer-side decision: Authenticated Fetch itself never runs anonymously. Filesystem and DataSet integration is not implemented here.
 
 ## Authentication protocols
 
@@ -74,12 +87,13 @@ with an empty context. Check the header limits of the server and its intermediar
 
 ```js
 try {
-    await vault.connections.create("documents", {
-        identityId:work.id, realm:"https://api.example.com/documents/",
+    const work = await identities.getByName("work");
+    await work.connections.create("documents", {
+        realm:"https://api.example.com/documents/",
         authType:"httpSignature",
         authInfo:{algorithm:"ml-dsa-65", keyId:"documents-signing-key", key:privateSeedBase64}
     });
-    const response = await authenticatedFetch("https://api.example.com/documents/latest", {identityId:work.id, connection:"documents"});
+    const response = await work.connections.fetch("https://api.example.com/documents/latest", {connection:"work:documents"});
     showDocumentResponse(response);
 } catch (error) {
     showAuthenticationError(error.message);
@@ -108,8 +122,8 @@ restricted Identity removal do not prompt.
 
 The worker can challenge a call only before confidential execution, lifecycle admission, storage mutation, or upload handoff. Concurrent
 interactive calls in one document share a dialog. The proxy retains each call's original arguments. The worker grants one resume for the
-originating port, worker generation, method, owner, and first eligible session transition. Grants expire and can be revoked independently
-of the dialog. The worker checks the authoritative owner on resume. This is a cooperative same-origin protocol. The grant carries admission
+originating port, worker generation, method, owner, submitted Fetch reference, and first eligible session transition. Grants expire and can be
+revoked independently of the dialog. The worker checks the authoritative owner on resume. This is a cooperative same-origin protocol. The grant carries admission
 state, while the supported proxy carries the arguments. User interaction and remote network I/O run outside Identity lifecycle admission.
 Disposal prevents resume. If a commit or dispatch outcome is uncertain, the proxy reports failure without replaying the operation.
 

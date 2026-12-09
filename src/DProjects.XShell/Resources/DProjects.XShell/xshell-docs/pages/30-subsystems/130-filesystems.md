@@ -152,6 +152,9 @@ not require the provider to remain installed; stale named definitions and any as
 for that deterministic Secret with `vault.secrets.has()` and requests authentication only when the Secret exists. Removing a non-secret filesystem therefore
 does not require Vault authentication. Credential payloads never enter provider URLs or cache keys.
 
+Named Filesystems do not yet accept [qualified Connection references](60-authentication.md#declarative-connection-references). The existing
+provider credential handling remains in use.
+
 Stack navigation is not a request/response dialog: the manager does not wait for a child close result. After `saveDefinition()` or `removeDefinition()` commits,
 Filesystems emits `filesystems:definitions-changed`; the manager refreshes from that domain event. Save and Cancel close the detail Page normally, revealing the
 already refreshed Preferences manager underneath. Deletion confirmation remains a modal dialog.

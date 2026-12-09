@@ -1,4 +1,4 @@
-import {checkConnectionName, checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
+import {checkResourceName, checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
 import {validIdentityId, validRevision} from "../../identities/metadata.js";
 import {checkData, getProvider} from "./registry.js";
 import {normalizeRealm, requestTarget} from "./realm.js";
@@ -45,7 +45,7 @@ export function checkConnectionArguments(method, args) {
         if (args.length !== 1) throw new TypeError("Invalid Connection test arguments.");
         if (isRecord(options) && Object.hasOwn(options, "name")) {
             checkOptions(options, ["identityId", "name"], ["url", ...preconditions]);
-            checkConnectionName(options.name);
+            checkResourceName(options.name, "Connection");
             checkExpected(options);
         } else {
             checkOptions(options, ["identityId", ...credentials], ["url"]);
@@ -63,7 +63,7 @@ export function checkConnectionArguments(method, args) {
     const remove = method === "connections.remove";
     const index = list ? 0 : update ? 2 : 1;
     if (args.length !== index + 1) throw new TypeError("Invalid Connection request arguments.");
-    if (!list) checkConnectionName(args[0]);
+    if (!list) checkResourceName(args[0], "Connection");
     const options = args[index];
     if (list && record(options, ["all"])) {
         checkOptions(options, ["all"]);

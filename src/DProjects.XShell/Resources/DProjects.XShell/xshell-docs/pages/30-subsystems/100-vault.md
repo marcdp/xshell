@@ -520,7 +520,7 @@ associated resources in one Vault transaction before the separate Identity regis
 
 ### Connections
 
-A Connection binds an immutable name, destination realm, and provider to one existing independent Identity. The case-sensitive name and
+A Connection binds an immutable lowercase slug name, destination realm, and provider to one existing independent Identity. The name and
 normalized realm are each unique within that owner. The provider account and destination are independent of the Identity's issuer and subject.
 
 | Method on `vault.connections` | Behavior |
@@ -532,7 +532,7 @@ normalized realm are each unique within that owner. The provider account and des
 | `update(name, metadata, { identityId, expectedId?, expectedRevision? })` | Edits label or description and optionally replaces the entire confidential configuration. |
 | `remove(name, { identityId, expectedId?, expectedRevision? })` | Removes only the selected Connection if present. |
 | `listProviders()` | Returns detached provider schemas. Available while Vault is locked. |
-| `fetch(input, init?)` | Executes authenticated Fetch with automatic routing or explicit Identity and Connection selectors. May prompt for Vault authentication. |
+| `fetch(input, init?)` | Executes authenticated Fetch with automatic routing or a qualified Connection reference. May prompt for Vault authentication. |
 | `test(options, { signal }?)` | Tests a saved Connection or draft selected with `identityId`, using a GET within its realm. |
 
 All methods are asynchronous. Management and tests require an unlocked Vault. Connection metadata contains `id`, `identityId`, `name`, `label`,
@@ -569,23 +569,24 @@ Realms normalize to a path ending in one slash. Credentials, fragments, realm qu
 are rejected. Routing uses the exact scheme, hostname, and effective port, plus case-sensitive whole path segments. For example,
 `https://example.com/app/` matches `/app` and `/app/files`. Query parameters have no effect on selection.
 
-Without a Connection selector, the worker authenticates the persisted names, owners, providers, and realms across the routing inventory before
+For automatic routing, the worker authenticates the persisted names, owners, providers, and realms across the routing inventory before
 filtering against the authoritative Identity registry. A valid Connection with a missing owner stays persisted and ineligible; a damaged
 routing record or unreadable registry fails the operation. Exact cached name ciphertext can skip repeated authentication in the same session.
 The most specific eligible whole-segment realm wins. Equally specific matches reject with `connection-ambiguous`.
 
-Use `identity` (name) or `identityId` (UUID) to restrict automatic routing to one Identity. With either selector, `connection` (name) or
-`connectionId` (UUID) selects exactly one Connection of that Identity, even if a more specific realm matches. Omitted or explicitly
-`undefined` selectors do not restrict routing. Each pair is mutually exclusive; a Connection selector without an Identity selector rejects.
-Names match exactly, not by label or inferred UUID format.
+Use `connection: "work"` to restrict automatic routing to one Identity, or `connection: "work:api"` to select exactly one of its Connections,
+even if a more specific realm matches. Omitted or `undefined` references leave global routing unrestricted. Null, empty and malformed
+references reject. Both segments use the [shared lowercase slug convention](60-authentication.md#sending-a-request); names match exactly,
+not by label or inferred UUID format.
 
 For explicit Connection selection, the worker authenticates the selected record, checks its owner, and enforces the same destination and
 provider transport policy as automatic routing. A missing selected Identity reports `identity-not-found`; a missing Connection or one outside
 the selected owner reports `connection-not-found`; an out-of-realm destination reports `connection-realm-mismatch`. There is no fallback.
 
-The worker resolves the Identity name using the unique name index of the admitted mount and Profile. Names are portable references; UUIDs
-reference particular persisted entities. A new request may resolve a reused name after deletion, but revalidation cannot switch an admitted
-request to a different Identity, Connection, or credential snapshot.
+The worker resolves the Identity name using the unique name index of the admitted mount and Profile. A scoped Identity handle instead checks
+its bound UUID and rejects a reference whose Identity name does not match that owner. Names are portable references; UUIDs identify particular
+persisted entities. A new name-based request may resolve a reused name after deletion, but revalidation cannot switch an admitted request to a
+different Identity, Connection, or credential snapshot.
 
 The worker uses three short shared lifecycle admissions:
 
@@ -606,8 +607,8 @@ await vault.connections.create("reports", {
 });
 
 const reports = await authenticatedFetch(realm + "reports/latest");
-const workProfile = await authenticatedFetch(realm + "profile", {identity:"work", connection:"api"});
-const personalProfile = await vault.connections.fetch(realm + "profile", {identityId:personal.id});
+const workProfile = await authenticatedFetch(realm + "profile", {connection:"work:api"});
+const personalProfile = await vault.connections.fetch(realm + "profile", {connection:"personal"});
 ```
 
 Removing or replacing a Connection's credentials cancels affected requests, including active response streams. The worker cancels an owner's
@@ -731,7 +732,7 @@ await download.body.pipeTo(writable);
 By default, Fetch can open the configured unlock Page before the worker requests the body. Set `interactive: false` to fail instead of
 prompting. The input can be an absolute HTTP or HTTPS string, URL, or native Request matching a configured realm. Supported RequestInit
 members include `method`, `headers`, `body`, `signal`, `mode`, `integrity`, and `duplex`. Vault consumes `interactive` and the
-`identity`, `identityId`, `connection`, and `connectionId` selectors before building the native Request. The worker overrides
+`connection` reference before building the native Request. Fetch rejects the removed `identity`, `identityId`, and `connectionId` options. The worker overrides
 `credentials`, `redirect`, `cache`, `referrer`,
 and `referrerPolicy` to omit ambient credentials and referrers, disallow redirects, and disable caching. It rejects keepalive, navigation
 and no-CORS modes, and conflicting authentication headers. Normal browser CORS, CSP, and Fetch restrictions still apply.
@@ -980,12 +981,13 @@ or destructive cleanup. An explicit reset can remove it.
 
 Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
 The schema and encrypted record versions stay the same because the store layouts, authenticated fields, and ciphertext formats are unchanged.
-At startup, Vault checks the indexed Secret, Key, and Certificate names and rejects an incompatible Vault with `vault-resource-name-incompatible`.
+At startup, Vault checks the indexed Secret, Key, Certificate, and Connection names and rejects an incompatible Vault with
+`vault-resource-name-incompatible`. Older versions allowed Connection names that were non-empty but not lowercase slugs.
 Existing records with valid names continue to work. Vault leaves incompatible records intact. Use a fresh Profile, or explicitly
 [reset Vault](#resetting-the-vault) if its contents can be discarded. To keep legacy data, recover it with the previous version before resetting.
 
-Worker protocol 27 carries a validated Fetch selector object instead of a nullable Identity UUID. Storage schemas and encrypted record formats
-are unchanged by this wire update. Close old tabs and reload if an older worker is running.
+Worker protocol 28 replaces the former Fetch selector envelope with one qualified reference and, for Identity handles only, a bound owner UUID.
+Storage schemas and encrypted record formats are unchanged by this wire update. Close old tabs and reload if an older worker is running.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

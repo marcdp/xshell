@@ -268,11 +268,10 @@
     },
     "connectionFetchOptions": {
       "type": "object",
-      "description": "Native RequestInit subset with interaction policy and optional Connection selection by name or UUID, not both. Undefined selectors are omitted. Vault uses this handle's exact Identity UUID; identity and identityId overrides are not accepted.",
+      "description": "Native RequestInit subset with interaction policy and a single Connection reference. Omit it or use undefined to route automatically within the handle's Identity UUID. Null, empty and malformed references reject. Reusing the Identity name cannot retarget the handle.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "not": {"required": ["connection", "connectionId"]},
         "properties": {
           "method": {"type": "string"},
           "headers": {"description": "Native Headers or a name/value object or sequence."},
@@ -292,8 +291,7 @@
           "keepalive": {"const": false},
           "duplex": {"const": "half"},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."},
-          "connection": {"type": "string", "pattern": "\\S", "description": "Connection name within this Identity."},
-          "connectionId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "description": "Exact Connection UUID within this Identity."}
+          "connection": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$(?![\\s\\S])", "description": "Use identity-name or identity-name:connection-name, with lowercase slugs. The Identity name must match the handle's original Identity; an optional Connection name selects it explicitly within that owner."}
         }
       }
     },
@@ -308,7 +306,7 @@
             "required": ["name"],
             "dependentRequired": {"expectedId": ["expectedRevision"], "expectedRevision": ["expectedId"]},
             "properties": {
-              "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "name": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"},
               "url": {
                 "type": "string",
                 "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
@@ -566,7 +564,7 @@
         "properties": {
           "id": {"type": "string", "format": "uuid"},
           "identityId": {"type": "string", "format": "uuid", "readOnly": true},
-          "name": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "The immutable Connection name used for lookup."},
+          "name": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the owning Identity."},
           "label": {"type": "string"},
           "description": {"type": "string"},
           "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
@@ -846,9 +844,9 @@
       "description": "Frozen Connections facade scoped to the handle's Identity UUID.",
       "methods": {
         "create": {
-          "description": "Create a Connection with immutable name, realm, provider and owner.",
+          "description": "Create a Connection with an immutable lowercase slug name unique within this Identity, and immutable realm, provider and owner.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "connectionCreate", "required": true}
           ],
           "returns": {"ref": "connectionInfo"}
@@ -856,7 +854,7 @@
         "has": {
           "description": "Check whether a Connection exists.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"type": "boolean"}
@@ -864,7 +862,7 @@
         "getInfo": {
           "description": "Read Connection metadata without credentials, or undefined when absent.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourceAccess", "required": false}
           ],
           "returns": {"ref": "connectionInfo"}
@@ -877,7 +875,7 @@
         "update": {
           "description": "Update metadata or replace the complete credential configuration.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "connectionUpdate", "required": true},
             {"name": "preconditions", "ref": "connectionPreconditions", "required": false}
           ],
@@ -886,13 +884,13 @@
         "remove": {
           "description": "Remove a Connection.",
           "parameters": [
-            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "\\S"}},
+            {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "preconditions", "ref": "connectionPreconditions", "required": false}
           ],
           "returns": {"type": "void"}
         },
         "fetch": {
-          "description": "Automatically route to a matching Connection of this Identity or explicitly select one by name or UUID. The selected Connection must match the destination realm; explicit selection never falls back.",
+          "description": "Route within this handle's bound Identity UUID. A qualified reference must name this Identity. Explicit selection must match the destination realm and never falls back. A new request may select a replacement Connection of the original Identity with the same name; an admitted request cannot switch to it.",
           "parameters": [
             {
               "name": "input",

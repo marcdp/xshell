@@ -463,7 +463,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
         return new Response(await request.text());
     });
     const body = Uint8Array.of(65, 66);
-    const response = identity.connections.fetch(url, {connection:"endpoint", method:"POST", body});
+    const response = identity.connections.fetch(url, {connection:"first:endpoint", method:"POST", body});
     body.fill(0);
     await opened.promise;
     assert.equal(messages.some(message => message.type === "fetch-body" || message.type === "fetch-body-required"), false);
@@ -474,7 +474,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
     const requests = messages.filter(message => message.method === "connections.fetch");
     assert.equal(requests.length, 2);
     assert.equal(requests[1].resume, requests[0].id);
-    for (const request of requests) assert.deepEqual(request.args[1], {identityId:first.id, connection:"endpoint"});
+    for (const request of requests) assert.deepEqual(request.args[1], {identityId:first.id, reference:"first:endpoint"});
 
     // Drop the reply after a confirmed commit; do not prompt, reconnect, or replay the mutation.
     const before = environment.connections.length;
@@ -1255,33 +1255,34 @@ test("Connection body handoff requires its exact port, instance, revision and on
     assert.equal((await a.invoke("connections.list", [{identityId:owner}]).result).value.length, 1);
 });
 
-test("the worker validates Fetch selectors before prompting and binds exact selectors to a resume", async () => {
-    const {worker, first} = ownershipDatabases();
+test("the worker validates Fetch references before prompting and binds the exact reference and owner to a resume", async () => {
+    const {worker, first, second} = ownershipDatabases();
     const port = rawPort(worker);
     await port.open();
     await port.invoke("initialize", [{password}]).result;
     await port.invoke("lock").result;
     const metadata = {url:origin, method:"POST", headers:[], mode:"cors", integrity:"", interactive:true};
-    setGlobal("fetch", () => assert.fail("Malformed or substituted selectors reached Fetch."));
+    setGlobal("fetch", () => assert.fail("Malformed or substituted selections reached Fetch."));
 
-    // The old wire forms, invalid selectors, and name-only scoped admission are all invalid before unlock.
-    for (const [selectors, extra] of [
-        [null], [first.id], [undefined], [[]], [{identity:"first", identityId:first.id}], [{identity:"First"}],
-        [{identityId:"broken"}], [{identity:null}], [{identity:undefined}], [{connection:"api"}],
-        [{identityId:first.id, connection:"api", connectionId:first.id}], [{identityId:first.id, connection:" "}],
-        [{identityId:first.id, connectionId:"bad"}], [{identityId:first.id, connectionId:null}], [{all:true}],
-        [{identity:"first", connection:"api"}, {scoped:true}], [{}, {scoped:true}]
+    // Reject obsolete wire forms, malformed references and UUID bindings outside scoped admission.
+    for (const [selection, extra] of [
+        [null], [first.id], [undefined], [[]], [{identity:"first", identityId:first.id}], [{connection:"api"}],
+        [{connectionId:first.id}], [{identityId:first.id}], [{identityId:"broken"}, {scoped:true}], [{all:true}],
+        [{reference:"first:api"}, {scoped:true}], [{}, {scoped:true}],
+        ...[null, undefined, "", 42, "First", "first:", ":api", "first:api:extra", "first:bad_name"].map(reference => [{reference}])
     ]) {
-        const result = await port.invoke("connections.fetch", [metadata, selectors], extra).result;
+        const result = await port.invoke("connections.fetch", [metadata, selection], extra).result;
         assert.equal(result.type, "failure");
         assert.equal(result.error.name, "TypeError");
         assert.equal(result.error.code, undefined);
     }
 
-    // A grant authorizes only the captured choice, including the selector kind and Connection.
+    // A grant authorizes only the exact submitted reference and bound UUID.
     const attempts = [
-        [{identity:"first", connection:"api"}, {identity:"spare", connection:"api"}],
-        [{identityId:first.id, connection:"api"}, {identityId:first.id, connection:"different"}]
+        [{reference:"first:api"}, {reference:"spare:api"}],
+        [{reference:"first"}, {reference:"first:api"}],
+        [{identityId:first.id, reference:"first:api"}, {identityId:first.id, reference:"first:different"}],
+        [{identityId:first.id, reference:"first:api"}, {identityId:second.id, reference:"first:api"}]
     ];
     for (const [original, replacement] of attempts) {
         const scoped = original.identityId === undefined ? undefined : {scoped:true};
@@ -1356,12 +1357,13 @@ test("the worker keeps new provider configurations and intermediate Digest respo
     });
     for (const [type, data, field] of fixtures) {
         const realm = origin + "/" + type + "/";
+        const name = type.toLowerCase();
         assert.equal(providers.find(provider => provider.id === type).optionsSchema.properties[field].writeOnly, true);
-        const created = await port.invoke("connections.create", [type, {identityId:owner, authType:type, realm, authInfo:data}]).result;
+        const created = await port.invoke("connections.create", [name, {identityId:owner, authType:type, realm, authInfo:data}]).result;
         const {id:expectedId, revision:expectedRevision} = created.value;
-        const saved = await port.invoke("connections.test", [{identityId:owner, name:type, expectedId, expectedRevision}]).result;
+        const saved = await port.invoke("connections.test", [{identityId:owner, name, expectedId, expectedRevision}]).result;
         const draft = await port.invoke("connections.test", [{identityId:owner, authType:type, realm, authInfo:data}]).result;
-        const info = await port.invoke("connections.getInfo", [type, {identityId:owner}]).result;
+        const info = await port.invoke("connections.getInfo", [name, {identityId:owner}]).result;
         for (const {value} of [saved, draft]) {
             assert.deepEqual(value, {status:403, statusText:"", duration:value.duration});
             assert.ok(Number.isSafeInteger(value.duration) && value.duration >= 0);

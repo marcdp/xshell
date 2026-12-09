@@ -1,11 +1,12 @@
 // Vault-specific wire constants and structured-clone validation.
 
 import {isSlug} from "../../utils/slugs.js";
+import {parseConnectionReference} from "../../utils/connection-reference.js";
 import {UUID_PATTERN} from "./storage-schema.js";
-import {checkIdentityName, identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
+import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Connection Fetch uses a selector object instead of a nullable Identity UUID.
-export const VERSION = 27;
+// Connection Fetch carries a qualified reference and, for Identity handles only, a bound owner UUID.
+export const VERSION = 28;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -49,7 +50,7 @@ const routingMessages = Object.freeze({
 const storageMessages = Object.freeze({
     "vault-schema-incompatible":"Vault database uses an incompatible storage version, store layout, or index layout.",
     "vault-format-unsupported":"Unsupported Vault format version.",
-    "vault-resource-name-incompatible":"Vault contains a Secret, Key, or Certificate whose name is not a lowercase slug. Use a fresh Profile or explicitly reset Vault.",
+    "vault-resource-name-incompatible":"Vault contains a Secret, Key, Certificate, or Connection whose name is not a lowercase slug. Use a fresh Profile or explicitly reset Vault.",
     "vault-metadata-damaged":"Vault authentication metadata is damaged.",
     "vault-storage-blocked":"Opening the Vault database is blocked. Close tabs or tools holding the database open.",
     "vault-storage-unavailable":"Vault storage is unavailable. Check this site's browser storage access.",
@@ -79,25 +80,14 @@ export function checkIdentityId(id) {
     return id;
 }
 
-export function checkConnectionName(value) {
-    if (typeof value !== "string" || !value.trim()) throw new TypeError("Connection name must be a non-empty string.");
-}
-
-export const fetchSelectorFields = Object.freeze(["identity", "identityId", "connection", "connectionId"]);
-
-export function checkFetchSelectors(selectors) {
-    // Validate the same selector envelope before native Request construction and before worker admission.
-    if (!record(selectors, [], fetchSelectorFields) || !isJsonValue(selectors)) throw new TypeError("Invalid Connection Fetch selectors.");
-    const has = field => Object.hasOwn(selectors, field);
-    if (has("identity") && has("identityId")) throw new TypeError("Choose either identity or identityId.");
-    if (has("connection") && has("connectionId")) throw new TypeError("Choose either connection or connectionId.");
-    if ((has("connection") || has("connectionId")) && !has("identity") && !has("identityId")) {
-        throw new TypeError("A Connection selector requires identity or identityId.");
+export function checkFetchSelection(selection, scoped) {
+    // Require an explicit UUID binding only for scoped worker operations.
+    if (!record(selection, scoped ? ["identityId"] : [], ["reference"]) || !isJsonValue(selection)) {
+        throw new TypeError("Invalid Connection Fetch selection.");
     }
-    if (has("identity")) checkIdentityName(selectors.identity);
-    if (has("identityId") && !validIdentityId(selectors.identityId)) throw new TypeError("Identity selector identityId requires a UUID.");
-    if (has("connection")) checkConnectionName(selectors.connection);
-    if (has("connectionId") && !validIdentityId(selectors.connectionId)) throw new TypeError("Connection selector connectionId requires a UUID.");
+    const identityId = scoped ? checkIdentityId(selection.identityId) : null;
+    const names = Object.hasOwn(selection, "reference") ? parseConnectionReference(selection.reference) : {};
+    return {...names, identityId};
 }
 
 export function routingError(code) {
@@ -248,7 +238,6 @@ export function checkResourceOptions(method, args) {
 
 export function scopedOperationOwner(method, args, scope) {
     // Only explicit, independently owned resource operations support scoped authentication and cancellation.
-    if (method === "connections.fetch") return args[1].identityId;
     if (method === "connections.test") return args[0]?.identityId;
     if (Object.hasOwn(resourceOptionSpecs, method) ||
         ["connections.create", "connections.has", "connections.getInfo", "connections.list", "connections.update", "connections.remove"].includes(method)) {
