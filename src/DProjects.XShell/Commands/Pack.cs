@@ -8,6 +8,7 @@ namespace DProjects.XShell.Commands {
     [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
     [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
     [Example("xshell pack ./resources ./repository --tags framework --tags ui", "Publish a repository with ordered tags")]
+    [Example("xshell pack ./resources ./repository --keep-generations", "Publish and keep superseded generations")]
     public class Pack(IEnvironment environment) : ICommand {
 
         // props
@@ -30,6 +31,8 @@ namespace DProjects.XShell.Commands {
         public string[] Icon { get; init; } = [];
         [Flag('t', "Repository tags (repeat for each tag, or use --tags= alone to clear all tags)", new string[] { })]
         public string[] Tags { get; init; } = [];
+        [Flag('k', "Keep superseded generations of published versions", false)]
+        public bool KeepGenerations { get; init; }
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
@@ -60,7 +63,7 @@ namespace DProjects.XShell.Commands {
                         staged.Add(await builder.BuildAsync(module, stagingPath, token));
                     }
                     return staged;
-                }, cancellationToken, metadata);
+                }, cancellationToken, metadata, KeepGenerations, warning => environment.Err.WriteLineAsync(warning));
                 foreach (var package in packages) {
                     await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
                 }

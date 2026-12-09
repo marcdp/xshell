@@ -59,11 +59,17 @@ Development middleware generates the root catalog on demand. Pack holds a local 
 replaces the root catalog. The catalog is the publication boundary for every selection in the batch. The developer supplies hosting and
 application startup files.
 
+After publication, Pack uses the committed selections to prune superseded directories for the exact module and version pairs in the batch.
+It performs cleanup under the publication lock and preserves those directories when invoked with `--keep-generations`.
+
 ## Superseded indexing decisions
 
 The original repository-driven design used a root catalog of module index URLs. Per-module indexes selected generations and were committed
 individually before Pack updated the root catalog. That layout and its individual publication boundaries were superseded by the single
 repository index. The earlier `latest` catalog field remains retired. See the [migration instructions](../10-architecture/50-packaging.md#migrating-an-existing-repository).
+
+The initial single-index publisher kept all superseded generation directories. This behavior is now available through the
+[retention option](../10-architecture/50-packaging.md#generation-retention).
 
 ## Related documentation
 

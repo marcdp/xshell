@@ -30,6 +30,7 @@ Run Pack with a source directory and a destination local package repository. Ser
 
 ```bash
 xshell pack ./resources/x-demo ./repository
+xshell pack ./resources ./repository --keep-generations
 xshell pack ./resources ./repository --id xshell-official --label "XShell Official" --description "Official XShell modules."
 xshell pack ./resources ./repository --author "XShell Team" --website "https://example.test" --icon "x-module"
 xshell pack ./resources ./repository --tags framework --tags ui --tags utilities
@@ -67,7 +68,7 @@ publisher installs packages and commits the catalog.
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
-for the same authored source. The earlier generation stays in the repository.
+for the same authored source. Use `--keep-generations` to keep the earlier generation available.
 
 ## Production index documents
 
@@ -124,7 +125,6 @@ versions and supports exact versions, `latest`, and caret and tilde requirements
 The root index is authoritative for the last successfully published generation of each module and semantic version. Pack adds new modules and
 versions and replaces the selection when a published version gets a new hash. Repacking identical content preserves the selection and skips
 the catalog write when the serialized contents match. Pack rejects duplicate incoming selections and conflicting metadata for an identical hash.
-Unrelated selections and superseded generation directories are retained.
 
 Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through commit. It parses and validates the
 existing index, builds the incoming packages, and prepares the merged catalog in memory. Before installation it validates the previously
@@ -135,6 +135,23 @@ After installing every required generation directory, Pack writes the new catalo
 renames it to `index.json`. A failure before that rename preserves the previous catalog. Installed but unindexed generations remain on disk and
 can be validated and reused by retrying the same Pack command. Restore a lost catalog from backup to recover its selections. Generation directory
 names alone cannot identify which hash was last published.
+
+### Generation retention
+
+By default, Pack reads the selected hash from the committed catalog and removes the other recognized `<version>.<hash>` directories for each
+module and exact semantic version included in the run. Publishing a new semantic version keeps all existing version selections and their packages.
+Only publication of the same version can prune its generation history. Other modules and their generation history stay available until packed.
+
+Cleanup runs after catalog replacement or validation of an unchanged catalog, while Pack still holds the publication lock. It skips unrelated
+directory names, files beside the generation directories, and paths or generation contents with symbolic links, junctions, or other reparse points.
+If cleanup cannot remove an eligible directory, Pack reports a warning and continues where possible. The catalog and its selected packages are
+already published. Retry the same Pack command to finish cleanup, including after an interruption. An identical repack can clean superseded
+generations without rewriting the index.
+
+Use `--keep-generations` on any run that should preserve superseded files. The flag affects disk storage and applies only to that invocation.
+An existing browser session can retain a Service Worker mapping to a superseded generation. Once Pack removes the directory, uncached requests
+through that mapping may fail. Cached ZIPs may still serve requests, but continued availability depends on the browser cache. Use
+`--keep-generations` for deployments that need uninterrupted existing sessions, access to old generations, or manual rollback.
 
 ### Migrating an existing repository
 

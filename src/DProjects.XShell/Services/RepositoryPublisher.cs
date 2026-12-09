@@ -8,8 +8,8 @@ namespace DProjects.XShell.Services {
         // methods
         internal async Task<IReadOnlyList<BuiltPackage>> PublishAsync(string repositoryPath,
             Func<CancellationToken, Task<IReadOnlyList<BuiltPackage>>> buildPackages, CancellationToken cancellationToken,
-            RepositoryMetadata metadata = default) {
-            // Hold the stable sibling lock from catalog read through the final replacement.
+            RepositoryMetadata metadata = default, bool keepGenerations = false, Func<string, Task>? reportWarning = null) {
+            // Hold the stable sibling lock from catalog read through post-commit cleanup.
             cancellationToken.ThrowIfCancellationRequested();
             repositoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryPath));
             var parent = Path.GetDirectoryName(repositoryPath) ?? throw new InvalidOperationException("The repository directory must have a parent for its publication lock.");
@@ -78,11 +78,74 @@ namespace DProjects.XShell.Services {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 Directory.Move(source, target);
             }
+            cancellationToken.ThrowIfCancellationRequested();
             if (catalog != previousContent) await WriteIndexAsync(catalogPath, catalog, cancellationToken);
+            if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, packages, reportWarning, cancellationToken);
             return packages;
         }
 
         // private methods
+        private static async Task CleanupGenerationsAsync(string repositoryPath, RepositoryIndex committed, IReadOnlyList<BuiltPackage> packages,
+            Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
+            // Enumerate only the modules in this publication after the catalog has been committed or confirmed unchanged.
+            foreach (var package in packages) {
+                if (cancellationToken.IsCancellationRequested) return;
+                var module = new DirectoryInfo(Path.Combine(repositoryPath, package.Id));
+                DirectoryInfo[] generations;
+                try {
+                    if (HasRedirectedPath(module)) throw new IOException("The module path contains a filesystem redirection.");
+                    generations = module.GetDirectories();
+                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                    await WarnCleanupAsync(reportWarning, module.FullName, exception.Message);
+                    continue;
+                }
+
+                // Split at the final dot so prerelease and build metadata stay part of the exact version.
+                var selectedHash = committed.Modules[package.Id][package.Version].Hash;
+                foreach (var generation in generations) {
+                    if (cancellationToken.IsCancellationRequested) return;
+                    var separator = generation.Name.LastIndexOf('.');
+                    if (separator < 0 || generation.Name[..separator] != package.Version) continue;
+                    var hash = generation.Name[(separator + 1)..];
+                    if (!RepositoryIndexBuilder.IsValidGenerationHash(hash) || hash == selectedHash) continue;
+
+                    // Skip redirected paths or contents before deleting the recognized generation.
+                    try {
+                        if (!ServerConfigurationContext.IsInside(generation.FullName, module.FullName) ||
+                            HasRedirectedPath(generation) || ContainsRedirectedEntry(generation)) {
+                            throw new IOException("The generation path or contents cannot be safely removed.");
+                        }
+                        if (cancellationToken.IsCancellationRequested) return;
+                        generation.Delete(recursive: true);
+                    } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                        await WarnCleanupAsync(reportWarning, generation.FullName, exception.Message);
+                    }
+                }
+            }
+        }
+
+        private static bool HasRedirectedPath(DirectoryInfo directory) {
+            // Check ancestors from the filesystem root before inspecting a child path.
+            return (directory.Parent is DirectoryInfo parent && HasRedirectedPath(parent)) ||
+                (File.GetAttributes(directory.FullName) & FileAttributes.ReparsePoint) != 0;
+        }
+
+        private static bool ContainsRedirectedEntry(DirectoryInfo directory) {
+            // Inspect entries without descending into a redirected directory.
+            var pending = new Stack<DirectoryInfo>();
+            pending.Push(directory);
+            while (pending.TryPop(out var folder)) {
+                foreach (var entry in folder.EnumerateFileSystemInfos()) {
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) return true;
+                    if (entry is DirectoryInfo child) pending.Push(child);
+                }
+            }
+            return false;
+        }
+
+        private static Task WarnCleanupAsync(Func<string, Task>? reportWarning, string path, string reason) =>
+            reportWarning?.Invoke($"Warning: Could not clean up superseded generations at '{path}': {reason}") ?? Task.CompletedTask;
+
         private static FileStream AcquireLock(string lockPath) {
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

@@ -147,6 +147,8 @@ namespace DProjects.XShell.Services {
             }.ToJsonString(JsonOptions);
         }
 
+        internal static bool IsValidGenerationHash(string? hash) => hash is { Length: 16 } && hash.All(char.IsAsciiHexDigitLower);
+
         // private methods
         private static string GetManifestUrl(string id, string version, string hash) => $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
 
@@ -156,7 +158,7 @@ namespace DProjects.XShell.Services {
 
         private static void ValidateVersionIdentity(string version, string hash, string context) {
             if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
-            if (hash is not { Length: 16 } || hash.Any(character => !char.IsAsciiHexDigitLower(character))) {
+            if (!IsValidGenerationHash(hash)) {
                 throw new InvalidOperationException($"{context} must have a 16-character lowercase hexadecimal hash.");
             }
         }

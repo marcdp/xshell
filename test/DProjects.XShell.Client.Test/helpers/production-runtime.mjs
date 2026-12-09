@@ -2293,7 +2293,7 @@ async function runSite(packages, name, prefix) {
             const unicodeFile = "ma\u00f1ana.txt";
             await writeFile(join(copy, unicodeFile), "UTF-8 package resource");
             await writeFile(join(copy, "empty.txt"), "");
-            await pack(copy);
+            await pack(copy, "--keep-generations");
             const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
             assert.notEqual(updated.hash, first.entry.hash);
             assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
@@ -2314,7 +2314,7 @@ async function runSite(packages, name, prefix) {
             assert.equal(countDownloads(firstZip), 1);
 
             // Reselect the historical generation and render it from its existing cache entry.
-            assert.deepEqual(await pack(join(resources, "x-demo")), [first.manifestPath]);
+            assert.deepEqual(await pack(join(resources, "x-demo"), "--keep-generations"), [first.manifestPath]);
             await page.send("Page.reload");
             await waitForPage(page, home);
             assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", first));

@@ -434,9 +434,9 @@ namespace DProjects.XShell.Test {
             await ExecutePackAsync(source, output);
 
             var generations = Directory.GetDirectories(Path.Combine(output, ModuleId));
-            Assert.Equal(2, generations.Length);
-            Assert.Contains(first, generations);
-            var second = Assert.Single(generations, path => path != first);
+            var second = Assert.Single(generations);
+            Assert.NotEqual(first, second);
+            Assert.False(Directory.Exists(first));
             var page = ReadModuleDescriptor(second).GetProperty("modules").GetProperty(ModuleId).GetProperty("files").EnumerateArray()
                 .Single(file => file.GetProperty("path").GetString() == "/pages/page.js").GetProperty("resource");
             Assert.Equal("Pack Page", page.GetProperty("title").GetString());

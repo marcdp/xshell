@@ -44,12 +44,12 @@ function module(directory, id, references = {}, extra = {}, contributions = {}) 
     return content;
 }
 
-function pack(source, output) {
-    return spawnSync("dotnet", [assemblyPath, "pack", source, output], { encoding: "utf8", cwd: source });
+function pack(source, output, ...flags) {
+    return spawnSync("dotnet", [assemblyPath, "pack", source, output, ...flags], { encoding: "utf8", cwd: source });
 }
 
-function successfulPack(source, output) {
-    const result = pack(source, output);
+function successfulPack(source, output, ...flags) {
+    const result = pack(source, output, ...flags);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(existsSync(join(dirname(output), "." + basename(output) + ".pack.lock")), true);
     assert.equal(existsSync(join(output, ".pack.lock")), false);
@@ -278,7 +278,7 @@ test("dependency order and requirements affect package identity", t => {
     const declared = [["z-base", "module:z-base:latest"], ["a-override", "module:a-override:^1.0.0"]];
     function packDependencies(dependencies) {
         module(source, "app", {}, { dependencies: Object.fromEntries(dependencies) });
-        const [path] = successfulPack(source, output);
+        const [path] = successfulPack(source, output, "--keep-generations");
         const { published, canonical } = assertPackage(path, "app");
         assertCatalog(output, ["app"]);
         for (const descriptor of [published, canonical]) {
@@ -319,7 +319,7 @@ test("repacking creates a generation for changed content and preserves consumers
     const originalChild = readFileSync(join(dirname(child), "module.zip"));
 
     writeFileSync(join(childSource, "resource.txt"), "new child asset");
-    const [sameApp, newChild] = successfulPack(source, output);
+    const [sameApp, newChild] = successfulPack(source, output, "--keep-generations");
 
     assert.equal(sameApp, app);
     assert.deepEqual(readFileSync(app), originalApp);
@@ -330,7 +330,15 @@ test("repacking creates a generation for changed content and preserves consumers
     assert.equal(readFileSync(legacyRelease, "utf8"), '{"root":"legacy/manifest.json"}');
     assert.deepEqual(readdirSync(output).sort(), ["app", "child", "index.json", "release.json", "unrelated"]);
     assertCatalog(output, ["app", "child", "unrelated"]);
-    assert.deepEqual(successfulPack(source, output), [app, newChild]);
+    // Change the consumer and reuse the current dependency in one default-retention publication.
+    writeFileSync(join(source, "app", "resource.txt"), "new app asset");
+    const [newApp, sameChild] = successfulPack(source, output);
+    assert.notEqual(newApp, app);
+    assert.equal(sameChild, newChild);
+    assert.deepEqual(generationNames(output, "app"), [basename(dirname(newApp))]);
+    assert.deepEqual(generationNames(output, "child"), [basename(dirname(newChild))]);
+    assert.equal(existsSync(unrelated), true);
+    assertCatalog(output, ["app", "child", "unrelated"]);
 });
 
 test("immutable validation rejects unexpected files, changed metadata and damaged ZIPs", t => {
@@ -416,7 +424,7 @@ test("packing additional versions and reselecting a historical generation preser
     const originalManifest = readFileSync(original);
     const originalZip = readFileSync(join(dirname(original), "module.zip"));
     writeFileSync(join(source, "resource.txt"), "changed");
-    const [changed] = successfulPack(source, output);
+    const [changed] = successfulPack(source, output, "--keep-generations");
     assert.notEqual(changed, original);
     const indexPath = join(output, "index.json");
     assert.equal(readDescriptor(indexPath).modules.app.versions["1.0.0"].url, "app/" + basename(dirname(changed)) + "/manifest.json");
@@ -426,7 +434,7 @@ test("packing additional versions and reselecting a historical generation preser
     module(source, "app", {}, { version: "0.9.0" });
     const [older] = successfulPack(source, output);
     module(source, "app");
-    assert.deepEqual(successfulPack(source, output), [original]);
+    assert.deepEqual(successfulPack(source, output, "--keep-generations"), [original]);
 
     const selected = readDescriptor(indexPath).modules.app.versions;
     assert.deepEqual(Object.keys(selected), ["0.9.0", "1.0.0", "2.0.0"]);
@@ -451,7 +459,12 @@ test("repacking identical content leaves the manifest, archive, catalog and stab
     const stamp = new Date("2001-02-03T04:05:06Z");
     for (const path of paths) utimesSync(path, stamp, stamp);
     const snapshot = paths.map(path => [readFileSync(path), statSync(path).mtimeMs]);
+    // Simulate unindexed artifacts left by a previous publication.
+    const stale = join(output, "app", "1.0.0.0000000000000000");
+    mkdirSync(stale);
 
+    assert.deepEqual(successfulPack(source, output), [manifest]);
+    assert.equal(existsSync(stale), false);
     assert.deepEqual(successfulPack(source, output), [manifest]);
 
     assert.deepEqual(paths.map(path => [readFileSync(path), statSync(path).mtimeMs]), snapshot);

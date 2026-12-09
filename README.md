@@ -74,8 +74,9 @@ dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- serv
 ```
 
 Open the URL reported by ASP.NET. The [production configuration](config/server.demo-prod.json) serves the packed repository at
-`/_resources/DProjects.XShell` and starts the Cookbook in Production. Pack writes directly to the Git-ignored `dist/` directory and preserves existing
-package generations. For a repository created by the earlier two-level format, follow the
+`/_resources/DProjects.XShell` and starts the Cookbook in Production. Pack writes directly to the Git-ignored `dist/` directory. After publishing,
+it removes superseded generations of each version packed in that run. Add `--keep-generations` if existing browser sessions or manual rollback
+need those files. For a repository created by the earlier two-level format, follow the
 [migration instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#migrating-an-existing-repository).
 From `src/DProjects.XShell`, you can also run the `DProjects.XShell pack` and `DProjects.XShell x-demo Production` launch profiles
 with `dotnet run --launch-profile "<profile name>"`.
@@ -107,7 +108,7 @@ tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as rep
 
 ## Current implementation limitations
 
-- `xshell pack <source> <output>` builds and incrementally updates a local production module repository. Developers host or upload that repository.
+- `xshell pack <source> <output> [--keep-generations]` builds and incrementally updates a local production module repository.
   Chromium integration verifies Cookbook startup and ZIP-backed resources under static hosting. See [Packaging](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md).
 - Service Worker consumption of expanded directories and supported immutable ZIP destinations is implemented, but that is separate from producing a
   complete repository-driven application distribution.

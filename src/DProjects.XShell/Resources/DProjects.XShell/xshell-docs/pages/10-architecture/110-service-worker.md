@@ -93,6 +93,8 @@ needs them. IndexedDB restores the complete registry after a worker restart.
 
 For example, an old tab may continue loading `/_assets/orders/1.4.0.aaa/...` after a new tab registers
 `/_assets/orders/1.5.0.bbb/...`; both mappings coexist and each URL continues resolving to its own physical destination.
+When Pack removes a superseded generation, a retained mapping can still point to its ZIP URL. An uncached request can then fail.
+See [Generation retention](50-packaging.md#generation-retention) for the Pack option that keeps historical packages available.
 
 ## Development generations
 
